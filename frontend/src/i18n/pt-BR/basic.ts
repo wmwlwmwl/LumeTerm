@@ -1867,9 +1867,6 @@ export default {
   "替换": "Substituir",
   "正则": "Regex",
   "按词": "Palavra inteira",
-  "全部替换": "Substituir tudo",
-  "替换了 $ 处": "$ ocorrências substituídas",
-  "在第 $ 行替换了匹配": "Ocorrência substituída na linha $",
   "当前匹配": "Ocorrência atual",
   "第": "na linha",
   "数据存储": "Armazenamento de dados",
@@ -2020,4 +2017,8 @@ export default {
   "完整记录每轮 AI 请求与模型的原始响应流（含工具调用与推理），用于排查「未返回内容」「工具不执行」等异常。默认开启，文件超过 20MB 自动轮转。": "Registra cada solicitação de IA e o fluxo de resposta bruto do modelo (incluindo chamadas de ferramentas e raciocínio) para diagnosticar falhas como respostas vazias ou ferramentas não executadas. Ativado por padrão; o arquivo é rotacionado após 20 MB.",
   "定位 ai.log": "Mostrar ai.log",
   "定位 AI 日志能力未就绪": "O recurso de mostrar o registro de IA não está disponível",
+  "列": "Coluna",
+  "增大字号": "Aumentar tamanho da fonte",
+  "减小字号": "Diminuir tamanho da fonte",
+  "编辑器界面语言将在下次启动软件后生效。": "O idioma da interface do editor será aplicado na próxima vez que o aplicativo for iniciado.",
 } satisfies I18nDict;

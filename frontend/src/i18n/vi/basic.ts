@@ -1867,9 +1867,6 @@ export default {
   "替换": "Thay thế",
   "正则": "Biểu thức chính quy",
   "按词": "Cả từ",
-  "全部替换": "Thay thế tất cả",
-  "替换了 $ 处": "Đã thay thế $ kết quả",
-  "在第 $ 行替换了匹配": "Đã thay thế kết quả ở dòng $",
   "当前匹配": "Kết quả hiện tại",
   "第": "ở dòng",
   "数据存储": "Lưu trữ dữ liệu",
@@ -2020,4 +2017,8 @@ export default {
   "完整记录每轮 AI 请求与模型的原始响应流（含工具调用与推理），用于排查「未返回内容」「工具不执行」等异常。默认开启，文件超过 20MB 自动轮转。": "Ghi lại mọi yêu cầu AI và luồng phản hồi thô của mô hình (bao gồm lời gọi công cụ và suy luận) để chẩn đoán các sự cố như phản hồi rỗng hoặc công cụ không chạy. Bật mặc định; tệp được xoay vòng sau 20 MB.",
   "定位 ai.log": "Mở vị trí ai.log",
   "定位 AI 日志能力未就绪": "Tính năng mở nhật ký AI chưa sẵn sàng",
+  "列": "Cột",
+  "增大字号": "Tăng cỡ chữ",
+  "减小字号": "Giảm cỡ chữ",
+  "编辑器界面语言将在下次启动软件后生效。": "Ngôn ngữ giao diện của trình soạn thảo sẽ có hiệu lực vào lần khởi động ứng dụng tiếp theo.",
 } satisfies I18nDict;

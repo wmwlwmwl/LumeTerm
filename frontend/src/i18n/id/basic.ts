@@ -1867,9 +1867,6 @@ export default {
   "替换": "Ganti",
   "正则": "Regex",
   "按词": "Kata lengkap",
-  "全部替换": "Ganti semua",
-  "替换了 $ 处": "$ cocokan diganti",
-  "在第 $ 行替换了匹配": "Cocokan diganti di baris $",
   "当前匹配": "Cocokan saat ini",
   "第": "di baris",
   "数据存储": "Penyimpanan data",
@@ -2020,4 +2017,8 @@ export default {
   "完整记录每轮 AI 请求与模型的原始响应流（含工具调用与推理），用于排查「未返回内容」「工具不执行」等异常。默认开启，文件超过 20MB 自动轮转。": "Merekam setiap permintaan AI dan aliran respons mentah model (termasuk pemanggilan alat dan penalaran) untuk mendiagnosis masalah seperti respons kosong atau alat yang tidak dijalankan. Aktif secara default; berkas dirotasi setelah 20 MB.",
   "定位 ai.log": "Tampilkan ai.log",
   "定位 AI 日志能力未就绪": "Fitur menampilkan log AI belum siap",
+  "列": "Kolom",
+  "增大字号": "Perbesar ukuran font",
+  "减小字号": "Perkecil ukuran font",
+  "编辑器界面语言将在下次启动软件后生效。": "Bahasa UI editor akan diterapkan saat aplikasi dijalankan berikutnya.",
 } satisfies I18nDict;

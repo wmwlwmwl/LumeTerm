@@ -2,10 +2,11 @@ import { lazy, Suspense } from 'react';
 import AIConversationDiffOverlay from '../ai/AIConversationDiffOverlay.tsx';
 import type { SessionLike } from '../../utils/sessionWorkspace.ts';
 import type { SessionWorkspaceAIProps } from './workspaceTypes.ts';
+import { ensureMonacoNls } from '../../utils/monacoNls.ts';
 
 // 懒加载：AIChangeReviewWorkbench 依赖 Monaco（瘦身后核心仍在 ~2MB），
-// 只在打开变更审阅/恢复预览时按需加载，避免进入应用启动路径
-const AIChangeReviewWorkbench = lazy(() => import('../ai/AIChangeReviewWorkbench.tsx'));
+// 只在打开变更审阅/恢复预览时按需加载；加载前先按当前应用语言准备 Monaco 语言包
+const AIChangeReviewWorkbench = lazy(() => ensureMonacoNls().then(() => import('../ai/AIChangeReviewWorkbench.tsx')));
 
 export interface WorkspaceDiffModalsProps {
   ai: Partial<SessionWorkspaceAIProps>;

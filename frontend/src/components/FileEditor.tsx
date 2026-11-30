@@ -1,12 +1,10 @@
+import { useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
-import CodeMirror from '@uiw/react-codemirror';
-import { oneDark } from '@codemirror/theme-one-dark';
 import { SquarePen } from 'lucide-react';
 import { Z } from '../constants/zIndex.ts';
 import { useOverlayScrollLock } from '../hooks/useOverlayScrollLock.ts';
-import { formatShortcut } from '../utils/platform.ts';
-import { ContextMenu, Modal } from './ui';
-import { BASIC_SETUP } from './fileEditor/fileEditorLanguages.ts';
+import { Modal } from './ui';
+import { MonacoFileEditor } from './fileEditor/MonacoFileEditor.tsx';
 import { FileEditorTabs } from './fileEditor/FileEditorTabs.tsx';
 import { FileEditorToolbar } from './fileEditor/FileEditorToolbar.tsx';
 import {
@@ -35,33 +33,46 @@ export default function FileEditor(props: FileEditorProps) {
 
   const {
     t,
-    editedContents,
     saving,
     minimized,
     setMinimized,
     preferredExternalApp,
     setPreferredExternalApp,
-    contextMenu,
-    setContextMenu,
     activeFile,
     currentContent,
     isModified,
-    byteSize,
+    stats,
+    dirtyPaths,
+    handleDirtyChange,
+    handleStatsChange,
     handleChange,
-    handleContextMenu,
-    handleMenuAction,
     handleSave,
     closeFileWithConfirm,
     handleCloseAllEditors,
     popupPos,
     startPopupDrag,
     startPopupResize,
-    lang,
-    extensions,
     ext,
+    fontSize,
+    adjustFontSize,
+    cursorPos,
+    setCursorPos,
+    editorActionsRef,
+    runEditorAction,
+    wordWrapEnabled,
   } = useFileEditor(props);
 
   useOverlayScrollLock(mode === 'popup' && isActive && !minimized);
+
+  // 全屏弹窗打开时让全局提示避开顶部工具栏（Toast 默认在右上角，会盖住保存/关闭按钮）
+  const isFullscreenOpen = mode === 'modal' && isActive && !minimized;
+  useEffect(() => {
+    if (!isFullscreenOpen) return undefined;
+    document.body.classList.add('file-editor-fullscreen');
+    return () => document.body.classList.remove('file-editor-fullscreen');
+  }, [isFullscreenOpen]);
+
+  const openPaths = useMemo(() => files.map((file) => file.path), [files]);
 
   const editorContent = (
     <>
@@ -85,12 +96,17 @@ export default function FileEditor(props: FileEditorProps) {
         setMinimized={setMinimized}
         handleCloseAllEditors={handleCloseAllEditors}
         filesCount={files.length}
+        fontSize={fontSize}
+        onAdjustFontSize={adjustFontSize}
+        onFind={() => runEditorAction('find')}
+        onReplace={() => runEditorAction('replace')}
+        onGotoLine={() => runEditorAction('gotoLine')}
       />
 
       <FileEditorTabs
         files={files}
         activeFile={activeFile}
-        editedContents={editedContents}
+        dirtyPaths={dirtyPaths}
         onActivate={onActivate}
         closeFileWithConfirm={closeFileWithConfirm}
       />
@@ -99,44 +115,34 @@ export default function FileEditor(props: FileEditorProps) {
         {activeFile ? activeFile.path : ''}
       </div>
 
-      <div className="flex-1 overflow-auto min-h-0">
+      <div className="flex-1 overflow-hidden min-h-0">
         {activeFile && (
-          <CodeMirror
-            key={activeFile.path}
+          <MonacoFileEditor
+            path={activeFile.path}
             value={currentContent}
-            height="100%"
-            minHeight="200px"
-            theme={oneDark}
-            extensions={extensions}
+            openPaths={openPaths}
+            dirtyPaths={dirtyPaths}
+            fontSize={fontSize}
+            wordWrap={wordWrapEnabled}
             onChange={handleChange}
-            className="text-sm"
-            style={{ height: '100%' }}
-            basicSetup={BASIC_SETUP}
+            onCursorChange={setCursorPos}
+            onDirtyChange={handleDirtyChange}
+            onStatsChange={handleStatsChange}
+            actionsRef={editorActionsRef}
           />
         )}
       </div>
 
       <div className="flex items-center justify-between px-4 py-1.5 border-t border-line text-xs text-tertiary font-mono">
-        <span>{currentContent.split('\n').length}{t('行')} · {byteSize}{t('字节')}</span>
-        <span>UTF-8 · {lang ? ext.toUpperCase() : t('文本')}</span>
+        <span>
+          {t('行')} {cursorPos.line}, {t('列')} {cursorPos.column}
+          {' · '}
+          {stats.lineCount}{t('行')}
+          {' · '}
+          {stats.byteSize}{t('字节')}
+        </span>
+        <span>UTF-8 · {ext ? ext.toUpperCase() : t('文本')}</span>
       </div>
-
-      {contextMenu && createPortal(
-        <ContextMenu
-          x={contextMenu.x}
-          y={contextMenu.y}
-          zIndex={Z.FLOATING_EDITOR_MENU}
-          minWidth={160}
-          onClose={() => setContextMenu(null)}
-          items={[
-            { label: t('复制'), shortcut: formatShortcut('Ctrl+C'), disabled: !contextMenu.hasSelection, onSelect: () => handleMenuAction('copy') },
-            { label: t('粘贴'), shortcut: formatShortcut('Ctrl+V'), onSelect: () => handleMenuAction('paste') },
-            { label: t('剪切'), shortcut: formatShortcut('Ctrl+X'), disabled: !contextMenu.hasSelection, onSelect: () => handleMenuAction('cut') },
-            { label: t('全选'), shortcut: formatShortcut('Ctrl+A'), onSelect: () => handleMenuAction('selectAll') },
-          ]}
-        />,
-        document.body,
-      )}
     </>
   );
 
@@ -176,7 +182,6 @@ export default function FileEditor(props: FileEditorProps) {
           height: popupPos.h,
           zIndex: Z.FLOATING_EDITOR,
         }}
-        onContextMenu={handleContextMenu}
       >
         {editorContent}
         {POPUP_RESIZE_HANDLES.map((h) => (
@@ -198,7 +203,7 @@ export default function FileEditor(props: FileEditorProps) {
     if (!host) return null;
     // 分栏 host 只放编辑器；上传队列为独立浮动面板，不再以工作台标签混入
     return createPortal(
-      <div className="w-full h-full flex flex-col" onContextMenu={handleContextMenu}>
+      <div className="w-full h-full flex flex-col">
         {editorContent}
       </div>,
       host,
@@ -222,7 +227,6 @@ export default function FileEditor(props: FileEditorProps) {
         maxWidth: '100vw',
         marginTop: 40,
       }}
-      overlayProps={{ onContextMenu: handleContextMenu }}
     >
         {editorContent}
     </Modal>,

@@ -1867,9 +1867,6 @@ export default {
   "替换": "Remplacer",
   "正则": "Regex",
   "按词": "Mot entier",
-  "全部替换": "Tout remplacer",
-  "替换了 $ 处": "$ correspondances remplacées",
-  "在第 $ 行替换了匹配": "Correspondance remplacée à la ligne $",
   "当前匹配": "Correspondance actuelle",
   "第": "à la ligne",
   "数据存储": "Stockage des données",
@@ -2020,4 +2017,8 @@ export default {
   "完整记录每轮 AI 请求与模型的原始响应流（含工具调用与推理），用于排查「未返回内容」「工具不执行」等异常。默认开启，文件超过 20MB 自动轮转。": "Enregistre chaque requête IA et le flux de réponse brut du modèle (appels d'outils et raisonnement inclus) pour diagnostiquer les anomalies telles que les réponses vides ou les outils non exécutés. Activé par défaut ; le fichier est renouvelé au-delà de 20 Mo.",
   "定位 ai.log": "Afficher ai.log",
   "定位 AI 日志能力未就绪": "La fonction d'affichage du journal IA n'est pas disponible",
+  "列": "Colonne",
+  "增大字号": "Augmenter la taille de police",
+  "减小字号": "Réduire la taille de police",
+  "编辑器界面语言将在下次启动软件后生效。": "La langue de l'interface de l'éditeur sera appliquée au prochain démarrage de l'application.",
 } satisfies I18nDict;

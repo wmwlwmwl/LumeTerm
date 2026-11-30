@@ -1867,9 +1867,6 @@ export default {
   "替换": "Değiştir",
   "正则": "Düzenli ifade",
   "按词": "Tam kelime",
-  "全部替换": "Tümünü değiştir",
-  "替换了 $ 处": "$ eşleşme değiştirildi",
-  "在第 $ 行替换了匹配": "$ satırındaki eşleşme değiştirildi",
   "当前匹配": "Geçerli eşleşme",
   "第": "satırda",
   "数据存储": "Veri depolama",
@@ -2020,4 +2017,8 @@ export default {
   "完整记录每轮 AI 请求与模型的原始响应流（含工具调用与推理），用于排查「未返回内容」「工具不执行」等异常。默认开启，文件超过 20MB 自动轮转。": "Her AI isteğini ve modelin ham yanıt akışını (araç çağrıları ve akıl yürütme dahil) kaydeder; boş yanıt veya çalışmayan araç gibi sorunları teşhis etmek için kullanılır. Varsayılan olarak açık; dosya 20 MB sonrasında döndürülür.",
   "定位 ai.log": "ai.log dosyasını göster",
   "定位 AI 日志能力未就绪": "AI günlüğünü gösterme özelliği hazır değil",
+  "列": "Sütun",
+  "增大字号": "Yazı tipi boyutunu artır",
+  "减小字号": "Yazı tipi boyutunu azalt",
+  "编辑器界面语言将在下次启动软件后生效。": "Düzenleyici arayüz dili bir sonraki uygulama başlatmasında uygulanır.",
 } satisfies I18nDict;

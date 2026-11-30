@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { getAvailableLanguages, setLanguage as setGlobalLanguage, t as $t, type LanguageCode } from '../i18n.ts';
+import { monacoLanguageNeedsRestart } from '../utils/monacoNls.ts';
 import { APP_BUILD_TIME, APP_VERSION } from '../config.ts';
 import { formatUpdateError, useUpdateChecker, type UpdateCheckResult } from '../hooks/useUpdateChecker.ts';
 import { X } from 'lucide-react';
@@ -177,6 +178,9 @@ export default function SettingsModal({
     setLanguage(lang);
     // 选项值即语言代码，setGlobalLanguage 期待 LanguageCode
     await setGlobalLanguage(lang as LanguageCode);
+    // Monaco 文案在模块加载时已确定：已加载过编辑器且语言不同时，提示下次启动生效
+    if (!monacoLanguageNeedsRestart(lang)) return;
+    addToast($t('编辑器界面语言将在下次启动软件后生效。'), 'info', 6000);
   };
 
   // ── Tab prop wrappers ──

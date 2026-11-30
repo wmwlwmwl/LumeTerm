@@ -35,6 +35,30 @@ export function preferredExternalAppLabel(path: string) {
   return base.replace(/\.exe$/i, '').replace(/\.app$/i, '');
 }
 
+export const EDITOR_FONT_SIZE_KEY = 'fileEditorFontSize';
+export const EDITOR_FONT_SIZE_MIN = 12;
+export const EDITOR_FONT_SIZE_MAX = 28;
+export const EDITOR_FONT_SIZE_DEFAULT = 12;
+
+export function clampEditorFontSize(size: number) {
+  if (!Number.isFinite(size)) return EDITOR_FONT_SIZE_DEFAULT;
+  return Math.min(EDITOR_FONT_SIZE_MAX, Math.max(EDITOR_FONT_SIZE_MIN, Math.round(size)));
+}
+
+export function readEditorFontSize() {
+  try {
+    return clampEditorFontSize(Number(localStorage.getItem(EDITOR_FONT_SIZE_KEY)) || EDITOR_FONT_SIZE_DEFAULT);
+  } catch (_) {
+    return EDITOR_FONT_SIZE_DEFAULT;
+  }
+}
+
+export function writeEditorFontSize(size: number) {
+  try {
+    localStorage.setItem(EDITOR_FONT_SIZE_KEY, String(clampEditorFontSize(size)));
+  } catch (_) { /* 忽略持久化失败，仅本轮生效 */ }
+}
+
 export const POPUP_RESIZE_HANDLES: Array<{ dir: string; pos: Record<string, number>; cursor: string }> = [
   { dir: 'n',  pos: { top: 0, left: 0, right: 0, height: 6 }, cursor: 'n-resize' },
   { dir: 's',  pos: { bottom: 0, left: 0, right: 0, height: 6 }, cursor: 's-resize' },

@@ -7,8 +7,10 @@ import ContextMenu from './ContextMenu.tsx';
 import ChmodDialog from './ChmodDialog.tsx';
 import type { FileManagerController } from './fileManagerController.ts';
 import type { FileManagerFileItem } from './fileManagerTypes.ts';
+import { ensureMonacoNls } from '../../utils/monacoNls.ts';
 
-const FileEditor = React.lazy(() => import('../FileEditor.tsx'));
+// 先按当前应用语言加载 Monaco 语言包，再加载依赖 Monaco 的编辑器
+const FileEditor = React.lazy(() => ensureMonacoNls().then(() => import('../FileEditor.tsx')));
 
 // 覆盖层：拖拽遮罩与拖拽提示、右键菜单门户、传输队列面板门户、
 // 文件编辑器（modal/popup/split）、chmod 对话框与操作进度遮罩

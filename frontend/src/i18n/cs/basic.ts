@@ -1867,9 +1867,6 @@ export default {
   "替换": "Nahradit",
   "正则": "Regulární",
   "按词": "Celé slovo",
-  "全部替换": "Nahradit vše",
-  "替换了 $ 处": "Nahrazeno $ výskytů",
-  "在第 $ 行替换了匹配": "Nahrazen výskyt na řádku $",
   "当前匹配": "Aktuální výskyt",
   "第": "na řádku",
   "数据存储": "Úložiště dat",
@@ -2020,4 +2017,8 @@ export default {
   "完整记录每轮 AI 请求与模型的原始响应流（含工具调用与推理），用于排查「未返回内容」「工具不执行」等异常。默认开启，文件超过 20MB 自动轮转。": "Zaznamenává každý požadavek AI a surový proud odpovědí modelu (včetně volání nástrojů a uvažování), aby pomohl diagnostikovat potíže, jako jsou prázdné odpovědi nebo neprovedené nástroje. Ve výchozím stavu zapnuto; soubor se po 20 MB rotuje.",
   "定位 ai.log": "Zobrazit ai.log",
   "定位 AI 日志能力未就绪": "Funkce zobrazení protokolu AI není k dispozici",
+  "列": "Sloupec",
+  "增大字号": "Zvětšit velikost písma",
+  "减小字号": "Zmenšit velikost písma",
+  "编辑器界面语言将在下次启动软件后生效。": "Jazyk rozhraní editoru se projeví při příštím spuštění aplikace.",
 } satisfies I18nDict;

@@ -1867,9 +1867,6 @@ export default {
   "替换": "Replace",
   "正则": "RegExp",
   "按词": "By word",
-  "全部替换": "Replace All",
-  "替换了 $ 处": "Replaced $ matches",
-  "在第 $ 行替换了匹配": "Replaced match on line $",
   "当前匹配": "Current match",
   "第": "on line",
   "数据存储": "Data Storage",
@@ -2020,4 +2017,8 @@ export default {
   "完整记录每轮 AI 请求与模型的原始响应流（含工具调用与推理），用于排查「未返回内容」「工具不执行」等异常。默认开启，文件超过 20MB 自动轮转。": "Records every AI request and the raw model response stream (including tool calls and reasoning) to help diagnose issues such as empty responses or tools that did not run. Enabled by default; the file is rotated after 20 MB.",
   "定位 ai.log": "Reveal ai.log",
   "定位 AI 日志能力未就绪": "AI log reveal is not available",
+  "列": "Column",
+  "增大字号": "Increase font size",
+  "减小字号": "Decrease font size",
+  "编辑器界面语言将在下次启动软件后生效。": "The editor UI language will take effect after the app restarts.",
 } satisfies I18nDict;

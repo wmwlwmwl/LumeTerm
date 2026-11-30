@@ -1867,9 +1867,6 @@ export default {
   "替换": "Înlocuiește",
   "正则": "Regex",
   "按词": "Cuvânt întreg",
-  "全部替换": "Înlocuiește tot",
-  "替换了 $ 处": "$ potriviri înlocuite",
-  "在第 $ 行替换了匹配": "Potrivire înlocuită pe linia $",
   "当前匹配": "Potrivire curentă",
   "第": "pe linia",
   "数据存储": "Stocarea datelor",
@@ -2020,4 +2017,8 @@ export default {
   "完整记录每轮 AI 请求与模型的原始响应流（含工具调用与推理），用于排查「未返回内容」「工具不执行」等异常。默认开启，文件超过 20MB 自动轮转。": "Înregistrează fiecare cerere AI și fluxul brut de răspuns al modelului (inclusiv apeluri de unelte și raționament) pentru a diagnostica probleme precum răspunsuri goale sau unelte neexecutate. Activat implicit; fișierul se rotește după 20 MB.",
   "定位 ai.log": "Afișează ai.log",
   "定位 AI 日志能力未就绪": "Funcția de afișare a jurnalului AI nu este disponibilă",
+  "列": "Coloană",
+  "增大字号": "Mărește dimensiunea fontului",
+  "减小字号": "Micșorează dimensiunea fontului",
+  "编辑器界面语言将在下次启动软件后生效。": "Limba interfeței editorului se va aplica la următoarea pornire a aplicației.",
 } satisfies I18nDict;

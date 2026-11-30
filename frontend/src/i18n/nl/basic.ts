@@ -1867,9 +1867,6 @@ export default {
   "替换": "Vervangen",
   "正则": "Regex",
   "按词": "Heel woord",
-  "全部替换": "Alles vervangen",
-  "替换了 $ 处": "$ overeenkomsten vervangen",
-  "在第 $ 行替换了匹配": "Overeenkomst vervangen op regel $",
   "当前匹配": "Huidige overeenkomst",
   "第": "op regel",
   "数据存储": "Gegevensopslag",
@@ -2020,4 +2017,8 @@ export default {
   "完整记录每轮 AI 请求与模型的原始响应流（含工具调用与推理），用于排查「未返回内容」「工具不执行」等异常。默认开启，文件超过 20MB 自动轮转。": "Registreert elke AI-aanvraag en de ruwe responsstroom van het model (inclusief tool-aanroepen en redeneringen) om problemen zoals lege antwoorden of niet-uitgevoerde tools te onderzoeken. Standaard ingeschakeld; het bestand wordt na 20 MB geroteerd.",
   "定位 ai.log": "ai.log tonen",
   "定位 AI 日志能力未就绪": "De functie om het AI-logboek te tonen is niet beschikbaar",
+  "列": "Kolom",
+  "增大字号": "Lettergrootte vergroten",
+  "减小字号": "Lettergrootte verkleinen",
+  "编辑器界面语言将在下次启动软件后生效。": "De interfacetaal van de editor wordt toegepast bij de volgende start van de app.",
 } satisfies I18nDict;
