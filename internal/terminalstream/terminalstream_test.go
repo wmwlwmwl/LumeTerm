@@ -66,6 +66,22 @@ func TestCommandHistoryParserFiltersInvalidAndDuplicateCommands(t *testing.T) {
 	}
 }
 
+func TestCommandHistoryParserKeepsCommandWithLongOptions(t *testing.T) {
+	// 含 URL 冒号 + --password/--username 的整条命令不能被当成交互提问丢弃。
+	cmd := `bash reinstall.sh ubuntu 26.04 --hostname demo-server --dns "1.1.1.1,8.8.8.8" --username root --password example-pass --mirror https://mirrors.example.com/`
+	if isInteractivePrompt(cmd) {
+		t.Fatalf("带 --长选项的命令被误判为交互提问: %q", cmd)
+	}
+	parser := NewCommandHistoryParser(nil)
+	_, commands, _, _ := parser.Process(marker(commandMarkerStart, cmd))
+	if len(commands) != 1 || commands[0] != cmd {
+		t.Fatalf("commands = %#v", commands)
+	}
+	if !isInteractivePrompt("请输入面板端口 (默认 8888):") {
+		t.Fatal("交互提问仍应被识别")
+	}
+}
+
 func TestCommandHistoryParserUsesDecoder(t *testing.T) {
 	parser := NewCommandHistoryParser(func(data []byte) string {
 		return "decoded:" + string(data)

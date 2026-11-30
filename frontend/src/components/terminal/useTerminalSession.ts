@@ -1010,8 +1010,17 @@ export function useTerminalSession(deps: {
         const buf = term.buffer.active;
         let promptFilteredThisTurn = false;
         if (buf) {
-          const bufLine = buf.getLine(buf.baseY + buf.cursorY);
-          const text = bufLine ? bufLine.translateToString(true) : '';
+          // 长命令在终端里会折行，光标停在最后一段。只读光标行会把历史记成最后一截
+          // （如 `--mirror https://…/`），因此先向前跨过 isWrapped 续行，再拼成完整逻辑行。
+          // 中间折行段不裁剪行尾：折行点落在空格上时，空格属于命令本身。
+          const cursorLine = buf.baseY + buf.cursorY;
+          let startLine = cursorLine;
+          while (startLine > 0 && buf.getLine(startLine)?.isWrapped) startLine -= 1;
+          let text = '';
+          for (let y = startLine; y <= cursorLine; y += 1) {
+            const row = buf.getLine(y);
+            if (row) text += row.translateToString(y === cursorLine);
+          }
           cmd = extractCommandFromBufferLine(text);
           // 含控制字符（C0 0x00-0x1F / DEL / C1 0x80-0x9F，多为 ANSI 序列残留）
           // 或交互脚本提示：视为无效，回退到逐字符累加。注意保留合法 Unicode

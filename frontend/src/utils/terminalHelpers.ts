@@ -222,6 +222,11 @@ export function findTerminalHttpLinksOnLine(term: XTerm, bufferLineNumber: numbe
 export function isInteractivePromptText(value: unknown) {
   const text = String(value || '').trim()
   if (!text) return false
+  // 0) 带 --长选项 的一律是命令行调用，不是交互提问：
+  //    `bash reinstall.sh --hostname a --username b --password c --mirror https://…/`
+  //    既含 URL 的冒号（命中提问结构）又含 password/username 关键词，会被整条误判成
+  //    「等待输入」，历史与 OSC133 落库直接丢弃；交互提问里几乎不会出现 --word。
+  if (/(?:^|\s)--[A-Za-z]/.test(text)) return false
   // 1) 英文前缀：choose / select / enter / input / please enter / press enter ...
   if (/^(choose|select|enter|input|please enter|press enter|would you like|do you have|port to use)\b/i.test(text)) return true
   // 2) 中文前缀：含"请"的 + 常见安装脚本裸动词（设置/配置/指定/填写/输入/选择/确认/继续）
@@ -277,6 +282,10 @@ export const SHELL_PROMPT_PREFIX_PATTERNS = [
   // `localhost:/etc$ cmd`。冒号后必须是 ~ 或单个 /，排除 URL（`http://x/#y`）
   // 与 `nginx: worker#1` 之类普通输出；非贪婪 + 紧跟提示符字符，命令内 `#` 不受影响。
   /^[\w.-]+:(?:~|\/(?!\/))[^\n]*?[#$%]\s*/,
+  // 路径式提示符（无主机名）：`~ # cmd`、`/root # cmd`、`./src $ cmd`。
+  // 多行提示符的最后一行、以及 PS1 只写路径的 shell（zsh `%~ %#`、busybox）都是这种形态。
+  // 必须以 ~ / . 或绝对路径开头，避免把 `make # 注释` 之类的正常命令当提示符切掉。
+  /^(?:~|\/(?!\/)|\.{1,2}\/)[\w.@/-]*\s*[#$%]\s*/,
   /^[#$%]\s+/,                            // 极简：单独的 $/#/% 起命令
   // Windows：兼容 "PS C:\path>" 与裸 "C:\path>"，盘符/路径后以 > 结尾。
   // 行首可选 PS，后跟 X:\... 路径，再 > 与空格（空格可选，空提示符也匹配）。
@@ -290,12 +299,19 @@ export const SHELL_PROMPT_PREFIX_PATTERNS = [
 export function extractCommandFromBufferLine(line: string) {
   if (!line) return ''
   let t = String(line)
-  for (const re of SHELL_PROMPT_PREFIX_PATTERNS) {
-    const m = t.match(re)
-    if (m) {
-      t = t.slice(m[0].length)
-      break
+  // 提示符可能叠加（`➜  ~ # cmd`、`(venv) user@host:~$ cmd`）：重复剥离直到不再变化，
+  // 否则只剥掉外层装饰字形，路径式提示符 `~ #` 会残留在历史里。
+  for (let pass = 0; pass < 3; pass += 1) {
+    let matched = false
+    for (const re of SHELL_PROMPT_PREFIX_PATTERNS) {
+      const m = t.match(re)
+      if (m && m[0].length > 0) {
+        t = t.slice(m[0].length)
+        matched = true
+        break
+      }
     }
+    if (!matched) break
   }
   return t.trim()
 }
@@ -310,6 +326,9 @@ if (import.meta.env.DEV) {
   console.assert(extractCommandFromBufferLine('user@host ~> ') === '', '空提示符应剥离成空');
   console.assert(extractCommandFromBufferLine('localhost:~# tail -fn+1 /reinstall.log') === 'tail -fn+1 /reinstall.log', 'Alpine 提示符应剥离');
   console.assert(extractCommandFromBufferLine('localhost:/etc$ ls') === 'ls', 'Alpine 路径提示符应剥离');
+  console.assert(extractCommandFromBufferLine('~ #     tail -fn+1 /var/log/syslog') === 'tail -fn+1 /var/log/syslog', '路径式提示符应剥离');
+  console.assert(extractCommandFromBufferLine('➜  ~ # tail -f x.log') === 'tail -f x.log', '叠加提示符应逐层剥离');
+  console.assert(extractCommandFromBufferLine('make # 注释') === 'make # 注释', '普通命令内的 # 不应被切');
   console.assert(extractCommandFromBufferLine('http://example.com/#anchor') === 'http://example.com/#anchor', 'URL 不应被当成提示符');
   console.assert(extractCommandFromBufferLine('git@github.com Permission denied') === 'git@github.com Permission denied', '非提示符行不应改动');
 }
@@ -376,6 +395,8 @@ export function isLooseShellPromptLine(text: string) {
   if (/^(?:\([^)]{1,32}\)\s*)+[\w.-]+@[\w.-]+:[^\n]*?[#$%]/.test(t)) return true
   // 5) Alpine/BusyBox 默认 hostname:path#（无 user@）
   if (t.length <= 200 && /^[\w.-]+:(?:~|\/(?!\/))[^\n]*?[#$%](?:\s|$)/.test(t)) return true
+  // 6) 路径式提示符（无主机名）：`~ # cmd`、`/root # cmd`、`./src $ cmd`
+  if (t.length <= 200 && /^(?:~|\/(?!\/)|\.{1,2}\/)[\w.@/-]*\s*[#$%](?:\s|$)/.test(t)) return true
   return false
 }
 
@@ -392,7 +413,10 @@ if (import.meta.env.DEV) {
   console.assert(!isLooseShellPromptLine('index@2 > total@1'), '带 > 的普通输出不应识别为提示符');
   console.assert(isLooseShellPromptLine('(venv) user@host:~$ ls'), '带虚拟环境前缀的提示符应识别');
   console.assert(isLooseShellPromptLine('localhost:~# tail -f x.log'), 'Alpine 提示符应识别');
+  console.assert(isLooseShellPromptLine('~ # tail -f x.log'), '路径式提示符应识别');
   console.assert(!isLooseShellPromptLine('http://example.com/#anchor'), 'URL 不应识别为提示符');
+  console.assert(!isInteractivePromptText('bash reinstall.sh ubuntu 26.04 --hostname demo --username root --password example-pass --mirror https://mirrors.example.com/'), '带 --长选项的命令不应判为交互提问');
+  console.assert(isInteractivePromptText('请输入面板端口 (默认 8888):'), '交互提问仍应识别');
   console.assert(!isLooseShellPromptLine('123456'), '普通输出不应识别');
   console.assert(!isLooseShellPromptLine('✓ built in 4.90s'), '构建输出不应识别');
   console.assert(!isLooseShellPromptLine('$ hello'), '行首 $ 的普通输出不应识别');
@@ -422,6 +446,8 @@ export function isShellPromptLine(text: string) {
   if (/^[\w.-]+@[\w.-]+\s+[^\n]*[#$%](?:\s+|$)/.test(t)) return true
   // Alpine/BusyBox 默认 hostname:path# cmd（无 user@）；同 extract 排除 URL 与普通冒号输出
   if (/^[\w.-]+:(?:~|\/(?!\/))[^\n]*?[#$%](?:\s+|$)/.test(t)) return true
+  // 路径式提示符（无主机名）：`~ # cmd`、`/root # cmd`、`./src $ cmd`
+  if (/^(?:~|\/(?!\/)|\.{1,2}\/)[\w.@/-]*\s*[#$%](?:\s+|$)/.test(t)) return true
   // fish 默认提示符 `user@host ~> cmd` / `user@host /a/b> cmd`：`>` 紧邻路径字符，
   // 不认 `pkg@1.2.3 -> pkg@1.2.4` 这类箭头输出，避免把普通输出当成命令块起点
   if (/^[\w.-]+@[\w.-]+\s+[^\n]*[^\s\-=]>(?:\s+|$)/.test(t)) return true
@@ -441,6 +467,8 @@ if (import.meta.env.DEV) {
   console.assert(isShellPromptLine('user@host ~> ls'), 'fish 带命令提示符应识别')
   console.assert(isShellPromptLine('user@host /a/b/c> ls'), 'fish 深路径提示符应识别')
   console.assert(isShellPromptLine('localhost:~# tail -f x.log'), 'Alpine 提示符应识别')
+  console.assert(isShellPromptLine('~ # tail -f x.log'), '路径式提示符应识别')
+  console.assert(!isShellPromptLine('~'), '单独波浪号不应识别为路径式提示符')
   console.assert(!isShellPromptLine('http://example.com/#anchor'), 'URL 不应识别为提示符')
   console.assert(isShellPromptLine('PS C:\\Users\\me> dir'), 'PowerShell 提示符应识别')
   console.assert(!isShellPromptLine('total 24'), '普通输出不应识别')

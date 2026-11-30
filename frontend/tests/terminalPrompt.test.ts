@@ -12,9 +12,20 @@ import assert from 'node:assert/strict';
 import {
   extractCommandFromBufferLine,
   isCollapseSummaryLine,
+  isInteractivePromptText,
   isLooseShellPromptLine,
   isShellPromptLine,
 } from '../src/utils/terminalHelpers.ts';
+
+test('带 --长选项的命令不得被判为交互提问', () => {
+  // 现场：`bash reinstall.sh … --username root --password xxx --mirror https://…/`
+  // 含 URL 冒号（命中提问结构）+ password/username 关键词，旧逻辑整条丢弃，
+  // 输入框提交后历史什么都不记；终端里则被折行截成最后一截。
+  const cmd = 'bash reinstall.sh ubuntu 26.04 --hostname demo-server --dns "1.1.1.1,8.8.8.8" --username root --password example-pass --mirror https://mirrors.example.com/';
+  assert.equal(isInteractivePromptText(cmd), false, '整条命令不应被判为交互提问');
+  assert.equal(isInteractivePromptText('请输入面板端口 (默认 8888):'), true, '交互提问仍应识别');
+  assert.equal(isInteractivePromptText('Please enter your password:'), true, '英文交互提问仍应识别');
+});
 
 test('fish 默认提示符：只保留命令', () => {
   const cases: Array<[string, string]> = [
@@ -74,6 +85,28 @@ test('Alpine/BusyBox 默认提示符：hostname:path# 只保留命令', () => {
   assert.equal(isLooseShellPromptLine('localhost:~#'), true, 'Alpine 空提示符应识别');
   assert.equal(isShellPromptLine('http://example.com/#anchor'), false, 'URL 不应识别为提示符');
   assert.equal(isLooseShellPromptLine('http://example.com/#anchor'), false, 'URL 不应识别为提示符');
+});
+
+test('路径式提示符：~ # / /root # 只保留命令', () => {
+  // 现场：终端里回车后历史记成 `~ #     tail -fn+1 /var/log/syslog`。
+  // PS1 只写路径（zsh `%~ %#`、busybox）或多行提示符的最后一行都是这种形态；
+  // 叠加装饰字形（`➜  ~ #`）时要逐层剥离。
+  const cases: Array<[string, string]> = [
+    ['~ #     tail -fn+1 /var/log/syslog', 'tail -fn+1 /var/log/syslog'],
+    ['~# ls', 'ls'],
+    ['/root # apk add curl', 'apk add curl'],
+    ['~/projects $ git status', 'git status'],
+    ['➜  ~ # tail -f x.log', 'tail -f x.log'],
+    // 普通命令里的 # 不能被当提示符切掉
+    ['make # 注释', 'make # 注释'],
+    ['ls ~ # 1', 'ls ~ # 1'],
+  ];
+  for (const [line, expected] of cases) {
+    assert.equal(extractCommandFromBufferLine(line), expected, `剥离失败: ${JSON.stringify(line)}`);
+  }
+  assert.equal(isShellPromptLine('~ # tail -f x.log'), true, '路径式提示符应识别');
+  assert.equal(isLooseShellPromptLine('~ #'), true, '路径式空提示符应识别');
+  assert.equal(isShellPromptLine('~'), false, '单独波浪号不应识别');
 });
 
 test('既有提示符形态保持不变', () => {
