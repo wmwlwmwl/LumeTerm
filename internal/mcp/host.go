@@ -51,3 +51,10 @@ type ReconnectCarrier interface {
 	MCPDisconnectTracker() mcpserver.DisconnectTracker
 	MCPReconnectProvider() mcpserver.ReconnectProvider
 }
+
+// TerminalCreationCarrier is an optional capability interface. Hosts that can
+// open additional terminals expose it; StartServer then adds the
+// create_terminal tool to the catalog.
+type TerminalCreationCarrier interface {
+	MCPTerminalProvider() mcpserver.TerminalProvider
+}

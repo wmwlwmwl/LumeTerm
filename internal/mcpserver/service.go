@@ -44,14 +44,14 @@ func (s *Service) ListConnectedSessions() ([]ConnectedSession, error) {
 			groupSessionID = descriptor.SessionID
 		}
 		result = append(result, ConnectedSession{
-			SessionID: descriptor.SessionID,
-			GroupSessionID: groupSessionID,
-			ConnectionRef: descriptor.ConnectionRef,
-			ConnectionID: descriptor.ConnectionID,
-			Address: descriptor.Address,
-			Tags: append([]string(nil), descriptor.Tags...),
-			SFTPAvailable: descriptor.SFTPAvailable,
-			IsChildTerminal: descriptor.GroupSessionID != "",
+			SessionID:        descriptor.SessionID,
+			GroupSessionID:   groupSessionID,
+			ConnectionRef:    descriptor.ConnectionRef,
+			ConnectionID:     descriptor.ConnectionID,
+			Address:          descriptor.Address,
+			Tags:             append([]string(nil), descriptor.Tags...),
+			SFTPAvailable:    descriptor.SFTPAvailable,
+			IsChildTerminal:  descriptor.GroupSessionID != "",
 			IsLatestTerminal: descriptor.IsLatestTerminal,
 		})
 	}
@@ -96,6 +96,22 @@ func (s *Service) GetConnectedSession(sessionID string) (ConnectedSession, error
 					return target, nil
 				}
 			}
+		}
+	}
+	return ConnectedSession{}, ErrSessionNotFound
+}
+
+// GetConnectedSessionExact 只按存活终端的完整 id 精确匹配,不受「终端跟随最新」
+// 设置影响。供需要严格定向到某个终端的工具使用。
+func (s *Service) GetConnectedSessionExact(sessionID string) (ConnectedSession, error) {
+	sessions, err := s.ListConnectedSessions()
+	if err != nil {
+		return ConnectedSession{}, err
+	}
+	trimmedSessionID := strings.TrimSpace(sessionID)
+	for _, session := range sessions {
+		if session.SessionID == trimmedSessionID {
+			return session, nil
 		}
 	}
 	return ConnectedSession{}, ErrSessionNotFound

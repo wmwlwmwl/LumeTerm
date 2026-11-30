@@ -25,6 +25,8 @@ type Catalog struct {
 	// 相关工具不下发、不做拦截。
 	disconnectTracker DisconnectTracker
 	reconnectProvider ReconnectProvider
+	// terminalProvider 由宿主注入后才会下发 create_terminal 工具。
+	terminalProvider TerminalProvider
 }
 
 func NewCatalog(service *Service, fileProvider FileProvider, commandProvider CommandProvider, remoteEditExecutor RemoteEditExecutor, transferProviders ...TransferProvider) *Catalog {
@@ -75,9 +77,20 @@ func (c *Catalog) SetReconnectProvider(provider ReconnectProvider) {
 	}
 }
 
+// SetTerminalProvider 注入新建终端能力;注入后 create_terminal 工具才会出现在工具目录里。
+func (c *Catalog) SetTerminalProvider(provider TerminalProvider) {
+	if c == nil {
+		return
+	}
+	if provider != nil {
+		c.terminalProvider = provider
+	}
+}
+
 func (c *Catalog) List() []ToolDefinition {
 	definitions := []ToolDefinition{
 		listConnectedSessionsToolDefinition(),
+		listTerminalsToolDefinition(),
 		getWorkPathToolDefinition(),
 		listFilesToolDefinition(),
 		readFileToolDefinition(),
@@ -94,6 +107,10 @@ func (c *Catalog) List() []ToolDefinition {
 	// 重连工具只在宿主提供重连能力时下发,避免内置 AI 等无重连能力的调用方看到不可用工具。
 	if c != nil && c.reconnectProvider != nil {
 		definitions = append(definitions, reconnectServerToolDefinition())
+	}
+	// 新建终端工具只在宿主提供该能力时下发。
+	if c != nil && c.terminalProvider != nil {
+		definitions = append(definitions, createTerminalToolDefinition())
 	}
 	return definitions
 }
@@ -118,7 +135,12 @@ func (c *Catalog) CallWithContext(ctx context.Context, name string, arguments ma
 
 	// execute_command emits its own full lifecycle via the command provider.
 	if name == "execute_command" {
-		if err := clone.checkSessionDisconnected(extractSessionID(arguments)); err != nil {
+		// 断连预检优先看严格定向的 terminal_id;未传时才回落到 session_id。
+		checkSessionID := extractTerminalID(arguments)
+		if checkSessionID == "" {
+			checkSessionID = extractSessionID(arguments)
+		}
+		if err := clone.checkSessionDisconnected(checkSessionID); err != nil {
 			return nil, err
 		}
 		return clone.callExecuteCommand(arguments)
@@ -184,6 +206,10 @@ func (c *Catalog) dispatchTool(name string, arguments map[string]any) (any, erro
 	switch name {
 	case "list_connected_sessions":
 		return c.callListConnectedSessions(arguments)
+	case "list_terminals":
+		return c.callListTerminals(arguments)
+	case "create_terminal":
+		return c.callCreateTerminal(arguments)
 	case "reconnect_server":
 		return c.callReconnectServer(arguments)
 	case "get_work_path":
@@ -223,6 +249,19 @@ func extractSessionID(arguments map[string]any) string {
 	}
 	text, _ := value.(string)
 	return text
+}
+
+// extractTerminalID 取出严格定向参数 terminal_id;为空表示调用方未指定。
+func extractTerminalID(arguments map[string]any) string {
+	if arguments == nil {
+		return ""
+	}
+	value, ok := arguments["terminal_id"]
+	if !ok {
+		return ""
+	}
+	text, _ := value.(string)
+	return strings.TrimSpace(text)
 }
 
 // isMutatingTool reports whether a tool modifies the remote server or transfers

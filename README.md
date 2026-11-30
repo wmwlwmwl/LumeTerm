@@ -127,7 +127,7 @@ LumeTerm 是一款面向开发者和运维人员的桌面终端客户端。基�
 - **终端输出控制** — 限制 MCP/AI 读取终端输出的行数与字符数
 
 #### 内置 MCP 工具（节选）
-`list_connected_sessions` · `get_work_path` · `list_files` · `read_file` · `write_to_file` · `transfer_batch` · `transfer_list` · `execute_command` · `ask_followup_question` · `attempt_completion` · `search_replace` · `apply_diff` · `apply_patch` · `edit_file`
+`list_connected_sessions` · `list_terminals` · `create_terminal` · `get_work_path` · `list_files` · `read_file` · `write_to_file` · `transfer_batch` · `transfer_list` · `execute_command` · `ask_followup_question` · `attempt_completion` · `search_replace` · `apply_diff` · `apply_patch` · `edit_file`
 
 ### 云同步
 - **后端** — WebDAV、Cloudflare R2（S3 兼容）、FTP、SFTP（均为**用户自建/自有**端点）

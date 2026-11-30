@@ -38,6 +38,42 @@ export interface SshChannelUsage {
   maxSessions: number;
 }
 
+// 新 tab 命名为 "<serverName> <序号>"。序号取所有现有标签中最大的「编号后缀」+1,
+// 目的是无论历史标签是哪种格式都不重名：
+//   - 本地终端根标签 == serverName（如 "PowerShell 7"），后续 tab 为 "PowerShell 7 2/3…"；
+//   - SSH 根标签是 "终端N"（与 serverName 不同），旧逻辑用 ^serverName\s+\d+$ 一个都匹配不上，
+//     导致新 tab 永远叫 "serverName 2" 甚至和已有的 "终端2" 重名。
+// 编号后缀的判定以 serverName 为参照前缀：去掉前缀后剩余部分是纯数字才算编号
+// （避免把 serverName 自带的数字，如 "PowerShell 7" 的 7，误当成编号）；
+// 与 serverName 完全无关的标签（历史 "终端N" 或用户改的 "test2"）则直接取其尾部数字，
+// 取全局最大值，保证新 tab 不与任何已有标签重名。
+function computeNextTerminalLabel(
+  session: { serverName?: unknown; terminals?: Array<{ label?: unknown }> },
+  fallbackLabel: string,
+): string {
+  const baseName = String(session.serverName || fallbackLabel);
+  let maxNum = 0; // 无任何带编号 tab 时，首个新 tab 落在 2
+  (session.terminals || []).forEach(term => {
+    const label = String(term?.label || '').trim();
+    if (!label) return;
+    let n: number | null = null;
+    if (label === baseName) {
+      n = null; // 根标签，无编号后缀
+    } else if (label.startsWith(baseName)) {
+      // 形如 "<baseName> 2" / "<baseName>2" / "<baseName>-2"，去掉前缀后剩纯数字才算编号
+      const rest = label.slice(baseName.length);
+      const m = rest.match(/^\s*(\d+)$/);
+      n = m ? parseInt(m[1], 10) : null;
+    } else {
+      // 与 serverName 无关的标签（历史 "终端N" 或用户改名），直接取尾部数字
+      const m = label.match(/(\d+)\s*$/);
+      n = m ? parseInt(m[1], 10) : null;
+    }
+    if (n != null) maxNum = Math.max(maxNum, n);
+  });
+  return `${baseName} ${Math.max(1, maxNum) + 1}`;
+}
+
 export interface UseSessionConnectionsDeps {
   activeSessionIdRef: React.RefObject<string | null>;
   activeTerminalIdRef: React.RefObject<string | null>;
@@ -1032,6 +1068,39 @@ export default function useSessionConnections(deps: UseSessionConnectionsDeps): 
     };
   }, [addToast, clearAIWorkspaceTabGroup, getAllSessionFileManagerWorkspaces, postConnectSetup, remapAIWorkspaceTabGroups, remapTerminalPaneLayouts, replaceAllSessionFileManagerWorkspaces, t]);
 
+  // ── 外部 AI 通过 MCP 新建终端:后端已建好 SSH 通道,前端补上标签页 ──
+  useEffect(() => {
+    const unbind = EventsOn('ssh-mcp-terminal-created', (payload: unknown) => {
+      const data = (payload && typeof payload === 'object' ? payload : {}) as {
+        sessionId?: unknown;
+        terminalId?: unknown;
+        label?: unknown;
+      };
+      const sessionId = typeof data.sessionId === 'string' ? data.sessionId.trim() : '';
+      const terminalId = typeof data.terminalId === 'string' ? data.terminalId.trim() : '';
+      if (!sessionId || !terminalId) return;
+      // 正常以根终端 id 命中会话；根终端已关闭时回退到「终端归属」匹配。
+      const session = sessionsRef.current.find((s) => s.id === sessionId)
+        || sessionsRef.current.find((s) => (s.terminals || []).some((term) => term.id === sessionId));
+      if (!session) return;
+      if ((session.terminals || []).some((term) => term.id === terminalId)) return;
+      const providedLabel = typeof data.label === 'string' ? data.label.trim() : '';
+      // 不切换 activeTerminalId,避免外部 AI 新建终端时抢走用户焦点。
+      const label = providedLabel || computeNextTerminalLabel(session, t('终端'));
+      const targetSessionId = session.id;
+      const nextSessions = sessionsRef.current.map((s) => (
+        s.id === targetSessionId
+          ? { ...s, terminals: [...(s.terminals || []), { id: terminalId, label }] }
+          : s
+      ));
+      sessionsRef.current = nextSessions;
+      setSessions(nextSessions);
+    });
+    return () => {
+      if (unbind) unbind();
+    };
+  }, [t]);
+
   // ── 外部 AI 连续重连失败达到阈值:提醒用户手动处理 ──────────────
   useEffect(() => {
     const unbind = EventsOn('mcp-reconnect-failed', (payload: unknown) => {
@@ -1841,36 +1910,7 @@ export default function useSessionConnections(deps: UseSessionConnectionsDeps): 
         .catch(() => '')
       : Promise.resolve('');
 
-    // 新 tab 命名为 "<serverName> <序号>"。序号取所有现有标签中最大的「编号后缀」+1,
-    // 目的是无论历史标签是哪种格式都不重名：
-    //   - 本地终端根标签 == serverName（如 "PowerShell 7"），后续 tab 为 "PowerShell 7 2/3…"；
-    //   - SSH 根标签是 "终端N"（与 serverName 不同），旧逻辑用 ^serverName\s+\d+$ 一个都匹配不上，
-    //     导致新 tab 永远叫 "serverName 2" 甚至和已有的 "终端2" 重名。
-    // 编号后缀的判定以 serverName 为参照前缀：去掉前缀后剩余部分是纯数字才算编号
-    // （避免把 serverName 自带的数字，如 "PowerShell 7" 的 7，误当成编号）；
-    // 与 serverName 完全无关的标签（历史 "终端N" 或用户改的 "test2"）则直接取其尾部数字，
-    // 取全局最大值，保证新 tab 不与任何已有标签重名。
-    const baseName = String(session.serverName || t('终端'));
-    let maxNum = 0; // 无任何带编号 tab 时，首个新 tab 落在 2
-    (session.terminals || []).forEach(term => {
-      const label = String(term?.label || '').trim();
-      if (!label) return;
-      let n: number | null = null;
-      if (label === baseName) {
-        n = null; // 根标签，无编号后缀
-      } else if (label.startsWith(baseName)) {
-        // 形如 "<baseName> 2" / "<baseName>2" / "<baseName>-2"，去掉前缀后剩纯数字才算编号
-        const rest = label.slice(baseName.length);
-        const m = rest.match(/^\s*(\d+)$/);
-        n = m ? parseInt(m[1], 10) : null;
-      } else {
-        // 与 serverName 无关的标签（历史 "终端N" 或用户改名），直接取尾部数字
-        const m = label.match(/(\d+)\s*$/);
-        n = m ? parseInt(m[1], 10) : null;
-      }
-      if (n != null) maxNum = Math.max(maxNum, n);
-    });
-    const termLabel = `${baseName} ${Math.max(1, maxNum) + 1}`;
+    const termLabel = computeNextTerminalLabel(session, t('终端'));
 
     try {
       const newTermId = await AppGo.OpenTerminal(baseTermId);

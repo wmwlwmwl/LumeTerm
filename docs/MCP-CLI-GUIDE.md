@@ -52,23 +52,42 @@ claude mcp add lumeterm --transport http http://127.0.0.1:5779/mcp
 
 1. 在 LumeTerm 中**连接你的 SSH 服务器**（MCP 只能操控已连接的会话）
 2. CLI 连接 MCP 后，先调用 `list_connected_sessions` 获取 `session_id`
-3. 使用 `session_id` 调用其他工具：`execute_command`、`list_files`、`read_file`、`write_to_file` 等
-4. 若某个工具提示服务器已断开连接，调用 `reconnect_server`（传原来的 `session_id`）重连后重试
+3. 需要按终端定向或并行时，调用 `list_terminals` 获取每个终端的 `terminal_id`，再传给 `execute_command` 的 `terminal_id`
+4. 使用 `session_id` 或 `terminal_id` 调用其他工具：`execute_command`、`list_files`、`read_file`、`write_to_file` 等
+5. 若某个工具提示服务器已断开连接，调用 `reconnect_server`（传原来的 `session_id`）重连后重试
 
 ## 可用工具
 
 | 工具 | 说明 |
 |------|------|
 | `list_connected_sessions` | 列出所有已连接的 SSH 会话（含 `address` 字段 `user@host:port`，可区分同名服务器） |
+| `list_terminals` | 列出每个存活终端的 `terminal_id`、标签名 `title`、`cwd`、`busy`、`prompt_ready`、`is_latest_terminal` |
+| `create_terminal` | 在同一 SSH 服务器上新开一个可见标签页，返回专属 `terminal_id` |
 | `get_work_path` | 获取会话当前工作目录 |
 | `list_files` | 列出远程目录 |
 | `read_file` | 读取远程文件 |
 | `write_to_file` | 写入远程文件 |
-| `execute_command` | 在真实终端中执行命令（可见、交互式） |
+| `execute_command` | 在真实终端中执行命令（可见、交互式）；传 `terminal_id` 时严格定向 |
 | `transfer_batch` | 批量传输文件 |
 | `transfer_list` | 查看传输队列 |
 | `search_replace` / `apply_diff` / `apply_patch` / `edit_file` | 远程文件编辑 |
 | `reconnect_server` | 重连已断开的 SSH 会话（复用原父会话 id，返回新旧终端 id 映射） |
+
+## 终端定向与多客户端并行
+
+同一台服务器上的不同终端各自拥有独立 pty，命令默认按终端排队：**不同终端上的 `execute_command` 并发执行，同一终端上的命令串行执行**。
+
+多个 AI 客户端（如 Claude Code 与 DeepSeek Harness）同时接入时，推荐流程：
+
+1. `list_terminals` 查看现有终端及 `busy` / `prompt_ready` 状态；
+2. 需要专属终端时调用 `create_terminal`（可传 `title`），界面会新增对应标签页；
+3. 后续 `execute_command` 传入返回的 `terminal_id`，即可严格落到该终端。
+
+注意 `session_id` 与 `terminal_id` 的区别：
+
+- `session_id` 受「MCP 终端跟随最新」设置影响。该设置默认开启：同一服务器存在多个终端时，指向旧终端的请求会自动改派到最新终端。多客户端场景下这会让命令互相挤进同一个 pty。
+- `terminal_id` 是严格通道，**永远不会被跟随最新改派**。需要定向或并行时请优先使用它。
+- 「MCP 终端跟随最新」可在 AI 设置 → MCP 中切换，保存后会立即重启 MCP 服务生效；如果直接编辑 `ai_global_settings.json`，需要重启 LumeTerm 才会生效。
 
 ## 断线重连
 

@@ -38,12 +38,12 @@ func ParseClientName(userAgent string) string {
 }
 
 type HTTPHandler struct {
-	catalog *Catalog
-	serverInfo Implementation
-	instructions string
-	allowedOrigins map[string]struct{}
+	catalog           *Catalog
+	serverInfo        Implementation
+	instructions      string
+	allowedOrigins    map[string]struct{}
 	allowBrowserCalls bool
-	logger func(string)
+	logger            func(string)
 }
 
 func NewHTTPHandler(catalog *Catalog, serverInfo Implementation, instructions string, allowedOrigins []string, logger func(string)) *HTTPHandler {
@@ -61,12 +61,12 @@ func NewHTTPHandler(catalog *Catalog, serverInfo Implementation, instructions st
 		originSet[trimmed] = struct{}{}
 	}
 	return &HTTPHandler{
-		catalog: catalog,
-		serverInfo: serverInfo,
-		instructions: instructions,
-		allowedOrigins: originSet,
+		catalog:           catalog,
+		serverInfo:        serverInfo,
+		instructions:      instructions,
+		allowedOrigins:    originSet,
 		allowBrowserCalls: allowBrowserCalls,
-		logger: logger,
+		logger:            logger,
 	}
 }
 
@@ -210,7 +210,7 @@ func (h *HTTPHandler) handleInitialize(w http.ResponseWriter, request JSONRPCReq
 				ListChanged: false,
 			},
 		},
-		ServerInfo: h.serverInfo,
+		ServerInfo:   h.serverInfo,
 		Instructions: h.instructions,
 	}
 	h.writeResult(w, request.ID, result)
@@ -282,7 +282,33 @@ func formatToolCallResult(value any) (ToolCallResult, error) {
 			return ToolCallResult{}, err
 		}
 		return ToolCallResult{
-			Content: []TextContent{{Type: "text", Text: string(raw)}},
+			Content:           []TextContent{{Type: "text", Text: string(raw)}},
+			StructuredContent: structuredContent,
+		}, nil
+	case []TerminalInfo:
+		structuredContent, err := toStructuredContentMap(map[string]any{"terminals": typed})
+		if err != nil {
+			return ToolCallResult{}, err
+		}
+		raw, err := json.MarshalIndent(typed, "", "  ")
+		if err != nil {
+			return ToolCallResult{}, err
+		}
+		return ToolCallResult{
+			Content:           []TextContent{{Type: "text", Text: string(raw)}},
+			StructuredContent: structuredContent,
+		}, nil
+	case CreateTerminalResult:
+		structuredContent, err := toStructuredContentMap(typed)
+		if err != nil {
+			return ToolCallResult{}, err
+		}
+		raw, err := json.MarshalIndent(typed, "", "  ")
+		if err != nil {
+			return ToolCallResult{}, err
+		}
+		return ToolCallResult{
+			Content:           []TextContent{{Type: "text", Text: string(raw)}},
 			StructuredContent: structuredContent,
 		}, nil
 	case ReadFileResult:
@@ -291,7 +317,7 @@ func formatToolCallResult(value any) (ToolCallResult, error) {
 			return ToolCallResult{}, err
 		}
 		return ToolCallResult{
-			Content: []TextContent{{Type: "text", Text: typed.Content}},
+			Content:           []TextContent{{Type: "text", Text: typed.Content}},
 			StructuredContent: structuredContent,
 		}, nil
 	case ReadFileBatchResult:
@@ -304,7 +330,7 @@ func formatToolCallResult(value any) (ToolCallResult, error) {
 			blocks = append(blocks, formatReadFileBlockText(file))
 		}
 		return ToolCallResult{
-			Content: []TextContent{{Type: "text", Text: strings.Join(blocks, "\n\n")}},
+			Content:           []TextContent{{Type: "text", Text: strings.Join(blocks, "\n\n")}},
 			StructuredContent: structuredContent,
 		}, nil
 	case CommandExecutionResult:
@@ -317,9 +343,9 @@ func formatToolCallResult(value any) (ToolCallResult, error) {
 			isError = true
 		}
 		return ToolCallResult{
-			Content: []TextContent{{Type: "text", Text: typed.Output}},
+			Content:           []TextContent{{Type: "text", Text: typed.Output}},
 			StructuredContent: structuredContent,
-			IsError: isError,
+			IsError:           isError,
 		}, nil
 	default:
 		raw, err := json.MarshalIndent(typed, "", "  ")
@@ -356,8 +382,8 @@ func (h *HTTPHandler) writeResult(w http.ResponseWriter, id any, result any) {
 	w.WriteHeader(http.StatusOK)
 	_ = json.NewEncoder(w).Encode(JSONRPCResultResponse{
 		JSONRPC: "2.0",
-		ID: id,
-		Result: result,
+		ID:      id,
+		Result:  result,
 	})
 }
 
@@ -373,11 +399,11 @@ func (h *HTTPHandler) writeError(w http.ResponseWriter, id any, code int, messag
 	w.WriteHeader(statusCode)
 	_ = json.NewEncoder(w).Encode(JSONRPCErrorResponse{
 		JSONRPC: "2.0",
-		ID: id,
+		ID:      id,
 		Error: JSONRPCError{
-			Code: code,
+			Code:    code,
 			Message: message,
-			Data: normalizeErrorData(data),
+			Data:    normalizeErrorData(data),
 		},
 	})
 }

@@ -130,6 +130,7 @@ func (h Host) ListSessionDescriptors() ([]mcpserver.SessionDescriptor, error) {
 	}
 	sessionMap, sftpAvail := h.sshMgr.SnapshotSessionsAndSftpAvailability()
 	latestTerminalByConnKey := h.sshMgr.LatestTerminalIDsByConnKey()
+	runtimeStatus := h.sshMgr.SnapshotSessionRuntimeStatus()
 
 	connectionMap := make(map[string]config.Connection)
 	if h.configMgr != nil {
@@ -155,6 +156,11 @@ func (h Host) ListSessionDescriptors() ([]mcpserver.SessionDescriptor, error) {
 			// 开启「终端跟随最新」后,指向旧终端的请求也会自动重定向到这里。
 			IsLatestTerminal: latestTerminalByConnKey[sessionData.ConnKey] == sessionID,
 		}
+		if status, ok := runtimeStatus[sessionID]; ok {
+			descriptor.Cwd = status.Cwd
+			descriptor.Busy = status.Busy
+			descriptor.PromptReady = status.PromptReady
+		}
 		if sftpAvail[sessionData.ConnKey] {
 			descriptor.SFTPAvailable = true
 		}
@@ -169,6 +175,29 @@ func (h Host) ListSessionDescriptors() ([]mcpserver.SessionDescriptor, error) {
 		result = append(result, descriptor)
 	}
 	return result, nil
+}
+
+// MCPTerminalProvider satisfies mcp.TerminalCreationCarrier.
+func (h Host) MCPTerminalProvider() mcpserver.TerminalProvider {
+	return h
+}
+
+// CreateTerminal implements mcpserver.TerminalProvider:在同一 SSH 连接上新建终端,
+// 并通过 ssh-mcp-terminal-created 事件让前端新增可见标签页。
+func (h Host) CreateTerminal(sessionID string, title string) (mcpserver.CreateTerminalResult, error) {
+	if h.sshMgr == nil {
+		return mcpserver.CreateTerminalResult{}, fmt.Errorf("SSH 管理器不可用")
+	}
+	outcome, err := h.sshMgr.CreateTerminalForMCP(sessionID, title)
+	if err != nil {
+		return mcpserver.CreateTerminalResult{}, err
+	}
+	return mcpserver.CreateTerminalResult{
+		SessionID:     outcome.ParentSessionID,
+		TerminalID:    outcome.TerminalID,
+		ConnectionRef: outcome.ConnKey,
+		Title:         title,
+	}, nil
 }
 
 func (h Host) ExecuteCommandInTerminalControlled(sessionID string, command string, purpose string, isMutating bool, cwd string, shellType string, timeout time.Duration) (mcpserver.CommandExecutionResult, error) {

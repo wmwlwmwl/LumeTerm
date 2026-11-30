@@ -9,10 +9,17 @@ type fakeSessionProvider struct {
 	descriptors []SessionDescriptor
 	// staleConnKeys 模拟宿主维护的「已关闭终端 id → 所属连接」映射。
 	staleConnKeys map[string]string
+	// workspaceState 模拟前端上报的 live workspace state（含终端标签名）。
+	workspaceState string
 }
 
 func (p fakeSessionProvider) ListConnectedSessions() ([]SessionDescriptor, error) {
 	return p.descriptors, nil
+}
+
+// GetWorkspaceState implements workPathStateProvider.
+func (p fakeSessionProvider) GetWorkspaceState() string {
+	return p.workspaceState
 }
 
 // StaleSessionConnKey implements mcpserver.StaleSessionGroupResolver.
@@ -123,6 +130,23 @@ func TestGetConnectedSessionWithoutFollowKeepsExactMatch(t *testing.T) {
 	}
 
 	if _, err := service.GetConnectedSession("missing"); !errors.Is(err, ErrSessionNotFound) {
+		t.Fatalf("unknown id should return ErrSessionNotFound, got %v", err)
+	}
+}
+
+func TestGetConnectedSessionExactIgnoresFollowLatest(t *testing.T) {
+	service := NewService(fakeSessionProvider{descriptors: newMultiTerminalDescriptors()})
+	service.SetFollowLatestTerminal(true)
+
+	session, err := service.GetConnectedSessionExact("session_root")
+	if err != nil {
+		t.Fatalf("GetConnectedSessionExact returned error: %v", err)
+	}
+	if session.SessionID != "session_root" {
+		t.Fatalf("exact lookup = %q, want %q (must not follow latest)", session.SessionID, "session_root")
+	}
+
+	if _, err := service.GetConnectedSessionExact("term_never_existed"); !errors.Is(err, ErrSessionNotFound) {
 		t.Fatalf("unknown id should return ErrSessionNotFound, got %v", err)
 	}
 }
