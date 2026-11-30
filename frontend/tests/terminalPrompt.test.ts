@@ -54,6 +54,28 @@ test('不得回归：#$% 结尾提示符 + 命令内重定向', () => {
   }
 });
 
+test('Alpine/BusyBox 默认提示符：hostname:path# 只保留命令', () => {
+  // Alpine 默认 PS1 是 `\h:\w\$ `，没有 user@；未覆盖时历史会存成
+  // `localhost:~# tail -fn+1 /reinstall.log`，Run Again 把提示符当命令发出去。
+  const cases: Array<[string, string]> = [
+    ['localhost:~# tail -fn+1 /reinstall.log', 'tail -fn+1 /reinstall.log'],
+    ['localhost:/etc# apk add curl', 'apk add curl'],
+    ['localhost:~$ ls -al', 'ls -al'],
+    ['localhost:~#', ''],
+    ['localhost:~# ', ''],
+    // 普通冒号输出 / URL 不能被当成提示符
+    ['http://example.com/#anchor', 'http://example.com/#anchor'],
+    ['nginx: worker#1', 'nginx: worker#1'],
+  ];
+  for (const [line, expected] of cases) {
+    assert.equal(extractCommandFromBufferLine(line), expected, `剥离失败: ${JSON.stringify(line)}`);
+  }
+  assert.equal(isShellPromptLine('localhost:~# tail -f x.log'), true, 'Alpine 提示符应识别');
+  assert.equal(isLooseShellPromptLine('localhost:~#'), true, 'Alpine 空提示符应识别');
+  assert.equal(isShellPromptLine('http://example.com/#anchor'), false, 'URL 不应识别为提示符');
+  assert.equal(isLooseShellPromptLine('http://example.com/#anchor'), false, 'URL 不应识别为提示符');
+});
+
 test('既有提示符形态保持不变', () => {
   const cases: Array<[string, string]> = [
     ['root@host:~$ ls -al', 'ls -al'],

@@ -273,6 +273,10 @@ export const SHELL_PROMPT_PREFIX_PATTERNS = [
   // 非贪婪 `>` 保证命令内的重定向（`ls > out`）留在命令侧；`\s*` 让空提示符剥离成空。
   /^(?![^>]*[#$%])[\w.-]+@[\w.-]+\s+[^\n]*?>\s*/,
   /^[\w.-]+@[\w.-]+\s+[^\n]*?[#$%]\s*/,  // root@host ~]# cmd
+  // 无 user@ 的 hostname:path 提示符：Alpine/BusyBox 默认 `localhost:~# cmd`、
+  // `localhost:/etc$ cmd`。冒号后必须是 ~ 或单个 /，排除 URL（`http://x/#y`）
+  // 与 `nginx: worker#1` 之类普通输出；非贪婪 + 紧跟提示符字符，命令内 `#` 不受影响。
+  /^[\w.-]+:(?:~|\/(?!\/))[^\n]*?[#$%]\s*/,
   /^[#$%]\s+/,                            // 极简：单独的 $/#/% 起命令
   // Windows：兼容 "PS C:\path>" 与裸 "C:\path>"，盘符/路径后以 > 结尾。
   // 行首可选 PS，后跟 X:\... 路径，再 > 与空格（空格可选，空提示符也匹配）。
@@ -304,6 +308,9 @@ if (import.meta.env.DEV) {
   console.assert(extractCommandFromBufferLine('user@host ~> ls > out.txt') === 'ls > out.txt', '命令内重定向不应被误切');
   console.assert(extractCommandFromBufferLine('user@host ~> echo $HOME') === 'echo $HOME', '命令内的 $ 不应被误切');
   console.assert(extractCommandFromBufferLine('user@host ~> ') === '', '空提示符应剥离成空');
+  console.assert(extractCommandFromBufferLine('localhost:~# tail -fn+1 /reinstall.log') === 'tail -fn+1 /reinstall.log', 'Alpine 提示符应剥离');
+  console.assert(extractCommandFromBufferLine('localhost:/etc$ ls') === 'ls', 'Alpine 路径提示符应剥离');
+  console.assert(extractCommandFromBufferLine('http://example.com/#anchor') === 'http://example.com/#anchor', 'URL 不应被当成提示符');
   console.assert(extractCommandFromBufferLine('git@github.com Permission denied') === 'git@github.com Permission denied', '非提示符行不应改动');
 }
 
@@ -367,6 +374,8 @@ export function isLooseShellPromptLine(text: string) {
   if (t.length <= 200 && /^[\w.-]+@[\w.-]+\s+[^\n]{0,120}[^\s\-=]>\s/.test(t)) return true
   // 4) 带环境前缀的传统提示符：(venv) / (conda) (base) user@host:~$
   if (/^(?:\([^)]{1,32}\)\s*)+[\w.-]+@[\w.-]+:[^\n]*?[#$%]/.test(t)) return true
+  // 5) Alpine/BusyBox 默认 hostname:path#（无 user@）
+  if (t.length <= 200 && /^[\w.-]+:(?:~|\/(?!\/))[^\n]*?[#$%](?:\s|$)/.test(t)) return true
   return false
 }
 
@@ -382,6 +391,8 @@ if (import.meta.env.DEV) {
   console.assert(!isLooseShellPromptLine('pkg@1.2.3 -> pkg@1.2.4'), '箭头升级日志不应识别为提示符');
   console.assert(!isLooseShellPromptLine('index@2 > total@1'), '带 > 的普通输出不应识别为提示符');
   console.assert(isLooseShellPromptLine('(venv) user@host:~$ ls'), '带虚拟环境前缀的提示符应识别');
+  console.assert(isLooseShellPromptLine('localhost:~# tail -f x.log'), 'Alpine 提示符应识别');
+  console.assert(!isLooseShellPromptLine('http://example.com/#anchor'), 'URL 不应识别为提示符');
   console.assert(!isLooseShellPromptLine('123456'), '普通输出不应识别');
   console.assert(!isLooseShellPromptLine('✓ built in 4.90s'), '构建输出不应识别');
   console.assert(!isLooseShellPromptLine('$ hello'), '行首 $ 的普通输出不应识别');
@@ -409,6 +420,8 @@ export function isShellPromptLine(text: string) {
   if (/^\[[^\]]+\][#$%](?:\s+|$)/.test(t)) return true
   // root@host ~]# cmd 一类
   if (/^[\w.-]+@[\w.-]+\s+[^\n]*[#$%](?:\s+|$)/.test(t)) return true
+  // Alpine/BusyBox 默认 hostname:path# cmd（无 user@）；同 extract 排除 URL 与普通冒号输出
+  if (/^[\w.-]+:(?:~|\/(?!\/))[^\n]*?[#$%](?:\s+|$)/.test(t)) return true
   // fish 默认提示符 `user@host ~> cmd` / `user@host /a/b> cmd`：`>` 紧邻路径字符，
   // 不认 `pkg@1.2.3 -> pkg@1.2.4` 这类箭头输出，避免把普通输出当成命令块起点
   if (/^[\w.-]+@[\w.-]+\s+[^\n]*[^\s\-=]>(?:\s+|$)/.test(t)) return true
@@ -427,6 +440,8 @@ if (import.meta.env.DEV) {
   console.assert(isShellPromptLine('user@host ~>'), 'fish 空提示符应识别')
   console.assert(isShellPromptLine('user@host ~> ls'), 'fish 带命令提示符应识别')
   console.assert(isShellPromptLine('user@host /a/b/c> ls'), 'fish 深路径提示符应识别')
+  console.assert(isShellPromptLine('localhost:~# tail -f x.log'), 'Alpine 提示符应识别')
+  console.assert(!isShellPromptLine('http://example.com/#anchor'), 'URL 不应识别为提示符')
   console.assert(isShellPromptLine('PS C:\\Users\\me> dir'), 'PowerShell 提示符应识别')
   console.assert(!isShellPromptLine('total 24'), '普通输出不应识别')
   console.assert(!isShellPromptLine('pkg@1.2.3 -> pkg@1.2.4'), '箭头升级日志不应识别为提示符')
