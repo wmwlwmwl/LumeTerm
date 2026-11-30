@@ -25,12 +25,12 @@
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/addon-search": "^0.16.0",
     "@xterm/xterm": "^6.0.0",
-    "lucide-react": "^1.52.0",
+    "lucide-react": "^1.82.0",
     "monaco-editor": "^0.58.0",
     "react": "^19.2.8",
     "react-dom": "^19.3.0",
     "react-markdown": "^10.1.0",
-    "react-virtuoso": "^4.18.16",
+    "react-virtuoso": "^4.18.21",
     "rehype-sanitize": "^6.0.0",
     "remark-gfm": "^4.0.0",
     "tailwind-merge": "^3.7.0",
@@ -38,13 +38,13 @@
     "use-stick-to-bottom": "1.1.6"
   },
   "devDependencies": {
-    "@babel/parser": "^8.0.7",
-    "@types/node": "^26.6.4",
+    "@babel/parser": "^8.1.0",
+    "@types/node": "^26.6.6",
     "@types/react": "^19.2.18",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.1.0",
     "esbuild": "^0.28.2",
-    "oxlint": "^1.87.0",
+    "oxlint": "^1.94.0",
     "typescript": "^5.9.3",
     "vite": "^8.3.4"
   }
