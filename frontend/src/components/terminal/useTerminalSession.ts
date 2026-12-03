@@ -15,19 +15,29 @@ import {
   DEFAULT_TERMINAL_SHORTCUTS,
   extractCommandFromBufferLine,
   createGatedLineSender,
+  type GatedLineSenderApi,
   formatTerminalTimestamp,
   getTerminalBufferSnapshotText,
   isInteractivePromptText,
   isShellContinuationPromptLine,
+  isLooseShellPromptLine,
   normalizeTerminalPasteText,
+  planTerminalPaste,
   startsInteractiveScreen,
   textDecoder,
   textEncoder,
 } from '../../utils/terminalHelpers.ts';
+import { createShellIntegrationHistory } from '../../utils/shellIntegrationHistory.ts';
 import { createTerminalLocalEchoFilter } from './terminalLocalEchoFilter.ts';
 import { createTerminalKeyEventHandler } from './terminalKeyEventHandler.ts';
 
 type LooseT = (key: I18nKey, vars?: Record<string, unknown>) => string;
+
+/**
+ * 多行粘贴的行数阈值：超过后强制弹「警告（带仅插入/取消）」，即使关闭了
+ * 「多行粘贴前确认」设置也会询问。避免误粘一个脚本文件就直接批量执行。
+ */
+const LONG_PASTE_LINES = 50;
 
 /** xterm 当前单元格尺寸（css px）；拿不到时返回 0 */
 function readTermCellSize(term: XTerm | null): { w: number; h: number } {
@@ -67,6 +77,8 @@ export function useTerminalSession(deps: {
   awaitingPasswordRef: React.RefObject<boolean>;
   awaitingCommandFinishRef: React.RefObject<boolean>;
   pendingCmdRef: React.RefObject<string>;
+  /** 粘贴执行器（多行即执行/多行确认），由本 hook 写入、剪贴板 hook 与按键处理器调用 */
+  pasteTextToTerminalRef: React.MutableRefObject<((text: string, options?: { insertOnly?: boolean }) => void | Promise<void>) | null>;
   isTerminalPointerDownRef: React.RefObject<boolean>;
   dispatchSyntheticTerminalMouseUp: (clientX?: number, clientY?: number) => void;
   keywordHighlightEnabledRef: React.RefObject<boolean>;
@@ -76,7 +88,9 @@ export function useTerminalSession(deps: {
   setShowTermSearch: React.Dispatch<React.SetStateAction<boolean>>;
   setTermSearchQuery: React.Dispatch<React.SetStateAction<string>>;
   setTermSearchResult: React.Dispatch<React.SetStateAction<{ resultIndex: number; resultCount: number }>>;
-  setContextMenu: React.Dispatch<React.SetStateAction<{ x: number; y: number; source: 'terminal' | 'input' } | null>>;
+  setContextMenu: React.Dispatch<React.SetStateAction<{ x: number; y: number; source: 'terminal' | 'input'; selText?: string } | null>>;
+  /** 最近一次非空选区快照（issue #422）：TUI 反复清空选区时供右键菜单复制兜底 */
+  lastSelectionRef: React.MutableRefObject<{ text: string; at: number } | null>;
   setLinkMenu: React.Dispatch<React.SetStateAction<{ x: number; y: number; url: string } | null>>;
   isShellPromptLine: (text: string) => boolean;
   isCollapseSummaryLine: (text: string) => boolean;
@@ -102,7 +116,7 @@ export function useTerminalSession(deps: {
     shortcutsRef, localEchoRef, timestampsEnabledRef, commandBlocksEnabledRef,
     alternateBufferActiveRef, setAlternateBufferActive,
     screenScrollbackRef, prepareScreenScrollbackRef,
-    awaitingPasswordRef, awaitingCommandFinishRef, pendingCmdRef,
+    awaitingPasswordRef, awaitingCommandFinishRef, pendingCmdRef, pasteTextToTerminalRef,
     isTerminalPointerDownRef, dispatchSyntheticTerminalMouseUp,
     keywordHighlightEnabledRef, hlDecoderRef, hlStateRef,
     termSearchInputRef, setShowTermSearch, setTermSearchQuery, setTermSearchResult,
@@ -112,6 +126,7 @@ export function useTerminalSession(deps: {
     gutterRef, gutterSyncRAFRef, linkUnderlineLayerRef, linkUnderlineSyncRAFRef,
     getViewportLinkCache, scheduleGutterSync, scheduleLinkUnderlineSync,
     handleClearScreen, pasteTerminalSelectionToTerminal,
+    lastSelectionRef,
   } = deps;
 
   const connectWebSocketRef = useRef<(() => void) | null>(null);
@@ -122,8 +137,8 @@ export function useTerminalSession(deps: {
   const userPinnedRef = useRef(false);
   const lastSentPTYSizeRef = useRef<{ cols: number; rows: number }>({ cols: 0, rows: 0 });
   const ptyResizeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  // 多行粘贴逐行发送链的取消句柄(新输入/卸载时取消,防陈旧分片后发)
-  const cancelPacedPasteRef = useRef<() => void>(() => {});
+  // 多行粘贴逐行发送链的句柄(新输入打断/卸载时处理,防陈旧分片后发)
+  const cancelPacedPasteRef = useRef<GatedLineSenderApi | null>(null);
   // 上一次被接受的终端容器像素尺寸（按轴比较，见 safeFit 的按轴去抖）。
   const lastFitRectRef = useRef<{ w: number; h: number } | null>(null);
 
@@ -313,6 +328,54 @@ export function useTerminalSession(deps: {
     term.open(containerRef.current);
     screenScrollbackRef.current.pending = false;
     screenScrollbackRef.current.active = false;
+
+    // 记录最近一次非空选区：TUI 会在右键前清空选区，右键菜单复制用它兜底（issue #422）
+    const selectionSnapshotDisposable = term.onSelectionChange(() => {
+      const selectionText = term.getSelection();
+      if (selectionText) {
+        lastSelectionRef.current = { text: selectionText, at: performance.now() };
+      }
+    });
+    // TUI 会成组（?1000h ?1002h ?1003h）甚至每帧重发鼠标模式；xterm 每次都会触发
+    // onProtocolChange → SelectionService.disable() → clearSelection()，刚选中的内容立刻消失
+    // （issue #422：全选高亮闪一下就没了）。这里把一串模式请求去抖 30ms，只应用最终模式；
+    // 最终模式与当前一致就不应用，不触发任何清空。真实模式切换仍会生效（只是延后 30ms）。
+    const MOUSE_PROTOCOL_BY_MODE: Record<string, string> = { vt200: 'VT200', drag: 'DRAG', any: 'ANY', none: 'NONE' };
+    const mouseModeOf = (mode: number): 'vt200' | 'drag' | 'any' | null =>
+      mode === 1000 ? 'vt200' : mode === 1002 ? 'drag' : mode === 1003 ? 'any' : null;
+    let pendingMouseMode: 'vt200' | 'drag' | 'any' | 'none' | null = null;
+    let mouseModeTimer: ReturnType<typeof setTimeout> | undefined;
+    const flushMouseMode = () => {
+      const want = pendingMouseMode;
+      pendingMouseMode = null;
+      if (!want || term.modes.mouseTrackingMode === want) return;
+      // ponytail: 直接改 xterm 内部协议字段（App 已固定 @xterm/xterm 6.0.0，且本文件已有读取
+      // _core 的先例）。重放序列会再次进本解析器，需要额外的旁路标记，反而更脆。
+      // 升级 xterm 时需复核该字段名。
+      const service = (term as unknown as { _core?: { coreMouseService?: { activeProtocol: string } } })._core?.coreMouseService;
+      if (service) service.activeProtocol = MOUSE_PROTOCOL_BY_MODE[want];
+    };
+    const queueMouseMode = (want: 'vt200' | 'drag' | 'any' | 'none') => {
+      pendingMouseMode = want;
+      if (mouseModeTimer !== undefined) clearTimeout(mouseModeTimer);
+      mouseModeTimer = setTimeout(flushMouseMode, 30);
+    };
+    const mouseModeDisposables = [
+      term.parser.registerCsiHandler({ prefix: '?', final: 'h' }, (params) => {
+        const mode = params.length === 1 && typeof params[0] === 'number' ? params[0] : 0;
+        const want = mouseModeOf(mode);
+        if (!want) return false;
+        queueMouseMode(want);
+        return true;
+      }),
+      term.parser.registerCsiHandler({ prefix: '?', final: 'l' }, (params) => {
+        const mode = params.length === 1 && typeof params[0] === 'number' ? params[0] : 0;
+        if (!mouseModeOf(mode)) return false;
+        queueMouseMode('none');
+        return true;
+      }),
+    ];
+
     const syncTuiState = (screenActive = screenScrollbackRef.current.active) => {
       const active = term.buffer.active.type === 'alternate' || screenActive;
       alternateBufferActiveRef.current = active;
@@ -335,7 +398,10 @@ export function useTerminalSession(deps: {
     };
     const screenAltModeSetDisposable = term.parser.registerCsiHandler({ prefix: '?', final: 'h' }, (params) => {
       const mode = params.length === 1 && typeof params[0] === 'number' ? params[0] : 0;
-      if ((!screenScrollbackRef.current.pending && !screenScrollbackRef.current.active) || (mode !== 47 && mode !== 1047 && mode !== 1049)) return false;
+      if (mode !== 47 && mode !== 1047 && mode !== 1049) return false;
+      // 已在 alternate buffer 时重复进入只会触发 buffer 激活并清空选区（issue #422），吞掉。
+      if (term.buffer.active.type === 'alternate') return true;
+      if (!screenScrollbackRef.current.pending && !screenScrollbackRef.current.active) return false;
       screenScrollbackRef.current.pending = false;
       screenScrollbackRef.current.active = true;
       syncTuiState(true);
@@ -343,7 +409,9 @@ export function useTerminalSession(deps: {
     });
     const screenAltModeResetDisposable = term.parser.registerCsiHandler({ prefix: '?', final: 'l' }, (params) => {
       const mode = params.length === 1 && typeof params[0] === 'number' ? params[0] : 0;
-      if (!screenScrollbackRef.current.active || (mode !== 47 && mode !== 1047 && mode !== 1049)) return false;
+      if (mode !== 47 && mode !== 1047 && mode !== 1049) return false;
+      // 已经在 normal buffer 时重复退出同理，直接吞掉，避免无意义的 buffer 激活。
+      if (term.buffer.active.type === 'normal' && !screenScrollbackRef.current.active) return true;
       screenScrollbackRef.current.active = false;
       screenScrollbackRef.current.pending = false;
       syncTuiState(false);
@@ -443,6 +511,14 @@ export function useTerminalSession(deps: {
         window.dispatchEvent(new CustomEvent('ssh-continuation-ready', {
           detail: { sessionId: serverIdRef.current, terminalId: sessionId }
         }));
+      } else if (isLooseShellPromptLine(text)) {
+        // 自定义提示符（starship ❯ / oh-my-posh λ 等）：严格版识别不到时兜底，
+        // 否则逐行门控发送每行都要干等 2.5s 超时。只用于本事件判定，不改命令块分块。
+        awaitingCommandFinishRef.current = false;
+        lastContinuationPromptLine = -1;
+        window.dispatchEvent(new CustomEvent('ssh-command-finished', {
+          detail: { sessionId: serverIdRef.current, terminalId: sessionId }
+        }));
       }
     });
     const bufferChangeDisposable = term.buffer.onBufferChange((buffer) => {
@@ -516,6 +592,188 @@ export function useTerminalSession(deps: {
       try { fitAddon.fit(); } catch (_) {}
     }, 100);
 
+    // ── 粘贴：对齐 Windows Terminal 的多行粘贴语义 ─────────────────
+    // 旧行为（issue #379）：term.paste() 在远端开启 bracketed paste(2004) 时只把整块
+    // 插入 readline 缓冲区，换行不触发执行，用户必须再按一次回车。这里对齐主流终端：
+    // 多行粘贴先弹「警告 + 剪贴板预览」确认（可在设置里关闭），确认后执行前 N-1 行，
+    // 最后一行只键入不回车，由用户决定是否执行。三处入口（自定义 Ctrl+V / 右键菜单 /
+    // 选区粘贴）与原生 paste 事件（macOS ⌘V、系统右键菜单）共用同一个执行器。
+    let lastPasteShortcutAt = 0;
+    const markPasteHandled = () => { lastPasteShortcutAt = Date.now(); };
+
+    // 逐行 + 提示符回归门控发送器（与远端时序无关，字节零丢失）；粘贴的末行作为
+    // pendingTail 只键入不回车，heredoc/续行场景复用同一套 PS2 事件放行逻辑。
+    const gatedLineSender = createGatedLineSender({
+      send: (chunk) => {
+        if (wsRef.current?.readyState !== WebSocket.OPEN) return false;
+        wsRef.current.send(textEncoder.encode(chunk));
+        return true;
+      },
+      armCommandFinish: () => { awaitingCommandFinishRef.current = true; },
+      getSessionId: () => serverIdRef.current,
+      getTerminalId: () => sessionId,
+    });
+
+    // 多行提示默认开启（对齐 Windows Terminal 的多行粘贴警告）
+    const shouldConfirmMultiLinePaste = () =>
+      localStorage.getItem('terminalMultiLinePasteConfirm') !== 'false';
+
+    // Windows Terminal 风格确认框：警告 + 剪贴板内容预览，按钮「仍然粘贴 / 取消」；
+    // 勾选「不再询问」等价于关闭「多行粘贴前确认」设置（可在设置里重新打开）。
+    // options.dedup=false：同一标题的弹窗允许排队，快速粘贴两次不会把第二次吞掉。
+    const confirmMultiLinePaste = async (payload: string): Promise<'paste' | 'cancel'> => {
+      const dialog = typeof window !== 'undefined' ? window.lumeDialog : undefined;
+      if (!dialog?.choice) return 'paste';
+      const allLines = payload.split('\r');
+      const preview = allLines.slice(0, 8).join('\n') + (allLines.length > 8 ? '\n…' : '');
+      const choice = await dialog.choice(
+        `${t('您将粘贴包含多行的文本。如果将此文本粘贴到 shell 中，则可能会导致命令意外执行。是否继续？')}\n\n${t('剪贴板内容（预览）：')}\n${preview}`,
+        t('警告'),
+        [
+          { value: 'paste', label: t('仍然粘贴'), primary: true, shortcut: 'y' },
+          { value: 'cancel', label: t('取消'), shortcut: 'n' },
+        ],
+        t('不再询问'),
+        { dedup: false }
+      );
+      const record = typeof choice === 'object' && choice !== null
+        ? choice as { value?: unknown; checked?: unknown }
+        : null;
+      const value = record ? String(record.value ?? '') : String(choice ?? '');
+      if (record?.checked === true) {
+        localStorage.setItem('terminalMultiLinePasteConfirm', 'false');
+        window.dispatchEvent(new CustomEvent('terminal-multiline-paste-confirm-changed', { detail: false }));
+      }
+      return value === 'paste' ? 'paste' : 'cancel';
+    };
+
+    // 超长粘贴保护：行数超过阈值时，即使关闭了「多行粘贴前确认」也强制确认一次，
+    // 并额外提供「仅插入」（不执行，等价把整段文本放进 readline 缓冲区）。
+    const confirmLongPaste = async (payload: string, lineCount: number): Promise<'paste' | 'insert' | 'cancel'> => {
+      const dialog = typeof window !== 'undefined' ? window.lumeDialog : undefined;
+      if (!dialog?.choice) return 'paste';
+      const allLines = payload.split('\r');
+      const preview = allLines.slice(0, 8).join('\n') + (allLines.length > 8 ? '\n…' : '');
+      const choice = await dialog.choice(
+        `${t('粘贴内容共 {count} 行，全部执行可能产生预期外的影响。是否继续？', { count: lineCount })}\n\n${t('剪贴板内容（预览）：')}\n${preview}`,
+        t('警告'),
+        [
+          { value: 'paste', label: t('仍然粘贴'), primary: true, shortcut: 'y' },
+          { value: 'insert', label: t('仅插入'), shortcut: 'i' },
+          { value: 'cancel', label: t('取消'), shortcut: 'n' },
+        ],
+        '',
+        { dedup: false }
+      );
+      const value = typeof choice === 'object' && choice !== null
+        ? String((choice as { value?: unknown }).value ?? '')
+        : String(choice ?? '');
+      if (value === 'paste') return 'paste';
+      if (value === 'insert') return 'insert';
+      return 'cancel';
+    };
+
+    /** 统一粘贴入口：多行确认后执行前 N-1 行、末行留给用户回车；单行按尾换行插入/执行。 */
+    const pasteTextToTerminal = async (text: string, options?: { insertOnly?: boolean }) => {
+      const currentTerm = termRef.current;
+      const currentWs = wsRef.current;
+      if (!currentTerm || !text || !currentWs || currentWs.readyState !== WebSocket.OPEN) {
+        currentTerm?.focus();
+        return;
+      }
+      const plan = planTerminalPaste(text);
+      if (plan.payload === '') return;
+
+      // 单行：不走逐行执行链，vim/less 等备用屏里也保持旧的「插入 + 按需回车」行为
+      // （TUI 里粘贴一行带尾换行 = 插入文本 + 一个回车，是用户预期）。
+      if (!plan.multiline) {
+        currentTerm.paste(plan.payload);
+        if (plan.execute) currentTerm.input('\r');
+        currentTerm.focus();
+        return;
+      }
+
+      // 备用屏（vim / less / top / tmux 等 TUI）的多行粘贴：保持 bracketed paste 整块插入。
+      // 逐行补回车会撕裂界面，TUI 自己会接管粘贴语义，也不弹多行确认。
+      if (currentTerm.buffer.active.type === 'alternate') {
+        currentTerm.paste(plan.payload);
+        currentTerm.focus();
+        return;
+      }
+
+      // 选区粘贴等场景只插入：多行内容整块进 readline 缓冲区，不逐行执行。
+      if (options?.insertOnly) {
+        currentTerm.paste(plan.payload);
+        currentTerm.focus();
+        return;
+      }
+
+      // 行数先算出来：超长粘贴用更严格的确认（带「仅插入」），与设置开关无关。
+      const allLines = plan.payload.split('\r');
+      const lineCount = allLines.length;
+      if (lineCount > LONG_PASTE_LINES) {
+        const action = await confirmLongPaste(plan.payload, lineCount);
+        if (termRef.current !== currentTerm) return;
+        currentTerm.focus();
+        if (action === 'cancel') return;
+        if (action === 'insert') {
+          currentTerm.paste(plan.payload);
+          return;
+        }
+      } else if (shouldConfirmMultiLinePaste()) {
+        const action = await confirmMultiLinePaste(plan.payload);
+        // 确认框期间会话可能被重建/销毁，避免往已释放的 xterm 写入
+        if (termRef.current !== currentTerm) return;
+        currentTerm.focus();
+        if (action !== 'paste') return;
+      }
+
+      // 多行「换行即发令枪」：门控发送器逐行等提示符回归后执行下一行，避免一次性
+      // 灌入时远端 readline 未就绪吞掉行首字符。
+      //  - 剪贴板以换行结尾：末行也执行（那个换行就是最后一次回车），全部行 ⇒ 执行
+      //    ——例如复制带尾换行的三行，结果是三个 123456 + 新提示符；
+      //  - 剪贴板无尾换行：前 N-1 行执行，最后一行只键入留在提示符，等用户自己回车。
+      const lines = allLines;
+      const tail = plan.executeAll ? '' : (lines.pop() ?? '');
+
+      // 多行粘贴直接写 PTY，不经过 term.onData，命令历史 / screen 滚动兼容需要
+      // 在这里按 onData 同一套规则补记，否则粘贴执行的命令不会进历史下拉。
+      // 末行（tail）没有执行，等用户真正回车时由 onData 记录，这里跳过。
+      for (const line of lines) {
+        const cmd = line.trim();
+        if (!cmd || awaitingPasswordRef.current) continue;
+        prepareScreenScrollbackRef.current(cmd);
+        if (cmd.length > 1 && !/^\d+$/.test(cmd)) {
+          window.dispatchEvent(new CustomEvent('ssh-command-history', {
+            detail: { sessionId: serverIdRef.current, command: cmd, time: new Date().toISOString(), source: 'input' },
+          }));
+        }
+      }
+
+      cancelPacedPasteRef.current?.cancel();
+      cancelPacedPasteRef.current = gatedLineSender;
+      gatedLineSender.start(lines, tail);
+      currentTerm.focus();
+    };
+    pasteTextToTerminalRef.current = pasteTextToTerminal;
+
+    // 原生 paste 事件（macOS ⌘V / 系统右键菜单）：捕获阶段拦下，同步读 clipboardData
+    //（不触发 WebKit 异步剪贴板提示气泡 issue #263），再交给执行器。
+    const handleNativePaste = (event: ClipboardEvent) => {
+      // 自定义快捷键已接管本次粘贴时，原生路径只负责吞掉默认插入，避免重复粘贴。
+      if (Date.now() - lastPasteShortcutAt < 300) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
+      const pastedText = event.clipboardData?.getData('text/plain') ?? '';
+      if (!pastedText) return;
+      event.preventDefault();
+      event.stopPropagation();
+      void pasteTextToTerminal(pastedText);
+    };
+    containerRef.current?.addEventListener('paste', handleNativePaste, true);
+
     // ── 自定义快捷键 ──────────────────────────────────────────────
 
     // 初始化快捷键缓存（移出按键热路径，仅在首次或变更时读取）
@@ -537,11 +795,12 @@ export function useTerminalSession(deps: {
       term,
       shortcutsRef,
       wsRef,
-      pendingCmdRef,
       termRef,
       termSearchInputRef,
       setShowTermSearch,
       setTermSearchQuery,
+      pasteTextToTerminal,
+      markPasteHandled,
       pasteTerminalSelectionToTerminal,
     }));
 
@@ -659,17 +918,35 @@ export function useTerminalSession(deps: {
     let localInputLength = 0; // 用于保护提示符，防止退格越界
     let pendingCmdReliable = true;
 
-    // 远端未开 bracketed paste(2004) 时的多行粘贴回退：逐行 + 提示符回归门控(与远端时序无关)；2.5s 超时兜底防卡死
-    const gatedLineSender = createGatedLineSender({
-      send: (chunk) => {
-        if (wsRef.current?.readyState !== WebSocket.OPEN) return false;
-        wsRef.current.send(textEncoder.encode(chunk));
-        return true;
-      },
-      armCommandFinish: () => { awaitingCommandFinishRef.current = true; },
-      getSessionId: () => serverIdRef.current,
-      getTerminalId: () => sessionId,
+    // ── 历史指令落库 ────────────────────────────────────────────────
+    // 回车路径的落库出口（多行粘贴另有自己的记账路径，见下方 pasteTextToTerminal）。
+    // 过滤口径与旧逻辑保持一致。
+    const pushCommandHistory = (command: string) => {
+      if (!command || command.length <= 1 || /^\d+$/.test(command)) return;
+      window.dispatchEvent(new CustomEvent('ssh-command-history', {
+        detail: { sessionId: serverIdRef.current, command, time: new Date().toISOString(), source: 'input' }
+      }));
+    };
+    // ── OSC 133 语义提示符：让 shell 自己上报「执行了什么命令」 ─────────
+    //
+    // fish 4.x 与带 shell integration 的 bash / zsh 会发 OSC 133 A/B/C/D，
+    // 其中 C 上的 cmdline_url 就是 shell 实际执行的命令行。有它就不必再从屏幕
+    // 文本里剥提示符——提示符长什么样都无所谓。这正是 issue #423 的根因修复：
+    // fish 默认提示符 `user@host ~>` 的结尾是 `>`，不在剥离白名单里，历史被存成
+    // 「提示符+命令」，Run Again 再把提示符当命令发出去，报 `Unknown command`。
+    //
+    // 不上报 OSC 133 的 shell（bash 默认、PowerShell、WSL 等）行为不变：
+    // 状态机直接返回 immediate，回车即按屏幕文本落库。
+    // 具体状态迁移与边界（Run Again 不重复记账、shell 中途被替换等）见
+    // utils/shellIntegrationHistory.ts，那里有离线用例覆盖。
+    const shellIntegrationHistory = createShellIntegrationHistory({
+      onCommand: pushCommandHistory,
     });
+    const shellIntegrationDisposable = term.parser.registerOscHandler(
+      133,
+      (data) => shellIntegrationHistory.handleMark(data),
+    );
+
     term.onData((data) => {
       if ((statusRef.current === 'closed' || statusRef.current === 'error') && (data.includes('\r') || data.includes('\n'))) {
         window.dispatchEvent(new CustomEvent('ssh-reconnect-trigger', { detail: sessionId }));
@@ -685,13 +962,16 @@ export function useTerminalSession(deps: {
       userPinnedRef.current = false;
 
       if (wsRef.current?.readyState === WebSocket.OPEN) {
-        cancelPacedPasteRef.current?.();
+        // 用户手工输入打断多行粘贴时，不能丢掉剩余行：真实终端里粘贴的字节早已全部
+        // 进入 PTY，用户输入只会排在后面。这里先把剩余行一次性补发，再发本次输入。
+        cancelPacedPasteRef.current?.flush();
         if (out.includes('\x1b[200~')) {
           // bracketed paste：整块透传，远端 readline 字面插入不执行，不拆行不补 \r
           wsRef.current.send(textEncoder.encode(out));
         } else if (out.length > 1 && out.includes('\r')) {
           // 远端未开 bracketed paste(2004) 时的回退：逐行发送 + 提示符回归门控(实现见上方)
-          cancelPacedPasteRef.current = gatedLineSender(out.split('\r'));
+          cancelPacedPasteRef.current = gatedLineSender;
+          gatedLineSender.start(out.split('\r'));
         } else {
           wsRef.current.send(textEncoder.encode(out));
         }
@@ -703,6 +983,14 @@ export function useTerminalSession(deps: {
       if (out.includes('\r') || out.includes('\n')) {
         if (term.buffer.active.type === 'alternate') {
           pendingCmdRef.current = '';
+          return;
+        }
+        // bracketed paste 只是整块"插入到 readline 缓冲区"，此刻远端还没执行、缓冲区
+        // 也尚未渲染出粘贴内容；从这里取命令会把转义残留（[200~ / [201~）写进命令历史。
+        // 多行粘贴的提交动作由紧随其后的回车事件记录（见 pasteTextToTerminal），这里跳过。
+        if (out.includes('\x1b[200~')) {
+          pendingCmdRef.current = '';
+          pendingCmdReliable = true;
           return;
         }
         // 多行粘贴：只把最后一行之前的可见内容并入历史，避免把整段 paste 拆烂
@@ -722,8 +1010,17 @@ export function useTerminalSession(deps: {
         const buf = term.buffer.active;
         let promptFilteredThisTurn = false;
         if (buf) {
-          const bufLine = buf.getLine(buf.baseY + buf.cursorY);
-          const text = bufLine ? bufLine.translateToString(true) : '';
+          // 长命令在终端里会折行，光标停在最后一段。只读光标行会把历史记成最后一截
+          // （如 `--mirror https://…/`），因此先向前跨过 isWrapped 续行，再拼成完整逻辑行。
+          // 中间折行段不裁剪行尾：折行点落在空格上时，空格属于命令本身。
+          const cursorLine = buf.baseY + buf.cursorY;
+          let startLine = cursorLine;
+          while (startLine > 0 && buf.getLine(startLine)?.isWrapped) startLine -= 1;
+          let text = '';
+          for (let y = startLine; y <= cursorLine; y += 1) {
+            const row = buf.getLine(y);
+            if (row) text += row.translateToString(y === cursorLine);
+          }
           cmd = extractCommandFromBufferLine(text);
           // 含控制字符（C0 0x00-0x1F / DEL / C1 0x80-0x9F，多为 ANSI 序列残留）
           // 或交互脚本提示：视为无效，回退到逐字符累加。注意保留合法 Unicode
@@ -747,10 +1044,15 @@ export function useTerminalSession(deps: {
         if (!awaitingPasswordRef.current) {
           prepareScreenScrollbackRef.current(cmd);
         }
-        if (!awaitingPasswordRef.current && cmd.length > 1 && !/^\d+$/.test(cmd)) {
-          window.dispatchEvent(new CustomEvent('ssh-command-history', {
-            detail: { sessionId: serverIdRef.current, command: cmd, time: new Date().toISOString(), source: 'input' }
-          }));
+        // 落库：支持 OSC 133 的会话先把屏幕文本版本挂起，等 C 上的权威命令行
+        // （几毫秒后）；不支持的会话照旧立刻落库，行为不变。
+        // 空输入（空回车）不入队：它不会有 C，入队会吃掉下一条命令的 C
+        // （fish 对空命令不触发 preexec，见 #423 评审意见）。
+        if (!awaitingPasswordRef.current && cmd) {
+          const historyOutcome = shellIntegrationHistory.submitCommand(cmd);
+          if (historyOutcome === 'immediate' && cmd.length > 1 && !/^\d+$/.test(cmd)) {
+            pushCommandHistory(cmd);
+          }
         }
         // 非密码输入且提交了实际命令：进入"等待命令完成"状态，
         // 待提示符回归（onWriteParsed 检测）时派发 ssh-command-finished 事件，
@@ -766,6 +1068,9 @@ export function useTerminalSession(deps: {
       } else if (out === '\x03' || out === '\x04') {
         pendingCmdRef.current = '';
         pendingCmdReliable = true;
+        // Ctrl+C/D 取消当前输入：该输入不会执行、也不会有 C，挂起项必须立刻丢弃，
+        // 否则会被下一条命令的 C 错配。
+        shellIntegrationHistory.reset();
         if (!screenScrollbackRef.current.active) screenScrollbackRef.current.pending = false;
         awaitingPasswordRef.current = false; // Ctrl+C/D 取消当前输入，重置密码等待状态，避免下一条普通命令被误跳过
       } else {
@@ -819,7 +1124,13 @@ export function useTerminalSession(deps: {
       bufferChangeDisposable.dispose();
       screenAltModeSetDisposable.dispose();
       screenAltModeResetDisposable.dispose();
+      selectionSnapshotDisposable.dispose();
+      mouseModeDisposables.forEach((d) => d.dispose());
+      if (mouseModeTimer !== undefined) clearTimeout(mouseModeTimer);
       resizeDisposable.dispose();
+      try { shellIntegrationDisposable.dispose(); } catch (_) {}
+      // 卸载时取消挂起的 OSC 133 兜底落库，避免向已销毁会话派发历史事件
+      try { shellIntegrationHistory.dispose(); } catch (_) {}
       try { linkProviderDisposable.dispose(); } catch (_) {}
       try { searchResultsDisposable.dispose(); } catch (_) {}
       try { searchAddon.dispose(); } catch (_) {}
@@ -838,10 +1149,13 @@ export function useTerminalSession(deps: {
         clearTimeout(ptyResizeTimerRef.current);
         ptyResizeTimerRef.current = null;
       }
-      cancelPacedPasteRef.current?.();
+      cancelPacedPasteRef.current?.cancel();
+      cancelPacedPasteRef.current = null;
       if (vpEl) vpEl.removeEventListener('scroll', onTermScroll);
-      // 移除 wheel 监听器，避免内存泄漏
+      // 移除 wheel / paste 监听器，避免内存泄漏
       containerRef.current?.removeEventListener('wheel', wheelHandler);
+      containerRef.current?.removeEventListener('paste', handleNativePaste, true);
+      if (pasteTextToTerminalRef.current === pasteTextToTerminal) pasteTextToTerminalRef.current = null;
       if (ws) { try { ws.close(); } catch (_) {} }
       if (wsRef.current === ws) wsRef.current = null;
       tsClear(); // 清理时间戳

@@ -99,7 +99,7 @@ export function AddServerProxySection({
                     value: node.id || '',
                     label: [
                       node.name || t('未命名节点'),
-                      node.type === 'http' ? t('HTTP 代理') : t('SOCKS5 代理'),
+                      node.type === 'https' ? t('HTTPS 代理') : node.type === 'http' ? t('HTTP 代理') : t('SOCKS5 代理'),
                       `${node.host}:${node.port}`,
                     ].join(' · '),
                   })),
@@ -120,6 +120,7 @@ export function AddServerProxySection({
                 options={[
                   { value: 'socks5', label: t('SOCKS5 代理') },
                   { value: 'http', label: t('HTTP 代理') },
+                  { value: 'https', label: t('HTTPS 代理') },
                 ]}
               />
             </div>
@@ -179,6 +180,21 @@ export function AddServerProxySection({
                 </button>
               </div>
             </div>
+            {form.proxyType === 'https' ? (
+              <label className="server-editor-compat-check" htmlFor="server-proxy-insecure-tls">
+                <input
+                  id="server-proxy-insecure-tls"
+                  name="proxyAllowInsecureTLS"
+                  type="checkbox"
+                  checked={!!form.proxyAllowInsecureTLS}
+                  onChange={(e) => set('proxyAllowInsecureTLS')({ target: { value: e.target.checked } } as unknown as ChangeEvent<HTMLInputElement>)}
+                />
+                <span>
+                  <strong>{t('允许自签证书')}</strong>
+                  <small>{t('仅跳过代理证书校验，隧道内目标服务器证书仍正常校验')}</small>
+                </span>
+              </label>
+            ) : null}
           </>
         ) : null}
       </div>

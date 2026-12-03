@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"lumeterm/internal/config"
@@ -97,6 +98,36 @@ type sshClientEntry struct {
 	SFTPReady     chan struct{}
 	SFTPReadyOnce sync.Once
 	SFTPInitErr   error
+}
+
+// trackedSSHConn 记录 SSH transport 是否已读失败/被关闭。
+// 整机断线时 x/crypto 读循环先收到错误再关闭所有 channel，各子终端的
+// session.Wait 往往早于 client.Wait 的整机清理返回；靠该标记可确定性区分
+// 「整机断线」与「单个 shell 退出」，避免前端把断线中的子终端逐个删除，
+// 导致重连只能恢复根终端。
+type trackedSSHConn struct {
+	net.Conn
+	dead atomic.Bool
+}
+
+func (c *trackedSSHConn) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	if err != nil {
+		c.dead.Store(true)
+	}
+	return n, err
+}
+
+func (c *trackedSSHConn) Close() error {
+	c.dead.Store(true)
+	return c.Conn.Close()
+}
+
+// isTransportDead 判断连接是否已记录 transport 断线；非 tracked 连接(如测试桩)
+// 视为存活，保持原有行为。
+func isTransportDead(conn net.Conn) bool {
+	c, ok := conn.(*trackedSSHConn)
+	return ok && c.dead.Load()
 }
 
 type SessionData struct {
@@ -661,6 +692,9 @@ func (m *SSHManager) Connect(sessionId string, conn Connection) error {
 				return dialErr
 			}
 
+			// 包装 transport，记录读失败/关闭状态（整机断线判定依据）
+			netConn = &trackedSSHConn{Conn: netConn}
+
 			if cancelCtx.Err() != nil {
 				netConn.Close()
 				return fmt.Errorf("连接已取消")
@@ -984,6 +1018,8 @@ func (m *SSHManager) setupSession(ctx context.Context, client *ssh.Client, connK
 	}
 	m.sessions[sessionId] = sd
 	m.connTerminals[connKey] = append(m.connTerminals[connKey], sessionId)
+	// 重连复用旧 terminal id 时清掉断连现场记录，避免 MCP「终端跟随」把它当已关闭终端。
+	delete(m.recentClosed, sessionId)
 	m.mu.Unlock()
 	if staleSession != nil {
 		if staleStdin != nil {
@@ -1082,6 +1118,14 @@ func (m *SSHManager) disconnectAndNotify(sessionId string, expectedSession *ssh.
 	}
 	connKey := expected.ConnKey
 	terminalsBefore := len(m.connTerminals[connKey])
+	// 共享 transport 已断：该终端结束是整机断线的一部分，交给
+	// cleanupClientTransport 按完整 connTerminals 快照统一发一次整机断开事件
+	// （携带全部 terminalIds）。此处不发逐终端 session_end，避免前端把断线中
+	// 的子终端逐个删除，导致重连只能恢复根终端。
+	if entry := m.clients[connKey]; entry != nil && isTransportDead(entry.NetConn) {
+		m.mu.RUnlock()
+		return
+	}
 	m.mu.RUnlock()
 
 	if !m.disconnect(sessionId, expected) {
@@ -1452,6 +1496,13 @@ func (m *SSHManager) DisconnectAll() {
 // OpenTerminal 为已有连接创建新的终端通道
 // 复用同一个 SSH 客户端，创建新的 shell session
 func (m *SSHManager) OpenTerminal(sessionId string) (string, error) {
+	return m.OpenTerminalWithID(sessionId, "")
+}
+
+// OpenTerminalWithID 同 OpenTerminal，但可用指定 id 重开终端：
+// 断线重连时沿用旧 id，前端 xterm 不重挂，滚动历史与分屏布局得以保留。
+// preferredId 为空时随机生成。
+func (m *SSHManager) OpenTerminalWithID(sessionId string, preferredId string) (string, error) {
 	m.mu.RLock()
 	existing, ok := m.sessions[sessionId]
 	if !ok {
@@ -1467,12 +1518,19 @@ func (m *SSHManager) OpenTerminal(sessionId string) (string, error) {
 	terminalEncoding := existing.TerminalEncoding
 	m.mu.RUnlock()
 
-	// 生成新 session ID
-	randomId := make([]byte, 8)
-	if _, err := rand.Read(randomId); err != nil {
-		return "", fmt.Errorf("生成 session ID 失败: %w", err)
+	newId := strings.TrimSpace(preferredId)
+	if newId != "" {
+		if !validTerminalID(newId) {
+			return "", fmt.Errorf("终端 id 不合法")
+		}
+	} else {
+		// 生成新 session ID
+		randomId := make([]byte, 8)
+		if _, err := rand.Read(randomId); err != nil {
+			return "", fmt.Errorf("生成 session ID 失败: %w", err)
+		}
+		newId = fmt.Sprintf("term_%x", randomId)
 	}
-	newId := fmt.Sprintf("term_%x", randomId)
 	launchCmd, remoteHistoryActive := buildShellLaunchCommand(existing.ShellPath, existing.TerminalInitPath)
 
 	err := m.setupSession(context.Background(), entry.Client, connKey, newId, sessionId, launchCmd, remoteHistoryActive, existing.ShellPath, existing.TerminalInitPath, terminalEncoding)
@@ -1481,6 +1539,22 @@ func (m *SSHManager) OpenTerminal(sessionId string) (string, error) {
 	}
 
 	return newId, nil
+}
+
+// validTerminalID 限制终端 id 字符集：它会成为 map key 与 WebSocket 路径段，
+// 只允许字母数字与 _-，长度上限 64。
+func validTerminalID(id string) bool {
+	if id == "" || len(id) > 64 {
+		return false
+	}
+	for _, r := range id {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '_', r == '-':
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 func (m *SSHManager) executeCmdWithClient(client *ssh.Client, cmd string) (string, error) {

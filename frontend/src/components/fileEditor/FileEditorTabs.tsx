@@ -1,11 +1,12 @@
 import { X } from 'lucide-react';
+import { useTranslation } from '../../i18n.ts';
 import { cn } from '../../utils/cn.ts';
 import type { FileEditorFile } from './fileEditorTypes.ts';
 
 export interface FileEditorTabsProps {
   files: FileEditorFile[];
   activeFile?: FileEditorFile;
-  editedContents: Record<string, string>;
+  dirtyPaths: ReadonlySet<string>;
   onActivate: (path: string) => void;
   closeFileWithConfirm: (path: string) => Promise<void>;
 }
@@ -13,10 +14,11 @@ export interface FileEditorTabsProps {
 export function FileEditorTabs({
   files,
   activeFile,
-  editedContents,
+  dirtyPaths,
   onActivate,
   closeFileWithConfirm,
 }: FileEditorTabsProps) {
+  const { t } = useTranslation();
   if (files.length <= 1) return null;
 
   return (
@@ -24,8 +26,7 @@ export function FileEditorTabs({
       <div className="terminal-sub-tab-scroll">
         {files.map((f) => {
           const isActive = f.path === activeFile?.path;
-          const fEdited = editedContents[f.path];
-          const fModified = fEdited !== undefined && fEdited !== f.content;
+          const fModified = dirtyPaths.has(f.path);
           return (
             <div
               key={f.path}
@@ -44,8 +45,8 @@ export function FileEditorTabs({
                   void closeFileWithConfirm(f.path);
                 }}
                 className="terminal-sub-tab-close p-0.5 border-0 bg-transparent"
-                title="关闭"
-                aria-label="关闭"
+                title={t('关闭')}
+                aria-label={t('关闭')}
               >
                 <X size={11} />
               </button>

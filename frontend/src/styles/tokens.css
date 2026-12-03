@@ -132,9 +132,9 @@ svg[class*="lucide"] {
 
   /* ── 文本层级（primary > secondary > tertiary > muted） ── */
   --text-primary:    #eef3f9;
-  --text-secondary:  #c8d1dd;
-  --text-tertiary:   #a0aabc;
-  --text-muted:      #7a8698;
+  --text-secondary:  #d5dee9;
+  --text-tertiary:   #b4c0d0;
+  --text-muted:      #9daabd;
 
   /* ── 监控面板专用文字（比全局更清晰） ── */
   --probe-label:     #d8e0ea;
@@ -347,8 +347,8 @@ body.theme-light {
 
   --text-primary:    #111827;
   --text-secondary:  #334155;
-  --text-tertiary:   #526176;
-  --text-muted:      #6b7a8f;
+  --text-tertiary:   #475569;
+  --text-muted:      #4f5f75;
 
   /* File icons (light: deeper/saturated for contrast on light bg) */
   --file-icon-folder: #ca8a04;

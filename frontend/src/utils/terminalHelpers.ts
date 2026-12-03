@@ -3,6 +3,7 @@
 import type { Terminal as XTerm, IBufferLine, IBufferRange } from '@xterm/xterm';
 import { isDarkTerminalSurface, type TerminalTheme } from './theme.ts';
 import { parseCommandInputContext } from './terminalCommandAutocompleteParser.ts';
+import { warnDev } from './devLog';
 import * as AppGo from '../../wailsjs/go/wailsapp/App.js';
 
 export interface LineSegment {
@@ -71,7 +72,9 @@ export function getTerminalBufferSnapshotText(term: XTerm | null) {
 
 // 手写 URL 规则（不依赖 addon-web-links）；provider 负责点击，覆盖层负责常驻下划线
 // 排除 ; | 等 shell 分隔符，避免 curl ...sh;else 把后续命令粘进链接
-export const TERMINAL_URL_REGEX = /(https?|HTTPS?):[/]{2}[^\s"'!*(){}|\\^<>`;]*[^\s"':,.!?{}|\\^~[\]`()<>;]/;
+// 尾字符排除 ASCII 与全角标点：提示文案里的 `url`、url）： 不留进链接
+// 主体同样排除全角标点：不如「https://x/y；后续中文说明」会整段被吞进链接
+export const TERMINAL_URL_REGEX = /(https?|HTTPS?):[/]{2}[^\s"'!*(){}|\\^<>`;。，、；：！？（）【】《》「」『』“”‘’]*[^\s"':,.!?{}|\\^~[\]`()<>;。，、；：！？（）【】《》「」『』“”‘’]/;
 
 export function isTerminalHttpUrl(urlString: string) {
   try {
@@ -219,6 +222,11 @@ export function findTerminalHttpLinksOnLine(term: XTerm, bufferLineNumber: numbe
 export function isInteractivePromptText(value: unknown) {
   const text = String(value || '').trim()
   if (!text) return false
+  // 0) 带 --长选项 的一律是命令行调用，不是交互提问：
+  //    `bash reinstall.sh --hostname a --username b --password c --mirror https://…/`
+  //    既含 URL 的冒号（命中提问结构）又含 password/username 关键词，会被整条误判成
+  //    「等待输入」，历史与 OSC133 落库直接丢弃；交互提问里几乎不会出现 --word。
+  if (/(?:^|\s)--[A-Za-z]/.test(text)) return false
   // 1) 英文前缀：choose / select / enter / input / please enter / press enter ...
   if (/^(choose|select|enter|input|please enter|press enter|would you like|do you have|port to use)\b/i.test(text)) return true
   // 2) 中文前缀：含"请"的 + 常见安装脚本裸动词（设置/配置/指定/填写/输入/选择/确认/继续）
@@ -250,6 +258,7 @@ export function isInteractivePromptText(value: unknown) {
 // 从 xterm 可见缓冲区的"当前命令行"剥离提示符，返回真正执行的命令。
 // 兼容：
 //   - Linux user@host:path$ / # / %
+//   - fish 默认 user@host path> （结尾是 > 而不是 #$%）
 //   - PowerShell "PS C:\path>" 与 Windows CMD "C:\path>"
 //   - Starship/oh-my-posh 等自定义 prompt 的 Unicode 符号（❯ ➜ › » λ ƒ ψ）
 //   - Python/Node 等 REPL 的 >>> / ...
@@ -258,7 +267,25 @@ export function isInteractivePromptText(value: unknown) {
 export const SHELL_PROMPT_PREFIX_PATTERNS = [
   /^[\w.-]+@[\w.-]+:[^\n]*?[#$%]\s*/,    // user@host:path$ cmd
   /^\[[^\]]+\][#$%]\s*/,                 // [user@host dir]$ cmd
+  // fish 默认提示符：`user@host ~> cmd` / `user@host /deep/path> cmd`。
+  // 没有冒号、提示符结尾是 >，前两条都命中不了；不单独列出来的话整行（含提示符）
+  // 会被当成命令写进历史，Run Again 再把提示符当命令发给 shell（issue #423）。
+  //
+  // 必须排在下面的 `[#$%]` 通用形态之前（否则 `~> echo $HOME` 会先被通用形态
+  // 命中最靠后的 `$`，命令被切成 `HOME`），但必须带上前瞻 `(?![^>]*[#$%])`：
+  // 只认「第一个 > 之前没有 #$%」的行，否则 zsh 的 `%`、fish root 的 `#`、
+  // bash 的 `$` 这类提示符 + 带重定向的命令（`ls > out`）会被这条规则先吃掉。
+  // 非贪婪 `>` 保证命令内的重定向（`ls > out`）留在命令侧；`\s*` 让空提示符剥离成空。
+  /^(?![^>]*[#$%])[\w.-]+@[\w.-]+\s+[^\n]*?>\s*/,
   /^[\w.-]+@[\w.-]+\s+[^\n]*?[#$%]\s*/,  // root@host ~]# cmd
+  // 无 user@ 的 hostname:path 提示符：Alpine/BusyBox 默认 `localhost:~# cmd`、
+  // `localhost:/etc$ cmd`。冒号后必须是 ~ 或单个 /，排除 URL（`http://x/#y`）
+  // 与 `nginx: worker#1` 之类普通输出；非贪婪 + 紧跟提示符字符，命令内 `#` 不受影响。
+  /^[\w.-]+:(?:~|\/(?!\/))[^\n]*?[#$%]\s*/,
+  // 路径式提示符（无主机名）：`~ # cmd`、`/root # cmd`、`./src $ cmd`。
+  // 多行提示符的最后一行、以及 PS1 只写路径的 shell（zsh `%~ %#`、busybox）都是这种形态。
+  // 必须以 ~ / . 或绝对路径开头，避免把 `make # 注释` 之类的正常命令当提示符切掉。
+  /^(?:~|\/(?!\/)|\.{1,2}\/)[\w.@/-]*\s*[#$%]\s*/,
   /^[#$%]\s+/,                            // 极简：单独的 $/#/% 起命令
   // Windows：兼容 "PS C:\path>" 与裸 "C:\path>"，盘符/路径后以 > 结尾。
   // 行首可选 PS，后跟 X:\... 路径，再 > 与空格（空格可选，空提示符也匹配）。
@@ -272,14 +299,38 @@ export const SHELL_PROMPT_PREFIX_PATTERNS = [
 export function extractCommandFromBufferLine(line: string) {
   if (!line) return ''
   let t = String(line)
-  for (const re of SHELL_PROMPT_PREFIX_PATTERNS) {
-    const m = t.match(re)
-    if (m) {
-      t = t.slice(m[0].length)
-      break
+  // 提示符可能叠加（`➜  ~ # cmd`、`(venv) user@host:~$ cmd`）：重复剥离直到不再变化，
+  // 否则只剥掉外层装饰字形，路径式提示符 `~ #` 会残留在历史里。
+  for (let pass = 0; pass < 3; pass += 1) {
+    let matched = false
+    for (const re of SHELL_PROMPT_PREFIX_PATTERNS) {
+      const m = t.match(re)
+      if (m && m[0].length > 0) {
+        t = t.slice(m[0].length)
+        matched = true
+        break
+      }
     }
+    if (!matched) break
   }
   return t.trim()
+}
+
+if (import.meta.env.DEV) {
+  console.assert(extractCommandFromBufferLine('root@host:~$ ls') === 'ls', 'bash 提示符应剥离');
+  console.assert(extractCommandFromBufferLine('❯ ls') === 'ls', 'starship 提示符应剥离');
+  console.assert(extractCommandFromBufferLine('user@host ~> ls') === 'ls', 'fish 默认提示符应剥离');
+  console.assert(extractCommandFromBufferLine('user@host /a/b/c> ls') === 'ls', 'fish 深路径提示符应剥离');
+  console.assert(extractCommandFromBufferLine('user@host ~> ls > out.txt') === 'ls > out.txt', '命令内重定向不应被误切');
+  console.assert(extractCommandFromBufferLine('user@host ~> echo $HOME') === 'echo $HOME', '命令内的 $ 不应被误切');
+  console.assert(extractCommandFromBufferLine('user@host ~> ') === '', '空提示符应剥离成空');
+  console.assert(extractCommandFromBufferLine('localhost:~# tail -fn+1 /reinstall.log') === 'tail -fn+1 /reinstall.log', 'Alpine 提示符应剥离');
+  console.assert(extractCommandFromBufferLine('localhost:/etc$ ls') === 'ls', 'Alpine 路径提示符应剥离');
+  console.assert(extractCommandFromBufferLine('~ #     tail -fn+1 /var/log/syslog') === 'tail -fn+1 /var/log/syslog', '路径式提示符应剥离');
+  console.assert(extractCommandFromBufferLine('➜  ~ # tail -f x.log') === 'tail -f x.log', '叠加提示符应逐层剥离');
+  console.assert(extractCommandFromBufferLine('make # 注释') === 'make # 注释', '普通命令内的 # 不应被切');
+  console.assert(extractCommandFromBufferLine('http://example.com/#anchor') === 'http://example.com/#anchor', 'URL 不应被当成提示符');
+  console.assert(extractCommandFromBufferLine('git@github.com Permission denied') === 'git@github.com Permission denied', '非提示符行不应改动');
 }
 
 /**
@@ -307,6 +358,124 @@ if (import.meta.env.DEV) {
   console.assert(!isShellContinuationPromptLine('</root>'), 'HTML 输出行不应误判为续行提示符');
   console.assert(!isShellContinuationPromptLine('root@host:~#'), 'PS1 提示符不应误判为续行提示符');
   console.assert(!isShellContinuationPromptLine(''), '空行不应误判为续行提示符');
+}
+
+/**
+ * 宽松提示符识别：**只用于「逐行门控发送」判断上一条命令是否执行完**，
+ * 命令块/时间戳等 UI 仍走严格的 isShellPromptLine（避免改变既有分块行为）。
+ *
+ * 严格版只认 `user@host:path$` 一类，starship / oh-my-posh / powerlevel10k 这类
+ * 装饰字形提示符识别不到 → 粘贴多行时每行都要干等 2.5s 超时。这里补两类：
+ *   1. 行首（或行尾）是装饰性提示符字形：❯ ➜ › » λ ƒ ψ ▶ ▷ ❱ ❭ ⟩
+ *      这些字形几乎不会出现在普通命令输出里，再用行长上限兜住极端情况；
+ *   2. 带虚拟环境 / conda 前缀的传统提示符：`(venv) user@host:~$`
+ *      （严格版要求行首直接是 user@host，前缀会导致漏判）
+ * 宁可漏判（退回 2.5s 超时，与旧行为一致），也不要在命令还在跑时提前放行。
+ */
+export const LOOSE_PROMPT_GLYPHS = '❯➜›»λƒψ▶▷❱❭⟩';
+// 模块级复用：该判定在命令输出期间每个 onWriteParsed 都会跑，避免反复 new RegExp
+const LOOSE_PROMPT_HEAD_RE = new RegExp('^[' + LOOSE_PROMPT_GLYPHS + ']', 'u');
+const LOOSE_PROMPT_TAIL_RE = new RegExp('(?:^|\\s)[' + LOOSE_PROMPT_GLYPHS + '][=>]?$', 'u');
+
+export function isLooseShellPromptLine(text: string) {
+  const t = String(text || '').replace(/[\s\u00a0]+$/g, '')
+  if (!t) return false
+  // 1) 装饰字形在行首（光标通常就停在这行）：starship `❯ ` / oh-my-posh `λ ` 等
+  if (t.length <= 120 && LOOSE_PROMPT_HEAD_RE.test(t)) return true
+  // 2) 行尾是装饰字形，且前面是空白或 = >（排除 `f(λ)` `output»` 这类普通输出）
+  if (t.length <= 80 && LOOSE_PROMPT_TAIL_RE.test(t)) return true
+  // 3) fish 等 `user@host ~>` 形态（不带冒号，严格版漏判）
+  //    3a 空提示符：保持旧行为（行尾就是 > # $ %）
+  if (/^[\w.-]+@[\w.-]+\s+[^\n]{0,40}[>#$%]\s*$/.test(t)) return true
+  //    3b 带命令：`user@host ~> ls` / `user@host /a/b> tail -f`。
+  //       要求 `>` 紧邻路径字符（不认 `pkg@1.2.3 -> pkg@1.2.4` 这种箭头输出），
+  //       否则逐行门控会在命令还没跑完时提前放行下一行。
+  if (t.length <= 200 && /^[\w.-]+@[\w.-]+\s+[^\n]{0,120}[^\s\-=]>\s/.test(t)) return true
+  // 4) 带环境前缀的传统提示符：(venv) / (conda) (base) user@host:~$
+  if (/^(?:\([^)]{1,32}\)\s*)+[\w.-]+@[\w.-]+:[^\n]*?[#$%]/.test(t)) return true
+  // 5) Alpine/BusyBox 默认 hostname:path#（无 user@）
+  if (t.length <= 200 && /^[\w.-]+:(?:~|\/(?!\/))[^\n]*?[#$%](?:\s|$)/.test(t)) return true
+  // 6) 路径式提示符（无主机名）：`~ # cmd`、`/root # cmd`、`./src $ cmd`
+  if (t.length <= 200 && /^(?:~|\/(?!\/)|\.{1,2}\/)[\w.@/-]*\s*[#$%](?:\s|$)/.test(t)) return true
+  return false
+}
+
+if (import.meta.env.DEV) {
+  console.assert(isLooseShellPromptLine('❯ '), 'starship 提示符应识别');
+  console.assert(isLooseShellPromptLine('❯ ls -al'), '带命令的 starship 提示符应识别');
+  console.assert(isLooseShellPromptLine('➜  ~ '), 'oh-my-zsh 默认提示符应识别');
+  console.assert(isLooseShellPromptLine('λ '), 'λ 提示符应识别');
+  console.assert(isLooseShellPromptLine('~/proj on  main ❯'), '单行 starship 提示符应识别');
+  console.assert(isLooseShellPromptLine('user@host ~>'), 'fish 提示符应识别');
+  console.assert(isLooseShellPromptLine('user@host ~> ls'), '带命令的 fish 提示符应识别');
+  console.assert(isLooseShellPromptLine('user@host /a/very/deep/path> tail -f x.log'), 'fish 深路径+命令应识别');
+  console.assert(!isLooseShellPromptLine('pkg@1.2.3 -> pkg@1.2.4'), '箭头升级日志不应识别为提示符');
+  console.assert(!isLooseShellPromptLine('index@2 > total@1'), '带 > 的普通输出不应识别为提示符');
+  console.assert(isLooseShellPromptLine('(venv) user@host:~$ ls'), '带虚拟环境前缀的提示符应识别');
+  console.assert(isLooseShellPromptLine('localhost:~# tail -f x.log'), 'Alpine 提示符应识别');
+  console.assert(isLooseShellPromptLine('~ # tail -f x.log'), '路径式提示符应识别');
+  console.assert(!isLooseShellPromptLine('http://example.com/#anchor'), 'URL 不应识别为提示符');
+  console.assert(!isInteractivePromptText('bash reinstall.sh ubuntu 26.04 --hostname demo --username root --password example-pass --mirror https://mirrors.example.com/'), '带 --长选项的命令不应判为交互提问');
+  console.assert(isInteractivePromptText('请输入面板端口 (默认 8888):'), '交互提问仍应识别');
+  console.assert(!isLooseShellPromptLine('123456'), '普通输出不应识别');
+  console.assert(!isLooseShellPromptLine('✓ built in 4.90s'), '构建输出不应识别');
+  console.assert(!isLooseShellPromptLine('$ hello'), '行首 $ 的普通输出不应识别');
+  console.assert(!isLooseShellPromptLine('f(λ)'), '括号内 λ 不应识别');
+  console.assert(!isLooseShellPromptLine('output»'), '紧贴文字的 » 不应识别');
+  console.assert(!isLooseShellPromptLine('❯ ' + 'x'.repeat(150)), '超长行不应识别');
+  console.assert(!isLooseShellPromptLine(''), '空行不应识别');
+}
+
+/** 命令块折叠后写回的摘要行（`⋯ 12 lines`），扫描提示符时要排除。 */
+export function isCollapseSummaryLine(text: string) {
+  return /^⋯\s+\d+\s+lines\s*$/.test(String(text || '').trim())
+}
+
+/**
+ * 行首是 shell 提示符（后面可跟命令）—— 命令块分块 / 时间戳 / 「命令执行完成」
+ * 判定都用它。不能要求「整行以 # 结尾」，否则 `root@host:~# ping` 识别不到。
+ */
+export function isShellPromptLine(text: string) {
+  const t = String(text || '').replace(/\s+$/g, '')
+  if (!t || t.length < 2 || isCollapseSummaryLine(t)) return false
+  // user@host:path# cmd  /  user@host:path$ cmd
+  if (/^[\w.-]+@[\w.-]+:[^\n]*?[#$](?:\s+|$)/.test(t)) return true
+  // [user@host dir]$ cmd
+  if (/^\[[^\]]+\][#$%](?:\s+|$)/.test(t)) return true
+  // root@host ~]# cmd 一类
+  if (/^[\w.-]+@[\w.-]+\s+[^\n]*[#$%](?:\s+|$)/.test(t)) return true
+  // Alpine/BusyBox 默认 hostname:path# cmd（无 user@）；同 extract 排除 URL 与普通冒号输出
+  if (/^[\w.-]+:(?:~|\/(?!\/))[^\n]*?[#$%](?:\s+|$)/.test(t)) return true
+  // 路径式提示符（无主机名）：`~ # cmd`、`/root # cmd`、`./src $ cmd`
+  if (/^(?:~|\/(?!\/)|\.{1,2}\/)[\w.@/-]*\s*[#$%](?:\s+|$)/.test(t)) return true
+  // fish 默认提示符 `user@host ~> cmd` / `user@host /a/b> cmd`：`>` 紧邻路径字符，
+  // 不认 `pkg@1.2.3 -> pkg@1.2.4` 这类箭头输出，避免把普通输出当成命令块起点
+  if (/^[\w.-]+@[\w.-]+\s+[^\n]*[^\s\-=]>(?:\s+|$)/.test(t)) return true
+  // Windows 本机终端：PowerShell "PS C:\path> cmd" / CMD "C:\path> cmd"。
+  // 不识别时多行粘贴/命令输入栏的逐行门控只能干等 2.5s 超时（每行一次）。
+  if (/^(?:PS\s+)?[A-Za-z]:[\\/][^\n]*?>(?:\s|$)/.test(t)) return true
+  // 极简：以 #/$ 单独起命令（少见）
+  if (/^[#$]\s+\S/.test(t)) return true
+  return false
+}
+
+if (import.meta.env.DEV) {
+  console.assert(isShellPromptLine('root@host:~# ping'), 'bash root 提示符应识别')
+  console.assert(isShellPromptLine('root@host:~$ ls'), 'bash 普通提示符应识别')
+  console.assert(isShellPromptLine('user@host ~]# ls'), 'root@host ~]# 形态应识别')
+  console.assert(isShellPromptLine('user@host ~>'), 'fish 空提示符应识别')
+  console.assert(isShellPromptLine('user@host ~> ls'), 'fish 带命令提示符应识别')
+  console.assert(isShellPromptLine('user@host /a/b/c> ls'), 'fish 深路径提示符应识别')
+  console.assert(isShellPromptLine('localhost:~# tail -f x.log'), 'Alpine 提示符应识别')
+  console.assert(isShellPromptLine('~ # tail -f x.log'), '路径式提示符应识别')
+  console.assert(!isShellPromptLine('~'), '单独波浪号不应识别为路径式提示符')
+  console.assert(!isShellPromptLine('http://example.com/#anchor'), 'URL 不应识别为提示符')
+  console.assert(isShellPromptLine('PS C:\\Users\\me> dir'), 'PowerShell 提示符应识别')
+  console.assert(!isShellPromptLine('total 24'), '普通输出不应识别')
+  console.assert(!isShellPromptLine('pkg@1.2.3 -> pkg@1.2.4'), '箭头升级日志不应识别为提示符')
+  console.assert(!isShellPromptLine('index@2 > total@1'), '带 > 的普通输出不应识别为提示符')
+  console.assert(!isShellPromptLine('⋯ 12 lines'), '折叠摘要行不应识别')
+  console.assert(!isShellPromptLine('~'), '单独波浪号不应识别')
 }
 
 export function splitTrailingIncompleteEscapeSequence(input: string) {
@@ -475,19 +644,49 @@ export function normalizeTerminalPasteText(text: string) {
 }
 
 /**
- * 单行粘贴且剪贴板带尾部换行（如从网页复制 "ping x\n"）→ 粘贴后自动执行；
- * 多行内容永远整块插入不执行（issue #379）。与 normalizeTerminalPasteText 搭配使用：
- * payload 为 normalize 后的文本，多行（含 \r）或原文无尾换行时不自动执行。
+ * 粘贴计划：把剪贴板原文归一化成 PTY 输入，并决定哪些行要执行。
+ *
+ * 对齐主流终端的「换行即发令枪」：粘贴文本里每个换行都会让 shell 执行上一行。
+ * 最后一行是否执行，取决于剪贴板原文是否以换行结尾（真实终端里末尾那个 \n
+ * 就是最后多按的一次回车）：
+ * - 有尾换行：每一行都执行（含最后一行）；
+ * - 无尾换行：执行前 N-1 行，最后一行只键入留在提示符，由用户决定是否回车；
+ * - 单行：只插入不执行；剪贴板以换行结尾时补一次回车（保持旧的单行语义）。
+ * payload 已清掉尾部连续空行，避免一次粘贴连发多个空回车。
  */
-export function shouldAutoExecutePaste(payload: string, rawText: string) {
-  return payload !== '' && !payload.includes('\r') && /[\r\n]$/.test(rawText)
+export function planTerminalPaste(text: string): {
+  /** 归一化后的待写入文本（行分隔为 \r、无尾部回车） */
+  payload: string;
+  /** 是否包含换行（即多行粘贴） */
+  multiline: boolean;
+  /** 多行且剪贴板以换行结尾：末行也要执行（全部行都以 \r 提交） */
+  executeAll: boolean;
+  /** 单行粘贴写入后是否应补一次回车（多行由调用方单独处理，固定为 false） */
+  execute: boolean;
+} {
+  const raw = String(text ?? '');
+  const payload = normalizeTerminalPasteText(raw);
+  const multiline = payload.includes('\r');
+  const trailingNewline = /[\r\n]$/.test(raw);
+  return {
+    payload,
+    multiline,
+    executeAll: multiline && trailingNewline,
+    execute: payload !== '' && !multiline && trailingNewline,
+  };
 }
 
 if (import.meta.env.DEV) {
-  console.assert(shouldAutoExecutePaste('ping 662662.xyz', 'ping 662662.xyz\n'), '单行+尾换行应自动执行');
-  console.assert(!shouldAutoExecutePaste('ping 662662.xyz', 'ping 662662.xyz'), '无尾换行不应自动执行');
-  console.assert(!shouldAutoExecutePaste('a\rb\n', 'a\nb\n'), '多行不应自动执行');
-  console.assert(!shouldAutoExecutePaste('', '\n'), '空内容不应自动执行');
+  const multi = planTerminalPaste('echo 123456\n echo 123456\n echo 123456\n');
+  console.assert(multi.multiline, '多行应识别为多行粘贴');
+  console.assert(multi.payload === 'echo 123456\r echo 123456\r echo 123456', '多行应归一为 \r 分隔并清尾');
+  console.assert(multi.executeAll, '多行且带尾换行时末行也要执行');
+  const multiNoTail = planTerminalPaste('echo 123456\n echo 123456\n echo 123456');
+  console.assert(multiNoTail.multiline && !multiNoTail.executeAll, '多行无尾换行时末行保留待回车');
+  const single = planTerminalPaste('ls -al');
+  console.assert(!single.multiline && !single.execute, '单行无尾换行只插入不执行');
+  console.assert(planTerminalPaste('ls\n').execute, '单行+尾换行应自动执行');
+  console.assert(planTerminalPaste('\n').payload === '', '纯空行不应产生输入');
 }
 
 /**
@@ -505,8 +704,18 @@ if (import.meta.env.DEV) {
  * 不识别 PS2 时 heredoc 每行只能干等 timeoutMs 超时，表现为内容“一点一点”慢速出现。
  * timeoutMs 兜底防提示符识别失效卡死；
  * send 返回 false(断连等)即中止；返回的 cancel 用于清除未完成链。
- * 注意：远端已开 2004 时粘贴走 term.paste 包裹整块透传，不经此发送器。
+ * 可选 pendingTail：队列里各行执行完、提示符回归后，把最后一行只"键入"不回车，
+ * 交由用户决定是否执行（Windows Terminal 风格的多行粘贴末行保留）。
  */
+export interface GatedLineSenderApi {
+  /** 开始发送：lines 逐行执行（各补 \r），pendingTail 最后只键入、不补回车 */
+  start: (lines: string[], pendingTail?: string) => void;
+  /** 丢弃剩余行（新粘贴 / 组件卸载） */
+  cancel: () => void;
+  /** 立即把剩余行一次性发完（用户手工输入打断粘贴时用，避免静默丢行） */
+  flush: () => void;
+}
+
 export function createGatedLineSender(opts: {
   send: (chunk: string) => boolean;
   armCommandFinish: () => void;
@@ -515,9 +724,10 @@ export function createGatedLineSender(opts: {
   /** 返回本终端 id；与 detail.terminalId 不符的事件忽略(同服务器多终端窗格隔离) */
   getTerminalId?: () => string;
   timeoutMs?: number;
-}): (lines: string[]) => () => void {
+}): GatedLineSenderApi {
   const timeoutMs = opts.timeoutMs ?? 2500;
   let queue: string[] = [];
+  let pendingTail = '';
   let stopped = false;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let listener: ((e: Event) => void) | null = null;
@@ -538,16 +748,30 @@ export function createGatedLineSender(opts: {
   const cancel = () => {
     stopped = true;
     queue = [];
+    pendingTail = '';
     releaseGate();
   };
   const sendNext = () => {
     if (stopped) return;
     releaseGate();
     const line = queue.shift();
-    if (line === undefined) return;
+    if (line === undefined) {
+      // 队列执行完：末行只键入、不补回车，等用户自己按回车（执行权交还用户）
+      if (pendingTail !== '') {
+        const tail = pendingTail;
+        pendingTail = '';
+        opts.send(tail);
+      }
+      return;
+    }
     if (!opts.send(line + '\r')) { stopped = true; return; }
     opts.armCommandFinish();
-    timer = setTimeout(sendNext, timeoutMs);
+    timer = setTimeout(() => {
+      // 超时兜底：提示符没被识别（starship/oh-my-posh 等自定义提示符）才会走到这里，
+      // 每行白等 timeoutMs。DEV 下显式告警，便于定位「粘贴一行一行很慢」的问题。
+      if (import.meta.env.DEV) warnDev('[Terminal] 提示符未被识别，逐行发送超时放行（自定义提示符？）');
+      sendNext();
+    }, timeoutMs);
     const onFinished = (e: Event) => {
       if (!isOwnEvent(e)) return;
       releaseGate();
@@ -557,7 +781,7 @@ export function createGatedLineSender(opts: {
     window.addEventListener('ssh-command-finished', onFinished);
     window.addEventListener('ssh-continuation-ready', onFinished);
   };
-  return (lines: string[]) => {
+  const start = (lines: string[], tail = '') => {
     cancel();
     stopped = false;
     // 尾部空行剥掉(等效 normalizeTerminalPasteText 清尾回车，防多敲空回车连发)；
@@ -565,9 +789,30 @@ export function createGatedLineSender(opts: {
     let end = lines.length;
     while (end > 0 && lines[end - 1] === '') end -= 1;
     queue = lines.slice(0, end);
+    pendingTail = tail;
     sendNext();
-    return cancel;
   };
+  // 立即发完剩余行：真实终端里粘贴的字节本来就已经全部进了 PTY，用户此时输入
+  // 只会排在粘贴内容之后。这里把剩余行一次性补发，保证「输入打断粘贴」不丢命令。
+  const flush = () => {
+    if (!queue.length && pendingTail === '') { releaseGate(); return; }
+    const rest = queue;
+    const tail = pendingTail;
+    queue = [];
+    pendingTail = '';
+    stopped = true;
+    releaseGate();
+    let sentSomething = false;
+    for (const line of rest) {
+      if (!opts.send(line + '\r')) return;
+      sentSomething = true;
+    }
+    if (tail !== '') opts.send(tail);
+    // 补发的行同样要等命令完成（文件管理器按需刷新 / 命令块闭合），否则这批命令
+    // 的提示符回归事件会因为不在等待态而被丢掉。
+    if (sentSomething) opts.armCommandFinish();
+  };
+  return { start, cancel, flush };
 }
 
 /**
@@ -583,6 +828,21 @@ export async function readClipboardText(): Promise<string> {
     // 非 Wails 环境，回退
   }
   return navigator.clipboard.readText();
+}
+
+/**
+ * 写入剪贴板：优先 Wails 原生剪贴板接口，绕开 WebView2 下 navigator.clipboard.writeText()
+ * 因焦点/权限静默失败导致「点了复制却没内容」；非 Wails 运行时（浏览器 dev）回退 Clipboard API。
+ */
+export async function writeClipboardText(text: string): Promise<void> {
+  try {
+    const { ClipboardSetText } = await import('../../wailsjs/runtime/runtime.js');
+    await ClipboardSetText(text);
+    return;
+  } catch {
+    // 非 Wails 环境，回退
+  }
+  await navigator.clipboard.writeText(text);
 }
 
 /** 终端控制信号字节（SIGINT/EOF/SIGTSTP/清行），按键热路径复用，避免每次 keydown 分配 */
