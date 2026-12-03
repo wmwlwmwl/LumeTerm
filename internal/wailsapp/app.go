@@ -118,6 +118,7 @@ type App struct {
 	liveWorkspaceState      string
 	externalEdit            *externaledit.Manager
 	icon                    []byte
+	tray                    *application.SystemTray // wails 内置托盘（替代 energye/systray），由 run.go setupSystray 填充
 	mcpReporter             *mcpActivityReporter
 }
 
@@ -184,7 +185,8 @@ func (a *App) ServiceStartup(ctx context.Context, _ application.ServiceOptions) 
 	// macOS: 窗口隐藏到托盘后，点 Dock 图标恢复窗口。
 	// Wails 的 AppDelegate 未实现 applicationShouldHandleReopen:hasVisibleWindows:。
 	platformruntime.SetupDockReopenHandler(func() { forceShowWindow() })
-	platformruntime.StartSystray(func() { setupSystray(a) })
+	// 托盘已改用 wails 内置 SystemTray，在 run.go 的 Run() 内于 application.New 之后创建，
+	// 不再需要独立的事件循环线程。
 	// 启动单实例 socket：二次启动会发 show 指令，经 forceShowWindow 走托盘同一路径唤起主窗口。
 	platformruntime.StartSingletonServer(func() { forceShowWindow() })
 	return nil

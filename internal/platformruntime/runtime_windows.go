@@ -3,19 +3,16 @@
 package platformruntime
 
 import (
-	"log"
 	"lumeterm/internal/apppaths"
 	"os"
 	"sync"
 	"syscall"
 	"unsafe"
-
 )
 
 var (
 	user32                       = syscall.NewLazyDLL("user32.dll")
 	kernel32                     = syscall.NewLazyDLL("kernel32.dll")
-	shell32                      = syscall.NewLazyDLL("shell32.dll")
 	procEnumWindows              = user32.NewProc("EnumWindows")
 	procGetClassNameW            = user32.NewProc("GetClassNameW")
 	procGetWindowThreadProcessId = user32.NewProc("GetWindowThreadProcessId")
@@ -24,7 +21,6 @@ var (
 	procIsWindowVisible          = user32.NewProc("IsWindowVisible")
 	procShowWindow               = user32.NewProc("ShowWindow")
 	procShowWindowAsync          = user32.NewProc("ShowWindowAsync")
-	procPostMessage              = user32.NewProc("PostMessageW")
 	procSetForegroundWindow      = user32.NewProc("SetForegroundWindow")
 	procBringWindowToTop         = user32.NewProc("BringWindowToTop")
 	procSetFocus                 = user32.NewProc("SetFocus")
@@ -39,7 +35,6 @@ var (
 	procSendMessageTimeoutW      = user32.NewProc("SendMessageTimeoutW")
 	procGetCurrentThreadId       = kernel32.NewProc("GetCurrentThreadId")
 	procGetCurrentProcessId      = kernel32.NewProc("GetCurrentProcessId")
-	procShellNotifyIconW         = shell32.NewProc("Shell_NotifyIconW")
 	procIsZoomed                 = user32.NewProc("IsZoomed")
 	comctl32                     = syscall.NewLazyDLL("comctl32.dll")
 	procSetWindowSubclass        = comctl32.NewProc("SetWindowSubclass")
@@ -71,13 +66,12 @@ const (
 	// LockSetForegroundWindow
 	lsfwUnlock = 2
 	// AllowSetForegroundWindow(-1) = ASFW_ANY
-	asfwAny   = ^uint32(0)
-	nimDelete = 0x00000002
-	// energye/systray 固定 uID=100；NIM_DELETE 靠 hWnd+uID 定位图标
-	systrayIconID   = 100
+	asfwAny         = ^uint32(0)
 	mainWindowTitle = "LumeTerm"
-	wailsFormClass  = "winc_Form"
-	systrayClass    = "SystrayClass"
+	// wails v3 主窗口类名（application.Options.Windows.WndClass 默认值）。
+	// v2 时代是 "winc_Form"，v3 已改名；托盘隐藏窗虽共用此类名，
+	// 但它挂在 HWND_MESSAGE 下（消息专用窗），EnumWindows 枚举不到，无需排除。
+	wailsFormClass = "WailsWebviewWindow"
 	// SendMessageTimeoutW
 	wmGetText       = 13
 	wmGetTextLength = 14
@@ -87,102 +81,6 @@ const (
 	// 限时读取窗口标题用 SendMessageTimeoutW(WM_GETTEXT)，最长等 windowTextTimeout。
 	windowTextTimeout = 200
 )
-
-// trayNotifyIconData 对齐官方 NOTIFYICONDATA（uTimeout/uVersion 为 union，占 4 字节）。
-// 仅用于退出时同步 NIM_DELETE；定位图标只靠 hWnd + uID。
-type trayNotifyIconData struct {
-	Size            uint32
-	Wnd             uintptr
-	ID              uint32
-	Flags           uint32
-	CallbackMessage uint32
-	Icon            uintptr
-	Tip             [128]uint16
-	State           uint32
-	StateMask       uint32
-	Info            [256]uint16
-	Timeout         uint32
-	InfoTitle       [64]uint16
-	InfoFlags       uint32
-	GuidItem        [16]byte
-	BalloonIcon     uintptr
-}
-
-var (
-	cachedSystrayHWND     syscall.Handle
-	cachedSystrayHWNDLock sync.Mutex
-)
-
-// systraySearchCtx 携带 SystrayClass 窗口搜索状态，经 EnumWindows 的 lParam 传入回调。
-type systraySearchCtx struct {
-	matchPID uint32
-	found    syscall.Handle
-}
-
-// systrayEnumCallback 必须是包级唯一实例：syscall.NewCallback 在 Windows 上有
-// 进程级数量上限（约 2000），在函数体内每次调用都新建，长期运行会触发
-// "too many callbacks" panic。回调无闭包状态，搜索数据经 lParam 传递。
-var systrayEnumCallback = syscall.NewCallback(func(hwnd syscall.Handle, lParam uintptr) uintptr {
-	// uintptr 不能直接还原 unsafe.Pointer（go vet 禁止）；经 lParam 自身地址
-	// 间接转译。EnumWindows 同步执行，ctx 在调用方栈上存活，生命周期安全。
-	ctx := (*systraySearchCtx)(*(*unsafe.Pointer)(unsafe.Pointer(&lParam)))
-	if windowClass(hwnd) != systrayClass {
-		return 1
-	}
-	if ctx.matchPID != 0 {
-		var pid uint32
-		procGetWindowThreadProcessId.Call(uintptr(hwnd), uintptr(unsafe.Pointer(&pid)))
-		if pid != ctx.matchPID {
-			return 1
-		}
-	}
-	ctx.found = hwnd
-	return 0
-})
-
-// findSystrayHWND 找本进程 energye 托盘隐藏窗（class=SystrayClass）
-func findSystrayHWND(matchPID uint32) syscall.Handle {
-	cachedSystrayHWNDLock.Lock()
-	defer cachedSystrayHWNDLock.Unlock()
-
-	// 优先检查缓存的句柄。句柄销毁后数值可能被系统复用（可能落到本进程的
-	// 其它窗口上），仅校验 PID 不够，必须 PID + 窗口类双重校验；
-	// 任一不符说明缓存已失效，清掉回退全量枚举。
-	if matchPID == 0 || matchPID == uint32(os.Getpid()) {
-		if cachedSystrayHWND != 0 {
-			var pid uint32
-			procGetWindowThreadProcessId.Call(uintptr(cachedSystrayHWND), uintptr(unsafe.Pointer(&pid)))
-			if pid == uint32(os.Getpid()) && windowClass(cachedSystrayHWND) == systrayClass {
-				return cachedSystrayHWND
-			}
-			cachedSystrayHWND = 0
-		}
-	}
-
-	ctx := systraySearchCtx{matchPID: matchPID}
-	procEnumWindows.Call(systrayEnumCallback, uintptr(unsafe.Pointer(&ctx)))
-	if (matchPID == 0 || matchPID == uint32(os.Getpid())) && ctx.found != 0 {
-		cachedSystrayHWND = ctx.found
-	}
-	return ctx.found
-}
-
-// removeTrayIconSync 退出前同步删托盘图标。
-// energye 的 systray.Quit 只 PostMessage(WM_CLOSE)，NIM_DELETE 异步；
-// 进程若先退出，Shell 会留下幽灵图标，鼠标扫过托盘才消失。
-func RemoveTrayIconSync() {
-	pid, _, _ := procGetCurrentProcessId.Call()
-	hwnd := findSystrayHWND(uint32(pid))
-	if hwnd == 0 {
-		return
-	}
-	nid := trayNotifyIconData{
-		Wnd: uintptr(hwnd),
-		ID:  systrayIconID,
-	}
-	nid.Size = uint32(unsafe.Sizeof(nid))
-	_, _, _ = procShellNotifyIconW.Call(uintptr(nimDelete), uintptr(unsafe.Pointer(&nid)))
-}
 
 // windowText 限时读取窗口标题（跨进程路径：二次启动唤醒已有实例时使用）。
 // GetWindowTextW 会向目标窗口线程同步发送 WM_GETTEXT 并等待回复，
@@ -327,9 +225,6 @@ var mainWindowEnumCallback = syscall.NewCallback(func(hwnd syscall.Handle, lPara
 		return 1
 	}
 	class := windowClass(hwnd)
-	if class == systrayClass {
-		return 1
-	}
 	if ctx.matchPID != 0 {
 		var pid uint32
 		procGetWindowThreadProcessId.Call(uintptr(hwnd), uintptr(unsafe.Pointer(&pid)))
@@ -420,35 +315,6 @@ func findAndShowWindow() {
 	cands := findMainWindowCandidates(0)
 	if hwnd := pickBestMainWindow(cands); hwnd != 0 {
 		activateHWND(hwnd)
-	}
-}
-
-// PrepareTrayMenu 托盘右键菜单弹出前调用。
-// energye ShowMenu 内部会对托盘隐藏窗 SetForegroundWindow 再 TrackPopupMenu；
-// 久置后前台被拒时菜单直接不显示。这里先解锁前台并激活托盘窗。
-func PrepareTrayMenu() {
-	_, _, _ = procLockSetForegroundWindow.Call(uintptr(lsfwUnlock))
-	_, _, _ = procAllowSetForegroundWindow.Call(uintptr(asfwAny))
-	pid, _, _ := procGetCurrentProcessId.Call()
-	hwnd := findSystrayHWND(uint32(pid))
-	if hwnd == 0 {
-		log.Printf("[Systray] PrepareTrayMenu: SystrayClass HWND not found for PID %d", pid)
-		return
-	}
-	fgRes, _, fgErr := procSetForegroundWindow.Call(uintptr(hwnd))
-	topRes, _, topErr := procBringWindowToTop.Call(uintptr(hwnd))
-	log.Printf("[Systray] PrepareTrayMenu: hwnd=0x%x, SetForegroundWindow=%v (err=%v), BringWindowToTop=%v (err=%v)",
-		hwnd, fgRes != 0, fgErr, topRes != 0, topErr)
-}
-
-// AfterTrayMenu 托盘右键菜单关闭后调用（发送 WM_NULL 确保 Windows Shell 清理菜单状态）。
-func AfterTrayMenu() {
-	pid, _, _ := procGetCurrentProcessId.Call()
-	hwnd := findSystrayHWND(uint32(pid))
-	if hwnd != 0 {
-		const wmNull = 0x0000
-		procPostMessage.Call(uintptr(hwnd), uintptr(wmNull), 0, 0)
-		log.Printf("[Systray] AfterTrayMenu: posted WM_NULL to hwnd 0x%x", hwnd)
 	}
 }
 

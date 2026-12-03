@@ -19,7 +19,6 @@ import (
 	"lumeterm/internal/mcpbridge"
 	"lumeterm/internal/platformruntime"
 
-	"github.com/energye/systray"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
 )
@@ -28,13 +27,13 @@ import (
 // 不先 Restore 再 Show 会失败的场景：久置后 Show 失败会把窗口永久卡在隐藏态。
 // 先走平台原生激活抢前台（Windows 久置后 SetForeground 常被拒），再异步走 Wails 恢复。
 // 原生激活放前后各一次：覆盖「仅最小化」和「托盘隐藏」两种状态。
-// ponytail: 托盘消息线程只做调度，绝不在这里同步执行窗口调用。
-// energye/systray 的 wndProc 在托盘线程上同步回调 onClick；若同步执行
-// platformruntime.ForceShowWindow（内部含 EnumWindows/ShowWindow/
+// ponytail: 托盘回调只做调度，绝不在这里同步执行窗口调用。
+// wails 内置托盘（此前为 energye/systray）的点击回调在托盘/主消息线程上同步触发；
+// 若同步执行 platformruntime.ForceShowWindow（内部含 EnumWindows/ShowWindow/
 // SetWindowPos/SetForegroundWindow/RedrawWindow 等向主窗口线程的
-// 消息发送，无超时），主线程一旦卡死（SSH 断线等）托盘线程会无限期阻塞，
+// 消息发送，无超时），主线程一旦卡死（SSH 断线等）消息泵会无限期阻塞，
 // 单击/双击/右键全部无响应，只能重启软件恢复。全部异步化后即使窗口操作
-// 阻塞，托盘消息泵也能立即返回继续响应。
+// 阻塞，消息泵也能立即返回继续响应。
 func forceShowWindow() {
 	defer func() { recover() }()
 	go func() {
@@ -58,59 +57,48 @@ func forceShowWindow() {
 
 var systrayOnce sync.Once
 
-func setupSystray(app *App) {
+// setupSystray 用 wails 内置 SystemTray 创建托盘，替代第三方 energye/systray
+// （上游 wails#6375 判定第三方托盘引发的退出竞态不在支持范围，只支持内置托盘）。
+// 须在 wailsApp.Run 之前调用：SystemTray.New 经 runOrDeferToAppRun 挂起，
+// 事件循环启动后自动 Run，图标出现时机与旧实现（ServiceStartup 内启动）基本一致。
+func setupSystray(app *App, wailsApp *application.App) {
 	systrayOnce.Do(func() {
-		log.Println("[Systray] setupSystray initializing...")
-		systray.SetIcon(app.icon)
-		systray.SetTitle("LumeTerm")
-		systray.SetTooltip("LumeTerm")
+		log.Println("[Systray] setupSystray initializing... (wails built-in SystemTray)")
+		tray := wailsApp.SystemTray.New()
+		tray.SetIcon(app.icon)
+		// macOS：托盘图标旁文本（等价旧 SetTitle）；Windows/Linux 无侧文本，
+		// 仅作 tooltip 兜底（tooltipOrLabel）。
+		tray.SetLabel("LumeTerm")
+		tray.SetTooltip("LumeTerm")
 
-		mShow := systray.AddMenuItem("显示主窗口", "Show Main Window")
-		mQuit := systray.AddMenuItem("完全退出", "Quit LumeTerm")
-
-		showMain := func() {
-			log.Println("[Systray] showMain invoked, awakening main window")
-			forceShowWindow()
-		}
-
-		if runtime.GOOS == "darwin" {
-			// macOS: CreateMenu 将菜单永久挂到 statusItem，
-			// 左键点托盘图标自动弹菜单（macOS 惯例）。
-			// 不调 SetOnClick/SetOnRClick：enableOnClick 会覆盖菜单行为，
-			// 且库注释明确 ShowMenu() 在 macOS 只支持 OnRClick 回调内调用。
-			systray.CreateMenu()
-			log.Println("[Systray] macOS CreateMenu configured")
-		} else {
-			// Windows/Linux: 左键直接显示窗口
-			systray.SetOnClick(func(menu systray.IMenu) {
-				log.Println("[Systray] Left click received, showing main window")
-				showMain()
-			})
-			// 右键弹菜单；Windows 久置后 TrackPopupMenu 常因前台锁不弹出，
-			// 先解锁再 ShowMenu。
-			systray.SetOnRClick(func(menu systray.IMenu) {
-				log.Println("[Systray] Right click received, preparing tray menu")
-				platformruntime.PrepareTrayMenu()
-				if err := menu.ShowMenu(); err != nil {
-					log.Printf("[Systray] ShowMenu returned: %v", err)
-				} else {
-					log.Println("[Systray] ShowMenu completed successfully")
-				}
-				platformruntime.AfterTrayMenu()
-			})
-			log.Println("[Systray] Windows/Linux SetOnClick and SetOnRClick configured")
-		}
-
-		mShow.Click(func() {
+		menu := application.NewMenu()
+		menu.Add("显示主窗口").OnClick(func(*application.Context) {
 			log.Println("[Systray] Menu item 'Show Main Window' clicked")
-			showMain()
+			forceShowWindow()
 		})
-
-		mQuit.Click(func() {
+		menu.Add("完全退出").OnClick(func(*application.Context) {
 			log.Println("[Systray] Menu item 'Quit LumeTerm' clicked")
 			app.DoQuit()
 		})
+		tray.SetMenu(menu)
 
+		if runtime.GOOS == "darwin" {
+			// macOS 惯例：左键/右键均弹菜单（等价旧 CreateMenu 行为）。
+			// 不设 OnClick：默认 clickHandler 在无挂靠窗口时 OpenMenu；
+			// rightClickHandler 经 applySmartDefaults 自动设为 ShowMenu。
+			log.Println("[Systray] macOS menu-on-click (default) configured")
+		} else {
+			// Windows/Linux：左键直接显示窗口；右键不设处理器，默认弹菜单
+			// （wails 的 Win32Menu.ShowAt 弹菜单前自带 SetForegroundWindow，
+			// 不再需要 energye 时代的 PrepareTrayMenu 前台解锁 hack）。
+			tray.OnClick(func() {
+				log.Println("[Systray] Left click received, showing main window")
+				forceShowWindow()
+			})
+			log.Println("[Systray] Windows/Linux OnClick configured, right click defaults to menu")
+		}
+
+		app.tray = tray
 		log.Println("[Systray] setupSystray completed successfully")
 	})
 }
@@ -258,15 +246,15 @@ func Run(assets embed.FS, icon []byte) {
 	app := NewApp()
 	app.icon = icon
 
-	systrayEnd := platformruntime.PrepareSystray(func() { setupSystray(app) })
-
-	// 退出时先同步删托盘图标，再 systray.Quit。
-	// Windows 上纯异步 Quit 常在 NIM_DELETE 前进程已死，留下幽灵图标。
+	// 退出编排：托盘 Destroy 内部同步 NIM_DELETE 删图标再拆窗，避免幽灵图标
+	// （等价旧 RemoveTrayIconSync + systray.Quit）。tray 由 setupSystray 稍后填充，
+	// 闭包在退出时才读，因此可先声明。
 	var trayCleanupOnce sync.Once
 	cleanupTray := func() {
 		trayCleanupOnce.Do(func() {
-			platformruntime.RemoveTrayIconSync()
-			systrayEnd()
+			if app.tray != nil {
+				app.tray.Destroy()
+			}
 		})
 	}
 	app.onBeforeQuit = cleanupTray
@@ -299,6 +287,10 @@ func Run(assets embed.FS, icon []byte) {
 			cleanupTray()
 		},
 	})
+
+	// 托盘改用 wails 内置 SystemTray（替代 energye/systray，见 setupSystray 注释）：
+	// New 会被挂起（runOrDeferToAppRun），事件循环启动后自动 Run。
+	setupSystray(app, wailsApp)
 
 	// 根据屏幕分辨率自适应窗口大小（Windows 上按屏幕 90% 收缩，其它平台原样返回）
 	width, height := platformruntime.AdjustWindowSize(1440, 900)
