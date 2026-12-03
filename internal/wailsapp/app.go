@@ -267,11 +267,16 @@ func (a *App) shutdown() {
 
 // DoQuit 用户确认退出，设标记让 WindowClosing 钩子放行并清理应用资源。
 func (a *App) DoQuit() {
+	log.Println("[Quit] DoQuit invoked")
 	a.quitting.Store(true)
 	a.shutdown()
 	a.quitOnce.Do(func() {
 		if app := application.Get(); app != nil {
+			log.Println("[Quit] calling application.Quit()")
 			app.Quit()
+			// Quit 内部 InvokeSync 等待拆除完成；若此行未打印而进程存活，
+			// 即卡在 wails 拆除阶段（窗口/WebView2 destroy）。
+			log.Println("[Quit] application.Quit() returned")
 		}
 	})
 }

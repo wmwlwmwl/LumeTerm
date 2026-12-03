@@ -249,11 +249,16 @@ func Run(assets embed.FS, icon []byte) {
 	// 退出编排：托盘 Destroy 内部同步 NIM_DELETE 删图标再拆窗，避免幽灵图标
 	// （等价旧 RemoveTrayIconSync + systray.Quit）。tray 由 setupSystray 稍后填充，
 	// 闭包在退出时才读，因此可先声明。
+	// [Quit] 系列埋点：退出竞态卡死（wails#6375）的定位日志——
+	// 正常应依次出现 Destroy begin→done → OnShutdown begin→done → Run returned → main 收尾。
+	// 若停在某一行为其后，即卡在该段；全部打完仍僵死 = 卡在 runtime.exit/ExitProcess 内。
 	var trayCleanupOnce sync.Once
 	cleanupTray := func() {
 		trayCleanupOnce.Do(func() {
 			if app.tray != nil {
+				log.Println("[Quit] cleanupTray: tray.Destroy begin")
 				app.tray.Destroy()
+				log.Println("[Quit] cleanupTray: tray.Destroy done")
 			}
 		})
 	}
@@ -281,10 +286,12 @@ func Run(assets embed.FS, icon []byte) {
 			AdditionalBrowserArgs: platformruntime.WebviewGPUArgs(gpuDisabled),
 		},
 		OnShutdown: func() {
+			log.Println("[Quit] OnShutdown begin")
 			app.shutdown()
 			platformruntime.StopSingletonServer()
 			mcpbridge.StopServer(newMCPHost(app))
 			cleanupTray()
+			log.Println("[Quit] OnShutdown done")
 		},
 	})
 
@@ -349,6 +356,7 @@ func Run(assets embed.FS, icon []byte) {
 			time.Sleep(5 * time.Second)
 			if !app.quitting.Load() && !app.closeAck.Load() {
 				// 前端无响应时也必须复用统一退出清理，先断开 SSH 再退出。
+				log.Println("[Quit] 5s fallback fired (frontend did not ack close-request)")
 				app.DoQuit()
 			}
 		}()
@@ -356,6 +364,11 @@ func Run(assets embed.FS, icon []byte) {
 	})
 
 	err := wailsApp.Run()
+	log.Printf("[Quit] wailsApp.Run() returned, err=%v", err)
+	// 最后一行文件日志：下一站 main 返回 → runtime.exit(0) → ExitProcess。
+	// 此行之后若静默僵死（无 fatal dump、无退出），即崩溃点在进程终止 syscall 内部
+	// —— 退出竞态的最后一环（wails#6375 的 dump 实锤位置），应用层已无事可做。
+	log.Println("[Quit] main() about to return, next: runtime.exit")
 	// 退出后关闭日志文件句柄，避免残留
 	closeLogs()
 
