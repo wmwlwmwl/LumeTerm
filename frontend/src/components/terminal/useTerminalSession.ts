@@ -410,8 +410,11 @@ export function useTerminalSession(deps: {
     const screenAltModeResetDisposable = term.parser.registerCsiHandler({ prefix: '?', final: 'l' }, (params) => {
       const mode = params.length === 1 && typeof params[0] === 'number' ? params[0] : 0;
       if (mode !== 47 && mode !== 1047 && mode !== 1049) return false;
-      // 已经在 normal buffer 时重复退出同理，直接吞掉，避免无意义的 buffer 激活。
-      if (term.buffer.active.type === 'normal' && !screenScrollbackRef.current.active) return true;
+      // 只有 screen 兼容模式需要拦截退出；普通 TUI（vim/less/top）退出必须放行给 xterm
+      // 切回 normal buffer，否则终端会永久留在备用屏：之后多行粘贴按 TUI 处理（不弹确认框），
+      // 逐行门控又因备用屏跳过提示符检测，表现为每行等满 2.5s，只能重启恢复。
+      // 已经在 normal buffer 的重复退出仍吞掉，避免无意义的 buffer 激活。
+      if (!screenScrollbackRef.current.active) return term.buffer.active.type === 'normal';
       screenScrollbackRef.current.active = false;
       screenScrollbackRef.current.pending = false;
       syncTuiState(false);
@@ -493,7 +496,10 @@ export function useTerminalSession(deps: {
       // 事件，不会再吞掉真正的完成事件导致文件管理器漏刷新。
       // detail.terminalId 是每终端唯一的 sessionId，供门控发送器区分同一服务器
       // 会话的多个终端窗格；sessionId(serverId) 字段保持原语义供文件管理器过滤。
-      if (!awaitingCommandFinishRef.current || alternateBufferActiveRef.current) return;
+      // 只看真实 buffer：screen 兼容模式是 normal buffer（为保留 scrollback 拦截了
+      // 1049h），内层 shell 的提示符仍可识别；若按 alternateBufferActiveRef 跳过，
+      // 多行门控每行都只能等满 2.5s 超时。真正的 TUI（vim/less 等）仍是 alternate。
+      if (!awaitingCommandFinishRef.current || term.buffer.active.type !== 'normal') return;
       const buf = term.buffer.active;
       if (!buf) return;
       const lastLine = buf.getLine(buf.baseY + buf.cursorY);
