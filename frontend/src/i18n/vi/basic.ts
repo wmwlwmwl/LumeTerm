@@ -1921,7 +1921,6 @@ export default {
   "繁体中文": "Tiếng Trung phồn thể",
   "日文": "Tiếng Nhật",
   "韩文": "Tiếng Hàn",
-  "监控": "màn hình",
   "扩展": "Mở rộng",
   "数据": "Dữ liệu",
   "独立子 Shell 执行 (已开启)": "Thực thi subshell cô lập (bật)",

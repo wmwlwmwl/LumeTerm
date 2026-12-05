@@ -1323,6 +1323,30 @@ function GitRepositoryPanel({
     return content;
   }, [reviewTerminalId]);
 
+  const emitGitReview = useCallback((targetPath: string, before: string, after: string, isNewFile: boolean) => {
+    const reviewId = `git-review-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    window.dispatchEvent(new CustomEvent('git-change-review-required', {
+      detail: {
+        review: {
+          reviewId,
+          requestId: reviewId,
+          sessionId: reviewTerminalId,
+          source: 'git',
+          path: targetPath,
+          toolName: 'Git',
+          isNewFile,
+          blocks: [{
+            before,
+            after,
+            startLine: 1,
+            matchedStartLine: 1,
+          }],
+        },
+        terminalId: reviewTerminalId,
+      },
+    }));
+  }, [reviewTerminalId]);
+
   const handleOpenDiff = useCallback(async (repoPath: string, file: GitFile, staged: boolean) => {
     if (diffLoadingKey || interactiveBusyRef.current) {
       return;
@@ -1350,27 +1374,7 @@ function GitRepositoryPanel({
         }
         beforeContent = String(baseResult.output || '');
       }
-      const reviewId = `git-review-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-      window.dispatchEvent(new CustomEvent('git-change-review-required', {
-        detail: {
-          review: {
-            reviewId,
-            requestId: reviewId,
-            sessionId: reviewTerminalId,
-            source: 'git',
-            path: targetPath,
-            toolName: 'Git',
-            isNewFile,
-            blocks: [{
-              before: beforeContent,
-              after: String(latestContent || ''),
-              startLine: 1,
-              matchedStartLine: 1,
-            }],
-          },
-          terminalId: reviewTerminalId,
-        },
-      }));
+      emitGitReview(targetPath, beforeContent, String(latestContent || ''), isNewFile);
       updateRepoState(repoPath, { error: '' });
     } catch (error) {
       updateRepoState(repoPath, {
@@ -1379,7 +1383,46 @@ function GitRepositoryPanel({
     } finally {
       setDiffLoadingKey('');
     }
-  }, [diffLoadingKey, invokeGit, interactiveBusy, readLatestGitFileContent, reviewTerminalId, updateRepoState]);
+  }, [diffLoadingKey, emitGitReview, invokeGit, interactiveBusy, readLatestGitFileContent, updateRepoState]);
+
+  const handleOpenCommitDiff = useCallback(async (repoPath: string, log: GitLog, file: GitFile) => {
+    if (diffLoadingKey || interactiveBusyRef.current) {
+      return;
+    }
+    const filePaths = getGitFilePaths(file);
+    const targetPath = filePaths[filePaths.length - 1] || '';
+    if (!targetPath) {
+      return;
+    }
+    const loadingKey = `${repoPath}::${log.hash}::${file.file}`;
+    setDiffLoadingKey(loadingKey);
+    try {
+      // 提交内文件：新版取该提交，旧版取父提交；重命名时旧路径逐个回退查找
+      const readAtRevision = async (revision: string, path: string) => {
+        const result = await invokeGit(reviewTerminalId, repoPath, ['show', `${revision}:${path}`], false);
+        return result.success === true ? String(result.output || '') : null;
+      };
+      const afterContent = await readAtRevision(log.hash, targetPath);
+      let beforeContent: string | null = null;
+      for (const candidatePath of filePaths) {
+        beforeContent = await readAtRevision(`${log.hash}^`, candidatePath);
+        if (beforeContent !== null) {
+          break;
+        }
+      }
+      if (afterContent === null && beforeContent === null) {
+        throw new Error(translate('差异预览失败'));
+      }
+      emitGitReview(targetPath, beforeContent ?? '', afterContent ?? '', beforeContent === null);
+      updateRepoState(repoPath, { error: '' });
+    } catch (error) {
+      updateRepoState(repoPath, {
+        error: error instanceof Error ? error.message : translate('差异预览失败'),
+      });
+    } finally {
+      setDiffLoadingKey('');
+    }
+  }, [diffLoadingKey, emitGitReview, invokeGit, reviewTerminalId, updateRepoState]);
 
   const handleCopy = useCallback(async (value: string) => {
     try {
@@ -1848,7 +1891,32 @@ function GitRepositoryPanel({
                       <div className="truncate px-2 pb-1 text-[10px] text-tertiary">{log.author} · {log.date}</div>
                       {state.expandedLogHash === log.hash ? (
                         <div className="git-repository-log-files">
-                          {log.files.map((file) => <div key={`${log.hash}-${file.file}`}><span className={getStatusClass(file.status)}>{getPrimaryStatus(file.status)}</span><span className="truncate">{file.file}</span></div>)}
+                          {log.files.map((file) => (
+                            <div
+                              key={`${log.hash}-${file.file}`}
+                              className="group flex min-w-0 items-center gap-2"
+                              onDoubleClick={() => {
+                                if (!controlsDisabled) {
+                                  void handleOpenCommitDiff(repoPath, log, file);
+                                }
+                              }}>
+                              <span className={getStatusClass(file.status)}>{getPrimaryStatus(file.status)}</span>
+                              <span className="min-w-0 flex-1 truncate">{file.file}</span>
+                              <Tiptop text={translate('打开差异')}>
+                                <button
+                                  type="button"
+                                  aria-label={translate('打开差异')}
+                                  disabled={controlsDisabled}
+                                  className="hidden h-6 w-6 shrink-0 items-center justify-center rounded text-muted hover:bg-hover hover:text-primary group-hover:inline-flex disabled:cursor-not-allowed disabled:opacity-45"
+                                  onClick={(event) => {
+                                    event.stopPropagation();
+                                    void handleOpenCommitDiff(repoPath, log, file);
+                                  }}>
+                                  {diffLoadingKey === `${repoPath}::${log.hash}::${file.file}` ? <RefreshCw size={13} className="animate-spin" /> : <GitCommit size={13} />}
+                                </button>
+                              </Tiptop>
+                            </div>
+                          ))}
                         </div>
                       ) : null}
                     </div>

@@ -243,37 +243,9 @@
   height: 38px;
   padding: 0 8px;
   gap: 4px;
-  align-items: stretch;
+  align-items: center;
   background: var(--surface-raised);
   border-bottom: 1px solid var(--border);
-}
-.probe-tab-button {
-  position: relative;
-  min-width: 0;
-  padding: 0 10px;
-  border: 0;
-  background: transparent;
-  color: var(--text-tertiary);
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: color var(--transition);
-}
-.probe-tab-button:hover {
-  color: var(--text-primary);
-}
-.probe-tab-button.active {
-  color: var(--text-primary);
-}
-.probe-tab-button.active::after {
-  content: '';
-  position: absolute;
-  right: 8px;
-  bottom: 0;
-  left: 8px;
-  height: 2px;
-  border-radius: 2px 2px 0 0;
-  background: var(--accent);
 }
 .probe-tab-content {
   position: relative;

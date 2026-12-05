@@ -1921,7 +1921,6 @@ export default {
   "繁体中文": "Tradiční čínština",
   "日文": "Japonština",
   "韩文": "Korejština",
-  "监控": "monitor",
   "扩展": "Rozšířit",
   "数据": "Data",
   "独立子 Shell 执行 (已开启)": "Spuštění v izolovaném podshellu (zapnuto)",

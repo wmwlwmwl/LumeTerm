@@ -1921,7 +1921,6 @@ export default {
   "繁体中文": "Mandarin Tradisional",
   "日文": "Jepang",
   "韩文": "Korea",
-  "监控": "memantau",
   "扩展": "Memperluas",
   "数据": "Data",
   "独立子 Shell 执行 (已开启)": "Eksekusi subshell terisolasi (aktif)",

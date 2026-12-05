@@ -1921,7 +1921,6 @@ export default {
   "繁体中文": "Chineză tradițională",
   "日文": "Japoneză",
   "韩文": "Coreeană",
-  "监控": "monitor",
   "扩展": "Extinde",
   "数据": "Date",
   "独立子 Shell 执行 (已开启)": "Executare în subshell izolat (activat)",

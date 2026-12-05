@@ -10,7 +10,7 @@ import {
   RefreshCw,
   Search,
 } from 'lucide-react';
-import { Button } from './ui';
+import { Button, Select } from './ui';
 import { ProbeHeader } from './probe/ProbeHeader.tsx';
 import { PortForwardSection } from './probe/ProbePortForwardSection.tsx';
 import {
@@ -211,27 +211,22 @@ export default function ProbePanel(props: ProbePanelProps) {
 
   return (
     <div className="probe-tab-panel">
-      <div className="probe-tab-list" role="tablist" aria-label={t('系统监控')}>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'monitor'}
-          className={`probe-tab-button${activeTab === 'monitor' ? ' active' : ''}`}
-          onClick={() => setActiveTab('monitor')}
-        >
-          {t('监控')}
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'extensions'}
-          className={`probe-tab-button${activeTab === 'extensions' ? ' active' : ''}`}
-          onClick={() => setActiveTab('extensions')}
-        >
-          {t('扩展')}
-        </button>
+      <div className="probe-tab-list">
+        <Select
+          size="sm"
+          width="100%"
+          // 文字严格居中、箭头绝对定位到右端（箭头不占位，避免文字被挤偏）
+          className="relative justify-center [&>svg]:absolute [&>svg]:right-2.5"
+          value={activeTab}
+          onChange={(value) => setActiveTab(value as ProbeSidebarTab)}
+          options={[
+            { value: 'monitor', label: t('系统监控') },
+            { value: 'extensions', label: t('扩展') },
+          ]}
+          aria-label={t('系统监控')}
+        />
       </div>
-      <div className="probe-tab-content" data-active-tab={activeTab} role="tabpanel" aria-label={t(activeTab === 'monitor' ? '监控' : '扩展')}>
+      <div className="probe-tab-content" data-active-tab={activeTab} role="tabpanel" aria-label={t(activeTab === 'monitor' ? '系统监控' : '扩展')}>
         {monitorContent}
         <GitRepositoryPanel
           serverId={String(serverId || sessionId)}

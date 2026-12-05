@@ -1921,7 +1921,6 @@ export default {
   "繁体中文": "Geleneksel Çince",
   "日文": "Japonca",
   "韩文": "Korece",
-  "监控": "monitör",
   "扩展": "Genişletmek",
   "数据": "Veri",
   "独立子 Shell 执行 (已开启)": "İzole alt kabuk yürütme (açık)",

@@ -1921,7 +1921,6 @@ export default {
   "繁体中文": "Chiński tradycyjny",
   "日文": "Japoński",
   "韩文": "Koreański",
-  "监控": "monitor",
   "扩展": "Zwiększać",
   "数据": "Dane",
   "独立子 Shell 执行 (已开启)": "Wykonywanie w izolowanej podpowłoce (włączone)",

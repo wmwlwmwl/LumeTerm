@@ -1921,7 +1921,6 @@ export default {
   "繁体中文": "Traditioneel Chinees",
   "日文": "Japans",
   "韩文": "Koreaans",
-  "监控": "monitor",
   "扩展": "Uitbreiden",
   "数据": "Gegevens",
   "独立子 Shell 执行 (已开启)": "Geïsoleerde subshell-uitvoering (aan)",
