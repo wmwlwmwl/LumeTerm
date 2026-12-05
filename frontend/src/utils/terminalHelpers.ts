@@ -634,6 +634,39 @@ if (import.meta.env.DEV) {
   console.assert(!startsInteractiveScreen('screen -dmS demo-session command'), 'screen 后台命令不应进入兼容模式');
 }
 
+/** 会进入 tmux 交互界面的子命令；查询/控制类命令不算（避免把 tmux ls 当成进入界面）。 */
+const TMUX_INTERACTIVE_COMMANDS = new Set([
+  '', 'new', 'new-session', 'attach', 'attach-session', 'a', 'at',
+  'next', 'next-window', 'previous', 'prev', 'previous-window',
+  'switch-client', 'choose-session', 'choose-client', 'choose-tree', 'menu',
+]);
+
+/** 识别会进入 tmux 界面的命令；用于在备用屏里继续记录 shell 命令历史。 */
+export function startsInteractiveTmux(command: string) {
+  const context = parseCommandInputContext(String(command ?? '').trim());
+  const tokens = context.tokens.map((token) => token.text.replace(/^['"]|['"]$/g, ''));
+  while (tokens.length && /^(?:sudo|env|command|exec)$/i.test(tokens[0])) tokens.shift();
+  while (tokens.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(tokens[0])) tokens.shift();
+  const executable = (tokens.shift() || '').replace(/\\/g, '/').split('/').pop()?.toLowerCase();
+  if (executable !== 'tmux') return false;
+  // 跳过前置全局选项；-L/-S/-f/-c 带一个值（socket/配置/工作目录），值一并跳过
+  let i = 0;
+  while (i < tokens.length && tokens[i].startsWith('-')) {
+    const flag = tokens[i];
+    i += 1;
+    if (/^-(?:L|S|f|c)$/.test(flag) && i < tokens.length) i += 1;
+  }
+  return TMUX_INTERACTIVE_COMMANDS.has((tokens[i] || '').toLowerCase());
+}
+
+if (import.meta.env.DEV) {
+  console.assert(startsInteractiveTmux('tmux'), 'tmux 启动命令识别失败');
+  console.assert(startsInteractiveTmux('sudo tmux new -As work'), 'tmux new 识别失败');
+  console.assert(startsInteractiveTmux('tmux -L sock attach -t work'), 'tmux attach 识别失败');
+  console.assert(!startsInteractiveTmux('tmux ls'), 'tmux 查询命令不应标记');
+  console.assert(!startsInteractiveTmux('tmux -V'), 'tmux 版本查询不应标记');
+}
+
 /** 粘贴到终端：统一换行并清掉尾部连续回车，避免右键粘贴时直接连发多次执行 */
 export function normalizeTerminalPasteText(text: string) {
   return String(text ?? '')

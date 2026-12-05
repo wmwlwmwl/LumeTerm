@@ -24,6 +24,7 @@ import {
   normalizeTerminalPasteText,
   planTerminalPaste,
   startsInteractiveScreen,
+  startsInteractiveTmux,
   textDecoder,
   textEncoder,
 } from '../../utils/terminalHelpers.ts';
@@ -412,9 +413,13 @@ export function useTerminalSession(deps: {
         scheduleLinkUnderlineSync();
       }
     };
+    // tmux 在真实备用屏里承载 shell：识别到 tmux 后备用屏里的回车仍按命令记录；
+    // vim/less 等 TUI 保持跳过。退出备用屏（?1049l，含 detach）时复位。
+    let tmuxActive = false;
     prepareScreenScrollbackRef.current = (command) => {
       if (screenScrollbackRef.current.active) return;
       screenScrollbackRef.current.pending = startsInteractiveScreen(command);
+      if (startsInteractiveTmux(command)) tmuxActive = true;
     };
     const screenAltModeSetDisposable = term.parser.registerCsiHandler({ prefix: '?', final: 'h' }, (params) => {
       const mode = params.length === 1 && typeof params[0] === 'number' ? params[0] : 0;
@@ -430,6 +435,7 @@ export function useTerminalSession(deps: {
     const screenAltModeResetDisposable = term.parser.registerCsiHandler({ prefix: '?', final: 'l' }, (params) => {
       const mode = params.length === 1 && typeof params[0] === 'number' ? params[0] : 0;
       if (mode !== 47 && mode !== 1047 && mode !== 1049) return false;
+      tmuxActive = false;
       // 只有 screen 兼容模式需要拦截退出；普通 TUI（vim/less/top）退出必须放行给 xterm
       // 切回 normal buffer，否则终端会永久留在备用屏：之后多行粘贴按 TUI 处理（不弹确认框），
       // 逐行门控又因备用屏跳过提示符检测，表现为每行等满 2.5s，只能重启恢复。
@@ -1025,7 +1031,9 @@ export function useTerminalSession(deps: {
       // 真正被 shell 执行的命令），可正确捕捉 Tab 补全 / 方向键调历史 /
       // Ctrl+R 等 shell 编辑结果；pendingCmdRef 仅在缓冲读取失败时作兜底。
       if (out.includes('\r') || out.includes('\n')) {
-        if (term.buffer.active.type === 'alternate') {
+        // 备用屏里回车通常不是 shell 命令（vim/less 等 TUI），跳过；
+        // 但 tmux 的备用屏里跑的是 shell，仍要记录。
+        if (term.buffer.active.type === 'alternate' && !tmuxActive) {
           pendingCmdRef.current = '';
           return;
         }
@@ -1053,6 +1061,7 @@ export function useTerminalSession(deps: {
         let cmd = '';
         const buf = term.buffer.active;
         let promptFilteredThisTurn = false;
+        let cursorLineIsShellPrompt = false;
         if (buf) {
           // 长命令在终端里会折行，光标停在最后一段。只读光标行会把历史记成最后一截
           // （如 `--mirror https://…/`），因此先向前跨过 isWrapped 续行，再拼成完整逻辑行。
@@ -1065,6 +1074,7 @@ export function useTerminalSession(deps: {
             const row = buf.getLine(y);
             if (row) text += row.translateToString(y === cursorLine);
           }
+          cursorLineIsShellPrompt = isShellPromptLine(text);
           cmd = extractCommandFromBufferLine(text);
           // 含控制字符（C0 0x00-0x1F / DEL / C1 0x80-0x9F，多为 ANSI 序列残留）
           // 或交互脚本提示：视为无效，回退到逐字符累加。注意保留合法 Unicode
@@ -1077,6 +1087,12 @@ export function useTerminalSession(deps: {
           }
         }
         const pending = pendingCmdRef.current.trim();
+        // tmux 备用屏：只在下述情况记录，避免把 tmux 画面内容当成命令写进历史：
+        //   - 有可见键入（普通输入）；
+        //   - 或光标行确实是 shell 提示符行（粘贴后回车、↑ 调历史时 pending 为空）。
+        if (term.buffer.active.type === 'alternate' && !pending && !cursorLineIsShellPrompt) {
+          return;
+        }
         if (!promptFilteredThisTurn) {
           if (!cmd) {
             cmd = pending;
