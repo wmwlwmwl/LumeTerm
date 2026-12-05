@@ -147,7 +147,9 @@ export interface SessionWorkspaceTerminalTabsProps {
 }
 
 export interface SessionWorkspaceAIProps {
-  gitReview: unknown;
+  gitReviews: Record<string, unknown>;
+  gitReviewKeepOnSessionSwitch: boolean;
+  setGitReviewKeepOnSessionSwitch: (next: boolean) => void;
   activeChangeReview: unknown;
   activeChangeReviewQueue: unknown[];
   activeConversationDiffPanel: unknown;

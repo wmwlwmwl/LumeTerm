@@ -1963,6 +1963,7 @@ export default {
   "提交并推送": "Gửi và đẩy",
   "强制推送": "lực đẩy",
   "打开差异": "mở khác biệt",
+  "切换服务器后保留": "Giữ khi chuyển máy chủ",
   "取消跟踪": "Hủy theo dõi",
   "暂存更改": "Thay đổi giai đoạn",
   "放弃更改": "Hủy thay đổi",

@@ -1963,6 +1963,7 @@ export default {
   "提交并推送": "Enviar y empujar",
   "强制推送": "fuerza de empuje",
   "打开差异": "diferencia abierta",
+  "切换服务器后保留": "Conservar al cambiar de servidor",
   "取消跟踪": "Cancelar seguimiento",
   "暂存更改": "Cambios de etapa",
   "放弃更改": "Descartar cambios",

@@ -1963,6 +1963,7 @@ export default {
   "提交并推送": "Trimiteți și împingeți",
   "强制推送": "împingere forțată",
   "打开差异": "deschide dif",
+  "切换服务器后保留": "Păstrează la schimbarea serverului",
   "取消跟踪": "Anulați urmărirea",
   "暂存更改": "Schimbări de etapă",
   "放弃更改": "Renunțați la modificări",

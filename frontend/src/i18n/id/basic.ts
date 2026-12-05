@@ -1963,6 +1963,7 @@ export default {
   "提交并推送": "Kirim dan dorong",
   "强制推送": "dorongan paksa",
   "打开差异": "perbedaan terbuka",
+  "切换服务器后保留": "Pertahankan saat berpindah server",
   "取消跟踪": "Batalkan pelacakan",
   "暂存更改": "Perubahan panggung",
   "放弃更改": "Buang perubahan",

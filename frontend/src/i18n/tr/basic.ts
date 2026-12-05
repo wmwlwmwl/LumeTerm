@@ -1963,6 +1963,7 @@ export default {
   "提交并推送": "Gönder ve it",
   "强制推送": "kuvvet itme",
   "打开差异": "açık fark",
+  "切换服务器后保留": "Sunucu değişiminde koru",
   "取消跟踪": "Takibi iptal et",
   "暂存更改": "Aşama değişiklikleri",
   "放弃更改": "Değişiklikleri sil",

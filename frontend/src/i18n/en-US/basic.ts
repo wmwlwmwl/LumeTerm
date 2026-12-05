@@ -1963,6 +1963,7 @@ export default {
   "提交并推送": "Submit and push",
   "强制推送": "force push",
   "打开差异": "open diff",
+  "切换服务器后保留": "Keep when switching servers",
   "取消跟踪": "Cancel tracking",
   "暂存更改": "Stage changes",
   "放弃更改": "Discard changes",

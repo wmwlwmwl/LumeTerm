@@ -316,7 +316,7 @@ export default function SessionWorkspace({
                 }}
               />
               <div id="editor-split-host" className="flex flex-col overflow-hidden order-2 w-0 [transition:width_0.2s_ease,height_0.2s_ease]" />
-              <WorkspaceDiffModals ai={ai} sessions={sessions} />
+              <WorkspaceDiffModals ai={ai} sessions={sessions} activeSessionId={activeSessionId} />
             </div>
           </div>
         </div>

@@ -1,7 +1,7 @@
 import { ArrowDown, ArrowUp, X } from 'lucide-react'
 import { useRef } from 'react'
 import { useTranslation, type I18nKey } from '../../i18n.ts'
-import { Button } from '../ui'
+import { Button, Switch } from '../ui'
 import { DiffEditorPair, type DiffNavigateTarget } from './AIDiffViewerPair.tsx'
 
 interface AIChangeReviewWorkbenchProps {
@@ -15,10 +15,13 @@ interface AIChangeReviewWorkbenchProps {
   } | null;
   queueLength?: number;
   previewOnly?: boolean;
+  /** 仅 Git 差异窗口传入：切换服务器后保留窗口（切回恢复）；关闭时切走即关闭 */
+  keepOnSessionSwitch?: boolean;
+  onKeepOnSessionSwitchChange?: (() => void) | null;
   onClose?: (() => void) | null;
 }
 
-export default function AIChangeReviewWorkbench({ review, queueLength = 1, previewOnly = false, onClose = null }: AIChangeReviewWorkbenchProps) {
+export default function AIChangeReviewWorkbench({ review, queueLength = 1, previewOnly = false, keepOnSessionSwitch, onKeepOnSessionSwitchChange = null, onClose = null }: AIChangeReviewWorkbenchProps) {
   const { t } = useTranslation()
   const diffNavigationRef = useRef<((target: DiffNavigateTarget) => void) | null>(null)
 
@@ -63,6 +66,17 @@ export default function AIChangeReviewWorkbench({ review, queueLength = 1, previ
             ) : null}
           </div>
           <div className="inline-flex items-center gap-1 shrink-0">
+            {typeof keepOnSessionSwitch === 'boolean' && typeof onKeepOnSessionSwitchChange === 'function' ? (
+              <div className="inline-flex items-center gap-1.5 mr-1 select-none">
+                <span className="text-xs text-secondary whitespace-nowrap">{t('切换服务器后保留')}</span>
+                <Switch
+                  size="sm"
+                  checked={keepOnSessionSwitch}
+                  onChange={onKeepOnSessionSwitchChange}
+                  aria-label={t('切换服务器后保留')}
+                />
+              </div>
+            ) : null}
             {/* 与内置文件编辑器工具栏同款按钮（ghost/icon + lucide 图标），保证全局 UI 一致 */}
             <Button
               variant="ghost"

@@ -1963,6 +1963,7 @@ export default {
   "提交并推送": "Verzenden en pushen",
   "强制推送": "kracht duwen",
   "打开差异": "open verschil",
+  "切换服务器后保留": "Behouden bij wisselen van server",
   "取消跟踪": "Annuleer het volgen",
   "暂存更改": "Faseveranderingen",
   "放弃更改": "Wijzigingen negeren",

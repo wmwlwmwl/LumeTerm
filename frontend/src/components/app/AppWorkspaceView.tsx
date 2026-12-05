@@ -15,7 +15,9 @@ export default function AppWorkspaceView({ orchestrator }: AppWorkspaceViewProps
     panelLayout,
     preferences,
     aiReview,
-    gitReview,
+    gitReviews,
+    gitReviewKeepOnSessionSwitch,
+    setGitReviewKeepOnSessionSwitch,
     animations,
     serverOps,
     quickCommands,
@@ -205,7 +207,9 @@ export default function AppWorkspaceView({ orchestrator }: AppWorkspaceViewProps
         terminalToolbarIconOnly: globalEvents.terminalToolbarIconOnly,
       }}
       ai={{
-        gitReview,
+        gitReviews,
+        gitReviewKeepOnSessionSwitch,
+        setGitReviewKeepOnSessionSwitch,
         activeChangeReview: aiReview.activeChangeReview,
         activeChangeReviewQueue: aiReview.activeChangeReviewQueue,
         activeConversationDiffPanel: aiReview.activeConversationDiffPanel,

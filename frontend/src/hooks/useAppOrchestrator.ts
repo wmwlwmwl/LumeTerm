@@ -119,7 +119,6 @@ export default function useAppOrchestrator() {
     handleApplyConversationDiffRestore,
     handleSelectConversationDiffItem,
   } = useAIReview({ sessionsRef, addToast: looseAddToast, t: looseT });
-  const { gitReview } = useGitReview();
 
   const sessionState = useAppSessionHub({
     servers,
@@ -158,6 +157,12 @@ export default function useAppOrchestrator() {
 
   // sessionsRef 已由编排层统一持有并传入 useAppSessionHub，此处无需再从其返回值解构
   const { sessions } = sessionState;
+  // 差异审阅窗口按会话保存，切换服务器时隐藏/恢复，窗口右上角开关可改为切走即关闭
+  const {
+    gitReviews,
+    keepOnSessionSwitch: gitReviewKeepOnSessionSwitch,
+    setKeepOnSessionSwitch: setGitReviewKeepOnSessionSwitch,
+  } = useGitReview(sessionState.activeSessionId);
 
   const { pings, pingEnabled, isRefreshingPing, pingCounts, handleRefreshPing } = useServerPing({
     serversRef: serversRef as unknown as RefObject<PingServerLike[] | null>,
@@ -395,7 +400,9 @@ export default function useAppOrchestrator() {
       clearRecentConnections,
       removeRecentConnection,
     },
-    gitReview,
+    gitReviews,
+    gitReviewKeepOnSessionSwitch,
+    setGitReviewKeepOnSessionSwitch,
     aiReview: {
       activeChangeReview,
       activeChangeReviewQueue,

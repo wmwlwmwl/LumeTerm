@@ -1963,6 +1963,7 @@ export default {
   "提交并推送": "Odeslat a odeslat",
   "强制推送": "síla tlačit",
   "打开差异": "otevřený rozdíl",
+  "切换服务器后保留": "Ponechat při přepnutí serveru",
   "取消跟踪": "Zrušit sledování",
   "暂存更改": "Etapové změny",
   "放弃更改": "Zahodit změny",
