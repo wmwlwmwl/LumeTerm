@@ -326,6 +326,25 @@ export function useTerminalSession(deps: {
       },
     });
     term.open(containerRef.current);
+    // 备用屏（tmux/vim/less 等）的滚轮处理，与 Windows Terminal 对齐：
+    // 1) 未开鼠标上报时由 xterm 的 alt-scroll 翻译成 ↑/↓ 发给远端（tmux copy-mode
+    //    里滚轮即移动光标），不做本地视口滚动，否则会和 tmux 自己的滚动打架；
+    // 2) 关闭备用屏的 scrollOnUserInput：它会把滚轮误当成键入，把视图弹回底部。
+    //    普通屏保持开启，键入时仍会回到提示符。
+    const syncWheelOptions = () => {
+      const isAlt = term.buffer.active.type === 'alternate';
+      const mouseReporting = term.modes.mouseTrackingMode !== 'none';
+      term.options.scrollOnUserInput = !isAlt || mouseReporting;
+      // ponytail: 直接改 xterm 内部 Viewport 选项（与它自己 onProtocolChange 的写法一致），
+      // 升级 xterm 时需复核 _viewport/_scrollableElement 字段名。
+      const viewport = (term as unknown as {
+        _core?: { _viewport?: { _scrollableElement?: { updateOptions?: (o: { handleMouseWheel?: boolean }) => void } } };
+      })._core?._viewport;
+      viewport?._scrollableElement?.updateOptions?.({ handleMouseWheel: !isAlt && !mouseReporting });
+      // 备用屏没有真实回滚（偶尔出现的行是缩窗残留），隐藏滚动条，与 Windows Terminal 一致
+      containerRef.current?.classList.toggle('term-alt-buffer', isAlt);
+    };
+    syncWheelOptions();
     screenScrollbackRef.current.pending = false;
     screenScrollbackRef.current.active = false;
 
@@ -354,6 +373,7 @@ export function useTerminalSession(deps: {
       // 升级 xterm 时需复核该字段名。
       const service = (term as unknown as { _core?: { coreMouseService?: { activeProtocol: string } } })._core?.coreMouseService;
       if (service) service.activeProtocol = MOUSE_PROTOCOL_BY_MODE[want];
+      syncWheelOptions();
     };
     const queueMouseMode = (want: 'vt200' | 'drag' | 'any' | 'none') => {
       pendingMouseMode = want;
@@ -529,6 +549,7 @@ export function useTerminalSession(deps: {
     });
     const bufferChangeDisposable = term.buffer.onBufferChange((buffer) => {
       syncTuiState(buffer.type === 'alternate' || screenScrollbackRef.current.active);
+      syncWheelOptions();
     });
     const wheelHandler = (e: WheelEvent) => {
       // 触控板双指滚动打断选区状态防呆：
@@ -545,6 +566,21 @@ export function useTerminalSession(deps: {
       });
     };
     containerRef.current?.addEventListener('wheel', wheelHandler, { passive: true });
+
+    // 外部入口（快捷命令面板等）往会话写命令后，请求把视图落到底部。
+    // 这类入口不走 xterm 的输入链路，拿不到 scrollOnUserInput 的自动回底。
+    const scrollTerminalToBottom = () => {
+      userPinnedRef.current = false;
+      const core = (term as unknown as { _core?: { scrollToBottom?: (disableSmoothScroll?: boolean) => void } })._core;
+      if (core?.scrollToBottom) core.scrollToBottom(true);
+      else term.scrollToBottom();
+    };
+    const handleScrollToBottomRequest = (event: Event) => {
+      const requestSessionId = (event as CustomEvent<{ sessionId?: string }>).detail?.sessionId;
+      if (requestSessionId && requestSessionId !== sessionId) return;
+      scrollTerminalToBottom();
+    };
+    window.addEventListener('terminal-scroll-to-bottom', handleScrollToBottomRequest);
 
     const isClearScreenData = (d: string | Uint8Array) => {
       if (!d) return false;
@@ -574,6 +610,8 @@ export function useTerminalSession(deps: {
         const buf = term.buffer.active;
         const offset = buf.baseY - buf.viewportY;
         term.write(writeData, () => {
+          // 期间视图已不在历史里（用户滚回底部/外部请求回底），不要再用旧偏移拉回去
+          if (!userPinnedRef.current) return;
           const newBuf = term.buffer.active;
           // 只有当 offset 变小（说明 xterm 自动滚动了）才恢复
           if (newBuf.baseY - newBuf.viewportY < offset) {
@@ -1158,6 +1196,7 @@ export function useTerminalSession(deps: {
       cancelPacedPasteRef.current?.cancel();
       cancelPacedPasteRef.current = null;
       if (vpEl) vpEl.removeEventListener('scroll', onTermScroll);
+      window.removeEventListener('terminal-scroll-to-bottom', handleScrollToBottomRequest);
       // 移除 wheel / paste 监听器，避免内存泄漏
       containerRef.current?.removeEventListener('wheel', wheelHandler);
       containerRef.current?.removeEventListener('paste', handleNativePaste, true);

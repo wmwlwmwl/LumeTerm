@@ -380,6 +380,7 @@ export function useQuickCommands(
         AppGo.WriteTerminal(s.id, finalCmd).catch((err) => {
           warnDev('WriteTerminal failed:', err);
         });
+        window.dispatchEvent(new CustomEvent('terminal-scroll-to-bottom'));
         window.dispatchEvent(new CustomEvent('ssh-command-history', {
           detail: { sessionId: s.id, command: filled, time: timestamp, source: 'input' },
         }));
@@ -389,6 +390,7 @@ export function useQuickCommands(
       AppGo.WriteTerminal(sessionId, finalCmd).catch((err) => {
         warnDev('WriteTerminal failed:', err);
       });
+      window.dispatchEvent(new CustomEvent('terminal-scroll-to-bottom', { detail: { sessionId } }));
       window.dispatchEvent(new CustomEvent('ssh-command-history', {
         detail: { sessionId: historySessionId || sessionId, command: filled, time: timestamp, source: 'input' },
       }));
@@ -531,6 +533,7 @@ export function useQuickCommands(
         AppGo.WriteTerminal(s.id, finalCmd).catch((err) => {
           warnDev('WriteTerminal failed:', err);
         });
+        window.dispatchEvent(new CustomEvent('terminal-scroll-to-bottom'));
         window.dispatchEvent(new CustomEvent('ssh-command-history', {
           detail: { sessionId: s.id, command: text, time: timestamp, source: 'input' },
         }));
@@ -540,6 +543,7 @@ export function useQuickCommands(
       AppGo.WriteTerminal(sessionId, finalCmd).catch((err) => {
         warnDev('WriteTerminal failed:', err);
       });
+      window.dispatchEvent(new CustomEvent('terminal-scroll-to-bottom', { detail: { sessionId } }));
       window.dispatchEvent(new CustomEvent('ssh-command-history', {
         detail: { sessionId: historySessionId || sessionId, command: text, time: timestamp, source: 'input' },
       }));
