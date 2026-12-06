@@ -3,8 +3,8 @@ import { EventsOn, WindowHide } from '../../wailsjs/runtime/runtime.js';
 import * as AppGo from '../../wailsjs/go/wailsapp/App.js';
 import { warnDev } from '../utils/devLog';
 import type { config } from '../../wailsjs/go/models.ts';
-import type { SessionLike, WorkspaceContentTab } from '../utils/sessionWorkspace.ts';
-import type { TerminalPaneLayout } from '../utils/terminalPaneLayout.ts';
+import { resolveSessionIdByTerminalId, type SessionLike, type WorkspaceContentTab } from '../utils/sessionWorkspace.ts';
+import { removeEndedRootTerminalPaneLayouts, type TerminalPaneLayout } from '../utils/terminalPaneLayout.ts';
 import { remapSessionFileManagerPathCaches, type FileManagerWorkspaceState } from '../utils/fileWorkbench.ts';
 import type { SnapshotOverrides, WorkspaceSessionSnapshot } from './useWorkspacePersistence.ts';
 import type { AIWorkspaceTabGroup } from '../utils/aiWorkspaceTabs.ts';
@@ -959,24 +959,46 @@ export default function useSessionConnections(deps: UseSessionConnectionsDeps): 
 
       // 单终端 channel 结束：只移除该终端；若已无终端再标 closed
       endedTerminalIds.forEach((terminalId) => clearAIWorkspaceTabGroup(terminalId));
+      // 根终端自然退出后不能再用 session.id 充当幽灵标签；其分屏布局一并移除，子终端回归独立标签
+      const { layouts: nextLayouts, changed: layoutsChanged } = removeEndedRootTerminalPaneLayouts(
+        terminalPaneLayoutsRef.current,
+        parentId,
+        endedTerminalIds,
+      );
+      if (layoutsChanged) {
+        terminalPaneLayoutsRef.current = nextLayouts;
+        setTerminalPaneLayouts(nextLayouts);
+      }
+      const remainingTerminals = (matchedSession.terminals || [])
+        .filter((term) => !endedTerminalIds.includes(term.id!));
+      if (
+        activeSessionIdRef.current === parentId
+        && activeTerminalIdRef.current
+        && endedTerminalIds.includes(activeTerminalIdRef.current)
+      ) {
+        const nextTerminalId = resolveSessionRootTerminalId(
+          { ...matchedSession, terminals: remainingTerminals },
+          lastTerminalRef.current[parentId],
+          nextLayouts,
+        );
+        if (nextTerminalId) {
+          lastTerminalRef.current[parentId] = nextTerminalId;
+          setActiveTerminalId(nextTerminalId);
+        }
+      }
       setSessions((prev) => prev.map((s) => {
         if (s.id !== parentId) return s;
         const nextTerminals = (s.terminals || []).filter((term) => !endedTerminalIds.includes(term.id!));
         if (nextTerminals.length === 0) {
           return { ...s, status: 'closed', terminals: [{ id: s.id!, label: `${t('终端')}1` }] };
         }
-        // 根终端 id 常等于 session.id；若根 shell 结束但子终端还在，保留子终端
-        const stillHasRoot = nextTerminals.some((term) => term.id === s.id);
-        const terminals = stillHasRoot
-          ? nextTerminals
-          : [{ id: s.id!, label: String(nextTerminals[0]?.label || `${t('终端')}1`) }, ...nextTerminals.filter((term) => term.id !== s.id)];
-        return { ...s, status: 'connected', terminals };
+        return { ...s, status: 'connected', terminals: nextTerminals };
       }));
     });
     return () => {
       if (unbind) unbind();
     };
-  }, [addToast, clearAIWorkspaceTabGroup, scheduleAutoReconnect, t]);
+  }, [addToast, clearAIWorkspaceTabGroup, resolveSessionRootTerminalId, scheduleAutoReconnect, setActiveTerminalId, setTerminalPaneLayouts, t]);
 
   // ── 外部 AI 通过 MCP 代为重连成功:后端已复用原会话 id 重新拨号,前端收编状态 ──
   useEffect(() => {
@@ -1353,11 +1375,14 @@ export default function useSessionConnections(deps: UseSessionConnectionsDeps): 
         total: Number(data.total) || 0,
         maxSessions: Number(data.maxSessions) || 10,
       };
-      setSshChannelUsage((prev) => {
-        const next = { ...prev };
-        sessionIds.forEach((id) => { next[id] = usage; });
-        return next;
+      // 事件携带的是存活终端 id；顶栏按会话展示，统一归一到会话 id，
+      // 避免根终端被单独关闭后徽标仍查旧 id 而停止更新。
+      const usageBySession: Record<string, SshChannelUsage> = {};
+      sessionIds.forEach((terminalId) => {
+        const sessionId = resolveSessionIdByTerminalId(sessionsRef.current, terminalId);
+        usageBySession[sessionId || terminalId] = usage;
       });
+      setSshChannelUsage((prev) => ({ ...prev, ...usageBySession }));
     });
     return () => { if (unbind) unbind(); };
   }, []);

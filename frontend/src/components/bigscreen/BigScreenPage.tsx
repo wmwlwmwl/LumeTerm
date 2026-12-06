@@ -4,7 +4,7 @@ import { WindowFullscreen, WindowIsFullscreen, WindowUnfullscreen } from '../../
 import { useTranslation } from '../../i18n.ts';
 import { Z } from '../../constants/zIndex.ts';
 import { cn } from '../../utils/cn.ts';
-import { isUnsupportedMonitorSession, type SessionLike } from '../../utils/sessionWorkspace.ts';
+import { isUnsupportedMonitorSession, resolveSessionLiveTerminalId, type SessionLike } from '../../utils/sessionWorkspace.ts';
 import type { config } from '../../../wailsjs/go/models.ts';
 import { BigScreenServerCard } from './BigScreenServerCard.tsx';
 import { useBigScreenData } from './useBigScreenData.ts';
@@ -18,7 +18,8 @@ import {
 
 /** 会话的最小形状（来自 useAppSessionHub 的 connectedSessions） */
 interface BigScreenSessionLike {
-  id?: unknown;
+  id?: string;
+  terminals?: Array<{ id?: string; label?: string }>;
   serverId?: unknown;
   serverName?: unknown;
   host?: unknown;
@@ -39,7 +40,7 @@ const buildTargets = (sessions: BigScreenSessionLike[], servers: config.Connecti
   const seen = new Set<string>();
   const targets: BigScreenTarget[] = [];
   sessions.forEach((session) => {
-    const sessionId = typeof session.id === 'string' ? session.id : '';
+    const sessionId = resolveSessionLiveTerminalId(session);
     if (!sessionId) return;
     if (session.isSerial === true || isUnsupportedMonitorSession(session as SessionLike)) return;
     const serverId = typeof session.serverId === 'string' && session.serverId ? session.serverId : sessionId;

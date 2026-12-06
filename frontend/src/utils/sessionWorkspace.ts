@@ -9,6 +9,30 @@ export interface SessionLike {
   [key: string]: unknown;
 }
 
+/** 会话级后端接口（监控/进程/网络/端口转发/Git）可接受的最小会话形状 */
+interface LiveTerminalSessionLike {
+  id?: string;
+  terminals?: Array<{ id?: string; label?: string }>;
+}
+
+/**
+ * 会话级后端接口按 terminalId 查共享 SSH 连接，要求该终端仍存活。
+ * 根终端（id === session.id）被单独关闭后，回退到会话内任一存活终端；
+ * 它们共享同一条连接，数据等价。
+ */
+export function resolveSessionLiveTerminalId(session: LiveTerminalSessionLike | null | undefined): string {
+  const sessionId = typeof session?.id === 'string' ? session.id.trim() : '';
+  if (!sessionId) {
+    return '';
+  }
+  const terminals = Array.isArray(session?.terminals) ? session.terminals : [];
+  if (terminals.length === 0 || terminals.some((terminal) => terminal?.id === sessionId)) {
+    return sessionId;
+  }
+  const fallback = terminals.find((terminal) => typeof terminal?.id === 'string' && terminal.id.trim());
+  return fallback?.id?.trim() || sessionId;
+}
+
 export function buildAIWorkspaceTerminalPanelKey(sessionId: string, terminalId: string): string {
   const normalizedSessionId = typeof sessionId === 'string' ? sessionId.trim() : '';
   const normalizedTerminalId = typeof terminalId === 'string' ? terminalId.trim() : '';
@@ -32,25 +56,29 @@ export function formatAIQuotedSelection(text: string): string {
   return `[引用]>\`${normalizedText}\`\n----\n`;
 }
 
+/** 按终端 id（根终端或子终端）解析所属会话 id；找不到返回空串。 */
+export function resolveSessionIdByTerminalId(sessions: unknown, terminalId: string): string {
+  const normalizedTerminalId = typeof terminalId === 'string' ? terminalId.trim() : '';
+  if (!normalizedTerminalId) {
+    return '';
+  }
+  const list = Array.isArray(sessions) ? sessions as SessionLike[] : [];
+  const exactSession = list.find((session) => session?.id === normalizedTerminalId);
+  if (exactSession?.id) {
+    return exactSession.id;
+  }
+  const parentSession = list.find((session) => Array.isArray(session?.terminals)
+    && session.terminals!.some((terminal) => terminal?.id === normalizedTerminalId));
+  return parentSession?.id || '';
+}
+
 export function resolveAIWorkspaceTerminalBindingByTerminalId(
   sessions: unknown,
   terminalId: string,
 ): { sessionId: string; terminalId: string } | null {
   const normalizedTerminalId = typeof terminalId === 'string' ? terminalId.trim() : '';
-  if (!normalizedTerminalId) {
-    return null;
-  }
-  const list = Array.isArray(sessions) ? sessions as SessionLike[] : [];
-  const exactSession = list.find((session) => session?.id === normalizedTerminalId);
-  if (exactSession) {
-    return { sessionId: exactSession.id!, terminalId: normalizedTerminalId };
-  }
-  const parentSession = list.find((session) => Array.isArray(session?.terminals)
-    && session.terminals!.some((terminal) => terminal?.id === normalizedTerminalId));
-  if (parentSession) {
-    return { sessionId: parentSession.id!, terminalId: normalizedTerminalId };
-  }
-  return null;
+  const sessionId = resolveSessionIdByTerminalId(sessions, normalizedTerminalId);
+  return sessionId ? { sessionId, terminalId: normalizedTerminalId } : null;
 }
 
 

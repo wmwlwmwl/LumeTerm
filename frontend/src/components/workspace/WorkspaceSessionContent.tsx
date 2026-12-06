@@ -8,7 +8,7 @@ import QuickCommands, { type QuickCommandsHandle } from '../QuickCommands.tsx';
 import SessionAuthCard from '../SessionAuthCard.tsx';
 import WorkspaceTerminalGrid from './WorkspaceTerminalGrid.tsx';
 import { Z } from '../../constants/zIndex.ts';
-import { isUnsupportedMonitorSession, type SessionLike } from '../../utils/sessionWorkspace.ts';
+import { isUnsupportedMonitorSession, resolveSessionLiveTerminalId, type SessionLike } from '../../utils/sessionWorkspace.ts';
 import type { ConnectingServer, SessionAuthPrompt } from '../../hooks/useSessionConnections.ts';
 import type { PanelResizeDirection } from '../../hooks/useWorkspacePanelDocking.ts';
 import type { TerminalPaneLayout, TerminalPaneCellId } from '../../utils/terminalPaneLayout.ts';
@@ -102,6 +102,8 @@ export default function WorkspaceSessionContent({
     && contentTab === 'files';
   const sessionConnectingServer = connectingServers.find((item) => item.sessionId === s.id) || null;
   const sessionAuthPrompt = sessionAuthPrompts[s.id || ''] || null;
+  // 根终端被单独关闭后 session.id 不再是后端存活终端，进程/网络接口改用存活终端
+  const liveTerminalId = resolveSessionLiveTerminalId(s) || String(s.id || '');
   const showLeftFileManager = showSplitFileManager && fileManagerPosition === 'left' && !fileManagerCollapsed;
   const showRightFileManager = showSplitFileManager && fileManagerPosition === 'right' && !fileManagerCollapsed;
   const showSideFileManager = showLeftFileManager || showRightFileManager;
@@ -246,10 +248,10 @@ export default function WorkspaceSessionContent({
           )}
           <QuickCommands
             ref={quickCmdsRef}
-            sessionId={(activeTerminalId || s.id) || ''}
+            sessionId={(activeTerminalId || liveTerminalId) || ''}
             historySessionId={s.id || ''}
             addToast={addToast}
-            connectedSessions={connectedSessions as Array<{ id: string }>}
+            connectedSessions={connectedSessions}
             onClose={() => setShowQuickCommands(false)}
           />
         </div>
@@ -347,7 +349,7 @@ export default function WorkspaceSessionContent({
             <CommandHistory
               sessionId={s.id || ''}
               historyServerId={s.serverId ? String(s.serverId) : ''}
-              terminalId={activeTerminalId || s.id || ''}
+              terminalId={activeTerminalId || liveTerminalId}
               addToast={addToast}
             />
           </div>
@@ -355,7 +357,7 @@ export default function WorkspaceSessionContent({
         {s.status === 'connected' && mountedSessions.has(s.id || '') && !s.isSerial && !isUnsupportedMonitorSession(s) && (
           <div className="h-full flex-1 min-w-0 min-h-0" style={{ display: contentTab === 'process' ? 'flex' : 'none' }}>
             <ProcessPage
-              sessionId={s.id || ''}
+              sessionId={liveTerminalId}
               addToast={addToast}
               active={contentTab === 'process' && activeSessionId === s.id}
             />
@@ -364,7 +366,7 @@ export default function WorkspaceSessionContent({
         {s.status === 'connected' && mountedSessions.has(s.id || '') && !s.isSerial && !isUnsupportedMonitorSession(s) && (
           <div className="h-full flex-1 min-w-0 min-h-0" style={{ display: contentTab === 'network' ? 'flex' : 'none' }}>
             <NetworkPage
-              sessionId={s.id || ''}
+              sessionId={liveTerminalId}
               active={contentTab === 'network' && activeSessionId === s.id}
             />
           </div>
