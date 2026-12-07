@@ -886,22 +886,3 @@ export const TERMINAL_SIGNAL_BYTES: Record<string, Uint8Array<ArrayBuffer>> = Ob
   clearLine: new Uint8Array([0x15]),  // Ctrl+U (NAK)
 });
 
-// 命令栏按钮样式辅助函数
-export const btnStyle = (color: string) => ({
-  border: '1px solid var(--border)',
-  background: 'var(--surface-raised)',
-  color: color === 'red' ? 'var(--danger)' : 'var(--text-secondary)',
-  cursor: 'pointer',
-  borderRadius: 'var(--radius-xs)',
-  padding: '3px 8px',
-});
-export const iconBtnStyle = (color: string, background?: string) => ({
-  display: 'flex', alignItems: 'center', justifyContent: 'center',
-  width: 24, height: 24,
-  background: background || 'var(--surface-raised)',
-  border: '1px solid var(--border)',
-  borderRadius: 'var(--radius-xs)',
-  color,
-  cursor: 'pointer',
-  transition: 'var(--transition-fast)',
-});

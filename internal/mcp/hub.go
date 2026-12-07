@@ -122,41 +122,6 @@ func (h *ClientHub) Reload() error {
 	return nil
 }
 
-func (h *ClientHub) ReloadGlobalOnly() error {
-	if h == nil {
-		return nil
-	}
-	if len(h.embedded.McpServers) == 0 {
-		h.embedded = LoadEmbeddedServerSettings(h.configDir)
-	}
-	global, err := h.globalStore.Load()
-	if err != nil {
-		return err
-	}
-	h.global = global
-	desiredGlobal := map[string]struct{}{}
-	for name, config := range global.McpServers {
-		key := serverConnectionKey(ServerSourceGlobal, name)
-		desiredGlobal[key] = struct{}{}
-		h.ensureConnection(name, config, ServerSourceGlobal, true)
-	}
-	h.mu.Lock()
-	for key, connection := range h.connections {
-		if connection == nil || connection.source != ServerSourceGlobal {
-			continue
-		}
-		if _, exists := desiredGlobal[key]; exists {
-			continue
-		}
-		if connection.transport != nil {
-			_ = connection.transport.Close()
-		}
-		delete(h.connections, key)
-	}
-	h.mu.Unlock()
-	return nil
-}
-
 func (h *ClientHub) ensureConnection(name string, config ServerConfig, source ServerSource, forceReconnect bool) {
 	key := serverConnectionKey(source, name)
 	h.mu.RLock()

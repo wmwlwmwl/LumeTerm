@@ -69,14 +69,8 @@ func buildTunedSFTPOptions(tuning Tuning) []sftp.ClientOption {
 	}
 }
 
-func NewSFTPClient(sshClient *ssh.Client, tuning Tuning) (*sftp.Client, error) {
-	client, _, err := newPoolSFTPClient(sshClient, tuning)
-	return client, err
-}
-
-// newPoolSFTPClient 与 NewSFTPClient 行为一致，但额外返回关闭函数（先关 session
-// 再关 sftp client）。上传池必须持有它，否则卡死时 sftp.Client.Close() 会阻塞在
-// 等待 recv goroutine 上，无法唤醒阻塞中的 WriteAt。
+// newPoolSFTPClient 额外返回关闭函数（先关 session 再关 sftp client）。上传池必须持有它，
+// 否则卡死时 sftp.Client.Close() 会阻塞在等待 recv goroutine 上，无法唤醒阻塞中的 WriteAt。
 func newPoolSFTPClient(sshClient *ssh.Client, tuning Tuning) (*sftp.Client, func(), error) {
 	tuning = NormalizeTuning(tuning)
 	client, closeFn, err := openDedicatedSFTPClientWithOptions(sshClient, buildTunedSFTPOptions(tuning))

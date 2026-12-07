@@ -1108,10 +1108,6 @@ export function listThemePackages(): ThemePackage[] {
   return themePackagesCache.map((item) => ({ ...item }));
 }
 
-export function getThemeComponentTheme(name: string): ThemeComponentStyle {
-  return getResolvedThemeComponentTheme(getActiveThemePackage(), String(name || '').trim());
-}
-
 export function setThemeToolPreviewPackage(record: unknown): void {
   const normalized = normalizeThemePackageRecord(record);
   if (!normalized) {

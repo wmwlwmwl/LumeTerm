@@ -243,9 +243,6 @@ export interface McpInfoState {
 }
 
 
-export function getAIBridge() {
-  return window?.go?.wailsapp?.AIBindings || window?.go?.wailsapp?.App || null
-}
 export const AI_COLLABORATION_CONTINUE_PREFIX = '[Continue]'
 export const AI_COLLABORATION_DONE_PREFIX = '[Done]'
 export const AI_COLLABORATION_COMPRESSION_PREFIX = '[Compression]'

@@ -24,14 +24,6 @@ export interface FileManagerWorkspace {
   tabs?: FileManagerWorkspaceTab[]
 }
 
-/** 虚拟滚动行条目（paneState.rows 元素） */
-export interface FileManagerVirtualRowEntry {
-  logicalPath?: unknown
-  rowType?: unknown
-  item?: unknown
-  [key: string]: unknown
-}
-
 /** 文件管理面板状态（paneState：虚拟滚动面板形状，见 renderFileManagerVirtualViewport 字面量） */
 export interface FileManagerPaneStateLike {
   rows: FileManagerVirtualRow[]

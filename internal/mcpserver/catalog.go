@@ -276,7 +276,7 @@ func (c *Catalog) checkSessionDisconnected(sessionID string) error {
 		return nil
 	}
 	return fmt.Errorf(
-		"会话 %s 对应的 SSH 服务器已断开连接 (reason=%s, closedAt=%s)。请先调用 reconnect_server 工具 (session_id=%s) 重连, 成功后再重试本操作。/ The SSH server for session %s is disconnected; call the reconnect_server tool with session_id=%s first, then retry.",
+		"会话 %s 对应的 SSH 服务器已断开连接 (reason=%s, closedAt=%s)。请先调用 reconnect_server 工具 (session_id=%s) 重连, 成功后再重试本操作。/ The SSH server for session %s is disconnected; call the reconnect_server tool with session_id=%s first, then retry",
 		sessionID, info.Reason, info.ClosedAt, info.SessionID, sessionID, info.SessionID,
 	)
 }

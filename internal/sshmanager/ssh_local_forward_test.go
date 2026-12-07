@@ -107,6 +107,7 @@ func TestStartPortForwardDoesNotHoldManagerLock(t *testing.T) {
 	lockReleased := make(chan struct{})
 	go func() {
 		mgr.mu.Lock()
+		//lint:ignore SA2001 有意空临界区：仅验证锁当前可获取，断言 startPortForward 未长时间持锁
 		mgr.mu.Unlock()
 		close(lockReleased)
 	}()
