@@ -15,7 +15,8 @@
     "test:types": "tsc -p tsconfig.tests.json --noEmit",
     "test:unit": "node scripts/run-unit-tests.mjs",
     "lint": "oxlint src",
-    "lint:fix": "oxlint --fix src"
+    "lint:fix": "oxlint --fix src",
+    "deadcode": "knip"
   },
   "overrides": {
     "dompurify": "^3.5.1"
@@ -44,6 +45,7 @@
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
     "esbuild": "^0.28.2",
+    "knip": "^6.53.0",
     "oxlint": "^1.96.0",
     "typescript": "^5.9.3",
     "vite": "^8.4.1"

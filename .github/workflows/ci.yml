@@ -64,6 +64,25 @@ jobs:
       - name: Go 静态检查
         run: go vet ./...
 
+      - name: Go 死代码检查（linux + windows 构建）
+        # 固定版本：升级 deadcode 后需本地确认输出仍为空再改此版本号
+        run: |
+          set -euo pipefail
+          go install golang.org/x/tools/cmd/deadcode@v0.53.0
+          status=0
+          for target in linux windows; do
+            echo "== GOOS=$target =="
+            out=$(GOOS=$target "$(go env GOPATH)/bin/deadcode" -test ./...)
+            if [ -n "$out" ]; then
+              echo "$out"
+              status=1
+            fi
+          done
+          if [ "$status" -ne 0 ]; then
+            echo "::error::发现死代码，请删除或补上调用"
+            exit 1
+          fi
+
       - name: Go 测试
         run: go test ./...
 
@@ -73,6 +92,10 @@ jobs:
 
       - name: 前端 lint 检查
         run: npm run lint
+        working-directory: frontend
+
+      - name: 前端死代码检查
+        run: npm run deadcode
         working-directory: frontend
 
       - name: 前端单元测试

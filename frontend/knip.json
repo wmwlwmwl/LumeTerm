@@ -1,0 +1,17 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "entry": [
+    "src/main.tsx",
+    "src/i18n/*/basic.ts",
+    "tests/**/*.test.ts",
+    "scripts/**/*.mjs"
+  ],
+  "project": ["src/**/*.{ts,tsx,css}", "tests/**/*.ts", "scripts/**/*.mjs"],
+  "ignoreIssues": {
+    "src/components/settings/runtimeEnvironmentBridge.ts": ["exports"]
+  },
+  "ignoreExportsUsedInFile": true,
+  "rules": {
+    "types": "off"
+  }
+}
