@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 import { Button, Select } from './ui';
 import { ProbeHeader } from './probe/ProbeHeader.tsx';
-import { PortForwardSection } from './probe/ProbePortForwardSection.tsx';
+import { PortForwardSection, usePortForwards } from './probe/ProbePortForwardSection.tsx';
 import {
   CpuSection,
   DiskSection,
@@ -81,6 +81,7 @@ export default function ProbePanel(props: ProbePanelProps) {
     handlePanelDragOver,
     handlePanelDrop,
   } = useProbePanel(props);
+  const { forwards: portForwards, refresh: refreshPortForwards } = usePortForwards(sessionId, active && enabled && activeTab === 'monitor');
 
   let monitorContent: ReactNode;
 
@@ -181,16 +182,18 @@ export default function ProbePanel(props: ProbePanelProps) {
       network: <NetworkSection t={t} info={info} hist={hist} onShowNetworkDetails={handleShowNetworkDetails} dragHandleProps={getSectionDragHandleProps('network')} />,
       disk: <DiskSection t={t} info={info} diskPartitions={diskPartitions} visibleDiskPartitions={visibleDiskPartitions} diskExpanded={diskExpanded} setDiskExpanded={setDiskExpanded} dragHandleProps={getSectionDragHandleProps('disk')} />,
       process: <ProcessSection t={t} info={info} onShowAllProcesses={handleShowAllProcesses} dragHandleProps={getSectionDragHandleProps('process')} />,
-      portforward: <PortForwardSection t={t} sessionId={sessionId} active={active} onOpenPortForward={onOpenPortForward} dragHandleProps={getSectionDragHandleProps('portforward')} />,
+      portforward: <PortForwardSection t={t} sessionId={sessionId} forwards={portForwards} refresh={refreshPortForwards} onOpenPortForward={onOpenPortForward} dragHandleProps={getSectionDragHandleProps('portforward')} />,
     };
+    // 端口映射是操作卡：无映射时只保留 Header 入口，不占监控卡片位
+    const visibleCardOrder = portForwards.length > 0 ? cardOrder : cardOrder.filter((cardId) => cardId !== 'portforward');
     monitorContent = (
       <div
         className={`probe-panel${draggingCardId ? ' probe-panel-card-dragging' : ''}`}
         onDragOver={handlePanelDragOver}
         onDrop={handlePanelDrop}
       >
-        <ProbeHeader t={t} info={info} displayIP={displayIP} hideIP={hideIP} addToast={addToast} />
-        {cardOrder.map((cardId) => {
+        <ProbeHeader t={t} info={info} displayIP={displayIP} hideIP={hideIP} addToast={addToast} onOpenPortForward={onOpenPortForward} portForwardCount={portForwards.length} />
+        {visibleCardOrder.map((cardId) => {
           const cardNode = orderedSections[cardId];
           if (!cardNode) return null;
           const dropClass = dropIndicator?.targetId === cardId ? ` probe-card-drop-${dropIndicator.position}` : '';
