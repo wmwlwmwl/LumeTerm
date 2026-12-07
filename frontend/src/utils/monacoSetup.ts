@@ -68,9 +68,9 @@ import editorWorker from '../../node_modules/monaco-editor/esm/vs/editor/editor.
 import jsonWorker from '../../node_modules/monaco-editor/esm/vs/language/json/json.worker.js?worker';
 import tsWorker from '../../node_modules/monaco-editor/esm/vs/language/typescript/ts.worker.js?worker';
 import { getAppThemeMode } from './theme.ts';
-import { LANGUAGE_BY_EXTENSION, resolveLanguageFromPath } from './editorLanguage.ts';
+import { resolveLanguageFromPath } from './editorLanguage.ts';
 
-export { LANGUAGE_BY_EXTENSION, resolveLanguageFromPath };
+export { resolveLanguageFromPath };
 
 // 服务器运维场景的自定义 Monarch 语言（Monaco 未内置 nginx / Debian 源列表）
 monaco.languages.register({ id: 'nginx' });

@@ -13,7 +13,6 @@ export {
   resolveLanguageFromPath,
   resolveMonacoThemeName,
 };
-export { LANGUAGE_BY_EXTENSION } from '../../utils/monacoSetup.ts';
 
 export const DIFF_EDITOR_BASE_OPTIONS: monaco.editor.IDiffEditorConstructionOptions & { tabSize?: number } = {
   automaticLayout: true,
