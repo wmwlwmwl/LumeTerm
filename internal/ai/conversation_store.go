@@ -12,6 +12,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"lumeterm/internal/atomicfile"
 )
 
 type AIConversationTaskSettings struct {
@@ -654,7 +656,7 @@ func (c *configBridge) writeAIConversationSnapshot(snapshot AIConversationSnapsh
 	if err != nil {
 		return err
 	}
-	if err := atomicWriteFile(c.aiConversationMetadataPath(snapshot.ID), metadataBytes, 0600); err != nil {
+	if err := atomicfile.Write(c.aiConversationMetadataPath(snapshot.ID), metadataBytes, 0600); err != nil {
 		return err
 	}
 
@@ -662,7 +664,7 @@ func (c *configBridge) writeAIConversationSnapshot(snapshot AIConversationSnapsh
 	if err != nil {
 		return err
 	}
-	if err := atomicWriteFile(c.aiConversationMessagesPath(snapshot.ID), messageBytes, 0600); err != nil {
+	if err := atomicfile.Write(c.aiConversationMessagesPath(snapshot.ID), messageBytes, 0600); err != nil {
 		return err
 	}
 
@@ -670,7 +672,7 @@ func (c *configBridge) writeAIConversationSnapshot(snapshot AIConversationSnapsh
 	if err != nil {
 		return err
 	}
-	if err := atomicWriteFile(c.aiConversationAPIMessagesPath(snapshot.ID), apiMessageBytes, 0600); err != nil {
+	if err := atomicfile.Write(c.aiConversationAPIMessagesPath(snapshot.ID), apiMessageBytes, 0600); err != nil {
 		return err
 	}
 
@@ -678,7 +680,7 @@ func (c *configBridge) writeAIConversationSnapshot(snapshot AIConversationSnapsh
 	if err != nil {
 		return err
 	}
-	return atomicWriteFile(c.aiConversationSettingsPath(snapshot.ID), settingsBytes, 0600)
+	return atomicfile.Write(c.aiConversationSettingsPath(snapshot.ID), settingsBytes, 0600)
 }
 
 func (c *configBridge) ListAIConversations() []AIConversationSummary {

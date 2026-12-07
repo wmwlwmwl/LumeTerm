@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"lumeterm/internal/atomicfile"
 )
 
 // ProgramFontInfo 描述一个已安装的程序内置字体。
@@ -135,7 +137,7 @@ func CopyFile(sourcePath, fontsDir string) (ProgramFontInfo, error) {
 		return ProgramFontInfo{}, err
 	}
 	targetPath := filepath.Join(fontsDir, fileName)
-	if err := atomicWriteFile(targetPath, fontData, 0o644); err != nil {
+	if err := atomicfile.Write(targetPath, fontData, 0o644); err != nil {
 		return ProgramFontInfo{}, err
 	}
 	return buildInfoFromPath(targetPath)
@@ -177,27 +179,4 @@ func DataURL(fileName, programDir string) (string, error) {
 		return "", err
 	}
 	return fmt.Sprintf("data:%s;base64,%s", mt, base64.StdEncoding.EncodeToString(fontBytes)), nil
-}
-
-// atomicWriteFile 原子写文件：先写 .tmp 再 rename，避免半写。
-// ponytail: 与 internal/ai、internal/mcp 各自的副本重复；待 config 簇迁移后可下沉到共享 util 包统一。
-func atomicWriteFile(path string, data []byte, perm os.FileMode) error {
-	tmpFile := path + ".tmp"
-	f, err := os.OpenFile(tmpFile, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, perm)
-	if err != nil {
-		return fmt.Errorf("open temp file: %w", err)
-	}
-	if _, err := f.Write(data); err != nil {
-		f.Close()
-		return fmt.Errorf("write temp file: %w", err)
-	}
-	if err := f.Sync(); err != nil {
-		f.Close()
-		return fmt.Errorf("sync temp file: %w", err)
-	}
-	f.Close()
-	if err := os.Rename(tmpFile, path); err != nil {
-		return fmt.Errorf("rename temp file: %w", err)
-	}
-	return nil
 }

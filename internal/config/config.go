@@ -31,6 +31,7 @@ import (
 
 	aitypes "lumeterm/internal/aitypes"
 	"lumeterm/internal/apppaths"
+	"lumeterm/internal/atomicfile"
 	runtimeenv "lumeterm/module/runtimeenv"
 )
 
@@ -600,7 +601,7 @@ func (c *ConfigManager) saveConnectionsFile(conns []Connection) error {
 		return fmt.Errorf("marshal connections: %w", err)
 	}
 	// 原子写入：先写临时文件，再 rename 覆盖，避免中断损坏原文件
-	return atomicWriteFile(c.connFile, data, 0600)
+	return atomicfile.Write(c.connFile, data, 0600)
 }
 
 // loadRawFile 读取配置文件的原始 JSON 字符串（用于同步快照）
@@ -612,29 +613,6 @@ func (c *ConfigManager) loadRawFile(path string) string {
 		return ""
 	}
 	return string(data)
-}
-
-// atomicWriteFile 原子写入文件：先写临时文件 + fsync，再 rename 覆盖。
-// fsync 防止进程快速退出时 OS 缓存未刷盘导致数据丢失。
-func atomicWriteFile(path string, data []byte, perm os.FileMode) error {
-	tmpFile := path + ".tmp"
-	f, err := os.OpenFile(tmpFile, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, perm)
-	if err != nil {
-		return fmt.Errorf("open temp file: %w", err)
-	}
-	if _, err := f.Write(data); err != nil {
-		f.Close()
-		return fmt.Errorf("write temp file: %w", err)
-	}
-	if err := f.Sync(); err != nil {
-		f.Close()
-		return fmt.Errorf("sync temp file: %w", err)
-	}
-	f.Close()
-	if err := os.Rename(tmpFile, path); err != nil {
-		return fmt.Errorf("rename temp file: %w", err)
-	}
-	return nil
 }
 
 // loadSnapshotTime 读取本地快照时间戳
@@ -651,7 +629,7 @@ func (c *ConfigManager) loadSnapshotTime() int64 {
 // bumpSnapshotTime 更新本地快照时间戳为当前时间
 func (c *ConfigManager) bumpSnapshotTime() int64 {
 	now := time.Now().UnixMilli()
-	atomicWriteFile(c.syncTimeFile, []byte(fmt.Sprintf("%d", now)), 0600)
+	atomicfile.Write(c.syncTimeFile, []byte(fmt.Sprintf("%d", now)), 0600)
 	return now
 }
 
@@ -728,7 +706,7 @@ func (c *ConfigManager) saveLastSyncTime(provider string, t int64) {
 	if err != nil {
 		return
 	}
-	atomicWriteFile(c.lastSyncFile, data, 0600)
+	atomicfile.Write(c.lastSyncFile, data, 0600)
 }
 
 // saveLastSyncTimes 批量写入多个后端的同一同步完成时间。
@@ -753,7 +731,7 @@ func (c *ConfigManager) saveLastSyncTimes(providers []string, t int64) {
 	if err != nil {
 		return
 	}
-	atomicWriteFile(c.lastSyncFile, data, 0600)
+	atomicfile.Write(c.lastSyncFile, data, 0600)
 }
 
 // SyncTombstone 同步删除墓碑：明确记录「某 id 在 deleted_at 被删」，跨后端/设备传播删除意图。
@@ -805,7 +783,7 @@ func (c *ConfigManager) saveTombstoneStore(store syncTombstoneStore) error {
 	if err != nil {
 		return err
 	}
-	return atomicWriteFile(c.tombstoneFile, data, 0600)
+	return atomicfile.Write(c.tombstoneFile, data, 0600)
 }
 
 func tombstoneMap(list []SyncTombstone) map[string]int64 {
@@ -1468,7 +1446,7 @@ func (c *ConfigManager) saveCredentialsFile(creds []Credential) error {
 	if err != nil {
 		return fmt.Errorf("marshal credentials: %w", err)
 	}
-	return atomicWriteFile(c.credFile, data, 0600)
+	return atomicfile.Write(c.credFile, data, 0600)
 }
 
 // ImportConnections 合并导入节点：按 host+port+username 判重，本地已存在则跳过，仅新增。
@@ -1628,7 +1606,7 @@ func (c *ConfigManager) SaveWebdavConfig(config map[string]string) error {
 	if err != nil {
 		return fmt.Errorf("marshal webdav config: %w", err)
 	}
-	return atomicWriteFile(c.davFile, data, 0600)
+	return atomicfile.Write(c.davFile, data, 0600)
 }
 
 func (c *ConfigManager) TestWebdavConnection(url, username, password string) error {
@@ -1762,7 +1740,7 @@ func (c *ConfigManager) SetSyncMode(mode string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	data, _ := json.Marshal(mode)
-	return atomicWriteFile(c.syncModeFile, data, 0600)
+	return atomicfile.Write(c.syncModeFile, data, 0600)
 }
 
 func (c *ConfigManager) GetAutoSyncEnabled() bool {
@@ -1783,7 +1761,7 @@ func (c *ConfigManager) SetAutoSyncEnabled(enabled bool) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	data, _ := json.Marshal(enabled)
-	return atomicWriteFile(c.autoSyncEnabledFile, data, 0600)
+	return atomicfile.Write(c.autoSyncEnabledFile, data, 0600)
 }
 
 // ─── 恢复密码 ─────────────────────────────────────────────
@@ -1822,7 +1800,7 @@ func (c *ConfigManager) SetRecoveryPassword(password string) error {
 	if err != nil {
 		return fmt.Errorf("加密恢复密码失败: %w", err)
 	}
-	return atomicWriteFile(c.recoveryPasswordFile, []byte(enc), 0600)
+	return atomicfile.Write(c.recoveryPasswordFile, []byte(enc), 0600)
 }
 
 func sanitizeChmodDialogMode(mode string) string {
@@ -1912,7 +1890,7 @@ func (c *ConfigManager) saveFileManagerSettingsLocked(settings FileManagerSettin
 	if err != nil {
 		return fmt.Errorf("marshal file manager settings: %w", err)
 	}
-	return atomicWriteFile(c.fileManagerSettingsFile, data, 0600)
+	return atomicfile.Write(c.fileManagerSettingsFile, data, 0600)
 }
 
 func (c *ConfigManager) getAppSettingsLocked() AppSettings {
@@ -1933,7 +1911,7 @@ func (c *ConfigManager) saveAppSettingsLocked(settings AppSettings) error {
 	if err != nil {
 		return fmt.Errorf("marshal app settings: %w", err)
 	}
-	return atomicWriteFile(c.appSettingsFile, data, 0600)
+	return atomicfile.Write(c.appSettingsFile, data, 0600)
 }
 
 func (c *ConfigManager) GetWebviewGpuDisabled() bool {
@@ -2237,7 +2215,7 @@ func (c *ConfigManager) GetQuickCommands() string {
 func (c *ConfigManager) SaveQuickCommands(jsonStr string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	err := atomicWriteFile(c.quickCmdFile, []byte(jsonStr), 0600)
+	err := atomicfile.Write(c.quickCmdFile, []byte(jsonStr), 0600)
 	if err == nil {
 		c.bumpSnapshotTime()
 		go c.AutoSync()
@@ -2249,7 +2227,7 @@ func (c *ConfigManager) SaveQuickCommands(jsonStr string) error {
 func (c *ConfigManager) SaveQuickCommandsLocal(jsonStr string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return atomicWriteFile(c.quickCmdFile, []byte(jsonStr), 0600)
+	return atomicfile.Write(c.quickCmdFile, []byte(jsonStr), 0600)
 }
 
 // GetParamHistory 读取参数历史
@@ -2267,7 +2245,7 @@ func (c *ConfigManager) GetParamHistory() string {
 func (c *ConfigManager) SaveParamHistory(jsonStr string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return atomicWriteFile(c.paramHistFile, []byte(jsonStr), 0600)
+	return atomicfile.Write(c.paramHistFile, []byte(jsonStr), 0600)
 }
 
 func normalizeWorkspacePersistenceLevel(level string) string {
@@ -2312,7 +2290,7 @@ func (c *ConfigManager) saveWorkspacePrefsLocked(prefs WorkspacePrefs) error {
 	if err != nil {
 		return err
 	}
-	return atomicWriteFile(c.workspacePrefsFile, data, 0600)
+	return atomicfile.Write(c.workspacePrefsFile, data, 0600)
 }
 
 func (c *ConfigManager) getWorkspaceSessionStatesLocked() map[string]json.RawMessage {
@@ -2338,7 +2316,7 @@ func (c *ConfigManager) saveWorkspaceSessionStatesLocked(states map[string]json.
 	if err != nil {
 		return err
 	}
-	return atomicWriteFile(c.workspaceSessionStateFile, data, 0600)
+	return atomicfile.Write(c.workspaceSessionStateFile, data, 0600)
 }
 
 func (c *ConfigManager) deleteWorkspaceSessionStateLocked(serverId string) error {
@@ -2387,7 +2365,7 @@ func (c *ConfigManager) savePortForwardsLocked(states map[string][]PersistedPort
 	if err != nil {
 		return err
 	}
-	return atomicWriteFile(c.portForwardsFile, data, 0600)
+	return atomicfile.Write(c.portForwardsFile, data, 0600)
 }
 
 func (c *ConfigManager) GetPortForwards(serverId string) []PersistedPortForward {
@@ -2498,7 +2476,7 @@ func (c *ConfigManager) SaveWorkspaceState(jsonStr string) error {
 	if !json.Valid([]byte(trimmed)) {
 		return fmt.Errorf("invalid workspace state")
 	}
-	return atomicWriteFile(c.workspaceStateFile, []byte(trimmed), 0600)
+	return atomicfile.Write(c.workspaceStateFile, []byte(trimmed), 0600)
 }
 
 func (c *ConfigManager) GetWorkspaceSessionState(serverId string) string {
@@ -2584,7 +2562,7 @@ func (c *ConfigManager) SaveCommandHistory(sessionId, jsonStr string) error {
 	path := filepath.Join(c.historyDir, sessionId+".json")
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return atomicWriteFile(path, []byte(jsonStr), 0600)
+	return atomicfile.Write(path, []byte(jsonStr), 0600)
 }
 
 // GetGlobalCommandHistory 读取全局命令历史
@@ -2602,7 +2580,7 @@ func (c *ConfigManager) GetGlobalCommandHistory() string {
 func (c *ConfigManager) SaveGlobalCommandHistory(jsonStr string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return atomicWriteFile(c.globalHistFile, []byte(jsonStr), 0600)
+	return atomicfile.Write(c.globalHistFile, []byte(jsonStr), 0600)
 }
 
 // CleanupOrphanedHistory 清理已不存在的连接的历史文件
@@ -2695,5 +2673,5 @@ func NormalizeTerminalEncoding(value string) string {
 }
 
 func AtomicWriteFile(path string, data []byte, perm os.FileMode) error {
-	return atomicWriteFile(path, data, perm)
+	return atomicfile.Write(path, data, perm)
 }

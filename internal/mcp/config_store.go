@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+
+	"lumeterm/internal/atomicfile"
 )
 
 const defaultStoredServerSettingsJSON = "{\n  \"mcpServers\": {}\n}\n"
@@ -272,5 +274,5 @@ func (s *ConfigStore) read() ([]byte, error) {
 func (s *ConfigStore) write(data []byte) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return atomicWriteFile(s.path, data, 0600)
+	return atomicfile.Write(s.path, data, 0600)
 }

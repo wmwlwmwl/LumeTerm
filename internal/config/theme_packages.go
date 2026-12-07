@@ -8,6 +8,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"lumeterm/internal/atomicfile"
 )
 
 const themePackageSchemaVersion = 1
@@ -982,7 +984,7 @@ func (c *ConfigManager) ensureBuiltinThemePackagesDirectory() (string, error) {
 			return "", err
 		}
 		targetPath := filepath.Join(targetDirectory, item.ID+".json")
-		if err := atomicWriteFile(targetPath, data, 0o644); err != nil {
+		if err := atomicfile.Write(targetPath, data, 0o644); err != nil {
 			return "", err
 		}
 	}
@@ -1191,7 +1193,7 @@ func (c *ConfigManager) ImportThemePackageFiles(paths []string) ([]ThemePackageS
 			return nil, err
 		}
 		targetPath := filepath.Join(userDirectory, fileName)
-		if err := atomicWriteFile(targetPath, data, 0o644); err != nil {
+		if err := atomicfile.Write(targetPath, data, 0o644); err != nil {
 			return nil, err
 		}
 		summary, err := readThemePackageSummaryFromFile(targetPath, "user")
@@ -1473,7 +1475,7 @@ func (c *ConfigManager) CopyThemePackageToMode(themeID string, targetMode string
 		return ThemePackageSummary{}, err
 	}
 	targetPath := filepath.Join(userDirectory, copied.ID+".json")
-	if err := atomicWriteFile(targetPath, data, 0o644); err != nil {
+	if err := atomicfile.Write(targetPath, data, 0o644); err != nil {
 		return ThemePackageSummary{}, err
 	}
 	return readThemePackageSummaryFromFile(targetPath, "user")

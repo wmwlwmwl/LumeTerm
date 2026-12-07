@@ -17,6 +17,8 @@ import (
 	"sync"
 	"time"
 
+	"lumeterm/internal/atomicfile"
+
 	"github.com/jlaffaye/ftp"
 )
 
@@ -142,7 +144,7 @@ func (c *ConfigManager) SaveFTPConfig(config map[string]string) error {
 	if err != nil {
 		return fmt.Errorf("marshal ftp config: %w", err)
 	}
-	return atomicWriteFile(ftpFile, data, 0600)
+	return atomicfile.Write(ftpFile, data, 0600)
 }
 
 type FTPCertificateInfo struct {
@@ -271,7 +273,7 @@ func (c *ConfigManager) saveFTPTLSPin(endpoint, expectedFingerprint string, cert
 	if err != nil {
 		return err
 	}
-	return atomicWriteFile(c.ftpTLSPinsPath(), data, 0600)
+	return atomicfile.Write(c.ftpTLSPinsPath(), data, 0600)
 }
 
 func buildFTPTLSConfig(serverName string, pinnedCert *x509.Certificate, observed **x509.Certificate) *tls.Config {
