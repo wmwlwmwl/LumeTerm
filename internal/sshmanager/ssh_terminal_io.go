@@ -331,12 +331,16 @@ func getLocalFullProcessList(s *SessionData) ([]map[string]interface{}, error) {
 // StartLocalCwdMonitor starts a background polling loop to track the CWD of local sessions
 // (WSL and Unix shells) and notify the frontend of updates.
 func (m *SSHManager) StartLocalCwdMonitor(sessionId string) {
+	var managerDone <-chan struct{}
+	if m.ctx != nil {
+		managerDone = m.ctx.Done()
+	}
 	go func() {
 		ticker := time.NewTicker(1200 * time.Millisecond)
 		defer ticker.Stop()
 		for {
 			select {
-			case <-m.ctx.Done():
+			case <-managerDone:
 				return
 			case <-ticker.C:
 				m.mu.RLock()

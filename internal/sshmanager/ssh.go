@@ -1196,11 +1196,13 @@ func (m *SSHManager) GetClientEntry(sessionId string) (*ssh.Client, *sftp.Client
 		return nil, nil, fmt.Errorf("session not found")
 	}
 	entry, ok := m.clients[s.ConnKey]
-	m.mu.RUnlock()
 	if !ok {
+		m.mu.RUnlock()
 		return nil, nil, fmt.Errorf("client not found for session")
 	}
-	return entry.Client, entry.SFTP, nil
+	client, sftpClient := entry.Client, entry.SFTP
+	m.mu.RUnlock()
+	return client, sftpClient, nil
 }
 
 // getSFTPClient 查找 session 对应的 SFTP 客户端；初始化中时短暂等待。
