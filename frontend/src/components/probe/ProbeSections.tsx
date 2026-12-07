@@ -1,6 +1,5 @@
 import type React from 'react';
-import { useEffect, useRef, useState } from 'react';
-import * as AppGo from '../../../wailsjs/go/wailsapp/App.js';
+import { useEffect, useState } from 'react';
 import {
   ArrowLeftRight,
   BarChart3,
@@ -30,6 +29,8 @@ import {
 import {
   clampPct,
   pctColor,
+  PROBE_MEMORY_MODE_CHANGED_EVENT,
+  PROBE_MEMORY_MODE_KEY,
   type DragHandleProps,
   type ProbeHist,
   type ProbeInfo,
@@ -121,67 +122,29 @@ export function CpuSection({
 
 export function MemorySection({
   t,
-  sessionId,
-  active,
   info,
   memPct,
   dragHandleProps,
 }: {
   t: (key: I18nKey) => string;
-  sessionId: string;
-  active: boolean;
   info: ProbeInfo;
   memPct: number;
   dragHandleProps?: DragHandleProps | null;
 }) {
-  const [mode, setMode] = useState<'overview' | 'detail'>('overview');
-  const [topProcesses, setTopProcesses] = useState<Array<{ pid: string; cmd: string; mem: number; cpu: number }>>([]);
-  const [detailLoading, setDetailLoading] = useState(false);
-  const detailRequestRef = useRef(0);
-
+  const [mode, setMode] = useState<'overview' | 'detail'>(() => (
+    localStorage.getItem(PROBE_MEMORY_MODE_KEY) === 'detail' ? 'detail' : 'overview'
+  ));
   useEffect(() => {
-    if (mode !== 'detail' || !active || !sessionId) return undefined;
-    let stopped = false;
-    const requestId = ++detailRequestRef.current;
-    const refresh = async () => {
-      try {
-        const list = await AppGo.GetFullProcessList(sessionId);
-        if (stopped || detailRequestRef.current !== requestId) return;
-        const next = (Array.isArray(list) ? list : [])
-          .map((item) => ({
-            pid: String(item?.pid || ''),
-            cmd: String(item?.cmd || item?.name || ''),
-            mem: Math.max(Number(item?.mem) || 0, 0),
-            cpu: Math.max(Number(item?.cpu) || 0, 0),
-          }))
-          .filter((item) => item.mem > 0)
-          .sort((a, b) => b.mem - a.mem)
-          .slice(0, 5);
-        setTopProcesses(next);
-      } catch {
-        if (!stopped && detailRequestRef.current === requestId) setTopProcesses([]);
-      } finally {
-        if (!stopped && detailRequestRef.current === requestId) setDetailLoading(false);
-      }
+    const handleModeChange = (event: Event) => {
+      setMode((event as CustomEvent<unknown>).detail === 'detail' ? 'detail' : 'overview');
     };
-    setDetailLoading(true);
-    void refresh();
-    // 全量进程列表比探针快照重，最低 5 秒拉一次，避免远程服务器压力。
-    const intervalSeconds = Math.max(parseInt(localStorage.getItem('probeInterval') || '3', 10) || 3, 5);
-    const timer = window.setInterval(() => { void refresh(); }, intervalSeconds * 1000);
-    return () => {
-      stopped = true;
-      ++detailRequestRef.current;
-      window.clearInterval(timer);
-    };
-  }, [mode, active, sessionId]);
-
+    window.addEventListener(PROBE_MEMORY_MODE_CHANGED_EVENT, handleModeChange);
+    return () => window.removeEventListener(PROBE_MEMORY_MODE_CHANGED_EVENT, handleModeChange);
+  }, []);
   const changeMode = (next: 'overview' | 'detail') => {
     setMode(next);
-    if (next === 'overview') {
-      setTopProcesses([]);
-      setDetailLoading(false);
-    }
+    localStorage.setItem(PROBE_MEMORY_MODE_KEY, next);
+    window.dispatchEvent(new CustomEvent(PROBE_MEMORY_MODE_CHANGED_EVENT, { detail: next }));
   };
 
   const total = Math.max(info.memTotal || 0, 1);
@@ -189,6 +152,18 @@ export function MemorySection({
   const cache = Math.min(Math.max(info.memCache || 0, 0), Math.max(total - used, 0));
   const free = Math.max(total - used - cache, 0);
   const pct = (value: number) => `${((value / total) * 100).toFixed(1)}%`;
+
+  // 探针快照内的内存 Top6 与 CPU Top6 同一份 /proc 双采样，无需额外请求。
+  const topProcesses = (Array.isArray(info.memProcesses) ? info.memProcesses : [])
+    .map((item) => ({
+      pid: String(item?.pid || ''),
+      cmd: String(item?.cmd || ''),
+      mem: Math.max(Number(item?.mem) || 0, 0),
+      cpu: Math.max(Number(item?.cpu) || 0, 0),
+    }))
+    .filter((item) => item.mem > 0)
+    .sort((a, b) => b.mem - a.mem)
+    .slice(0, 5);
 
   const processItems: MemoryBreakdownItem[] = [];
   // 进程分段只用紫/红系：黄/绿已代表缓存与空闲；也不用主题 accent，
@@ -275,9 +250,6 @@ export function MemorySection({
                   <b>{val}</b>
                 </div>
               ))}
-            {mode === 'detail' && detailLoading && topProcesses.length === 0 && (
-              <div className="probe-legend-row"><span>{t('加载中...')}</span></div>
-            )}
           </div>
         </div>
       </div>

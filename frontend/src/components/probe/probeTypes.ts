@@ -43,6 +43,7 @@ export interface ProbeInfo {
   netDownTotal?: number;
   networkInterfaces?: Array<{ name?: string; uploadSpeed?: number; downloadSpeed?: number }>;
   processes?: Array<{ pid?: number | string; cpu?: number; mem?: number; cmd?: string }>;
+  memProcesses?: Array<{ pid?: number | string; cpu?: number; mem?: number; cmd?: string }>;
 }
 
 export interface ProbeSnapshot {
@@ -101,6 +102,8 @@ export const PROBE_CARD_ORDER_CHANGED_EVENT = 'probeCardOrderChanged';
 export const DEFAULT_PROBE_CARD_ORDER = ['overview', 'cpu', 'memory', 'network', 'disk', 'process', 'portforward'];
 export const PROBE_HIDE_IP_KEY = 'probeHideIP';
 export const PROBE_HIDE_IP_CHANGED_EVENT = 'probeHideIPChanged';
+export const PROBE_MEMORY_MODE_KEY = 'probeMemoryMode';
+export const PROBE_MEMORY_MODE_CHANGED_EVENT = 'probeMemoryModeChanged';
 
 export const normalizeProbeCardOrder = (value: unknown): string[] => {
   const source = Array.isArray(value) ? value : [];

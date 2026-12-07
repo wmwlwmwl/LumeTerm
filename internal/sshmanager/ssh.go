@@ -1773,13 +1773,14 @@ const dynamicProbeScript = `#!/bin/sh
 # LumeTerm Dynamic Probe - auto generated
 # Collects dynamic metrics via /proc
 
-# ── 进程双采样 + 远端选 top6(只传 6 条,流量与 1.2.7 ps|head -6 持平)──
+# ── 进程双采样 + 远端选 CPU Top6 / 内存 Top6 并集(最多 12 条)──
 # sample_procs 逐进程 read /proc/[pid]/stat(不逐 PID fork),输出 6 字段
 # (pid comm utime stime starttime rss,\x1f 分隔)。供 pass1 落盘与 pass2 流式输入。
-# sample_procs_select 用 awk 按 pid 配对双采样,算 CPU delta,按 delta 降序取前 6。
-# emit_procs_pass 把选出的 6 条转成 Go 端 parseProcStatSample 的 6 字段格式,
+# sample_procs_select 用 awk 按 pid 配对双采样,算 CPU delta,同时选 CPU delta
+# Top6 与 RSS Top6 的并集(按 pid 去重)。Go 端再分别按 CPU / 内存排序取前 6。
+# emit_procs_pass 把选出的进程转成 Go 端 parseProcStatSample 的 6 字段格式,
 # 分 PROC1(pass1)/PROC2(pass2)两段输出——Go 端 parseProbeProcSections 照旧
-# 算 delta 并校验 starttime(PID 复用);远端只负责「选哪 6 个」,不越权算 cpu%。
+# 算 delta 并校验 starttime(PID 复用);远端只负责「选哪些进程」,不越权算 cpu%。
 sample_procs() {
   IFS= read -r selfstat < /proc/self/stat
   selfpid=${selfstat%% *}
@@ -1798,9 +1799,9 @@ sample_procs() {
 }
 
 # sample_procs_select: pass1 文件($1)载入 awk 关联数组,pass2(stdin)逐条按
-# pid 配对,算 CPU delta,按 delta 降序取前 6。
-# 出参(stdout): 至多 6 行,每行 10 个 \x1f 字段:
-#   delta pid comm ut1 st1 start1 ut2 st2 start2 rss2
+# pid 配对,算 CPU delta,在 awk 内同时维护 CPU Top6 与 RSS Top6 两个有序数组。
+# 出参(stdout): 至多 12 行,CPU Top6 在前、仅内存 Top6 的进程在后(按 pid 去重),
+# 每行 10 个 \x1f 字段: delta pid comm ut1 st1 start1 ut2 st2 start2 rss2
 # 仅双侧均有的 pid 配对(等价丢弃单侧样本,即采样窗口内创建/退出);
 # starttime 不一致(PID 复用)剔除。
 # ponytail: 配对用 BusyBox awk(OpenWrt 默认编入,BUSYBOX_DEFAULT_AWK=y),
@@ -1822,9 +1823,24 @@ sample_procs_select() {
     ($1 in ut1) && start1[$1] == $5 {
       d = $3 + $4 - ut1[$1] - st1[$1]
       if (d < 0) d = 0
-      printf "%d%s%s%s%s%s%s%s%s%s%s%s%s%s%s%s%s%s%s\n", d, SEP, $1, SEP, $2, SEP, ut1[$1], SEP, st1[$1], SEP, start1[$1], SEP, $3, SEP, $4, SEP, $5, SEP, $6
+      line = d SEP $1 SEP $2 SEP ut1[$1] SEP st1[$1] SEP start1[$1] SEP $3 SEP $4 SEP $5 SEP $6
+      if (cn < 6) { cn++; i = cn } else if (d > cv[6]) { i = 6 } else { i = 0 }
+      if (i > 0) {
+        while (i > 1 && d > cv[i-1]) { cv[i] = cv[i-1]; cl[i] = cl[i-1]; cpid[i] = cpid[i-1]; i-- }
+        cv[i] = d; cl[i] = line; cpid[i] = $1
+      }
+      r = $6 + 0
+      if (mn < 6) { mn++; i = mn } else if (r > mv[6]) { i = 6 } else { i = 0 }
+      if (i > 0) {
+        while (i > 1 && r > mv[i-1]) { mv[i] = mv[i-1]; ml[i] = ml[i-1]; mpid[i] = mpid[i-1]; i-- }
+        mv[i] = r; ml[i] = line; mpid[i] = $1
+      }
     }
-  ' - | sort -rn | head -6
+    END {
+      for (i = 1; i <= cn; i++) { print cl[i]; seen[cpid[i]] = 1 }
+      for (i = 1; i <= mn; i++) if (!(mpid[i] in seen)) print ml[i]
+    }
+  ' -
 }
 
 # emit_procs_pass: 将 sample_procs_select 输出($1 文件)按采样($2=1|2)转成
@@ -1836,7 +1852,7 @@ sample_procs_select() {
 # (TASK_COMM_LEN=16 含 \0),/proc/$pid/cmdline 含完整 argv[0] 及参数,取其
 # argv[0](第一个空格前)再取 basename(最后 / 后),既不截断(ps、openclaw-gateway)
 # 又显示短进程名(与进程管理 name 列一致);内核线程 cmdline 为空回退 comm。
-# 仅 top6 fork tr,basename 用参数展开(${%%}、${##})无 fork,流量与 1.2.7 持平。
+# 仅选中的进程 fork tr,basename 用参数展开(${%%}、${##})无 fork,流量与 1.2.7 持平。
 emit_procs_pass() {
   sep=$(printf '\037')
   while IFS="$sep" read -r d pid comm ut1 st1 start1 ut2 st2 start2 rss2; do
