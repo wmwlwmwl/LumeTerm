@@ -264,6 +264,8 @@ export function TerminalInputBar({
                 return;
               }
               e.preventDefault();
+              // 从历史搜索回填后，长按回车产生的重复按键不能执行命令。
+              if (e.repeat) return;
               closeCommandAutocomplete();
               executeCommand();
             }
@@ -300,6 +302,7 @@ export function TerminalInputBar({
             toggleHistory();
           }}
           aria-label={t('历史指令')}
+          aria-expanded={showHistory}
           className={`term-btn${showHistory ? ' active' : ''}`}
         >
           <Clock size={13} />

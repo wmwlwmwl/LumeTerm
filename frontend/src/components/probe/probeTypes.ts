@@ -56,7 +56,6 @@ export interface ProbePanelProps {
   serverId?: string;
   isConnected?: boolean;
   host: string;
-  addToast: (message: string | Error, type?: string, duration?: number, actions?: unknown[]) => number;
   enabled: boolean;
   active: boolean;
   snapshot?: ProbeSnapshot;

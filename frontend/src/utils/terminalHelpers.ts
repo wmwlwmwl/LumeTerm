@@ -873,10 +873,9 @@ export async function readClipboardText(): Promise<string> {
 export async function writeClipboardText(text: string): Promise<void> {
   try {
     const { ClipboardSetText } = await import('../../wailsjs/runtime/runtime.js');
-    await ClipboardSetText(text);
-    return;
+    if (await ClipboardSetText(text)) return;
   } catch {
-    // 非 Wails 环境，回退
+    // 原生接口不可用时回退
   }
   await navigator.clipboard.writeText(text);
 }

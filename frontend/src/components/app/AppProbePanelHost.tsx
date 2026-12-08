@@ -12,7 +12,6 @@ export interface AppProbePanelHostProps {
   setMonitoringEnabled: Dispatch<SetStateAction<Record<string, boolean>>>;
   setContentTab: Dispatch<SetStateAction<WorkspaceContentTab>>;
   openPortForwardDialog: (sessionId: string, initialMapping?: unknown, initialTab?: string) => void;
-  addToast: (message: string | Error, type?: string, duration?: number) => number;
 }
 
 export default function AppProbePanelHost({
@@ -25,7 +24,6 @@ export default function AppProbePanelHost({
   setMonitoringEnabled,
   setContentTab,
   openPortForwardDialog,
-  addToast,
 }: AppProbePanelHostProps) {
   const probeSessions = useMemo(() => sessions.filter((s) => !s.isSerial && !isUnsupportedMonitorSession(s) && (
     s.status === 'connected' || (s.status === 'closed' && monitoringEnabled[s.id || ''])
@@ -60,7 +58,6 @@ export default function AppProbePanelHost({
               sessionId={liveTerminalId}
               serverId={String(s.serverId || s.id || '')}
               host={String(s.host || '')}
-              addToast={addToast}
               isConnected={s.status === 'connected'}
               enabled={!!monitoringEnabled[s.id || '']}
               active={isPanelActive && s.status === 'connected'}

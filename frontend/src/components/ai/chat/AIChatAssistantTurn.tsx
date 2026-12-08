@@ -5,6 +5,7 @@ import AIChatReasoningBlock from './AIChatReasoningBlock.tsx'
 import AIChatRequestStatusRow from './AIChatRequestStatusRow.tsx'
 import AIChatToolSessionPane, { type AIChatToolSessionItem } from './AIChatToolSessionPane.tsx'
 import { cn } from '../../../utils/cn.ts'
+import { writeClipboardText } from '../../../utils/terminalHelpers.ts'
 
 const assistantTitleKey = 'AI'
 
@@ -51,16 +52,10 @@ export default function AIChatAssistantTurn({ assistant, reasoning = [], tools =
   const hasSectionBeforeBody = hasError || hasReasoning
   const hasSectionBeforeTools = hasError || hasReasoning || hasBody
   const hasSectionBeforeActionBar = hasError || hasReasoning || hasBody || hasTools
-  const handleCopyText = () => {
-    const nextText = completionCopyText || assistantText
-    if (!nextText) {
-      return
-    }
-    navigator.clipboard.writeText(nextText).catch(() => {})
-  }
+  const copyText = completionCopyText || assistantText
   const messageActions = [
     { key: 'retry', onClick: () => onRetry?.(assistantId) },
-    { key: 'copy', onClick: handleCopyText },
+    { key: 'copy', disabled: !copyText, onClick: () => writeClipboardText(copyText) },
     { key: 'delete', onClick: () => onDelete?.(assistantId) },
   ]
   const handleCopyPerfMetrics = perfMetricsText

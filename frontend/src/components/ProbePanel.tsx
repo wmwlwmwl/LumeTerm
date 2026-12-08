@@ -37,7 +37,6 @@ export default function ProbePanel(props: ProbePanelProps) {
   const {
     sessionId,
     host,
-    addToast,
     enabled,
     active,
     onOpenPortForward,
@@ -193,7 +192,7 @@ export default function ProbePanel(props: ProbePanelProps) {
         onDragOver={handlePanelDragOver}
         onDrop={handlePanelDrop}
       >
-        <ProbeHeader t={t} info={info} displayIP={displayIP} hideIP={hideIP} addToast={addToast} onOpenPortForward={onOpenPortForward} portForwardCount={portForwards.length} />
+        <ProbeHeader t={t} info={info} displayIP={displayIP} hideIP={hideIP} onOpenPortForward={onOpenPortForward} portForwardCount={portForwards.length} />
         {visibleCardOrder.map((cardId) => {
           const cardNode = orderedSections[cardId];
           if (!cardNode) return null;

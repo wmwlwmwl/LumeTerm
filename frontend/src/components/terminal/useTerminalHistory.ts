@@ -1,11 +1,30 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type * as React from 'react';
 import * as AppGo from '../../../wailsjs/go/wailsapp/App.js';
+import type { I18nKey } from '../../i18n.ts';
 import { warnDev } from '../../utils/devLog';
 import type { QuickCommandsHandle } from '../QuickCommands.tsx';
 
-// 历史指令弹窗逻辑：列表加载/清空/删除、搜索过滤、键盘导航、
-// 弹窗定位与外点关闭。从 Terminal.tsx 原样搬移，闭包变量同名传入。
+export interface HistoryItem {
+  id: string | number;
+  command: string;
+}
+
+type HistoryResult = { scope: string | null } & (
+  { status: 'loading' | 'error' } | { status: 'ready'; items: HistoryItem[] }
+);
+const EMPTY_HISTORY: HistoryItem[] = [];
+
+async function readHistory(scope: string | null): Promise<HistoryItem[]> {
+  const raw = scope === null ? await AppGo.GetGlobalCommandHistory() : await AppGo.GetCommandHistory(scope);
+  const items = JSON.parse(raw);
+  if (!Array.isArray(items) || items.some(item => !item || typeof item.command !== 'string'
+    || (typeof item.id !== 'string' && !Number.isFinite(item.id)))) {
+    throw new Error('无效的命令历史数据');
+  }
+  return items;
+}
+
 export function useTerminalHistory(deps: {
   showHistory: boolean;
   setShowHistory: React.Dispatch<React.SetStateAction<boolean>>;
@@ -17,24 +36,36 @@ export function useTerminalHistory(deps: {
   quickCmdsRef?: React.RefObject<QuickCommandsHandle | null>;
   setCmdInput: React.Dispatch<React.SetStateAction<string>>;
   cmdInputRef: React.RefObject<HTMLTextAreaElement | null>;
+  wrapperRef: React.RefObject<HTMLDivElement | null>;
+  t: (key: I18nKey) => string;
 }) {
   const {
     showHistory, setShowHistory, setHistoryPopupPos,
     historyServerId, serverId, showCommands,
     onQuickCommandsOpenChange, quickCmdsRef,
-    setCmdInput, cmdInputRef,
+    setCmdInput, cmdInputRef, wrapperRef, t,
   } = deps;
 
-  const [historyList, setHistoryList]         = useState<Array<{ id: string; command: string }>>([]);
-  const historyListRef                        = useRef<Array<{ id: string; command: string }>>([]);
-  useEffect(() => { historyListRef.current = historyList; }, [historyList]);
-  const [historyMode, setHistoryMode]         = useState<'server' | 'global'>('server'); // 'server' | 'global'
-  const [searchQuery, setSearchQuery]         = useState('');
+  const [historyMode, setHistoryMode] = useState<'server' | 'global'>('server');
+  const historyScope = historyMode === 'global' ? null : historyServerId;
+  const [historyResult, setHistoryResult] = useState<HistoryResult | null>(null);
+  const historyResultRef = useRef<HistoryResult | null>(null);
+  const publishHistory = useCallback((result: HistoryResult) => {
+    historyResultRef.current = result;
+    setHistoryResult(result);
+  }, []);
+  const currentHistory = showHistory && historyResult?.scope === historyScope ? historyResult : null;
+  const historyStatus = currentHistory?.status ?? 'loading';
+  const historyList = currentHistory?.status === 'ready' ? currentHistory.items : EMPTY_HISTORY;
+  const [historyUpdating, setHistoryUpdating] = useState(false);
+  const historyUpdatingRef = useRef(false);
+  const canEditHistory = historyScope !== '' && historyList.length > 0 && !historyUpdating;
+  const [searchQuery, setSearchQuery] = useState('');
   const [historySelectedIndex, setHistorySelectedIndex] = useState(-1);
-  const historyBtnRef                         = useRef<HTMLButtonElement | null>(null);
-  const historySearchInputRef                 = useRef<HTMLInputElement | null>(null);
-  const historyScrollRef                      = useRef<HTMLDivElement | null>(null);
-  const historyPopupRef                       = useRef<HTMLDivElement | null>(null);
+  const historyBtnRef = useRef<HTMLButtonElement | null>(null);
+  const historySearchInputRef = useRef<HTMLInputElement | null>(null);
+  const historyScrollRef = useRef<HTMLDivElement | null>(null);
+  const historyPopupRef = useRef<HTMLDivElement | null>(null);
 
   // ── 点击历史弹窗外关闭（document 捕获阶段 mousedown） ──
   // 必须用 capture：命令按钮 / 底部快捷命令面板会 stopPropagation，
@@ -55,68 +86,37 @@ export function useTerminalHistory(deps: {
     return () => document.removeEventListener('mousedown', handler, true);
   }, [showHistory]);
 
-  const scrollOnNextUpdate = useRef(false);
-  // 加载请求序号：快速切换模式/服务器时丢弃旧结果，避免倒灌
-  const historyLoadSeqRef = useRef(0);
-
-  // 弹窗打开/切换模式/收到变更事件时加载历史数据
-  const reloadHistoryList = useCallback(() => {
+  // 切换在绘制前使旧结果失效，晚到的读取和确认都不能继续使用旧数据。
+  useLayoutEffect(() => {
     if (!showHistory) return;
-    const seq = ++historyLoadSeqRef.current;
-    scrollOnNextUpdate.current = true;
-    (async () => {
+    const reloadHistory = async () => {
+      const request: HistoryResult = { scope: historyScope, status: 'loading' };
+      publishHistory(request);
+      setHistorySelectedIndex(-1);
       try {
-        const raw = historyMode === 'global'
-          ? await AppGo.GetGlobalCommandHistory()
-          : await AppGo.GetCommandHistory(historyServerId);
-        if (seq !== historyLoadSeqRef.current) return;
-        const entries = JSON.parse(raw);
-        const arr = Array.isArray(entries) ? entries : [];
-        setHistoryList(arr);
-        // 数据为空则无需滚动，直接清空列表
-        if (arr.length === 0) scrollOnNextUpdate.current = false;
-      } catch {
-        if (seq !== historyLoadSeqRef.current) return;
-        setHistoryList([]);
-        scrollOnNextUpdate.current = false;
+        const items = await readHistory(historyScope);
+        if (historyResultRef.current === request) publishHistory({ scope: historyScope, status: 'ready', items });
+      } catch (error) {
+        if (historyResultRef.current !== request) return;
+        warnDev('[Terminal] 加载历史失败:', error);
+        publishHistory({ scope: historyScope, status: 'error' });
       }
-    })();
-  }, [showHistory, historyMode, historyServerId]);
-
-  useEffect(() => {
-    if (!showHistory) return;
-    reloadHistoryList();
-  }, [showHistory, reloadHistoryList]);
-
-  // 监听清空/变更事件：按作用域刷新弹窗列表
-  // - 全局清空/变更：仅当前为全局模式时刷新
-  // - 服务器清空/变更：仅当前为服务器模式且目标服务器匹配时刷新
-  useEffect(() => {
-    if (!showHistory) return;
+    };
     const handler = (e: Event) => {
       const d = (e as CustomEvent<{ scope?: string; historyServerId?: string }>).detail;
-      const scope = d?.scope || 'server';
-      if (scope !== historyMode) return;
-      if (scope === 'server' && d?.historyServerId && d.historyServerId !== historyServerId) return;
-      reloadHistoryList();
+      if ((d?.scope || 'server') !== (historyScope === null ? 'global' : 'server')) return;
+      if (historyScope !== null && d?.historyServerId && d.historyServerId !== historyScope) return;
+      void reloadHistory();
     };
     window.addEventListener('ssh-history-cleared', handler);
     window.addEventListener('ssh-history-changed', handler);
+    void reloadHistory();
     return () => {
+      historyResultRef.current = null;
       window.removeEventListener('ssh-history-cleared', handler);
       window.removeEventListener('ssh-history-changed', handler);
     };
-  }, [showHistory, historyMode, historyServerId, reloadHistoryList]);
-
-  // 数据渲染后定位到底部，默认选中最新一项
-  useEffect(() => {
-    if (!showHistory || !scrollOnNextUpdate.current) return;
-    // 数据还没加载完（空状态），等待下一次更新
-    if (historyList.length === 0) return;
-    const el = historyScrollRef.current;
-    if (el) requestAnimationFrame(() => { el.scrollTop = el.scrollHeight; });
-    scrollOnNextUpdate.current = false;
-  }, [historyList, showHistory]);
+  }, [showHistory, historyScope, publishHistory]);
 
   const filteredHistory = useMemo(() => {
     if (!searchQuery) return historyList;
@@ -127,9 +127,10 @@ export function useTerminalHistory(deps: {
   // 反转后用于显示：最早的在上边，最新的在底部
   const displayHistory = useMemo(() => [...filteredHistory].reverse(), [filteredHistory]);
 
-  useEffect(() => {
-    setHistorySelectedIndex(-1);
-  }, [searchQuery, showHistory, historyMode]);
+  useLayoutEffect(() => {
+    const el = historyScrollRef.current;
+    if (el && displayHistory.length > 0) el.scrollTop = el.scrollHeight;
+  }, [displayHistory]);
 
   useEffect(() => {
     if (!showHistory || historySelectedIndex < 0) return;
@@ -138,62 +139,66 @@ export function useTerminalHistory(deps: {
   }, [historySelectedIndex, showHistory, displayHistory]);
 
   const handleHistorySearchKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === 'Escape') {
+    if (event.nativeEvent.isComposing) return;
+    const count = displayHistory.length;
+    if (event.key === 'Enter') {
       event.preventDefault();
       event.stopPropagation();
-      setShowHistory(false);
-      setHistoryPopupPos(null);
-      requestAnimationFrame(() => cmdInputRef.current?.focus());
+      const item = displayHistory[historySelectedIndex] ?? displayHistory[count - 1];
+      if (item && !event.repeat) selectHistoryCmd(item.command);
+    } else if (count && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+      event.preventDefault();
+      const step = event.key === 'ArrowDown' ? 1 : -1;
+      setHistorySelectedIndex(current => current < 0 ? count - 1 : (current + step + count) % count);
+    }
+  };
+
+  const focusHistorySearch = useCallback(() => {
+    const input = historySearchInputRef.current;
+    input?.focus({ preventScroll: true });
+    input?.select();
+  }, []);
+
+  useLayoutEffect(() => {
+    if (showHistory) focusHistorySearch();
+  }, [showHistory, focusHistorySearch]);
+
+  const updateHistoryPopupPosition = useCallback(() => {
+    const button = historyBtnRef.current?.getBoundingClientRect();
+    const pane = wrapperRef.current?.getBoundingClientRect();
+    if (!button || !pane) return;
+    setHistoryPopupPos({
+      left: Math.max(8, Math.min(button.right - pane.left - 480, pane.width - 488)),
+      bottom: pane.bottom - button.top + 4,
+    });
+  }, [setHistoryPopupPos, wrapperRef]);
+
+  useEffect(() => {
+    const pane = wrapperRef.current;
+    if (!showHistory || !pane) return;
+    const observer = new ResizeObserver(updateHistoryPopupPosition);
+    observer.observe(pane);
+    return () => observer.disconnect();
+  }, [showHistory, updateHistoryPopupPosition, wrapperRef]);
+
+  const openHistoryAndFocusSearch = () => {
+    if (showHistory) {
+      focusHistorySearch();
       return;
     }
-    if (displayHistory.length === 0) return;
-    if (event.key === 'ArrowDown') {
-      event.preventDefault();
-      setHistorySelectedIndex((current) => (
-        current < 0 ? 0 : (current + 1) % displayHistory.length
-      ));
-      return;
-    }
-    if (event.key === 'ArrowUp') {
-      event.preventDefault();
-      setHistorySelectedIndex((current) => (
-        current < 0 ? displayHistory.length - 1 : (current <= 0 ? displayHistory.length - 1 : current - 1)
-      ));
-      return;
-    }
-    if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
-      event.preventDefault();
-      const selectedItem = historySelectedIndex >= 0
-        ? displayHistory[historySelectedIndex]
-        : displayHistory[displayHistory.length - 1];
-      if (selectedItem) selectHistoryCmd(selectedItem.command);
-    }
+    updateHistoryPopupPosition();
+    setShowHistory(true);
+  };
+
+  const closeHistory = () => {
+    setShowHistory(false);
+    setHistoryPopupPos(null);
+    cmdInputRef.current?.focus({ preventScroll: true });
   };
 
   const toggleHistory = () => {
-    const willShow = !showHistory;
-    if (willShow) {
-      // 数据加载由 useEffect(showHistory) 负责
-      const rect = historyBtnRef.current?.getBoundingClientRect();
-      if (rect) {
-        setHistoryPopupPos({
-          left: Math.max(8, Math.min(rect.right - 480, window.innerWidth - 490)),
-          bottom: window.innerHeight - rect.top + 4,
-        });
-      }
-      // 历史弹窗是浮动层，不再收起底部快捷命令面板
-    } else {
-      setHistoryPopupPos(null);
-    }
-    setShowHistory(willShow);
-  };
-
-  const openHistoryAndFocusSearch = () => {
-    if (!showHistory) toggleHistory();
-    requestAnimationFrame(() => {
-      historySearchInputRef.current?.focus({ preventScroll: true });
-      historySearchInputRef.current?.select();
-    });
+    if (showHistory) closeHistory();
+    else openHistoryAndFocusSearch();
   };
 
   const toggleCommands = () => {
@@ -213,49 +218,68 @@ export function useTerminalHistory(deps: {
 
   const selectHistoryCmd = (cmd: string) => {
     setCmdInput(cmd);
-    setShowHistory(false);
-    setHistoryPopupPos(null);
-    cmdInputRef.current?.focus();
+    closeHistory();
   };
 
-  const deleteHistoryItem = async (id: string) => {
-    const scope = historyMode;
+  const updateHistory = async (id?: HistoryItem['id']) => {
+    if (!canEditHistory || historyResultRef.current !== currentHistory || historyUpdatingRef.current) return;
+    historyUpdatingRef.current = true;
+    setHistoryUpdating(true);
+    const isClear = id === undefined;
     try {
-      const next = historyListRef.current.filter(item => item.id !== id);
-      if (scope === 'global') {
-        await AppGo.SaveGlobalCommandHistory(JSON.stringify(next));
+      let next: HistoryItem[] = [];
+      let shouldSave = true;
+      if (isClear) {
+        const result = await window.lumeDialog?.confirm(t(historyMode === 'global'
+          ? '确定要清空全部服务器的历史指令吗？'
+          : '确定要清空该服务器的历史指令吗？'));
+        if (!(typeof result === 'object' ? result?.confirmed : result === true)) return;
       } else {
-        await AppGo.SaveCommandHistory(historyServerId, JSON.stringify(next));
+        // 列表打开后可能新增了指令，不能用旧快照覆盖整份历史。
+        const items = await readHistory(historyScope);
+        next = items.filter(item => item.id !== id);
+        shouldSave = next.length !== items.length;
       }
-      setHistoryList(next);
-      // 通知历史页 / 自动补全刷新，避免继续显示已删除条目
-      window.dispatchEvent(new CustomEvent('ssh-history-changed', {
-        detail: { sessionId: serverId, historyServerId, scope }
+      if (historyResultRef.current !== currentHistory) return;
+      if (shouldSave) {
+        if (historyScope === null) await AppGo.SaveGlobalCommandHistory(JSON.stringify(next));
+        else await AppGo.SaveCommandHistory(historyScope, JSON.stringify(next));
+      }
+      window.dispatchEvent(new CustomEvent(isClear ? 'ssh-history-cleared' : 'ssh-history-changed', {
+        detail: { sessionId: serverId, historyServerId, scope: historyMode }
       }));
     } catch (error) {
-      warnDev('[Terminal] 删除历史失败:', error);
+      warnDev('[Terminal] 修改历史失败:', error);
+      void window.lumeDialog?.alert(t(isClear ? '清空历史失败' : '删除失败'));
+    } finally {
+      historyUpdatingRef.current = false;
+      setHistoryUpdating(false);
     }
   };
 
   return {
-    historyList,
-    setHistoryList,
+    historyStatus,
+    canEditHistory,
     historyMode,
     setHistoryMode,
     searchQuery,
-    setSearchQuery,
+    setSearchQuery: (query: string) => {
+      setSearchQuery(query);
+      setHistorySelectedIndex(-1);
+    },
     historySelectedIndex,
     historyBtnRef,
     historySearchInputRef,
     historyScrollRef,
     historyPopupRef,
-    filteredHistory,
     displayHistory,
     handleHistorySearchKeyDown,
     toggleHistory,
     openHistoryAndFocusSearch,
+    closeHistory,
     toggleCommands,
     selectHistoryCmd,
-    deleteHistoryItem,
+    clearHistory: () => updateHistory(),
+    deleteHistoryItem: (id: HistoryItem['id']) => updateHistory(id),
   };
 }

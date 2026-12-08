@@ -1,5 +1,6 @@
 import AIChatMessageActionBar from './AIChatMessageActionBar.tsx'
 import { cn } from '../../../utils/cn.ts'
+import { writeClipboardText } from '../../../utils/terminalHelpers.ts'
 
 const userTitleKey = '用户'
 
@@ -44,15 +45,9 @@ export default function AIChatUserMessage({ message, onRetry, onEdit, onDelete, 
   const hasText = Boolean(text)
   const hasImages = images.length > 0
   const hasContent = hasText || hasImages
-  const handleCopyText = () => {
-    if (!text.trim()) {
-      return
-    }
-    navigator.clipboard.writeText(text).catch(() => {})
-  }
   const messageActions = [
     { key: 'retry', onClick: () => onRetry?.(messageId, text, images) },
-    { key: 'copy', onClick: handleCopyText },
+    { key: 'copy', disabled: !text.trim(), onClick: () => writeClipboardText(text) },
     { key: 'edit', onClick: () => onEdit?.(messageId, text, images) },
     { key: 'delete', onClick: isFirstUserMessage ? undefined : () => onDelete?.(messageId), disabled: isFirstUserMessage },
   ]

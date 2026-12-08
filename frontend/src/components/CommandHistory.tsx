@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import * as AppGo from '../../wailsjs/go/wailsapp/App.js';
 import { useTranslation } from '../i18n.ts';
 import { warnDev } from '../utils/devLog';
+import { writeClipboardText } from '../utils/terminalHelpers.ts';
 import { Button, EmptyState } from './ui';
 import { ScrollText, Keyboard, Clipboard, Trash2, Rocket } from 'lucide-react';
 
@@ -204,9 +205,14 @@ export default function CommandHistory({ sessionId, historyServerId, terminalId,
     : history;
 
   // ── 操作 ──
-  const copy = (cmd: string) => {
-    navigator.clipboard.writeText(cmd);
-    addToast?.(t('命令已复制到剪贴板'), 'success');
+  const copy = async (cmd: string) => {
+    try {
+      await writeClipboardText(cmd);
+    } catch {
+      addToast(t('复制失败'), 'error');
+      return;
+    }
+    addToast(t('命令已复制到剪贴板'), 'success');
   };
 
   const exec = (cmd: string) => {
@@ -300,10 +306,10 @@ export default function CommandHistory({ sessionId, historyServerId, terminalId,
           placeholder={t('搜索命令...')}
         />
         <div className="server-editor-segment">
-          <button className={historyMode === 'server' ? 'active' : ''} onClick={() => setHistoryMode('server')}>
+          <button type="button" aria-pressed={historyMode === 'server'} className={historyMode === 'server' ? 'active' : ''} onClick={() => setHistoryMode('server')}>
             {t('当前服务器')}
           </button>
-          <button className={historyMode === 'global' ? 'active' : ''} onClick={() => setHistoryMode('global')}>
+          <button type="button" aria-pressed={historyMode === 'global'} className={historyMode === 'global' ? 'active' : ''} onClick={() => setHistoryMode('global')}>
             {t('全部服务器')}
           </button>
         </div>
