@@ -466,6 +466,7 @@ export default function useAppSessionHub({
     restoringWorkspaceSessionIds,
     serversLoaded,
     serversRef,
+    sessions,
     sessionsRef,
     setActiveSessionId,
     setActiveTerminalId,

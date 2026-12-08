@@ -184,11 +184,11 @@ func (h Host) MCPTerminalProvider() mcpserver.TerminalProvider {
 
 // CreateTerminal implements mcpserver.TerminalProvider:在同一 SSH 连接上新建终端,
 // 并通过 ssh-mcp-terminal-created 事件让前端新增可见标签页。
-func (h Host) CreateTerminal(sessionID string, title string) (mcpserver.CreateTerminalResult, error) {
+func (h Host) CreateTerminal(ctx context.Context, sessionID string, title string) (mcpserver.CreateTerminalResult, error) {
 	if h.sshMgr == nil {
 		return mcpserver.CreateTerminalResult{}, fmt.Errorf("SSH 管理器不可用")
 	}
-	outcome, err := h.sshMgr.CreateTerminalForMCP(sessionID, title)
+	outcome, err := h.sshMgr.CreateTerminalForMCP(ctx, sessionID, title)
 	if err != nil {
 		return mcpserver.CreateTerminalResult{}, err
 	}

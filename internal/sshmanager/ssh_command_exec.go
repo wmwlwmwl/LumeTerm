@@ -19,6 +19,7 @@ import (
 
 var lumetermExitCodePattern = regexp.MustCompile(`\[LumeTerm_EXIT_CODE_(\d+)\]`)
 var errTerminalSessionChanged = errors.New("终端已断开或重新连接")
+var errTerminalExecWaitTimeout = errors.New("等待终端空闲超时，请等待当前命令结束或切换终端后重试")
 
 const maxInteractiveCapturedOutputBytes = 1 << 20
 const interactiveIdlePollInterval = 200 * time.Millisecond
@@ -38,7 +39,7 @@ func (m *SSHManager) acquireTerminalExecGate(ctx context.Context, sessionID stri
 
 acquireLoop:
 	for {
-		if err := ctx.Err(); err != nil {
+		if err := context.Cause(ctx); err != nil {
 			return nil, nil, aitypes.ToolExecutionActionNone, "", err
 		}
 		m.mu.Lock()
@@ -54,9 +55,9 @@ acquireLoop:
 		for {
 			select {
 			case <-ctx.Done():
-				return nil, nil, aitypes.ToolExecutionActionNone, "", ctx.Err()
+				return nil, nil, aitypes.ToolExecutionActionNone, "", context.Cause(ctx)
 			case gate <- struct{}{}:
-				if err := ctx.Err(); err != nil {
+				if err := context.Cause(ctx); err != nil {
 					<-gate
 					return nil, nil, aitypes.ToolExecutionActionNone, "", err
 				}
@@ -216,7 +217,10 @@ func (m *SSHManager) ExecuteCommandInTerminal(sessionID string, command string, 
 	if timeout <= 0 {
 		timeout = 5 * time.Minute
 	}
-	sessionData, release, _, _, err := m.acquireTerminalExecGate(context.Background(), sessionID, nil, nil, nil)
+	// 排队和实际执行各有独立时限；排队超时不影响正在运行的命令。
+	waitCtx, cancelWait := context.WithTimeoutCause(context.Background(), timeout, errTerminalExecWaitTimeout)
+	defer cancelWait()
+	sessionData, release, _, _, err := m.acquireTerminalExecGate(waitCtx, sessionID, nil, nil, nil)
 	if err != nil {
 		return result, err
 	}
@@ -234,9 +238,10 @@ func (m *SSHManager) ExecuteCommandInTerminal(sessionID string, command string, 
 	endMarker := "[LumeTerm_END_" + newCommandExecutionToken() + "]"
 	outputChannel, cancel := m.registerSessionOutputTap(sessionID, sessionData)
 	cancelTap = cancel
-	if _, _, _, err := m.waitForInteractiveSessionIdle(context.Background(), sessionID, sessionData, nil, nil, outputChannel, nil); err != nil {
+	if _, _, _, err := m.waitForInteractiveSessionIdle(waitCtx, sessionID, sessionData, nil, nil, outputChannel, nil); err != nil {
 		return result, err
 	}
+	cancelWait()
 	drainInteractiveOutputChannel(outputChannel)
 	wrappedCommand, err := m.prepareInteractiveCommandWrapper(context.Background(), sessionID, command, cwd, shellType, startMarker, endMarker)
 	if err != nil {
@@ -303,7 +308,7 @@ func (m *SSHManager) waitForInteractiveSessionIdle(ctx context.Context, sessionI
 	waitOnce := func(waitDuration time.Duration) (aitypes.ToolExecutionAction, string, error) {
 		select {
 		case <-ctx.Done():
-			return aitypes.ToolExecutionActionNone, "", ctx.Err()
+			return aitypes.ToolExecutionActionNone, "", context.Cause(ctx)
 		case nextSessionID, ok := <-reassignChannel:
 			if !ok {
 				reassignChannel = nil
@@ -333,7 +338,7 @@ func (m *SSHManager) waitForInteractiveSessionIdle(ctx context.Context, sessionI
 	}
 
 	for {
-		if err := ctx.Err(); err != nil {
+		if err := context.Cause(ctx); err != nil {
 			return aitypes.ToolExecutionActionNone, waitingNotified, "", err
 		}
 		m.mu.RLock()
@@ -423,6 +428,8 @@ func (m *SSHManager) ExecuteCommandInTerminalControlledContext(ctx context.Conte
 		timeout = 5 * time.Minute
 	}
 
+	waitCtx, cancelWait := context.WithTimeoutCause(ctx, timeout, errTerminalExecWaitTimeout)
+	defer cancelWait()
 	currentSessionID := sessionID
 	startMarker := "[LumeTerm_START_" + newCommandExecutionToken() + "]"
 	endMarker := "[LumeTerm_END_" + newCommandExecutionToken() + "]"
@@ -454,7 +461,7 @@ func (m *SSHManager) ExecuteCommandInTerminalControlledContext(ctx context.Conte
 
 acquireLoop:
 	for {
-		acquiredSessionData, release, gateOutcome, reassignedSessionID, err := m.acquireTerminalExecGate(ctx, currentSessionID, control, reassign, notifyQueued)
+		acquiredSessionData, release, gateOutcome, reassignedSessionID, err := m.acquireTerminalExecGate(waitCtx, currentSessionID, control, reassign, notifyQueued)
 		if err != nil {
 			return result, aitypes.ToolExecutionActionNone, err
 		}
@@ -470,7 +477,7 @@ acquireLoop:
 
 		nextOutputChannel, nextCancel := m.registerSessionOutputTap(currentSessionID, acquiredSessionData)
 		waitOutcome, waited, idleReassignedSessionID, err := m.waitForInteractiveSessionIdle(
-			ctx,
+			waitCtx,
 			currentSessionID,
 			acquiredSessionData,
 			control,
@@ -536,6 +543,7 @@ acquireLoop:
 		wrappedCommand = preparedCommand
 		break
 	}
+	cancelWait()
 
 	// handOffExecution 把调用返回后仍可能运行中的命令交给后台看守:
 	// 继续占用终端并监听结束标记,避免下一条受控命令写进忙碌的 shell。

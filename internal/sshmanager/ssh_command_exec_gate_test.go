@@ -484,17 +484,36 @@ func TestExecuteCommandInTerminalKeepsTerminalBusyAfterTimeout(t *testing.T) {
 		t.Fatal("首条命令未在超时后返回")
 	}
 
+	const waitTimeout = 50 * time.Millisecond
+	for _, controlled := range []bool{false, true} {
+		done := make(chan error, 1)
+		go func() {
+			if controlled {
+				_, _, err := manager.ExecuteCommandInTerminalControlled("t1", "echo queued", "", false, "", "cmd", waitTimeout, nil, nil, nil, nil, nil)
+				done <- err
+			} else {
+				_, err := manager.ExecuteCommandInTerminal("t1", "echo queued", "", false, "", "cmd", waitTimeout)
+				done <- err
+			}
+		}()
+		select {
+		case err := <-done:
+			if !errors.Is(err, errTerminalExecWaitTimeout) {
+				t.Fatalf("排队超时应返回等待错误，受控=%t: %v", controlled, err)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatalf("排队超时后未返回，受控=%t", controlled)
+		}
+		if len(session.execGate) != 1 || len(stdin.writes) != 0 {
+			t.Fatal("排队超时不应释放正在使用的令牌或写入终端")
+		}
+	}
+
 	second := make(chan execTestCallResult, 1)
 	go func() {
 		result, err := manager.ExecuteCommandInTerminal("t1", "echo two", "p", false, "/tmp", "cmd", 5*time.Second)
 		second <- execTestCallResult{result: result, err: err}
 	}()
-	select {
-	case payload := <-stdin.writes:
-		t.Fatalf("超时但远端命令未结束时,第二条命令不应写入终端: %q", payload)
-	case <-time.After(300 * time.Millisecond):
-	}
-
 	manager.emitSessionOutput("t1", session, []byte(endFirst[split:]+"\n"))
 	endSecond := extractExecTestEndMarker(t, waitForExecTestWrite(t, stdin.writes))
 	manager.emitSessionOutput("t1", session, []byte(endSecond+"\n"))

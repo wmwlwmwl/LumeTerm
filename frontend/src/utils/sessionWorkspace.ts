@@ -9,6 +9,47 @@ export interface SessionLike {
   [key: string]: unknown;
 }
 
+function computeNextTerminalLabel(session: SessionLike, fallbackLabel: string): string {
+  const baseName = String(session.serverName || fallbackLabel);
+  let maxNum = 1n;
+  for (const term of session.terminals || []) {
+    const label = String(term.label || '').trim();
+    // 去掉服务器名前缀再找编号，兼容旧标签且不把服务器名自带的数字当作编号。
+    const suffix = label.startsWith(baseName)
+      ? label.slice(baseName.length).match(/^\s*(\d+)$/)?.[1]
+      : label.match(/(\d+)$/)?.[1];
+    if (suffix) {
+      const number = BigInt(suffix);
+      if (number > maxNum) maxNum = number;
+    }
+  }
+  return `${baseName} ${maxNum + 1n}`;
+}
+
+export function appendSessionTerminal(
+  sessions: SessionLike[],
+  sessionId: string,
+  terminalId: string,
+  fallbackLabel: string,
+  { title = '', activate = false } = {},
+): SessionLike[] {
+  const session = sessions.find((s) => s.id === sessionId)
+    || sessions.find((s) => s.terminals?.some((term) => term.id === sessionId));
+  if (!session || session.status !== 'connected') return sessions;
+  const terminals = session.terminals || [];
+  if (terminals.some((term) => term.id === terminalId)) return sessions;
+
+  const label = title && !terminals.some((term) => String(term.label || '').trim() === title)
+    ? title
+    : computeNextTerminalLabel(session, fallbackLabel);
+  const next: SessionLike = { ...session, terminals: [...terminals, { id: terminalId, label }] };
+  if (activate) {
+    next.activeTerminalId = terminalId;
+    next.activeTerminalLabel = label;
+  }
+  return sessions.map((s) => s === session ? next : s);
+}
+
 export function buildAIWorkspaceTerminalPanelKey(sessionId: string, terminalId: string): string {
   const normalizedSessionId = typeof sessionId === 'string' ? sessionId.trim() : '';
   const normalizedTerminalId = typeof terminalId === 'string' ? terminalId.trim() : '';
@@ -222,6 +263,17 @@ function runSessionWorkspaceSelfCheck(): void {
   const sessions = [{ id: 'session', terminals: [{ id: 'child' }] }];
   assert(resolveAIWorkspaceTerminalBindingByTerminalId(sessions, 'session')?.sessionId === 'session', '必须识别根终端');
   assert(resolveAIWorkspaceTerminalBindingByTerminalId(sessions, 'child')?.sessionId === 'session', '必须识别子终端');
+
+  const connected = [{ id: 'root', status: 'connected', serverName: '主机 7', terminals: [{ id: 'child', label: '终端1' }], activeTerminalId: 'child' }];
+  const fromMCP = appendSessionTerminal(connected, 'child', 'mcp', '终端');
+  const fromUI = appendSessionTerminal(fromMCP, 'root', 'ui', '终端', { activate: true });
+  const custom = appendSessionTerminal(fromUI, 'root', 'custom', '终端', { title: '专用' });
+  const repeated = appendSessionTerminal(custom, 'root', 'next', '终端', { title: '专用' });
+  assert(fromMCP[0].activeTerminalId === 'child' && fromUI[0].activeTerminalId === 'ui', 'MCP 不应抢焦点，手动新建应选中新标签');
+  assert(repeated[0].terminals?.map((term) => term.label).join(',') === '终端1,主机 7 2,主机 7 3,专用,主机 7 4', '并发新建应按最新标签分配且保留不重名的标题');
+  assert(appendSessionTerminal(repeated, 'root', 'mcp', '终端') === repeated, '重复事件不得添加相同终端');
+  const closed = [{ ...connected[0], status: 'closed' }];
+  assert(appendSessionTerminal(closed, 'root', 'late', '终端', { activate: true }) === closed, '迟到的新标签不得覆盖断线状态');
 
   const workspace = {
     activeTabId: 'tab',

@@ -896,18 +896,28 @@ func requestUTF8LocaleEnv(session *ssh.Session, terminalEncoding, sessionId stri
 	}
 }
 
-// setupSession 创建 shell session 的共享逻辑
-func (m *SSHManager) setupSession(ctx context.Context, client *ssh.Client, connKey, sessionId, groupSessionId, launchCmd string, remoteHistoryActive bool, shellPath string, terminalInitPath string, terminalEncoding string) error {
-	if ctx != nil && ctx.Err() != nil {
-		return ctx.Err()
+type terminalChannel struct {
+	session        *ssh.Session
+	stdin          io.WriteCloser
+	stdout, stderr io.Reader
+}
+
+func prepareTerminalChannel(ctx context.Context, client *ssh.Client, sessionId, launchCmd, terminalEncoding string) (_ terminalChannel, err error) {
+	if err := ctx.Err(); err != nil {
+		return terminalChannel{}, err
 	}
 	session, err := client.NewSession()
 	if err != nil {
-		return err
+		return terminalChannel{}, err
 	}
-	if ctx != nil && ctx.Err() != nil {
-		session.Close()
-		return ctx.Err()
+	stopClose := context.AfterFunc(ctx, func() { _ = session.Close() })
+	defer func() {
+		if stopClose() && err != nil {
+			_ = session.Close()
+		}
+	}()
+	if err := ctx.Err(); err != nil {
+		return terminalChannel{}, err
 	}
 
 	modes := ssh.TerminalModes{
@@ -915,31 +925,28 @@ func (m *SSHManager) setupSession(ctx context.Context, client *ssh.Client, connK
 		ssh.TTY_OP_ISPEED: 115200,
 		ssh.TTY_OP_OSPEED: 115200,
 	}
-
 	if err := session.RequestPty("xterm-256color", defaultTermRows, defaultTermCols, modes); err != nil {
-		session.Close()
-		return err
+		return terminalChannel{}, err
+	}
+	if err := ctx.Err(); err != nil {
+		return terminalChannel{}, err
 	}
 	requestUTF8LocaleEnv(session, terminalEncoding, sessionId)
-	if ctx != nil && ctx.Err() != nil {
-		session.Close()
-		return ctx.Err()
+	if err := ctx.Err(); err != nil {
+		return terminalChannel{}, err
 	}
 
 	stdin, err := session.StdinPipe()
 	if err != nil {
-		session.Close()
-		return err
+		return terminalChannel{}, err
 	}
 	stdout, err := session.StdoutPipe()
 	if err != nil {
-		session.Close()
-		return err
+		return terminalChannel{}, err
 	}
 	stderr, err := session.StderrPipe()
 	if err != nil {
-		session.Close()
-		return err
+		return terminalChannel{}, err
 	}
 
 	if launchCmd != "" {
@@ -948,13 +955,45 @@ func (m *SSHManager) setupSession(ctx context.Context, client *ssh.Client, connK
 		err = session.Shell()
 	}
 	if err != nil {
-		session.Close()
-		return err
+		return terminalChannel{}, err
 	}
-	if ctx != nil && ctx.Err() != nil {
-		session.Close()
+	if err := ctx.Err(); err != nil {
+		return terminalChannel{}, err
+	}
+	return terminalChannel{session: session, stdin: stdin, stdout: stdout, stderr: stderr}, nil
+}
+
+// setupSession 只在调用方仍在等待、且共享连接未变化时登记新终端。
+func (m *SSHManager) setupSession(ctx context.Context, client *ssh.Client, connKey, sessionId, groupSessionId, launchCmd string, remoteHistoryActive bool, shellPath string, terminalInitPath string, terminalEncoding string) error {
+	type result struct {
+		terminalChannel
+		err error
+	}
+	ready := make(chan result)
+	// NewSession 不支持取消：只能放弃等待，通道晚到时单独关闭，不拆共享连接。
+	go func() {
+		channel, err := prepareTerminalChannel(ctx, client, sessionId, launchCmd, terminalEncoding)
+		select {
+		case ready <- result{channel, err}:
+		case <-ctx.Done():
+			if channel.session != nil {
+				_ = channel.session.Close()
+			}
+		}
+	}()
+	var opened result
+	select {
+	case opened = <-ready:
+		if opened.err != nil {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			return opened.err
+		}
+	case <-ctx.Done():
 		return ctx.Err()
 	}
+	session, stdin, stdout, stderr := opened.session, opened.stdin, opened.stdout, opened.stderr
 
 	var historyStream *terminalstream.CommandHistoryParser
 	if remoteHistoryActive {
@@ -965,15 +1004,15 @@ func (m *SSHManager) setupSession(ctx context.Context, client *ssh.Client, connK
 	}
 
 	m.mu.Lock()
-	if ctx != nil && ctx.Err() != nil {
+	if err := ctx.Err(); err != nil {
 		m.mu.Unlock()
-		session.Close()
-		return ctx.Err()
+		go session.Close()
+		return err
 	}
 	entry, ok := m.clients[connKey]
-	if !ok || entry.Client != client {
+	if !ok || entry.Client != client || isTransportDead(entry.NetConn) {
 		m.mu.Unlock()
-		session.Close()
+		go session.Close()
 		return fmt.Errorf("SSH 连接已关闭")
 	}
 	sd := &SessionData{
@@ -1519,10 +1558,10 @@ func (m *SSHManager) OpenTerminalWithID(sessionId string, preferredId string) (s
 	}
 	groupSessionId := m.parentForSessionIdLocked(sessionId)
 	m.mu.RUnlock()
-	return m.openTerminal(existing, entry.Client, groupSessionId, preferredId)
+	return m.openTerminal(context.Background(), existing, entry.Client, groupSessionId, preferredId)
 }
 
-func (m *SSHManager) openTerminal(anchor *SessionData, client *ssh.Client, groupSessionId string, preferredId string) (string, error) {
+func (m *SSHManager) openTerminal(ctx context.Context, anchor *SessionData, client *ssh.Client, groupSessionId string, preferredId string) (string, error) {
 	newId := strings.TrimSpace(preferredId)
 	if newId != "" {
 		if !validTerminalID(newId) {
@@ -1537,8 +1576,16 @@ func (m *SSHManager) openTerminal(anchor *SessionData, client *ssh.Client, group
 		newId = fmt.Sprintf("term_%x", randomId)
 	}
 	launchCmd, remoteHistoryActive := buildShellLaunchCommand(anchor.ShellPath, anchor.TerminalInitPath)
+	ctx, cancel := context.WithTimeout(ctx, postAuthChannelTimeout)
+	defer cancel()
 
-	err := m.setupSession(context.Background(), client, anchor.ConnKey, newId, groupSessionId, launchCmd, remoteHistoryActive, anchor.ShellPath, anchor.TerminalInitPath, anchor.TerminalEncoding)
+	err := m.setupSession(ctx, client, anchor.ConnKey, newId, groupSessionId, launchCmd, remoteHistoryActive, anchor.ShellPath, anchor.TerminalInitPath, anchor.TerminalEncoding)
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "", fmt.Errorf("打开 SSH 终端超时: %w", err)
+	}
+	if errors.Is(err, context.Canceled) {
+		return "", fmt.Errorf("打开 SSH 终端已取消: %w", err)
+	}
 	if err != nil {
 		return "", err
 	}

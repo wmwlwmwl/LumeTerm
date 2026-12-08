@@ -44,7 +44,7 @@ func (c *Catalog) callCreateTerminal(arguments map[string]any) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return c.terminalProvider.CreateTerminal(sessionID, normalizeTerminalTitle(title))
+	return c.terminalProvider.CreateTerminal(c.callCtx, sessionID, normalizeTerminalTitle(title))
 }
 
 // normalizeTerminalTitle 清理外部 AI 传入的标题:去掉换行/制表符并按 rune 截断,

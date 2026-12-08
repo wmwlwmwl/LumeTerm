@@ -1,5 +1,7 @@
 package mcpserver
 
+import "context"
+
 type SessionDescriptor struct {
 	SessionID      string
 	GroupSessionID string
@@ -104,5 +106,5 @@ type CreateTerminalResult struct {
 
 // TerminalProvider 由宿主实现:在同一 SSH 连接上新建一个终端标签页。
 type TerminalProvider interface {
-	CreateTerminal(sessionID string, title string) (CreateTerminalResult, error)
+	CreateTerminal(ctx context.Context, sessionID string, title string) (CreateTerminalResult, error)
 }

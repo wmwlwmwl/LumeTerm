@@ -1,6 +1,7 @@
 package sshmanager
 
 import (
+	"context"
 	"fmt"
 	"strings"
 
@@ -48,7 +49,7 @@ type MCPTerminalCreationOutcome struct {
 
 // CreateTerminalForMCP 在同一 SSH 连接上新建终端,并通知前端收编为可见标签页。
 // 仅支持 SSH 远程终端;本地/串口终端返回明确错误。
-func (m *SSHManager) CreateTerminalForMCP(sessionID string, title string) (MCPTerminalCreationOutcome, error) {
+func (m *SSHManager) CreateTerminalForMCP(ctx context.Context, sessionID string, title string) (MCPTerminalCreationOutcome, error) {
 	trimmedSessionID := strings.TrimSpace(sessionID)
 	if trimmedSessionID == "" {
 		return MCPTerminalCreationOutcome{}, fmt.Errorf("缺少会话 id")
@@ -73,7 +74,7 @@ func (m *SSHManager) CreateTerminalForMCP(sessionID string, title string) (MCPTe
 	}
 
 	// 通过仍在线的目标终端打开通道；逻辑父会话不依赖根终端存活。
-	newTerminalID, err := m.openTerminal(sessionData, entry.Client, parentSessionID, "")
+	newTerminalID, err := m.openTerminal(ctx, sessionData, entry.Client, parentSessionID, "")
 	if err != nil {
 		return MCPTerminalCreationOutcome{}, err
 	}

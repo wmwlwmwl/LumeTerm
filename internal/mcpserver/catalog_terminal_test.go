@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -22,13 +23,12 @@ type mockTerminalProvider struct {
 	calledSessionID string
 	calledTitle     string
 	result          CreateTerminalResult
-	err             error
 }
 
-func (m *mockTerminalProvider) CreateTerminal(sessionID string, title string) (CreateTerminalResult, error) {
+func (m *mockTerminalProvider) CreateTerminal(ctx context.Context, sessionID string, title string) (CreateTerminalResult, error) {
 	m.calledSessionID = sessionID
 	m.calledTitle = title
-	return m.result, m.err
+	return m.result, ctx.Err()
 }
 
 func executeCommandArguments() map[string]any {
@@ -125,5 +125,11 @@ func TestCreateTerminalToolLifecycle(t *testing.T) {
 	created, ok := result.(CreateTerminalResult)
 	if !ok || created.TerminalID != "term_new" {
 		t.Fatalf("unexpected create_terminal result: %+v", result)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := catalog.CallWithContext(ctx, "create_terminal", map[string]any{"session_id": "term_a"}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("新建终端时应传递调用方取消，实际: %v", err)
 	}
 }
