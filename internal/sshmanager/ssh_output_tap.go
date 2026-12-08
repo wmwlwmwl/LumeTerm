@@ -6,15 +6,14 @@ import (
 )
 
 type terminalEndMarker struct {
-	mu         sync.Mutex
-	text       string
-	tail       string
-	queuedTail int
-	done       chan struct{}
+	mu            sync.Mutex
+	text          string
+	tail          string
+	pendingPrefix int
+	done          chan struct{}
 	// 收尾数据仅在 done 关闭后读取。
 	exitCode   *int
 	lastOutput []byte
-	split      int
 }
 
 func terminalEndMarkerSeen(done <-chan struct{}) bool {
@@ -36,6 +35,7 @@ func (marker *terminalEndMarker) capture(channel chan<- []byte, payload []byte, 
 	if marker.text != "" && !stderr {
 		const exitCodeLookbehind = 64
 		text := marker.tail + string(payload)
+		from := len(marker.tail) - marker.pendingPrefix
 		if index := strings.Index(text, marker.text); index >= 0 {
 			previous := text[max(0, index-exitCodeLookbehind):index]
 			if exitIndex := strings.LastIndex(previous, "[LumeTerm_EXIT_CODE_"); exitIndex >= 0 {
@@ -43,27 +43,37 @@ func (marker *terminalEndMarker) capture(channel chan<- []byte, payload []byte, 
 					marker.exitCode = &code
 				}
 			}
-			if offset := index - len(marker.tail); offset > 0 {
-				marker.lastOutput = payload[:offset]
-			} else if -offset <= marker.queuedTail {
-				marker.split = -offset
-			}
-			marker.tail = ""
+			marker.lastOutput = []byte(text[from:index])
+			marker.tail, marker.pendingPrefix = "", 0
 			close(marker.done)
 			return
 		}
+		// 先不入队可能属于结束标记的 stdout 后缀，避免与 stderr 混合后无法剥离。
+		out := text[from:]
+		suffix := out[max(0, len(out)-len(marker.text)+1):]
+		marker.pendingPrefix = 0
+		if start := strings.LastIndexByte(suffix, '['); start >= 0 && strings.HasPrefix(marker.text, suffix[start:]) {
+			marker.pendingPrefix = len(suffix) - start
+		}
+		if from == len(marker.tail) {
+			payload = payload[:len(payload)-marker.pendingPrefix]
+		} else {
+			payload = []byte(out[:len(out)-marker.pendingPrefix])
+		}
 		marker.tail = strings.Clone(text[max(0, len(text)-len(marker.text)-exitCodeLookbehind+1):])
 	}
-	select {
-	case channel <- payload:
-		if !stderr {
-			marker.queuedTail = min(len(marker.tail), marker.queuedTail+len(payload))
-		}
-	default:
-		if !stderr {
-			marker.queuedTail = 0
+	if len(payload) != 0 {
+		select {
+		case channel <- payload:
+		default:
 		}
 	}
+}
+
+func (marker *terminalEndMarker) pendingOutput() string {
+	marker.mu.Lock()
+	defer marker.mu.Unlock()
+	return marker.tail[len(marker.tail)-marker.pendingPrefix:]
 }
 
 func (m *SSHManager) registerSessionOutputTap(sessionID string, session *SessionData, endMarker string) (<-chan []byte, *terminalEndMarker, func()) {

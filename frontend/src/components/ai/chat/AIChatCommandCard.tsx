@@ -387,9 +387,9 @@ export default function AIChatCommandCard({ purpose, command, output, status = r
         </div>
         <div className="grid gap-2.5 px-3 pb-2.5 pt-3">
           <pre style={{ border: riskState.severity === 'danger' ? '1px solid rgba(var(--danger-rgb), 0.24)' : (riskState.severity === 'warning' ? '1px solid rgba(var(--warning-rgb), 0.24)' : mutationPalette.commandBorder), background: riskState.severity ? 'var(--surface-base)' : mutationPalette.commandBackground }} className="m-0 max-h-[260px] overflow-x-auto overflow-y-auto overscroll-contain whitespace-pre-wrap rounded-lg px-3 py-2.5 font-mono text-sm leading-[1.65] text-primary [word-break:break-word]">{highlightedCommand}</pre>
-          {terminationUnconfirmed ? (
-            <p className="m-0 text-sm text-warning">{t('未确认远端命令已停止，请在终端检查。')}</p>
-          ) : null}
+          <p role="status" className={terminationUnconfirmed ? 'm-0 text-sm text-warning' : 'sr-only'}>
+            {terminationUnconfirmed ? t('未确认远端命令已停止，请在终端检查。') : null}
+          </p>
           {idleUnconfirmed ? (
             <p className="m-0 text-sm text-warning" role="alert">{t(output)}</p>
           ) : expanded && displayOutput ? (

@@ -376,18 +376,18 @@ func (m *SSHManager) StartLocalCwdMonitor(sessionId string) {
 
 // WriteBytes sends raw bytes to the SSH PTY stdin (used by WebSocket handler)
 func (m *SSHManager) WriteBytes(sessionId string, data []byte) {
-	_, _ = m.writeTerminalInput(context.Background(), sessionId, nil, data, nil)
+	_, _, _ = m.writeTerminalInput(context.Background(), sessionId, nil, data, nil)
 }
 
-func (m *SSHManager) writeTerminalInput(ctx context.Context, sessionId string, expected *SessionData, data []byte, markerDone <-chan struct{}) (int, error) {
+func (m *SSHManager) writeTerminalInput(ctx context.Context, sessionId string, expected *SessionData, data []byte, markerDone <-chan struct{}) (n int, attempted bool, err error) {
 	if err := ctx.Err(); err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	m.mu.RLock()
 	s := m.sessions[sessionId]
 	if s == nil || s.Stdin == nil || (expected != nil && s != expected) {
 		m.mu.RUnlock()
-		return 0, errTerminalSessionChanged
+		return 0, false, errTerminalSessionChanged
 	}
 	stdin, terminalEncoding := s.Stdin, s.TerminalEncoding
 	m.mu.RUnlock()
@@ -400,16 +400,16 @@ func (m *SSHManager) writeTerminalInput(ctx context.Context, sessionId string, e
 	m.mu.Lock()
 	if err := ctx.Err(); err != nil {
 		m.mu.Unlock()
-		return 0, err
+		return 0, false, err
 	}
 	if m.sessions[sessionId] != s {
 		m.mu.Unlock()
-		return 0, errTerminalSessionChanged
+		return 0, false, errTerminalSessionChanged
 	}
 	// 与主输出的标记发布使用同一把锁，避免延迟的 Ctrl+C 打断已完成的命令。
 	if terminalEndMarkerSeen(markerDone) {
 		m.mu.Unlock()
-		return 0, context.Canceled
+		return 0, false, context.Canceled
 	}
 	if s.RemoteHistoryActive && len(data) > 0 {
 		s.PromptReady = false
@@ -418,7 +418,8 @@ func (m *SSHManager) writeTerminalInput(ctx context.Context, sessionId string, e
 		}
 	}
 	m.mu.Unlock()
-	return stdin.Write(payload)
+	n, err = stdin.Write(payload)
+	return n, true, err
 }
 
 func (m *SSHManager) Resize(sessionId string, cols, rows int) {

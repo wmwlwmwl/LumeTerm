@@ -397,7 +397,11 @@ func (m *SSHManager) ExecuteCommandInTerminalControlledContext(ctx context.Conte
 	var sessionData *SessionData
 	var manualInputSeq uint64
 	var wrappedCommand string
+	var cleanupUnstartedScript func()
 	defer func() {
+		if cleanupUnstartedScript != nil {
+			cleanupUnstartedScript()
+		}
 		if releaseExec != nil {
 			releaseExec()
 		}
@@ -466,22 +470,23 @@ acquireLoop:
 		}
 
 		drainInteractiveOutputChannel(nextOutputChannel)
-		preparedCommand, prepareErr := m.prepareInteractiveCommandWrapper(ctx, currentSessionID, command, cwd, shellType, startMarker, endMarker)
-		if prepareErr != nil {
-			nextCancel()
-			releaseExec()
-			releaseExec = nil
-			return result, aitypes.ToolExecutionActionNone, prepareErr
-		}
+		preparedCommand, cleanup, prepareErr := m.prepareInteractiveCommandWrapper(ctx, currentSessionID, acquiredSessionData, command, cwd, shellType, startMarker, endMarker)
+		cleanupUnstartedScript = cleanup
 		m.mu.RLock()
 		currentSessionData := m.sessions[currentSessionID]
 		manualInputSeq = acquiredSessionData.manualInputSeq
 		m.mu.RUnlock()
-		if currentSessionData != acquiredSessionData {
-			// 等待期间终端实例被重连替换:丢弃旧实例的令牌,重新按新实例排队。
+		if prepareErr != nil || currentSessionData != acquiredSessionData {
 			nextCancel()
 			releaseExec()
 			releaseExec = nil
+			if prepareErr != nil && !errors.Is(prepareErr, errTerminalSessionChanged) {
+				return result, aitypes.ToolExecutionActionNone, prepareErr
+			}
+			if cleanupUnstartedScript != nil {
+				cleanupUnstartedScript()
+				cleanupUnstartedScript = nil
+			}
 			continue acquireLoop
 		}
 
@@ -513,17 +518,22 @@ acquireLoop:
 			cancelInterrupt()
 		}
 	}()
-	writeInput := func(writeCtx context.Context, input []byte, markerDone <-chan struct{}) <-chan terminalExecWriteResult {
+	writeInput := func(writeCtx context.Context, input []byte, markerDone <-chan struct{}, cleanup func()) <-chan terminalExecWriteResult {
 		done := make(chan terminalExecWriteResult, 1)
 		go func() {
-			n, err := m.writeTerminalInput(writeCtx, currentSessionID, sessionData, input, markerDone)
+			n, attempted, err := m.writeTerminalInput(writeCtx, currentSessionID, sessionData, input, markerDone)
+			// 一旦开始写入，远端可能已启动脚本，由脚本自行清理。
+			if !attempted && cleanup != nil {
+				cleanup()
+			}
 			done <- terminalExecWriteResult{n, err}
 		}()
 		return done
 	}
 	commandCtx, cancelCommandWrite := context.WithCancel(execCtx)
 	defer cancelCommandWrite()
-	pendingWrite := writeInput(commandCtx, []byte(wrappedCommand), nil)
+	pendingWrite := writeInput(commandCtx, []byte(wrappedCommand), nil, cleanupUnstartedScript)
+	cleanupUnstartedScript = nil
 	commandWritten := false
 	var interrupt func() <-chan terminalExecWriteResult
 	handOffExecution := func(unconfirmedAt time.Time) {
@@ -543,7 +553,9 @@ acquireLoop:
 			cancelCommandWrite()
 			terminateTimer = time.NewTimer(3 * time.Second)
 			terminateDeadline = terminateTimer.C
-			interrupt = func() <-chan terminalExecWriteResult { return writeInput(interruptCtx, []byte{3}, terminalMarker.done) }
+			interrupt = func() <-chan terminalExecWriteResult {
+				return writeInput(interruptCtx, []byte{3}, terminalMarker.done, nil)
+			}
 		}
 	}
 	defer func() {
@@ -553,6 +565,10 @@ acquireLoop:
 	}()
 
 	var captured strings.Builder
+	partialOutput := func() string {
+		writeLimitedInteractiveOutput(&captured, []byte(terminalMarker.pendingOutput()))
+		return captured.String()
+	}
 	decisionRequired := false
 	finishFromOutput := func(completed bool) (mcpserver.CommandExecutionResult, aitypes.ToolExecutionAction, error) {
 		if completed {
@@ -562,15 +578,14 @@ acquireLoop:
 			}
 			writeLimitedInteractiveOutput(&captured, terminalMarker.lastOutput)
 			result.ExitCode = terminalMarker.exitCode
+		} else {
+			partialOutput()
 		}
 		raw := captured.String()
 		if result.ExitCode == nil {
 			if exitCode, ok := extractInteractiveExitCode(raw); ok {
 				result.ExitCode = &exitCode
 			}
-		}
-		if completed && terminalMarker.split > 0 {
-			raw = strings.TrimSuffix(raw, endMarker[:terminalMarker.split])
 		}
 		result.Output = sanitizeInteractiveCommandOutput(raw, startMarker, endMarker)
 		if completed {
@@ -607,7 +622,7 @@ acquireLoop:
 			if terminalEndMarkerSeen(terminalMarker.done) {
 				return finishFromOutput(true)
 			}
-			raw := captured.String()
+			raw := partialOutput()
 			result.Output = sanitizeInteractiveCommandOutput(raw, startMarker, endMarker)
 			handOffExecution(time.Time{})
 			if err := ctx.Err(); err != nil {
@@ -654,8 +669,7 @@ acquireLoop:
 					if terminalEndMarkerSeen(terminalMarker.done) {
 						return finishFromOutput(true)
 					}
-					raw := captured.String()
-					result.Output = sanitizeInteractiveCommandOutput(raw, startMarker, endMarker)
+					result.Output = sanitizeInteractiveCommandOutput(partialOutput(), startMarker, endMarker)
 					deadline, _ := execCtx.Deadline()
 					handOffExecution(deadline)
 					return result, aitypes.ToolExecutionActionContinue, nil
@@ -681,7 +695,7 @@ acquireLoop:
 			if terminalEndMarkerSeen(terminalMarker.done) {
 				return finishFromOutput(true)
 			}
-			result.Output = sanitizeInteractiveCommandOutput(captured.String(), startMarker, endMarker)
+			result.Output = sanitizeInteractiveCommandOutput(partialOutput(), startMarker, endMarker)
 			handOffExecution(time.Time{})
 			return result, aitypes.ToolExecutionActionTerminateUnconfirmed, nil
 		}
@@ -694,9 +708,9 @@ type unixInteractiveCommandPlan struct {
 	terminalCommand string
 }
 
-func (m *SSHManager) prepareInteractiveCommandWrapper(ctx context.Context, sessionID string, command string, cwd string, shellType string, startMarker string, endMarker string) (string, error) {
+func (m *SSHManager) prepareInteractiveCommandWrapper(ctx context.Context, sessionID string, expected *SessionData, command string, cwd string, shellType string, startMarker string, endMarker string) (string, func(), error) {
 	if err := ctx.Err(); err != nil {
-		return "", err
+		return "", nil, err
 	}
 	normalizedShellType := strings.TrimSpace(shellType)
 	if normalizedShellType == "" {
@@ -705,16 +719,14 @@ func (m *SSHManager) prepareInteractiveCommandWrapper(ctx context.Context, sessi
 	switch normalizedShellType {
 	case "zsh":
 		plan := buildUnixInteractiveCommandPlan(command, cwd, startMarker, endMarker)
-		if err := m.stageUnixInteractiveCommandScript(ctx, sessionID, plan.scriptPath, plan.scriptContent); err != nil {
-			return "", err
-		}
-		return plan.terminalCommand, nil
+		cleanup, err := m.stageUnixInteractiveCommandScript(ctx, sessionID, expected, plan)
+		return plan.terminalCommand, cleanup, err
 	case "powershell":
-		return buildPowerShellInteractiveCommandWrapper(command, cwd, startMarker, endMarker), nil
+		return buildPowerShellInteractiveCommandWrapper(command, cwd, startMarker, endMarker), nil, nil
 	case "cmd":
-		return buildCmdInteractiveCommandWrapper(command, cwd, startMarker, endMarker), nil
+		return buildCmdInteractiveCommandWrapper(command, cwd, startMarker, endMarker), nil, nil
 	default:
-		return "", fmt.Errorf("unsupported shellType: %s", normalizedShellType)
+		return "", nil, fmt.Errorf("unsupported shellType: %s", normalizedShellType)
 	}
 }
 
@@ -744,55 +756,60 @@ func buildUnixInteractiveCommandPlan(command string, cwd string, startMarker str
 	}
 }
 
-func (m *SSHManager) stageUnixInteractiveCommandScript(ctx context.Context, sessionID string, scriptPath string, scriptContent string) error {
-	sftpErr := m.stageUnixInteractiveCommandScriptViaSFTP(ctx, sessionID, scriptPath, scriptContent)
+func (m *SSHManager) stageUnixInteractiveCommandScript(ctx context.Context, sessionID string, expected *SessionData, plan unixInteractiveCommandPlan) (func(), error) {
+	m.mu.RLock()
+	sameSession := m.sessions[sessionID] == expected
+	entry := m.clients[expected.ConnKey]
+	m.mu.RUnlock()
+	if !sameSession {
+		return nil, errTerminalSessionChanged
+	}
+	if entry == nil {
+		return nil, errors.New("client not found for session")
+	}
+
+	sftpClient, sftpErr := m.GetSFTPClient(sessionID)
+	m.mu.RLock()
+	// 等待 SFTP 初始化期间可能已重连，暂存和清理都只能使用原连接。
+	sameSession = m.sessions[sessionID] == expected && m.clients[expected.ConnKey] == entry && (sftpErr != nil || entry.SFTP == sftpClient)
+	client := entry.Client
+	m.mu.RUnlock()
+	if !sameSession {
+		return nil, errTerminalSessionChanged
+	}
 	if err := ctx.Err(); err != nil {
-		return err
+		return nil, err
+	}
+	path := plan.scriptPath
+	cleanup := func() {
+		_, _ = m.ExecuteCmdWithClientContextTimeout(context.Background(), client, "rm -f "+quotePOSIX(path), 3*time.Second)
 	}
 	if sftpErr == nil {
-		return nil
+		stageCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		sftpErr = writeFileWithSFTPContext(stageCtx, sftpClient, path, plan.scriptContent)
+		cancel()
+		if sftpErr == nil {
+			// 写入成功后即使请求已取消，也要收紧脚本权限。
+			sftpErr = sftpClient.Chmod(path, 0o700)
+			if sftpErr != nil {
+				_ = sftpClient.Remove(path)
+			}
+		}
 	}
-	execErr := m.stageUnixInteractiveCommandScriptViaExec(ctx, sessionID, scriptPath, scriptContent)
 	if err := ctx.Err(); err != nil {
-		return err
+		return cleanup, err
 	}
-	if execErr != nil {
-		return fmt.Errorf("stage via sftp failed: %v; fallback exec failed: %w", sftpErr, execErr)
+	if sftpErr != nil {
+		stageCommand := buildUnixInteractiveCommandStageExecCommand(path, plan.scriptContent)
+		_, execErr := m.ExecuteCmdWithClientContextTimeout(ctx, client, stageCommand, 30*time.Second)
+		if err := ctx.Err(); err != nil {
+			return cleanup, err
+		}
+		if execErr != nil {
+			return cleanup, fmt.Errorf("stage via sftp failed: %v; fallback exec failed: %w", sftpErr, execErr)
+		}
 	}
-	return nil
-}
-
-func (m *SSHManager) stageUnixInteractiveCommandScriptViaSFTP(ctx context.Context, sessionID string, scriptPath string, scriptContent string) error {
-	stageCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	if err := m.WriteFileContext(stageCtx, sessionID, scriptPath, scriptContent); err != nil {
-		return err
-	}
-	// 写入成功后即使请求已取消，也要收紧脚本权限。
-	sftpClient, err := m.GetSFTPClient(sessionID)
-	if err != nil {
-		return err
-	}
-	if err := sftpClient.Chmod(scriptPath, 0o700); err != nil {
-		_ = sftpClient.Remove(scriptPath)
-		return err
-	}
-	return nil
-}
-
-func (m *SSHManager) stageUnixInteractiveCommandScriptViaExec(ctx context.Context, sessionID string, scriptPath string, scriptContent string) error {
-	client, _, err := m.GetClientEntry(sessionID)
-	if err != nil {
-		return err
-	}
-	stageCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	stageCommand := buildUnixInteractiveCommandStageExecCommand(scriptPath, scriptContent)
-	if err := stageCtx.Err(); err != nil {
-		return err
-	}
-	_, err = m.ExecuteCmdWithClientContext(stageCtx, client, stageCommand)
-	return err
+	return cleanup, nil
 }
 
 func buildUnixInteractiveCommandStageExecCommand(scriptPath string, scriptContent string) string {

@@ -304,6 +304,52 @@ func TestControlledCommandDoesNotWriteToReplacement(t *testing.T) {
 	}
 }
 
+func TestControlledCommandCleansUnstartedUnixScriptOnOriginalClient(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		terminate bool
+	}{
+		{name: "启动前终止", terminate: true},
+		{name: "写入前终端已替换"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			manager, stdins := newExecTestManager("t1")
+			session := manager.sessions["t1"]
+			session.RemoteHistoryActive = true
+			client, recorder := newRecordingSSHClient(t, 0)
+			manager.clients[session.ConnKey] = &sshClientEntry{Client: client}
+			replacement, replacementRecorder := newRecordingSSHClient(t, 0)
+			control := make(chan aitypes.ToolExecutionAction, 1)
+
+			_, action, err := manager.ExecuteCommandInTerminalControlled("t1", "echo test", "", false, "", "zsh", 5*time.Second, control, nil, func() {
+				manager.markInteractiveSessionPromptReady("t1", session, 0)
+			}, func() {
+				manager.mu.Lock()
+				manager.sessions["t1"] = &SessionData{ConnKey: session.ConnKey, Stdin: stdins["t1"]}
+				manager.clients[session.ConnKey] = &sshClientEntry{Client: replacement}
+				manager.mu.Unlock()
+				if tc.terminate {
+					control <- aitypes.ToolExecutionActionTerminate
+				}
+			}, nil)
+			if tc.terminate {
+				if err != nil || action != aitypes.ToolExecutionActionTerminate {
+					t.Fatalf("启动前终止应返回已终止，实际动作和错误: %v, %v", action, err)
+				}
+			} else if !errors.Is(err, errTerminalSessionChanged) {
+				t.Fatalf("写入前替换应返回会话已变更，实际错误: %v", err)
+			}
+			commands := recorder.all()
+			if len(commands) != 2 || !strings.HasPrefix(commands[1], "rm -f '/tmp/lumeterm_mcp_") || !strings.HasPrefix(commands[0], "set -e\n"+commands[1]+"\n") {
+				t.Fatalf("应在原连接清理同一个暂存脚本，实际命令: %q", commands)
+			}
+			if len(replacementRecorder.all()) != 0 || len(stdins["t1"].writes) != 0 || len(session.execGate) != 0 {
+				t.Fatal("放弃启动后不能写入终端或操作新连接，且应归还执行令牌")
+			}
+		})
+	}
+}
+
 func TestExecuteCommandInTerminalSerializesSameTerminal(t *testing.T) {
 	manager, stdins := newExecTestManager("t1")
 	stdin := stdins["t1"]
@@ -387,6 +433,32 @@ func TestControlledCommandReleasesGateWhenMarkerSpansHandoff(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("下一条命令未结束")
 	}
+}
+
+func TestControlledCommandRemovesSplitMarkerWithoutLosingStderr(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		manager, stdins := newExecTestManager("t1")
+		session := manager.sessions["t1"]
+		defer manager.Disconnect("t1")
+		done := make(chan execTestCallResult, 1)
+		go func() {
+			result, err := manager.ExecuteCommandInTerminal("t1", "echo test", "", false, "", "cmd", 5*time.Second)
+			done <- execTestCallResult{result: result, err: err}
+		}()
+		marker := extractExecTestEndMarker(t, waitForExecTestWrite(t, stdins["t1"].writes))
+		split := len(marker) / 3
+		manager.emitSessionOutput("t1", session, []byte("stdout\r\n[LumeTerm_EXIT_CODE_17]\r\n"+marker[:split]))
+		synctest.Wait()
+		manager.emitSessionOutputStream("t1", session, []byte("stderr one\r\n"), true)
+		manager.emitSessionOutput("t1", session, []byte(marker[split:2*split]))
+		manager.emitSessionOutputStream("t1", session, []byte("stderr two\r\n"), true)
+		manager.emitSessionOutput("t1", session, []byte(marker[2*split:]+"\r\nshell prompt"))
+
+		if got := <-done; got.err != nil || got.result.TimedOut || got.result.ExitCode == nil || *got.result.ExitCode != 17 ||
+			got.result.Output != "stdout\n\nstderr one\nstderr two" {
+			t.Fatalf("应移除结束标记的全部分片，并保留 stderr 和退出码: %+v", got)
+		}
+	})
 }
 
 func TestControlledCommandFindsCompletionWhenOutputTapIsFull(t *testing.T) {
