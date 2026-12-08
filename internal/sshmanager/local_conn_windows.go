@@ -190,6 +190,9 @@ func (m *SSHManager) ConnectLocal(sessionId string, name string, shellPath strin
 	m.mu.Lock()
 	m.nextGen++
 	sd.Gen = m.nextGen
+	if stale := m.sessions[sessionId]; stale != nil {
+		stale.closeOutputTapsLocked()
+	}
 	m.sessions[sessionId] = sd
 	m.mu.Unlock()
 
@@ -232,7 +235,7 @@ func (m *SSHManager) ConnectLocal(sessionId string, name string, shellPath strin
 	// Pipe output from local pty to WebSocket. For WSL sessions the stream is
 	// run through the terminalstream command parser (same as remote SSH) so LUMETERM_CWD markers
 	// are parsed into CWD changes that drive the file manager follow.
-	m.pipeLocalOutput(sessionId, cptyHandle, stdoutPipe)
+	m.pipeLocalOutput(sessionId, sd, cptyHandle, stdoutPipe)
 
 	return nil
 }

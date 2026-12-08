@@ -127,7 +127,7 @@ LumeTerm is a desktop terminal client for developers and operations teams. Built
 - **Terminal output controls** — limit the number of lines and characters of terminal output exposed to MCP/AI
 
 #### Built-in MCP tools (selection)
-`list_connected_sessions` · `get_work_path` · `list_files` · `read_file` · `write_to_file` · `transfer_batch` · `transfer_list` · `execute_command` · `ask_followup_question` · `attempt_completion` · `search_replace` · `apply_diff` · `apply_patch` · `edit_file`
+`list_connected_sessions` · `list_terminals` · `create_terminal` · `get_work_path` · `list_files` · `read_file` · `write_to_file` · `transfer_batch` · `transfer_list` · `execute_command` · `ask_followup_question` · `attempt_completion` · `search_replace` · `apply_diff` · `apply_patch` · `edit_file`
 
 ### Cloud sync
 - **Backend** — WebDAV, Cloudflare R2 (S3-compatible), FTP, and SFTP (all **user-hosted/owned** endpoints)

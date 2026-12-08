@@ -102,6 +102,22 @@ func (s *Service) GetConnectedSession(sessionID string) (ConnectedSession, error
 	return ConnectedSession{}, ErrSessionNotFound
 }
 
+// GetConnectedSessionExact 只按存活终端的完整 id 精确匹配,不受「终端跟随最新」
+// 设置影响。供需要严格定向到某个终端的工具使用。
+func (s *Service) GetConnectedSessionExact(sessionID string) (ConnectedSession, error) {
+	sessions, err := s.ListConnectedSessions()
+	if err != nil {
+		return ConnectedSession{}, err
+	}
+	trimmedSessionID := strings.TrimSpace(sessionID)
+	for _, session := range sessions {
+		if session.SessionID == trimmedSessionID {
+			return session, nil
+		}
+	}
+	return ConnectedSession{}, ErrSessionNotFound
+}
+
 // followLatestSession 在跟随模式下把解析结果重定向到同服务器最新终端。
 func (s *Service) followLatestSession(sessions []ConnectedSession, session ConnectedSession) ConnectedSession {
 	if !s.followLatestTerminal.Load() || session.IsLatestTerminal {

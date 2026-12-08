@@ -1275,7 +1275,7 @@ func (a *Service) finishAIChatAfterTerminatedTool(requestID string) {
 	a.emitAIChatEvent(map[string]interface{}{
 		"kind":      "tool_execution_terminated",
 		"requestId": trimmedRequestID,
-		"text":      "已终止当前工具，等待恢复任务",
+		"text":      "已暂停任务，等待手动恢复",
 	})
 	a.finishAIChatRequest(trimmedRequestID)
 }
@@ -1352,6 +1352,19 @@ func (a *Service) forceRejectAIChatToolBatchForCollaboration(requestID string, b
 	a.startAIForcedCollaboration(requestID, batch)
 }
 
+// validateAIBuiltinToolParams 拒绝内置 AI 尚未支持的参数。内置命令始终在对话绑定
+// 的终端里执行,terminal_id 只属于外部 MCP 的严格定向通道;模型显式传入时必须在
+// 审批和执行前明确报错,不能悄悄落到原标签执行。
+func validateAIBuiltinToolParams(tool aiParsedToolUse) error {
+	if strings.TrimSpace(tool.Name) != "execute_command" {
+		return nil
+	}
+	if _, ok := tool.Params["terminal_id"]; ok {
+		return fmt.Errorf("内置 AI 不支持 execute_command 的 terminal_id 参数: 命令会使用对话绑定的终端,如需换终端请在界面上改派")
+	}
+	return nil
+}
+
 func (a *Service) advanceAIChatToolBatch(requestID string, batch *aiPendingToolBatch) {
 	if a == nil || batch == nil {
 		return
@@ -1368,6 +1381,10 @@ func (a *Service) advanceAIChatToolBatch(requestID string, batch *aiPendingToolB
 
 	a.emitAIChatRuntimePhase(requestID, "tool_session")
 	tool := batch.ParsedTools[batch.NextToolIndex]
+	if err := validateAIBuiltinToolParams(tool); err != nil {
+		a.failAIChatToolPreview(requestID, batch, tool, err.Error())
+		return
+	}
 	if tool.Name == "ask_followup_question" {
 		a.startAIChatFollowup(requestID, batch)
 		return
@@ -1954,7 +1971,11 @@ func (a *Service) runAIChatCommandToolExecution(execution *aiToolExecutionState)
 	rawResultText := result.Output
 	rawResultSource := rawResultText
 	uiResultText := sanitizeAIToolResultText(strings.TrimSpace(result.Output))
-	stopAfterThisTool := false
+	terminationRequested := execution.isTerminated()
+	terminationUnconfirmed := outcome == aitypes.ToolExecutionActionTerminateUnconfirmed ||
+		terminationRequested && (result.TimedOut || outcome == aiToolExecutionActionContinue)
+	stopForTermination := terminationRequested || terminationUnconfirmed || outcome == aiToolExecutionActionTerminate
+	stopAfterThisTool := stopForTermination
 	exitCodeText := ""
 	if execErr == nil && result.ExitCode != nil {
 		exitCodeText = fmt.Sprintf("[LumeTerm_EXIT_CODE_%d]", *result.ExitCode)
@@ -1965,10 +1986,12 @@ func (a *Service) runAIChatCommandToolExecution(execution *aiToolExecutionState)
 		rawResultText = execErr.Error()
 		uiResultText = execErr.Error()
 		stopAfterThisTool = true
+	} else if terminationUnconfirmed {
+		statusText = "终止未确认"
 	} else if outcome == aiToolExecutionActionContinue {
 		statusText = "后台继续"
 		stopAfterThisTool = true
-	} else if outcome == aiToolExecutionActionTerminate || execution.isTerminated() {
+	} else if outcome == aiToolExecutionActionTerminate {
 		statusText = "已终止"
 		if uiResultText == "" {
 			uiResultText = "已终止"
@@ -1976,7 +1999,6 @@ func (a *Service) runAIChatCommandToolExecution(execution *aiToolExecutionState)
 		if strings.TrimSpace(rawResultText) == "" {
 			rawResultText = "已终止"
 		}
-		stopAfterThisTool = true
 	} else if result.ExitCode != nil && *result.ExitCode != 0 {
 		statusText = "错误"
 		stopAfterThisTool = true
@@ -1988,6 +2010,11 @@ func (a *Service) runAIChatCommandToolExecution(execution *aiToolExecutionState)
 			uiResultText = thresholdedResult.Content
 			rawResultText = thresholdedResult.Content
 		}
+	}
+
+	if terminationUnconfirmed && execErr == nil {
+		const notice = "未确认远端命令已停止，请在终端检查。"
+		rawResultText = strings.TrimSpace(notice + "\n" + rawResultText)
 	}
 
 	commandExtra := buildAIChatCommandMessageExtra(execution.targetSessionID(), resolveAIChatCommandDisplayCwd(result.CWD, cwd), isMutating)
@@ -2036,7 +2063,7 @@ func (a *Service) runAIChatCommandToolExecution(execution *aiToolExecutionState)
 
 	if stopAfterThisTool {
 		execution.Batch.NextToolIndex = len(execution.Batch.ParsedTools)
-		if execution.isTerminated() {
+		if stopForTermination || execution.isTerminated() {
 			a.finishAIChatAfterTerminatedTool(execution.RequestID)
 			return
 		}

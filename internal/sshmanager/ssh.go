@@ -97,6 +97,7 @@ type sshClientEntry struct {
 	SFTPReady     chan struct{}
 	SFTPReadyOnce sync.Once
 	SFTPInitErr   error
+	closing       bool // 由 m.mu 保护
 }
 
 // trackedSSHConn 记录 SSH transport 是否已读失败/被关闭。
@@ -141,6 +142,7 @@ type SessionData struct {
 	TerminalEncoding    string
 	CurrentCwd          string
 	PromptReady         bool
+	manualInputSeq      uint64 // 由 m.mu 保护，用于阻止旧命令覆盖后续手动输入。
 	// Local terminal & Serial support
 	IsLocal         bool
 	IsSerial        bool
@@ -158,6 +160,11 @@ type SessionData struct {
 	// carries the same gen — otherwise a newer instance has replaced it and the
 	// old goroutine must leave the map alone to avoid killing the new session.
 	Gen uint64
+	// execGate 是受控命令的执行令牌:容量 1,在锁内按需创建。令牌绑定当前实例,
+	// 同一终端同时只允许一条受控命令进入执行区;不同终端(即使共享 SSH 连接)互不阻塞。
+	execGate          chan struct{}
+	execUnconfirmedAt time.Time                          // 后台收尾超过此时刻后不再排队，由 m.mu 保护。
+	outputTaps        map[chan []byte]*terminalEndMarker // 与 execGate 属于同一实例，由 m.mu 保护。
 }
 
 type transferBackend struct {
@@ -489,13 +496,18 @@ func isTransientNetError(err error) bool {
 		strings.Contains(s, "unexpected EOF")
 }
 
-func (m *SSHManager) runPostAuthStep(ctx context.Context, cancel context.CancelFunc, sessionId string, client *ssh.Client, closeClientOnStop bool, fn func() error) error {
-	done := make(chan error, 1)
-	// ponytail: goroutine 无 context 感知，ctx 取消后仍在执行 fn()（可能阻塞 I/O）。
-	// 当前 fn() 通常为 session.Shell()/session.RequestPty() 等短期操作，超时后由 closeClientOnStop 关闭 client 间接释放。
-	// 若未来 fn 涉及长时网络 I/O，需重构为 context-aware。
+func (m *SSHManager) runPostAuthStep(ctx context.Context, cancel context.CancelFunc, sessionId string, fn func() (terminalChannel, error)) (terminalChannel, error) {
+	done := make(chan terminalChannelResult)
+	// 调用方放弃等待后，晚到的通道只关闭自己，不能关闭共享连接。
 	go func() {
-		done <- fn()
+		channel, err := fn()
+		select {
+		case done <- terminalChannelResult{channel, err}:
+		case <-ctx.Done():
+			if channel.session != nil {
+				_ = channel.session.Close()
+			}
+		}
 	}()
 
 	noticeTimer := time.NewTimer(postAuthSlowNoticeTimeout)
@@ -505,13 +517,10 @@ func (m *SSHManager) runPostAuthStep(ctx context.Context, cancel context.CancelF
 
 	for {
 		select {
-		case err := <-done:
-			return err
+		case result := <-done:
+			return result.terminalChannel, result.err
 		case <-ctx.Done():
-			if closeClientOnStop && client != nil {
-				client.Close()
-			}
-			return fmt.Errorf("连接已取消")
+			return terminalChannel{}, fmt.Errorf("连接已取消")
 		case <-noticeTimer.C:
 			if m != nil && m.ctx != nil {
 				runtime.EventsEmit(m.ctx, "ssh-status", map[string]interface{}{
@@ -521,13 +530,8 @@ func (m *SSHManager) runPostAuthStep(ctx context.Context, cancel context.CancelF
 				})
 			}
 		case <-timeoutTimer.C:
-			if cancel != nil {
-				cancel()
-			}
-			if closeClientOnStop && client != nil {
-				client.Close()
-			}
-			return fmt.Errorf("SSH 已认证，但打开终端通道超时。服务器可能暂时无法创建终端会话，请稍后重试")
+			cancel()
+			return terminalChannel{}, fmt.Errorf("SSH 已认证，但打开终端通道超时。服务器可能暂时无法创建终端会话，请稍后重试")
 		}
 	}
 }
@@ -557,6 +561,21 @@ func (m *SSHManager) Connect(sessionId string, conn Connection) error {
 	m.connectLocksMu.Unlock()
 	connLock.Lock()
 	defer connLock.Unlock()
+
+	parent := context.Background()
+	if m.ctx != nil {
+		parent = m.ctx
+	}
+	cancelCtx, cancelConnect := context.WithCancel(parent)
+	defer cancelConnect()
+	m.pendingMu.Lock()
+	m.pendingCancels[sessionId] = cancelConnect
+	m.pendingMu.Unlock()
+	defer func() {
+		m.pendingMu.Lock()
+		delete(m.pendingCancels, sessionId)
+		m.pendingMu.Unlock()
+	}()
 
 	m.mu.RLock()
 	existingEntry, clientExists := m.clients[connKey]
@@ -642,22 +661,6 @@ func (m *SSHManager) Connect(sessionId string, conn Connection) error {
 
 		target := dialAddr(conn.Host, conn.Port)
 
-		// 创建可取消 context，支持 Disconnect 中断正在进行的连接
-		// 派生自 m.ctx（若存在），确保应用关闭时所有进行中的握手也能被取消
-		parent := context.Background()
-		if m.ctx != nil {
-			parent = m.ctx
-		}
-		cancelCtx, cancelConnect := context.WithCancel(parent)
-		m.pendingMu.Lock()
-		m.pendingCancels[sessionId] = cancelConnect
-		m.pendingMu.Unlock()
-		defer func() {
-			m.pendingMu.Lock()
-			delete(m.pendingCancels, sessionId)
-			m.pendingMu.Unlock()
-		}()
-
 		// ponytail: 瞬态网络错误自动重试最多2次
 		const maxRetries = 2
 		for attempt := 0; attempt <= maxRetries; attempt++ {
@@ -699,17 +702,9 @@ func (m *SSHManager) Connect(sessionId string, conn Connection) error {
 				return fmt.Errorf("连接已取消")
 			}
 
-			handshakeDone := make(chan struct{})
-			go func() {
-				select {
-				case <-cancelCtx.Done():
-					netConn.Close()
-				case <-handshakeDone:
-				}
-			}()
-
+			stopClose := context.AfterFunc(cancelCtx, func() { _ = netConn.Close() })
 			sshConn, chans, reqs, handshakeErr := ssh.NewClientConn(netConn, target, sshConfig)
-			close(handshakeDone)
+			stopClose()
 
 			if handshakeErr != nil {
 				if cancelCtx.Err() != nil {
@@ -802,62 +797,44 @@ func (m *SSHManager) Connect(sessionId string, conn Connection) error {
 		}
 	}
 
-	parent := context.Background()
-	if m.ctx != nil {
-		parent = m.ctx
-	}
-	postAuthCtx, cancelPostAuth := context.WithCancel(parent)
-	m.pendingMu.Lock()
-	m.pendingCancels[sessionId] = cancelPostAuth
-	m.pendingMu.Unlock()
-
 	var shellPath string
-	err := m.runPostAuthStep(postAuthCtx, cancelPostAuth, sessionId, client, clientCreated, func() error {
+	var remoteHistoryActive bool
+	opened, err := m.runPostAuthStep(cancelCtx, cancelConnect, sessionId, func() (terminalChannel, error) {
 		shellPath = detectRemoteShell(client)
-		launchCmd, remoteHistoryActive := buildShellLaunchCommand(shellPath, conn.TerminalInitPath)
-		if err := m.setupSession(postAuthCtx, client, connKey, sessionId, "", launchCmd, remoteHistoryActive, shellPath, conn.TerminalInitPath, conn.TerminalEncoding); err != nil {
-			return err
+		launchCmd, historyActive := buildShellLaunchCommand(shellPath, conn.TerminalInitPath)
+		remoteHistoryActive = historyActive
+		channel, err := prepareTerminalChannel(cancelCtx, client, sessionId, launchCmd, conn.TerminalEncoding)
+		if err != nil {
+			return terminalChannel{}, err
 		}
-		return m.waitForCommandChannel(postAuthCtx, client)
+		stopClose := context.AfterFunc(cancelCtx, func() { _ = channel.session.Close() })
+		probeErr := m.waitForCommandChannel(cancelCtx, client)
+		if !stopClose() {
+			return terminalChannel{}, cancelCtx.Err()
+		}
+		return channel, probeErr
 	})
+	// 保留先打开根通道再探测的顺序，但探测成功前不让 MCP 从新根终端创建子终端。
+	if err == nil {
+		err = m.registerTerminalChannel(cancelCtx, client, connKey, sessionId, "", remoteHistoryActive, shellPath, conn.TerminalInitPath, conn.TerminalEncoding, opened)
+	} else if opened.session != nil {
+		go opened.session.Close()
+	}
 	if err != nil {
-		// setupSession 失败（如 PTY 请求失败）：仅清理本路径创建的 session；
-		// 新建的 client 已被并发复用时不能关闭，否则会级联断开其他终端。
-		m.mu.Lock()
-		if sd, ok := m.sessions[sessionId]; ok {
-			if sd.Stdin != nil {
-				sd.Stdin.Close()
-			}
-			if sd.Session != nil {
-				sd.Session.Close()
-			}
-			delete(m.sessions, sessionId)
-			m.rememberClosedTerminal(sessionId, connKey)
-		}
-		if terminals, ok := m.connTerminals[connKey]; ok {
-			next := terminals[:0]
-			for _, tid := range terminals {
-				if tid != sessionId {
-					next = append(next, tid)
-				}
-			}
-			m.connTerminals[connKey] = next
-		}
-		closeClient := false
 		if clientCreated {
-			if entry, ok := m.clients[connKey]; ok && entry.Client == client && len(m.connTerminals[connKey]) == 0 {
-				if entry.SFTPReady != nil {
-					entry.SFTPReadyOnce.Do(func() { close(entry.SFTPReady) })
-				}
+			m.mu.Lock()
+			entry := m.clients[connKey]
+			closeClient := entry != nil && entry.Client == client && len(m.connTerminals[connKey]) == 0
+			if closeClient {
+				entry.SFTPReadyOnce.Do(func() { close(entry.SFTPReady) })
 				delete(m.clients, connKey)
 				delete(m.connTerminals, connKey)
-				closeClient = true
 			}
-		}
-		m.mu.Unlock()
-		if closeClient {
-			_ = transportConn.Close()
-			_ = client.Close()
+			m.mu.Unlock()
+			if closeClient {
+				_ = transportConn.Close()
+				_ = client.Close()
+			}
 		}
 		return err
 	}
@@ -891,18 +868,28 @@ func requestUTF8LocaleEnv(session *ssh.Session, terminalEncoding, sessionId stri
 	}
 }
 
-// setupSession 创建 shell session 的共享逻辑
-func (m *SSHManager) setupSession(ctx context.Context, client *ssh.Client, connKey, sessionId, groupSessionId, launchCmd string, remoteHistoryActive bool, shellPath string, terminalInitPath string, terminalEncoding string) error {
-	if ctx != nil && ctx.Err() != nil {
-		return ctx.Err()
+type terminalChannel struct {
+	session        *ssh.Session
+	stdin          io.WriteCloser
+	stdout, stderr io.Reader
+}
+
+func prepareTerminalChannel(ctx context.Context, client *ssh.Client, sessionId, launchCmd, terminalEncoding string) (_ terminalChannel, err error) {
+	if err := ctx.Err(); err != nil {
+		return terminalChannel{}, err
 	}
 	session, err := client.NewSession()
 	if err != nil {
-		return err
+		return terminalChannel{}, err
 	}
-	if ctx != nil && ctx.Err() != nil {
-		session.Close()
-		return ctx.Err()
+	stopClose := context.AfterFunc(ctx, func() { _ = session.Close() })
+	defer func() {
+		if stopClose() && err != nil {
+			_ = session.Close()
+		}
+	}()
+	if err := ctx.Err(); err != nil {
+		return terminalChannel{}, err
 	}
 
 	modes := ssh.TerminalModes{
@@ -910,31 +897,28 @@ func (m *SSHManager) setupSession(ctx context.Context, client *ssh.Client, connK
 		ssh.TTY_OP_ISPEED: 115200,
 		ssh.TTY_OP_OSPEED: 115200,
 	}
-
 	if err := session.RequestPty("xterm-256color", defaultTermRows, defaultTermCols, modes); err != nil {
-		session.Close()
-		return err
+		return terminalChannel{}, err
+	}
+	if err := ctx.Err(); err != nil {
+		return terminalChannel{}, err
 	}
 	requestUTF8LocaleEnv(session, terminalEncoding, sessionId)
-	if ctx != nil && ctx.Err() != nil {
-		session.Close()
-		return ctx.Err()
+	if err := ctx.Err(); err != nil {
+		return terminalChannel{}, err
 	}
 
 	stdin, err := session.StdinPipe()
 	if err != nil {
-		session.Close()
-		return err
+		return terminalChannel{}, err
 	}
 	stdout, err := session.StdoutPipe()
 	if err != nil {
-		session.Close()
-		return err
+		return terminalChannel{}, err
 	}
 	stderr, err := session.StderrPipe()
 	if err != nil {
-		session.Close()
-		return err
+		return terminalChannel{}, err
 	}
 
 	if launchCmd != "" {
@@ -943,13 +927,49 @@ func (m *SSHManager) setupSession(ctx context.Context, client *ssh.Client, connK
 		err = session.Shell()
 	}
 	if err != nil {
-		session.Close()
-		return err
+		return terminalChannel{}, err
 	}
-	if ctx != nil && ctx.Err() != nil {
-		session.Close()
+	if err := ctx.Err(); err != nil {
+		return terminalChannel{}, err
+	}
+	return terminalChannel{session: session, stdin: stdin, stdout: stdout, stderr: stderr}, nil
+}
+
+type terminalChannelResult struct {
+	terminalChannel
+	err error
+}
+
+func (m *SSHManager) setupSession(ctx context.Context, client *ssh.Client, connKey, sessionId, groupSessionId, launchCmd string, remoteHistoryActive bool, shellPath string, terminalInitPath string, terminalEncoding string) error {
+	ready := make(chan terminalChannelResult)
+	// NewSession 不支持取消：只能放弃等待，通道晚到时单独关闭，不拆共享连接。
+	go func() {
+		channel, err := prepareTerminalChannel(ctx, client, sessionId, launchCmd, terminalEncoding)
+		select {
+		case ready <- terminalChannelResult{channel, err}:
+		case <-ctx.Done():
+			if channel.session != nil {
+				_ = channel.session.Close()
+			}
+		}
+	}()
+	select {
+	case opened := <-ready:
+		if opened.err != nil {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			return opened.err
+		}
+		return m.registerTerminalChannel(ctx, client, connKey, sessionId, groupSessionId, remoteHistoryActive, shellPath, terminalInitPath, terminalEncoding, opened.terminalChannel)
+	case <-ctx.Done():
 		return ctx.Err()
 	}
+}
+
+// registerTerminalChannel 只在调用方仍在等待、且原共享连接未开始断开时登记新终端。
+func (m *SSHManager) registerTerminalChannel(ctx context.Context, client *ssh.Client, connKey, sessionId, groupSessionId string, remoteHistoryActive bool, shellPath, terminalInitPath, terminalEncoding string, opened terminalChannel) error {
+	session, stdin, stdout, stderr := opened.session, opened.stdin, opened.stdout, opened.stderr
 
 	var historyStream *terminalstream.CommandHistoryParser
 	if remoteHistoryActive {
@@ -960,16 +980,16 @@ func (m *SSHManager) setupSession(ctx context.Context, client *ssh.Client, connK
 	}
 
 	m.mu.Lock()
-	if ctx != nil && ctx.Err() != nil {
+	if err := ctx.Err(); err != nil {
 		m.mu.Unlock()
-		session.Close()
-		return ctx.Err()
+		go session.Close()
+		return err
 	}
-	entry, ok := m.clients[connKey]
-	if !ok || entry.Client != client {
+	entry := m.clients[connKey]
+	if entry == nil || entry.Client != client || entry.closing || isTransportDead(entry.NetConn) {
 		m.mu.Unlock()
-		session.Close()
-		return fmt.Errorf("SSH 连接已关闭")
+		go session.Close()
+		return fmt.Errorf("SSH 连接已关闭或正在断开")
 	}
 	sd := &SessionData{
 		ConnKey:             connKey,
@@ -992,6 +1012,7 @@ func (m *SSHManager) setupSession(ctx context.Context, client *ssh.Client, connK
 	var staleStdin io.WriteCloser
 	var staleSession *ssh.Session
 	if stale, ok := m.sessions[sessionId]; ok {
+		stale.closeOutputTapsLocked()
 		staleStdin = stale.Stdin
 		staleSession = stale.Session
 		// 防御性：旧条目挂在另一个 connKey 上（同 id 跨连接重登记，正常 id
@@ -1028,8 +1049,8 @@ func (m *SSHManager) setupSession(ctx context.Context, client *ssh.Client, connK
 	}
 	m.emitSSHChannelUsage(connKey)
 
-	go m.pipeOutput(sessionId, stdout, historyStream)
-	go m.pipeOutput(sessionId, stderr, nil)
+	go m.pipeOutput(sessionId, sd, stdout, historyStream, false)
+	go m.pipeOutput(sessionId, sd, stderr, nil, true)
 	go func(expected *ssh.Session) {
 		waitErr := expected.Wait()
 		log.Printf("[disconnect] session.Wait 返回 sessionId=%s err=%v（shell 结束，触发 session_end）", sessionId, waitErr)
@@ -1265,15 +1286,25 @@ func (m *SSHManager) GetSFTPClient(sessionId string) (*sftp.Client, error) {
 }
 
 // DisconnectConnection 关闭 sessionId 所属共享连接的全部终端。
-// terminalIds 由前端提供（会话已知的全部终端 id），用于兜底：
-// 根终端已关闭（如根标签被单独关闭、根 shell 自然退出）而子终端仍存活时，
-// m.sessions[sessionId] 已不存在，仅凭根 id 无法定位连接，会整体 no-op，
-// 导致子终端与共享 client 永久泄漏。逐个断开传入 id 使会话级关闭不依赖根终端存活。
 func (m *SSHManager) DisconnectConnection(sessionId string, terminalIds []string) {
-	m.mu.RLock()
-	session := m.sessions[sessionId]
-	if session == nil || session.ConnKey == "" {
-		m.mu.RUnlock()
+	m.mu.Lock()
+	root := m.sessions[sessionId]
+	connKey := ""
+	if root != nil {
+		connKey = root.ConnKey
+	}
+	cancelPendingRoot := connKey == ""
+	if cancelPendingRoot && sessionId != "" {
+		// 根终端退出后，后端仍可通过子终端定位连接，不依赖前端已收到所有标签事件。
+		for _, child := range m.sessions {
+			if child.GroupSessionId == sessionId && child.ConnKey != "" {
+				connKey = child.ConnKey
+				break
+			}
+		}
+	}
+	if connKey == "" {
+		m.mu.Unlock()
 		// 会话尚未登记：Connect 正在进行 dial/握手/认证（如等待密码输入），
 		// 此时仅凭 m.sessions 收集 targets 会整体 no-op，在途 Connect 完成后
 		// 该 session 与共享 client 永久泄漏（通道占用虚高）。Disconnect 的
@@ -1287,7 +1318,11 @@ func (m *SSHManager) DisconnectConnection(sessionId string, terminalIds []string
 		}
 		return
 	}
-	ids := append([]string{sessionId}, m.connTerminals[session.ConnKey]...)
+	// 拒绝新登记与取得快照必须在同一把锁下，否则新终端会逃过关闭名单。
+	if entry := m.clients[connKey]; entry != nil {
+		entry.closing = true
+	}
+	ids := append([]string{sessionId}, m.connTerminals[connKey]...)
 	for _, id := range terminalIds {
 		if id != "" {
 			ids = append(ids, id)
@@ -1299,7 +1334,15 @@ func (m *SSHManager) DisconnectConnection(sessionId string, terminalIds []string
 			targets[id] = current
 		}
 	}
-	m.mu.RUnlock()
+	if cancelPendingRoot {
+		m.cancelPendingConnect(sessionId)
+		delete(m.tempAcceptedKeys, sessionId)
+		delete(m.pendingHostKeys, sessionId)
+	}
+	m.mu.Unlock()
+	if cancelPendingRoot {
+		m.clearDisconnectedRecordsForSession(sessionId)
+	}
 	for id, expected := range targets {
 		m.disconnect(id, expected)
 	}
@@ -1310,6 +1353,15 @@ func (m *SSHManager) Disconnect(sessionId string) bool {
 	// 避免 MCP reconnect_server 之后误重连一个用户已放弃的会话。
 	m.clearDisconnectedRecordsForSession(sessionId)
 	return m.disconnect(sessionId, nil)
+}
+
+func (m *SSHManager) cancelPendingConnect(sessionId string) {
+	m.pendingMu.Lock()
+	if cancel, ok := m.pendingCancels[sessionId]; ok {
+		cancel()
+		delete(m.pendingCancels, sessionId)
+	}
+	m.pendingMu.Unlock()
 }
 
 func (m *SSHManager) disconnect(sessionId string, expected *SessionData) bool {
@@ -1323,12 +1375,7 @@ func (m *SSHManager) disconnect(sessionId string, expected *SessionData) bool {
 	// 先取消正在进行的连接（Connect 还没完成的情况）。迟到的旧 Session.Wait
 	// 带 expected 身份，不得取消同 ID 的新连接。
 	if expected == nil {
-		m.pendingMu.Lock()
-		if cancel, ok := m.pendingCancels[sessionId]; ok {
-			cancel()
-			delete(m.pendingCancels, sessionId)
-		}
-		m.pendingMu.Unlock()
+		m.cancelPendingConnect(sessionId)
 	}
 
 	// 1. 在锁内完成 map 清理，收集需要关闭的资源
@@ -1347,6 +1394,7 @@ func (m *SSHManager) disconnect(sessionId string, expected *SessionData) bool {
 	disconnected = true
 	connKey := s.ConnKey
 	delete(m.sessions, sessionId)
+	s.closeOutputTapsLocked()
 	// 会话关闭时取消该会话绑定的文件操作（压缩/解压/删除等），
 	// 避免远端 shell 命令继续占用失效连接。
 	m.abortSessionFileOperations(sessionId)
@@ -1454,7 +1502,6 @@ func (m *SSHManager) disconnect(sessionId string, expected *SessionData) bool {
 	if clientToClose != nil {
 		closeWithTimeout(clientToClose, 3*time.Second)
 	}
-	m.closeSessionOutputTaps(sessionId)
 	return disconnected
 }
 
@@ -1490,8 +1537,6 @@ func (m *SSHManager) DisconnectAll() {
 		m.Disconnect(id)
 	}
 	m.transferService.Close()
-	// ponytail: 清理输出监听注册表，防止长期运行的桌面应用累积内存
-	sshOutputTapRegistry.Delete(m)
 }
 
 // OpenTerminal 为已有连接创建新的终端通道
@@ -1515,10 +1560,12 @@ func (m *SSHManager) OpenTerminalWithID(sessionId string, preferredId string) (s
 		m.mu.RUnlock()
 		return "", fmt.Errorf("client not found for session")
 	}
-	connKey := existing.ConnKey
-	terminalEncoding := existing.TerminalEncoding
+	groupSessionId := m.parentForSessionIdLocked(sessionId)
 	m.mu.RUnlock()
+	return m.openTerminal(context.Background(), existing, entry.Client, groupSessionId, preferredId)
+}
 
+func (m *SSHManager) openTerminal(ctx context.Context, anchor *SessionData, client *ssh.Client, groupSessionId string, preferredId string) (string, error) {
 	newId := strings.TrimSpace(preferredId)
 	if newId != "" {
 		if !validTerminalID(newId) {
@@ -1532,9 +1579,17 @@ func (m *SSHManager) OpenTerminalWithID(sessionId string, preferredId string) (s
 		}
 		newId = fmt.Sprintf("term_%x", randomId)
 	}
-	launchCmd, remoteHistoryActive := buildShellLaunchCommand(existing.ShellPath, existing.TerminalInitPath)
+	launchCmd, remoteHistoryActive := buildShellLaunchCommand(anchor.ShellPath, anchor.TerminalInitPath)
+	ctx, cancel := context.WithTimeout(ctx, postAuthChannelTimeout)
+	defer cancel()
 
-	err := m.setupSession(context.Background(), entry.Client, connKey, newId, sessionId, launchCmd, remoteHistoryActive, existing.ShellPath, existing.TerminalInitPath, terminalEncoding)
+	err := m.setupSession(ctx, client, anchor.ConnKey, newId, groupSessionId, launchCmd, remoteHistoryActive, anchor.ShellPath, anchor.TerminalInitPath, anchor.TerminalEncoding)
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "", fmt.Errorf("打开 SSH 终端超时: %w", err)
+	}
+	if errors.Is(err, context.Canceled) {
+		return "", fmt.Errorf("打开 SSH 终端已取消: %w", err)
+	}
 	if err != nil {
 		return "", err
 	}

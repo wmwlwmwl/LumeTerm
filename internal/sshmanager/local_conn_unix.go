@@ -75,6 +75,9 @@ func (m *SSHManager) ConnectLocal(sessionId string, name string, shellPath strin
 	m.mu.Lock()
 	m.nextGen++
 	sd.Gen = m.nextGen
+	if stale := m.sessions[sessionId]; stale != nil {
+		stale.closeOutputTapsLocked()
+	}
 	m.sessions[sessionId] = sd
 	m.mu.Unlock()
 
@@ -107,7 +110,7 @@ func (m *SSHManager) ConnectLocal(sessionId string, name string, shellPath strin
 	// execution captures output via these taps) and teardown is guarded against
 	// a trailing read after Disconnect. Unix sessions set no OSCCwdParser, so the
 	// parser branch is skipped and this behaves as a plain passthrough.
-	m.pipeLocalOutput(sessionId, ptyFile, nil)
+	m.pipeLocalOutput(sessionId, sd, ptyFile, nil)
 
 	return nil
 }

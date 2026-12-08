@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { EventsOn, WindowHide } from '../../wailsjs/runtime/runtime.js';
 import * as AppGo from '../../wailsjs/go/wailsapp/App.js';
 import { warnDev } from '../utils/devLog';
 import type { config } from '../../wailsjs/go/models.ts';
-import { resolveSessionIdByTerminalId, type SessionLike, type WorkspaceContentTab } from '../utils/sessionWorkspace.ts';
+import { appendSessionTerminal, finishSessionConnect, resolveSessionIdByTerminalId, type SessionLike, type WorkspaceContentTab } from '../utils/sessionWorkspace.ts';
 import { removeEndedRootTerminalPaneLayouts, type TerminalPaneLayout } from '../utils/terminalPaneLayout.ts';
 import { remapSessionFileManagerPathCaches, type FileManagerWorkspaceState } from '../utils/fileWorkbench.ts';
 import type { SnapshotOverrides, WorkspaceSessionSnapshot } from './useWorkspacePersistence.ts';
@@ -100,6 +100,7 @@ export interface UseSessionConnectionsDeps {
   restoringWorkspaceSessionIds: Set<string>;
   serversLoaded: boolean;
   serversRef: React.RefObject<config.Connection[]>;
+  sessions: SessionLike[];
   sessionsRef: React.RefObject<SessionLike[]>;
   setActiveSessionId: (id: string | null) => void;
   setActiveTerminalId: (id: string | null) => void;
@@ -271,7 +272,7 @@ export default function useSessionConnections(deps: UseSessionConnectionsDeps): 
     rememberWorkspace, rememberWorkspaceLoaded, removeChangeReviewsByRequestId,
     replaceAllSessionFileManagerWorkspaces, replaceAllAIWorkspaceTabGroups, clearAIWorkspaceTabGroup, resolveSessionRootTerminalId, restoringWorkspaceRef,
     restoringWorkspaceSessionIds,
-    serversLoaded, serversRef, sessionsRef, setActiveSessionId, setActiveTerminalId,
+    serversLoaded, serversRef, sessions, sessionsRef, setActiveSessionId, setActiveTerminalId,
     setConnectingServers, setContentTab, setCreatingTerminalSessionId, setCredentials,
     setMonitoringEnabled, setMountedSessions, setRestoringWorkspaceSessionIds, setServers,
     setServersLoaded, setSessionAuthPrompts, setSessionFileManagerWorkspace, setSessions,
@@ -299,7 +300,7 @@ export default function useSessionConnections(deps: UseSessionConnectionsDeps): 
     const isHostKeyChange = errMsg.includes('主机密钥已变更');
     const isAuthFailed = errMsg.includes('认证失败');
     setSessions((prev) =>
-      prev.map((s) => (s.id === sessionId ? { ...s, status: (isHostKeyChange || isAuthFailed) ? 'connecting' : 'error' } : s))
+      prev.map((s) => (s.id === sessionId ? { ...s, status: (isHostKeyChange || isAuthFailed) ? 'connecting' : 'error', pendingMcpTerminals: undefined } : s))
     );
     if (!isHostKeyChange && !isAuthFailed) {
       setConnectingServers((prev) => prev.filter((s) => s.sessionId !== sessionId));
@@ -513,9 +514,7 @@ export default function useSessionConnections(deps: UseSessionConnectionsDeps): 
     }
 
     if (!deferState) {
-      setSessions((prev) =>
-        prev.map((s) => (s.id === session.id ? { ...s, status: 'connected', terminals: newTerminals } : s))
-      );
+      setSessions((prev) => finishSessionConnect(prev, session.id!, { terminals: newTerminals }));
     }
     setConnectingServers((prev) => prev.filter((s) => s.sessionId !== session.id));
 
@@ -621,7 +620,7 @@ export default function useSessionConnections(deps: UseSessionConnectionsDeps): 
       const errMsg = String(err);
       const isHostKeyChange = errMsg.includes('主机密钥已变更');
       setSessions((prev) =>
-        prev.map((s) => (s.id === session.id ? { ...s, status: isHostKeyChange ? 'connecting' : 'error' } : s))
+        prev.map((s) => (s.id === session.id ? { ...s, status: isHostKeyChange ? 'connecting' : 'error', pendingMcpTerminals: undefined } : s))
       );
       if (!isHostKeyChange) {
         setConnectingServers((prev) => prev.filter((s) => s.sessionId !== session.id));
@@ -854,12 +853,8 @@ export default function useSessionConnections(deps: UseSessionConnectionsDeps): 
             lastTerminalRef.current[sessionWithActive.id!] = resolvedTermId;
           }
           // ponytail: 用函数式更新而非整体覆盖，避免恢复期间用户新建/关闭的 session 被丢失或复活
-          sessionsRef.current = sessionsRef.current.map((session) => (
-            session.id === savedSession.id ? sessionWithActive : session
-          ));
-          setSessions((prev) => prev.map((session) => (
-            session.id === savedSession.id ? sessionWithActive : session
-          )));
+          sessionsRef.current = finishSessionConnect(sessionsRef.current, savedSession.id!, sessionWithActive);
+          setSessions((prev) => finishSessionConnect(prev, savedSession.id!, sessionWithActive));
           terminalPaneLayoutsRef.current = { ...terminalPaneLayoutsRef.current, ...restoredSessionLayouts };
           setTerminalPaneLayouts((prev) => ({ ...prev, ...restoredSessionLayouts }));
         }
@@ -947,7 +942,7 @@ export default function useSessionConnections(deps: UseSessionConnectionsDeps): 
 
       const transportDead = reason === 'transport' || reason === 'keepalive';
       if (connectionClosed || transportDead) {
-        setSessions((prev) => prev.map((s) => (s.id === parentId ? { ...s, status: 'closed' } : s)));
+        setSessions((prev) => prev.map((s) => (s.id === parentId ? { ...s, status: 'closed', pendingMcpTerminals: undefined } : s)));
         // 仅传输/保活导致的整机断开视为「意外」；最后一终端正常 exit 只标 closed，不误报
         if (transportDead) {
           addToast(t('SSH 连接已意外断开'), 'error', 4000);
@@ -987,8 +982,15 @@ export default function useSessionConnections(deps: UseSessionConnectionsDeps): 
         }
       }
       setSessions((prev) => prev.map((s) => {
-        if (s.id !== parentId) return s;
+        if (s.id !== parentId || (s.status !== 'connected' && s.status !== 'connecting')) return s;
         const nextTerminals = (s.terminals || []).filter((term) => !endedTerminalIds.includes(term.id!));
+        if (s.status === 'connecting') {
+          return {
+            ...s,
+            terminals: nextTerminals,
+            pendingMcpTerminals: s.pendingMcpTerminals?.filter((term) => !endedTerminalIds.includes(term.id)),
+          };
+        }
         if (nextTerminals.length === 0) {
           return { ...s, status: 'closed', terminals: [{ id: s.id!, label: `${t('终端')}1` }] };
         }
@@ -1045,7 +1047,12 @@ export default function useSessionConnections(deps: UseSessionConnectionsDeps): 
       const remappedLayouts = remapTerminalPaneLayouts(terminalPaneLayoutsRef.current, oldToNew, parentId);
       terminalPaneLayoutsRef.current = remappedLayouts;
       setTerminalPaneLayouts(remappedLayouts);
-      setSessions((prev) => prev.map((s) => (s.id === parentId ? { ...s, status: 'connected', terminals: newTerminals } : s)));
+      setSessions((prev) => {
+        const finished = finishSessionConnect(prev, parentId, { terminals: newTerminals });
+        return finished !== prev ? finished : prev.map((s) => (
+          s.id === parentId ? { ...s, status: 'connected', terminals: newTerminals } : s
+        ));
+      });
       void postConnectSetup(parentId, String(session.serverId));
       addToast(t('外部 AI 已重新连接该服务器'), 'info', 4000);
     });
@@ -1053,6 +1060,27 @@ export default function useSessionConnections(deps: UseSessionConnectionsDeps): 
       if (unbind) unbind();
     };
   }, [addToast, clearAIWorkspaceTabGroup, getAllSessionFileManagerWorkspaces, postConnectSetup, remapAIWorkspaceTabGroups, remapTerminalPaneLayouts, replaceAllSessionFileManagerWorkspaces, t]);
+
+  // ── 外部 AI 通过 MCP 新建终端:后端已建好 SSH 通道,前端补上标签页 ──
+  useEffect(() => {
+    const unbind = EventsOn('ssh-mcp-terminal-created', (payload: unknown) => {
+      const data = (payload && typeof payload === 'object' ? payload : {}) as {
+        sessionId?: unknown;
+        terminalId?: unknown;
+        label?: unknown;
+      };
+      const sessionId = typeof data.sessionId === 'string' ? data.sessionId.trim() : '';
+      const terminalId = typeof data.terminalId === 'string' ? data.terminalId.trim() : '';
+      if (!sessionId || !terminalId) return;
+      const title = typeof data.label === 'string' ? data.label.trim() : '';
+      const fallbackLabel = t('终端');
+      // 外部 AI 新建终端时不抢用户焦点。
+      setSessions((prev) => appendSessionTerminal(prev, sessionId, terminalId, fallbackLabel, { title }));
+    });
+    return () => {
+      if (unbind) unbind();
+    };
+  }, [t]);
 
   // ── 外部 AI 连续重连失败达到阈值:提醒用户手动处理 ──────────────
   useEffect(() => {
@@ -1070,6 +1098,7 @@ export default function useSessionConnections(deps: UseSessionConnectionsDeps): 
   // chosen: 0=取消, 1=仅本次接受, 2=接受并保存
   const resolveHostKeyChoice = useCallback(async (sessionId: string, chosen: number) => {
     clearSessionAuthPrompt(sessionId);
+    if (chosen >= 1) updateSessionStatus(sessionId, 'connecting');
     try {
       await AppGo.AcceptHostKeyChange(sessionId, chosen);
       if (chosen >= 1) {
@@ -1079,11 +1108,7 @@ export default function useSessionConnections(deps: UseSessionConnectionsDeps): 
         if (matched) {
           await restoreSessionTerminals(matched, { suppressToast: true });
         } else {
-          setSessions((prev) =>
-            prev.map((s) =>
-              s.id === sessionId ? { ...s, status: 'connected' } : s
-            )
-          );
+          setSessions((prev) => finishSessionConnect(prev, sessionId));
           setConnectingServers((prev) => prev.filter((s) => s.sessionId !== sessionId));
           await postConnectSetup(sessionId, '');
         }
@@ -1202,9 +1227,7 @@ export default function useSessionConnections(deps: UseSessionConnectionsDeps): 
 
     try {
       await AppGo.ReconnectWithPassword(sessionId, connId, newPassword, persist);
-      setSessions((prev) =>
-        prev.map((s) => (s.id === sessionId ? { ...s, status: 'connected' } : s))
-      );
+      setSessions((prev) => finishSessionConnect(prev, sessionId));
       setConnectingServers((prev) => prev.filter((s) => s.sessionId !== sessionId));
       addToast(persist ? t('密码已保存，连接成功') : t('连接成功'), 'success', 3000);
 
@@ -1597,12 +1620,8 @@ export default function useSessionConnections(deps: UseSessionConnectionsDeps): 
           ...currentAITabWorkspaces,
           ...remappedSnapshotAITabWorkspaces,
         });
-        sessionsRef.current = sessionsRef.current.map((item) => (
-          item.id === sessionId ? restoredSession : item
-        ));
-        setSessions((prev) => prev.map((item) => (
-          item.id === sessionId ? restoredSession : item
-        )));
+        sessionsRef.current = finishSessionConnect(sessionsRef.current, sessionId, restoredSession);
+        setSessions((prev) => finishSessionConnect(prev, sessionId, restoredSession));
         terminalPaneLayoutsRef.current = mergedLayouts;
         setTerminalPaneLayouts((prev) => ({ ...prev, ...restoredLayouts }));
         const preferredTerminalId = result.oldToNew[String(sessionSnapshot.activeTerminalId)] || result.newTerminals[0]?.id || sessionId;
@@ -1625,9 +1644,7 @@ export default function useSessionConnections(deps: UseSessionConnectionsDeps): 
       }
 
       await AppGo.ConnectSSH(sessionId, server.id);
-      setSessions((prev) =>
-        prev.map((s) => (s.id === sessionId ? { ...s, status: 'connected' } : s))
-      );
+      setSessions((prev) => finishSessionConnect(prev, sessionId));
       setConnectingServers((prev) => prev.filter((s) => s.sessionId !== sessionId));
       await postConnectSetup(sessionId, server.id);
     } catch (err) {
@@ -1837,6 +1854,57 @@ export default function useSessionConnections(deps: UseSessionConnectionsDeps): 
   }, [clearAIWorkspaceTabGroup, disconnectSessionConnection, persistServerWorkspaceSessionSnapshot, registerServerDisconnect, t]);
 
   // ── 在当前服务器上新建终端标签 ──────────────────────────────
+  const [pendingTerminal, setPendingTerminal] = useState<{
+    sessionId: string;
+    terminalId: string;
+    sourceWorkspace: FileManagerWorkspaceState | null;
+    sourceCwdPromise: Promise<string>;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!pendingTerminal) return;
+    const { sessionId, terminalId, sourceWorkspace, sourceCwdPromise } = pendingTerminal;
+    setPendingTerminal(null);
+    creatingTerminalRef.current = null;
+    setCreatingTerminalSessionId(null);
+
+    // 只为已提交到 React 状态的标签执行复制、选中等副作用。
+    const session = sessions.find((s) => s.id === sessionId);
+    if (session?.status !== 'connected' || !session.terminals?.some((term) => term.id === terminalId)) {
+      void awaitDisconnectTerminals([terminalId]);
+      return;
+    }
+    if (sourceWorkspace) {
+      setSessionFileManagerWorkspace(terminalId, sourceWorkspace);
+    }
+    void sourceCwdPromise.then((sourceCwd) => {
+      const command = buildTerminalCloneCwdCommand(sourceCwd);
+      if (command) {
+        window.setTimeout(() => { void AppGo.WriteTerminal(terminalId, command).catch(() => {}); }, 80);
+      }
+    });
+
+    lastTerminalRef.current[sessionId] = terminalId;
+    if (activeSessionIdRef.current !== sessionId) return;
+    setActiveTerminalId(terminalId);
+    setContentTab('terminal');
+    terminalSubTabScrollBySessionRef.current[sessionId] = Number.MAX_SAFE_INTEGER;
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        const el = terminalSubTabScrollRef.current;
+        if (!el || activeSessionIdRef.current !== sessionId) return;
+        const maxLeft = Math.max(0, el.scrollWidth - el.clientWidth);
+        terminalSubTabScrollBySessionRef.current[sessionId] = maxLeft;
+        terminalSubTabScrollTargetRef.current = maxLeft;
+        el.scrollLeft = maxLeft;
+        setTerminalSubTabOverflow(maxLeft > 1);
+      });
+    });
+  }, [activeSessionIdRef, awaitDisconnectTerminals, buildTerminalCloneCwdCommand, creatingTerminalRef, lastTerminalRef,
+    pendingTerminal, sessions, setActiveTerminalId, setContentTab, setCreatingTerminalSessionId,
+    setSessionFileManagerWorkspace, setTerminalSubTabOverflow, terminalSubTabScrollBySessionRef,
+    terminalSubTabScrollRef, terminalSubTabScrollTargetRef]);
+
   const openNewTerminal = useCallback(async (sessionId: string, options: {
     sourceTerminalId?: string;
     cloneFileManagerWorkspace?: boolean;
@@ -1866,93 +1934,21 @@ export default function useSessionConnections(deps: UseSessionConnectionsDeps): 
         .catch(() => '')
       : Promise.resolve('');
 
-    // 新 tab 命名为 "<serverName> <序号>"。序号取所有现有标签中最大的「编号后缀」+1,
-    // 目的是无论历史标签是哪种格式都不重名：
-    //   - 本地终端根标签 == serverName（如 "PowerShell 7"），后续 tab 为 "PowerShell 7 2/3…"；
-    //   - SSH 根标签是 "终端N"（与 serverName 不同），旧逻辑用 ^serverName\s+\d+$ 一个都匹配不上，
-    //     导致新 tab 永远叫 "serverName 2" 甚至和已有的 "终端2" 重名。
-    // 编号后缀的判定以 serverName 为参照前缀：去掉前缀后剩余部分是纯数字才算编号
-    // （避免把 serverName 自带的数字，如 "PowerShell 7" 的 7，误当成编号）；
-    // 与 serverName 完全无关的标签（历史 "终端N" 或用户改的 "test2"）则直接取其尾部数字，
-    // 取全局最大值，保证新 tab 不与任何已有标签重名。
-    const baseName = String(session.serverName || t('终端'));
-    let maxNum = 0; // 无任何带编号 tab 时，首个新 tab 落在 2
-    (session.terminals || []).forEach(term => {
-      const label = String(term?.label || '').trim();
-      if (!label) return;
-      let n: number | null = null;
-      if (label === baseName) {
-        n = null; // 根标签，无编号后缀
-      } else if (label.startsWith(baseName)) {
-        // 形如 "<baseName> 2" / "<baseName>2" / "<baseName>-2"，去掉前缀后剩纯数字才算编号
-        const rest = label.slice(baseName.length);
-        const m = rest.match(/^\s*(\d+)$/);
-        n = m ? parseInt(m[1], 10) : null;
-      } else {
-        // 与 serverName 无关的标签（历史 "终端N" 或用户改名），直接取尾部数字
-        const m = label.match(/(\d+)\s*$/);
-        n = m ? parseInt(m[1], 10) : null;
-      }
-      if (n != null) maxNum = Math.max(maxNum, n);
-    });
-    const termLabel = `${baseName} ${Math.max(1, maxNum) + 1}`;
-
     try {
-      const newTermId = await AppGo.OpenTerminal(baseTermId);
-      const nextSessions = sessionsRef.current.map((s) => (
-        s.id === sessionId
-          ? {
-            ...s,
-            terminals: [...(s.terminals || []), { id: newTermId, label: termLabel }],
-            activeTerminalId: newTermId,
-            activeTerminalLabel: termLabel,
-          }
-          : s
-      ));
-      sessionsRef.current = nextSessions;
-      terminalSubTabScrollBySessionRef.current[sessionId] = Number.MAX_SAFE_INTEGER;
-      setSessions(nextSessions);
-      setActiveTerminalId(newTermId);
-      setContentTab('terminal');
-      lastTerminalRef.current[sessionId] = newTermId;
-      if (sourceWorkspace) {
-        setSessionFileManagerWorkspace(newTermId, sourceWorkspace);
+      const terminalId = await AppGo.OpenTerminal(baseTermId);
+      if (mountedRef.current) {
+        const fallbackLabel = t('终端');
+        setSessions((prev) => appendSessionTerminal(prev, sessionId, terminalId, fallbackLabel, { activate: true }));
+        setPendingTerminal({ sessionId, terminalId, sourceWorkspace, sourceCwdPromise });
+        return;
       }
-      void sourceCwdPromise.then((sourceCwd) => {
-        const command = buildTerminalCloneCwdCommand(sourceCwd);
-        if (!command) {
-          return;
-        }
-        window.setTimeout(() => {
-          try {
-            AppGo.WriteTerminal(newTermId, command);
-          } catch { }
-        }, 80);
-      });
-      persistWorkspaceSnapshotRef.current?.({
-        sessions: nextSessions,
-        activeSessionId: sessionId,
-        activeTerminalId: newTermId,
-      });
-      requestAnimationFrame(() => {
-        requestAnimationFrame(() => {
-          const el = terminalSubTabScrollRef.current;
-          if (!el) return;
-          const maxLeft = Math.max(0, el.scrollWidth - el.clientWidth);
-          const nextLeft = maxLeft;
-          terminalSubTabScrollBySessionRef.current[sessionId] = nextLeft;
-          terminalSubTabScrollTargetRef.current = nextLeft;
-          el.scrollLeft = nextLeft;
-          setTerminalSubTabOverflow(maxLeft > 1);
-        });
-      });
+      void awaitDisconnectTerminals([terminalId]);
     } catch (err) {
       addToast(`${t('新建终端失败')}: ${String(err)}`, 'error', 5000);
-    } finally {
-      creatingTerminalRef.current = null;
-      if (mountedRef.current) setCreatingTerminalSessionId(null);
     }
-  }, [addToast, markWorkspaceRestoreNavigationOverride, t]);
+    creatingTerminalRef.current = null;
+    if (mountedRef.current) setCreatingTerminalSessionId(null);
+  }, [addToast, awaitDisconnectTerminals, markWorkspaceRestoreNavigationOverride, t]);
 
   const handleRenameTerminalTab = useCallback(async (sessionId: string, terminalId: string) => {
     const session = sessionsRef.current.find((item) => item.id === sessionId);

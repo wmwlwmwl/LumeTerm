@@ -1,68 +1,68 @@
 package sshmanager
 
 import (
-	"crypto/rand"
-	"encoding/hex"
+	"strings"
 	"sync"
-	"time"
 )
 
-type sshOutputTapState struct {
-	mu        sync.Mutex
-	listeners map[string]map[string]chan []byte
+type terminalEndMarker struct {
+	mu            sync.Mutex
+	text          string
+	tail          string
+	pendingPrefix int
+	done          chan struct{}
+	// 收尾数据仅在 done 关闭后读取。
+	exitCode   *int
+	lastOutput []byte
 }
 
-var sshOutputTapRegistry sync.Map
-
-func getSSHOutputTapState(manager *SSHManager) *sshOutputTapState {
-	value, _ := sshOutputTapRegistry.LoadOrStore(manager, &sshOutputTapState{
-		listeners: make(map[string]map[string]chan []byte),
-	})
-	state, ok := value.(*sshOutputTapState)
-	if !ok {
-		// ponytail: 类型断言失败极为罕见（LoadOrStore 始终存入正确类型），
-		// 若发生则说明存在并发内存损坏，panic 并提供诊断信息。
-		panic("sshOutputTapState: unexpected type in registry")
+func terminalEndMarkerSeen(done <-chan struct{}) bool {
+	select {
+	case <-done:
+		return true
+	default:
+		return false
 	}
-	return state
 }
 
-func (m *SSHManager) registerSessionOutputTap(sessionID string) (string, <-chan []byte, func()) {
-	state := getSSHOutputTapState(m)
-	listenerID := newSSHOutputTapID()
-	channel := make(chan []byte, 256)
-	state.mu.Lock()
-	if _, ok := state.listeners[sessionID]; !ok {
-		state.listeners[sessionID] = make(map[string]chan []byte)
+func (marker *terminalEndMarker) capture(channel chan<- []byte, payload []byte, stderr bool) {
+	marker.mu.Lock()
+	defer marker.mu.Unlock()
+	if terminalEndMarkerSeen(marker.done) {
+		return
 	}
-	state.listeners[sessionID][listenerID] = channel
-	state.mu.Unlock()
-	cancel := func() {
-		state.mu.Lock()
-		defer state.mu.Unlock()
-		sessionListeners, ok := state.listeners[sessionID]
-		if !ok {
+	// 主输出的结束标记不能被丢包缓冲区或独立的 stderr 流打断。
+	if marker.text != "" && !stderr {
+		const exitCodeLookbehind = 64
+		text := marker.tail + string(payload)
+		from := len(marker.tail) - marker.pendingPrefix
+		if index := strings.Index(text, marker.text); index >= 0 {
+			previous := text[max(0, index-exitCodeLookbehind):index]
+			if exitIndex := strings.LastIndex(previous, "[LumeTerm_EXIT_CODE_"); exitIndex >= 0 {
+				if code, ok := extractInteractiveExitCode(previous[exitIndex:]); ok {
+					marker.exitCode = &code
+				}
+			}
+			marker.lastOutput = []byte(text[from:index])
+			marker.tail, marker.pendingPrefix = "", 0
+			close(marker.done)
 			return
 		}
-		existingChannel, ok := sessionListeners[listenerID]
-		if !ok {
-			return
+		// 先不入队可能属于结束标记的 stdout 后缀，避免与 stderr 混合后无法剥离。
+		out := text[from:]
+		suffix := out[max(0, len(out)-len(marker.text)+1):]
+		marker.pendingPrefix = 0
+		if start := strings.LastIndexByte(suffix, '['); start >= 0 && strings.HasPrefix(marker.text, suffix[start:]) {
+			marker.pendingPrefix = len(suffix) - start
 		}
-		delete(sessionListeners, listenerID)
-		if len(sessionListeners) == 0 {
-			delete(state.listeners, sessionID)
+		if from == len(marker.tail) {
+			payload = payload[:len(payload)-marker.pendingPrefix]
+		} else {
+			payload = []byte(out[:len(out)-marker.pendingPrefix])
 		}
-		close(existingChannel)
+		marker.tail = strings.Clone(text[max(0, len(text)-len(marker.text)-exitCodeLookbehind+1):])
 	}
-	return listenerID, channel, cancel
-}
-
-func (m *SSHManager) emitSessionOutput(sessionID string, data []byte) {
-	state := getSSHOutputTapState(m)
-	payload := append([]byte(nil), data...)
-	state.mu.Lock()
-	defer state.mu.Unlock()
-	for _, channel := range state.listeners[sessionID] {
+	if len(payload) != 0 {
 		select {
 		case channel <- payload:
 		default:
@@ -70,24 +70,58 @@ func (m *SSHManager) emitSessionOutput(sessionID string, data []byte) {
 	}
 }
 
-func (m *SSHManager) closeSessionOutputTaps(sessionID string) {
-	state := getSSHOutputTapState(m)
-	state.mu.Lock()
-	defer state.mu.Unlock()
-	sessionListeners, ok := state.listeners[sessionID]
-	if !ok {
-		return
-	}
-	delete(state.listeners, sessionID)
-	for _, channel := range sessionListeners {
+func (marker *terminalEndMarker) pendingOutput() string {
+	marker.mu.Lock()
+	defer marker.mu.Unlock()
+	return marker.tail[len(marker.tail)-marker.pendingPrefix:]
+}
+
+func (m *SSHManager) registerSessionOutputTap(sessionID string, session *SessionData, endMarker string) (<-chan []byte, *terminalEndMarker, func()) {
+	channel := make(chan []byte, 256)
+	marker := &terminalEndMarker{text: endMarker, done: make(chan struct{})}
+	m.mu.Lock()
+	if m.sessions[sessionID] != session {
 		close(channel)
+	} else {
+		if session.outputTaps == nil {
+			session.outputTaps = make(map[chan []byte]*terminalEndMarker)
+		}
+		session.outputTaps[channel] = marker
+	}
+	m.mu.Unlock()
+	return channel, marker, func() {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		if _, ok := session.outputTaps[channel]; ok {
+			delete(session.outputTaps, channel)
+			close(channel)
+		}
 	}
 }
 
-func newSSHOutputTapID() string {
-	buffer := make([]byte, 8)
-	if _, err := rand.Read(buffer); err != nil {
-		return hex.EncodeToString([]byte(time.Now().Format("150405.000000000")))
+func (m *SSHManager) emitSessionOutput(sessionID string, session *SessionData, data []byte) bool {
+	return m.emitSessionOutputStream(sessionID, session, data, false)
+}
+
+func (m *SSHManager) emitSessionOutputStream(sessionID string, session *SessionData, data []byte, stderr bool) bool {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if m.sessions[sessionID] != session {
+		return false
 	}
-	return hex.EncodeToString(buffer)
+	if len(session.outputTaps) == 0 {
+		return true
+	}
+	payload := append([]byte(nil), data...)
+	for channel, marker := range session.outputTaps {
+		marker.capture(channel, payload, stderr)
+	}
+	return true
+}
+
+func (session *SessionData) closeOutputTapsLocked() {
+	for channel := range session.outputTaps {
+		close(channel)
+	}
+	session.outputTaps = nil
 }

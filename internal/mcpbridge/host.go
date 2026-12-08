@@ -130,6 +130,7 @@ func (h Host) ListSessionDescriptors() ([]mcpserver.SessionDescriptor, error) {
 	}
 	sessionMap, sftpAvail := h.sshMgr.SnapshotSessionsAndSftpAvailability()
 	latestTerminalByConnKey := h.sshMgr.LatestTerminalIDsByConnKey()
+	runtimeStatus := h.sshMgr.SnapshotSessionRuntimeStatus()
 
 	connectionMap := make(map[string]config.Connection)
 	if h.configMgr != nil {
@@ -155,6 +156,11 @@ func (h Host) ListSessionDescriptors() ([]mcpserver.SessionDescriptor, error) {
 			// 开启「终端跟随最新」后,指向旧终端的请求也会自动重定向到这里。
 			IsLatestTerminal: latestTerminalByConnKey[sessionData.ConnKey] == sessionID,
 		}
+		if status, ok := runtimeStatus[sessionID]; ok {
+			descriptor.Cwd = status.Cwd
+			descriptor.Busy = status.Busy
+			descriptor.PromptReady = status.PromptReady
+		}
 		if sftpAvail[sessionData.ConnKey] {
 			descriptor.SFTPAvailable = true
 		}
@@ -171,22 +177,45 @@ func (h Host) ListSessionDescriptors() ([]mcpserver.SessionDescriptor, error) {
 	return result, nil
 }
 
-func (h Host) ExecuteCommandInTerminalControlled(sessionID string, command string, purpose string, isMutating bool, cwd string, shellType string, timeout time.Duration) (mcpserver.CommandExecutionResult, error) {
+// MCPTerminalProvider satisfies mcp.TerminalCreationCarrier.
+func (h Host) MCPTerminalProvider() mcpserver.TerminalProvider {
+	return h
+}
+
+// CreateTerminal implements mcpserver.TerminalProvider:在同一 SSH 连接上新建终端,
+// 并通过 ssh-mcp-terminal-created 事件让前端新增可见标签页。
+func (h Host) CreateTerminal(ctx context.Context, sessionID string, title string) (mcpserver.CreateTerminalResult, error) {
+	if h.sshMgr == nil {
+		return mcpserver.CreateTerminalResult{}, fmt.Errorf("SSH 管理器不可用")
+	}
+	outcome, err := h.sshMgr.CreateTerminalForMCP(ctx, sessionID, title)
+	if err != nil {
+		return mcpserver.CreateTerminalResult{}, err
+	}
+	return mcpserver.CreateTerminalResult{
+		SessionID:     outcome.ParentSessionID,
+		TerminalID:    outcome.TerminalID,
+		ConnectionRef: outcome.ConnKey,
+		Title:         title,
+	}, nil
+}
+
+func (h Host) ExecuteCommandInTerminalControlled(ctx context.Context, sessionID string, command string, purpose string, isMutating bool, cwd string, shellType string, timeout time.Duration) (mcpserver.CommandExecutionResult, error) {
 	if h.sshMgr == nil {
 		return mcpserver.CommandExecutionResult{}, fmt.Errorf("ssh manager unavailable")
 	}
-	result, _, err := h.sshMgr.ExecuteCommandInTerminalControlled(sessionID, command, purpose, isMutating, cwd, shellType, timeout, nil, nil, nil, nil, nil)
+	result, _, err := h.sshMgr.ExecuteCommandInTerminalControlledContext(ctx, sessionID, command, purpose, isMutating, cwd, shellType, timeout, nil, nil, nil, nil, nil)
 	return result, err
 }
 
 // ExecuteCommandInTerminalControlledCallbacks satisfies mcp.CommandCallbackExecutor.
 // It forwards the lifecycle callbacks to the SSH manager so the external MCP
 // path gains the same queued/started/output visibility as the built-in AI.
-func (h Host) ExecuteCommandInTerminalControlledCallbacks(sessionID string, command string, purpose string, isMutating bool, cwd string, shellType string, timeout time.Duration, onQueued func(), onStarted func(), onOutput func(string)) (mcpserver.CommandExecutionResult, error) {
+func (h Host) ExecuteCommandInTerminalControlledCallbacks(ctx context.Context, sessionID string, command string, purpose string, isMutating bool, cwd string, shellType string, timeout time.Duration, onQueued func(), onStarted func(), onOutput func(string)) (mcpserver.CommandExecutionResult, error) {
 	if h.sshMgr == nil {
 		return mcpserver.CommandExecutionResult{}, fmt.Errorf("ssh manager unavailable")
 	}
-	result, _, err := h.sshMgr.ExecuteCommandInTerminalControlled(sessionID, command, purpose, isMutating, cwd, shellType, timeout, nil, nil, onQueued, onStarted, onOutput)
+	result, _, err := h.sshMgr.ExecuteCommandInTerminalControlledContext(ctx, sessionID, command, purpose, isMutating, cwd, shellType, timeout, nil, nil, onQueued, onStarted, onOutput)
 	return result, err
 }
 

@@ -103,6 +103,7 @@ const (
 
 var aiSupportedToolNames = []string{
 	"list_connected_sessions",
+	"list_terminals",
 	"get_work_path",
 	"list_files",
 	"read_file",
@@ -122,6 +123,7 @@ var aiSupportedToolNames = []string{
 
 var aiAlwaysAutoApprovedToolNames = map[string]struct{}{
 	"list_connected_sessions": {},
+	"list_terminals":          {},
 	"get_work_path":           {},
 	"live_search":             {},
 	"theme_tool":              {},
@@ -129,6 +131,7 @@ var aiAlwaysAutoApprovedToolNames = map[string]struct{}{
 
 var aiSupportedToolParamNames = []string{
 	"session_id",
+	"terminal_id",
 	"path",
 	"content",
 	"remaining_file_edits",
@@ -464,7 +467,7 @@ func (a *Service) persistAIUserNodeCompensation(requestID string, conversationID
 
 func getAIAutoApprovalCategoryForTool(toolName string) string {
 	switch strings.TrimSpace(toolName) {
-	case "list_connected_sessions", "list_files", "read_file", "transfer_list", "live_search":
+	case "list_connected_sessions", "list_terminals", "list_files", "read_file", "transfer_list", "live_search":
 		return "read"
 	case "write_to_file", "transfer_batch", "search_replace", "apply_diff", "apply_patch":
 		return "write"
@@ -1439,15 +1442,21 @@ func parseAINextToolUseFromXML(xmlContent string, startIndex int) (aiParsedToolU
 
 			matchedParam := false
 			for _, paramCandidate := range paramCandidates {
-				if !strings.HasPrefix(xmlContent[cursor:], paramCandidate.OpeningTag) {
-					continue
+				if strings.HasPrefix(xmlContent[cursor:], paramCandidate.OpeningTag) {
+					currentParamName = paramCandidate.ParamName
+					cursor += len(paramCandidate.OpeningTag)
+					currentParamValueStart = cursor
+					currentParamClosingTag = paramCandidate.ClosingTag
+					matchedParam = true
+					break
 				}
-				currentParamName = paramCandidate.ParamName
-				cursor += len(paramCandidate.OpeningTag)
-				currentParamValueStart = cursor
-				currentParamClosingTag = paramCandidate.ClosingTag
-				matchedParam = true
-				break
+				if selfClosingLength, ok := matchAISelfClosingToolParam(xmlContent[cursor:], paramCandidate.ParamName); ok {
+					// 显式空参数(<terminal_id/>)必须记录下来,否则会被当作未知标签静默忽略。
+					tool.Params[paramCandidate.ParamName] = ""
+					cursor += selfClosingLength
+					matchedParam = true
+					break
+				}
 			}
 			if matchedParam {
 				continue
@@ -1463,6 +1472,17 @@ func parseAINextToolUseFromXML(xmlContent string, startIndex int) (aiParsedToolU
 	}
 
 	return aiParsedToolUse{}, 0, false
+}
+
+// matchAISelfClosingToolParam 识别 <name/> 与 <name /> 形式的显式空参数。
+func matchAISelfClosingToolParam(content string, paramName string) (int, bool) {
+	for _, suffix := range []string{"/>", " />"} {
+		tag := "<" + paramName + suffix
+		if strings.HasPrefix(content, tag) {
+			return len(tag), true
+		}
+	}
+	return 0, false
 }
 
 func parseToolUsesFromXML(xmlContent string) []aiParsedToolUse {
@@ -2558,7 +2578,7 @@ func convertToolArguments(tool aiParsedToolUse, sessionID string) map[string]any
 			arguments[key] = value
 		}
 	}
-	if _, ok := arguments["session_id"]; !ok && strings.TrimSpace(sessionID) != "" && tool.Name != "list_connected_sessions" {
+	if _, ok := arguments["session_id"]; !ok && strings.TrimSpace(sessionID) != "" && tool.Name != "list_connected_sessions" && tool.Name != "list_terminals" {
 		arguments["session_id"] = strings.TrimSpace(sessionID)
 	}
 	return arguments
@@ -2609,6 +2629,8 @@ func titleForParsedToolUse(tool aiParsedToolUse) string {
 		return "列出文件"
 	case "list_connected_sessions":
 		return "列出已连接会话"
+	case "list_terminals":
+		return "列出终端"
 	case "live_search":
 		return "联网搜索"
 	default:

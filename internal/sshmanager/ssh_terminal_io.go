@@ -1,6 +1,7 @@
 package sshmanager
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"log"
@@ -74,23 +75,16 @@ func encodeTerminalInputBytes(data []byte, terminalEncoding string) ([]byte, err
 }
 
 // ponytail: 判断是否为瞬态网络错误（连接重置、EOF、超时等），这类错误可重试
-func (m *SSHManager) pipeOutput(sessionId string, r io.Reader, historyStream *terminalstream.CommandHistoryParser) {
+func (m *SSHManager) pipeOutput(sessionId string, session *SessionData, r io.Reader, historyStream *terminalstream.CommandHistoryParser, stderr bool) {
 	bufPtr := m.bufPool.Get().(*[]byte)
 	defer m.bufPool.Put(bufPtr)
 	buf := *bufPtr
 
 	eventSessionId := sessionId
-	terminalEncoding := "utf-8"
-	m.mu.RLock()
-	if s, ok := m.sessions[sessionId]; ok {
-		if s.GroupSessionId != "" {
-			eventSessionId = s.GroupSessionId
-		}
-		terminalEncoding = config.NormalizeTerminalEncoding(s.TerminalEncoding)
+	if session.GroupSessionId != "" {
+		eventSessionId = session.GroupSessionId
 	}
-	m.mu.RUnlock()
-
-	reader := wrapTerminalOutputReader(r, terminalEncoding)
+	reader := wrapTerminalOutputReader(r, session.TerminalEncoding)
 
 	for {
 		n, err := reader.Read(buf)
@@ -102,14 +96,16 @@ func (m *SSHManager) pipeOutput(sessionId string, r io.Reader, historyStream *te
 				if cwd != "" || promptSeen {
 					shouldEmitCwd := false
 					m.mu.Lock()
-					if s, ok := m.sessions[sessionId]; ok {
-						if cwd != "" && s.CurrentCwd != cwd {
-							s.CurrentCwd = cwd
-							shouldEmitCwd = true
-						}
-						if promptSeen && s.RemoteHistoryActive {
-							s.PromptReady = true
-						}
+					if m.sessions[sessionId] != session {
+						m.mu.Unlock()
+						return
+					}
+					if cwd != "" && session.CurrentCwd != cwd {
+						session.CurrentCwd = cwd
+						shouldEmitCwd = true
+					}
+					if promptSeen && session.RemoteHistoryActive {
+						session.PromptReady = true
 					}
 					m.mu.Unlock()
 					if shouldEmitCwd && m.ctx != nil {
@@ -136,7 +132,9 @@ func (m *SSHManager) pipeOutput(sessionId string, r io.Reader, historyStream *te
 				}
 				continue
 			}
-			m.emitSessionOutput(sessionId, data)
+			if !m.emitSessionOutputStream(sessionId, session, data, stderr) {
+				return
+			}
 			if m.app != nil {
 				m.app.WriteWsOutput(sessionId, data)
 			} else if m.ctx != nil {
@@ -155,7 +153,7 @@ func (m *SSHManager) pipeOutput(sessionId string, r io.Reader, historyStream *te
 // file manager can follow the shell's working directory. cptyHandle is the
 // Windows ConPTY handle (opaque); stdoutPipe is the fallback non-ConPTY reader.
 // Exactly one of them is non-nil.
-func (m *SSHManager) pipeLocalOutput(sessionId string, cptyHandle any, stdoutPipe io.Reader) {
+func (m *SSHManager) pipeLocalOutput(sessionId string, session *SessionData, cptyHandle any, stdoutPipe io.Reader) {
 	go func() {
 		bufPtr := m.bufPool.Get().(*[]byte)
 		defer m.bufPool.Put(bufPtr)
@@ -179,31 +177,23 @@ func (m *SSHManager) pipeLocalOutput(sessionId string, cptyHandle any, stdoutPip
 				continue
 			}
 
-			m.mu.RLock()
-			// Disconnect removes the session from the map; guard against the
-			// pipe goroutine still reading after teardown (nil map value panic).
-			curSd, hasSd := m.sessions[sessionId]
-			m.mu.RUnlock()
-			if !hasSd {
-				return
-			}
-			oscParser := curSd.OSCCwdParser
-
 			var data []byte
-			if oscParser != nil {
+			if oscParser := session.OSCCwdParser; oscParser != nil {
 				visible, cwd, promptSeen := oscParser.Process(buf[:n])
 				data = visible
 				if cwd != "" || promptSeen {
 					shouldEmitCwd := false
 					m.mu.Lock()
-					if s, ok := m.sessions[sessionId]; ok {
-						if cwd != "" && s.CurrentCwd != cwd {
-							s.CurrentCwd = cwd
-							shouldEmitCwd = true
-						}
-						if promptSeen && s.RemoteHistoryActive {
-							s.PromptReady = true
-						}
+					if m.sessions[sessionId] != session {
+						m.mu.Unlock()
+						return
+					}
+					if cwd != "" && session.CurrentCwd != cwd {
+						session.CurrentCwd = cwd
+						shouldEmitCwd = true
+					}
+					if promptSeen && session.RemoteHistoryActive {
+						session.PromptReady = true
 					}
 					m.mu.Unlock()
 					if shouldEmitCwd && m.ctx != nil {
@@ -221,7 +211,9 @@ func (m *SSHManager) pipeLocalOutput(sessionId string, cptyHandle any, stdoutPip
 				}
 				continue
 			}
-			m.emitSessionOutput(sessionId, data)
+			if !m.emitSessionOutput(sessionId, session, data) {
+				return
+			}
 			if m.app != nil {
 				m.app.WriteWsOutput(sessionId, data)
 			} else if m.ctx != nil {
@@ -384,28 +376,50 @@ func (m *SSHManager) StartLocalCwdMonitor(sessionId string) {
 
 // WriteBytes sends raw bytes to the SSH PTY stdin (used by WebSocket handler)
 func (m *SSHManager) WriteBytes(sessionId string, data []byte) {
+	_, _, _ = m.writeTerminalInput(context.Background(), sessionId, nil, data, nil)
+}
+
+func (m *SSHManager) writeTerminalInput(ctx context.Context, sessionId string, expected *SessionData, data []byte, markerDone <-chan struct{}) (n int, attempted bool, err error) {
+	if err := ctx.Err(); err != nil {
+		return 0, false, err
+	}
+	m.mu.RLock()
+	s := m.sessions[sessionId]
+	if s == nil || s.Stdin == nil || (expected != nil && s != expected) {
+		m.mu.RUnlock()
+		return 0, false, errTerminalSessionChanged
+	}
+	stdin, terminalEncoding := s.Stdin, s.TerminalEncoding
+	m.mu.RUnlock()
+
+	payload, err := encodeTerminalInputBytes(data, terminalEncoding)
+	if err != nil {
+		log.Printf("[WriteBytes] encode terminal input failed for %s: %v", sessionId, err)
+		payload = data
+	}
 	m.mu.Lock()
-	s, ok := m.sessions[sessionId]
-	var stdin io.WriteCloser
-	terminalEncoding := "utf-8"
-	if ok && s != nil {
-		if s.RemoteHistoryActive && len(data) > 0 {
-			s.PromptReady = false
+	if err := ctx.Err(); err != nil {
+		m.mu.Unlock()
+		return 0, false, err
+	}
+	if m.sessions[sessionId] != s {
+		m.mu.Unlock()
+		return 0, false, errTerminalSessionChanged
+	}
+	// 与主输出的标记发布使用同一把锁，避免延迟的 Ctrl+C 打断已完成的命令。
+	if terminalEndMarkerSeen(markerDone) {
+		m.mu.Unlock()
+		return 0, false, context.Canceled
+	}
+	if s.RemoteHistoryActive && len(data) > 0 {
+		s.PromptReady = false
+		if expected == nil {
+			s.manualInputSeq++
 		}
-		stdin = s.Stdin
-		terminalEncoding = config.NormalizeTerminalEncoding(s.TerminalEncoding)
 	}
 	m.mu.Unlock()
-	if stdin != nil {
-		payload := data
-		encoded, err := encodeTerminalInputBytes(data, terminalEncoding)
-		if err != nil {
-			log.Printf("[WriteBytes] encode terminal input failed for %s: %v", sessionId, err)
-		} else {
-			payload = encoded
-		}
-		_, _ = stdin.Write(payload)
-	}
+	n, err = stdin.Write(payload)
+	return n, true, err
 }
 
 func (m *SSHManager) Resize(sessionId string, cols, rows int) {
