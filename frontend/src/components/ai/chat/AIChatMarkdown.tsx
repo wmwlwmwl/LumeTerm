@@ -117,7 +117,7 @@ function renderCodeChildren(children: ReactNode): ReactNode {
       parts.push(
         <a key={`code-url-${match.index}`} href={cleaned} target="_blank" rel="noreferrer"
           onClick={(event) => openExternalLink(event, cleaned)}
-          className="text-accent underline">
+          className="text-accent underline underline-offset-[3px]">
           {cleaned}
         </a>
       )
@@ -196,7 +196,7 @@ const markdownComponents: Components = {
       target="_blank"
       rel="noreferrer"
       onClick={(event) => openExternalLink(event, href)}
-      className="text-accent underline"
+      className="text-accent underline underline-offset-[3px]"
     >
       {children}
     </a>
