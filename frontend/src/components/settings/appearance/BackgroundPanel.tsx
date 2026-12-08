@@ -28,12 +28,13 @@ function OpacityRow({ label, value, min, max, step, defaultValue, onChange }: {
   defaultValue?: number;
   onChange: (e: React.ChangeEvent<HTMLInputElement>) => void;
 }) {
+  const inputId = React.useId();
   const deviates = defaultValue !== undefined && Math.round(value * 100) !== Math.round(defaultValue * 100);
   return (
     <div className="flex justify-between items-center">
       <div className="text-base text-primary">{label}</div>
       <div className="flex items-center gap-3">
-        <input type="range" min={min} max={max} step={step} value={value} onChange={onChange} />
+        <input id={inputId} type="range" min={min} max={max} step={step} value={value} onChange={onChange} />
         <span className="text-base w-8 text-right text-primary">{Math.round(value * 100)}%</span>
         {deviates ? (
           <ResetDefaultButton

@@ -1,6 +1,6 @@
 import { Check } from 'lucide-react';
 import type React from 'react';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { Z } from '../../../constants/zIndex.ts';
 
 export interface SelectMenuOption {
@@ -91,11 +91,13 @@ export interface StyledCheckboxProps {
 
 export function StyledCheckbox({ checked, onChange, children }: StyledCheckboxProps) {
   const [focused, setFocused] = useState(false);
+  const inputId = useId();
   return (
     <label className="inline-flex items-center gap-[7px] text-secondary text-sm leading-[1.2] cursor-pointer select-none">
       <span className="relative w-[18px] h-[18px] shrink-0">
         <input
           type="checkbox"
+          id={inputId}
           checked={checked}
           onChange={(event) => onChange(event.target.checked)}
           onFocus={() => setFocused(true)}

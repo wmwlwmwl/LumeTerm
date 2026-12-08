@@ -295,6 +295,7 @@ export function renderAIHomeView({
                 <input
                   key={group.id}
                   ref={conversationGroupRenameInputRef}
+                  id="ai-conversation-group-rename"
                   aria-label={t('重命名分组')}
                   value={editingConversationGroupName}
                   onChange={(event) => setEditingConversationGroupName(event.target.value)}

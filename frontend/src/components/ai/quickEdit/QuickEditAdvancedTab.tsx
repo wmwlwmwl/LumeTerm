@@ -123,6 +123,7 @@ export default function QuickEditAdvancedTab({
             {customHeaders.map((header, index) => (
               <div key={`${header.name}-${index}`} className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_28px] gap-1.5 items-center">
                 <input
+                  id={`ai-custom-header-name-${index}`}
                   aria-label={t('请求头名称')}
                   autoComplete="off"
                   value={header.name}
@@ -131,6 +132,7 @@ export default function QuickEditAdvancedTab({
                   className="h-[32px] min-w-0 rounded-[var(--radius-sm)] border border-line bg-sunken text-primary text-sm px-2 box-border outline-none"
                 />
                 <input
+                  id={`ai-custom-header-value-${index}`}
                   aria-label={t('请求头值')}
                   autoComplete="off"
                   value={header.value}

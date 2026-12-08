@@ -1729,6 +1729,7 @@ function GitRepositoryPanel({
                   min="0"
                   step="1"
                   inputMode="numeric"
+                  id={`git-auto-refresh-${normalizedServerId}`}
                   value={autoRefreshIntervals[repoPath] || '0'}
                   aria-label={translate('自动刷新')}
                   disabled={controlsDisabled || state.busy}
@@ -1766,6 +1767,7 @@ function GitRepositoryPanel({
               </div>
             </div>
             <textarea
+              id={`git-commit-message-${normalizedServerId}`}
               className="git-repository-commit-message"
               value={state.commitMessage}
               onChange={(event) => updateRepoState(repoPath, { commitMessage: event.target.value })}
