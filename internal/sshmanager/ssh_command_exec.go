@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	aitypes "lumeterm/internal/aitypes"
@@ -21,6 +22,178 @@ const maxInteractiveCapturedOutputBytes = 1 << 20
 const interactiveIdlePollInterval = 200 * time.Millisecond
 const interactiveIdleGraceDuration = 600 * time.Millisecond
 
+// acquireTerminalExecGate 占用终端实例的执行令牌,保证同一真实终端同时只有一条
+// 受控命令进入执行区。令牌绑定 *SessionData:同服务器的不同终端各有独立令牌,
+// 互不阻塞;实例被重连替换后等待者会转到新实例,不继承旧实例的占用。
+// control/reassign 可为 nil;排队期间收到终止立即返回,改派到其他终端则放弃当前目标。
+func (m *SSHManager) acquireTerminalExecGate(sessionID string, control <-chan aitypes.ToolExecutionAction, reassign <-chan string, onQueued func()) (*SessionData, func(), aitypes.ToolExecutionAction, string, error) {
+	reassignChannel := reassign
+	controlChannel := control
+	queuedNotified := false
+	graceDeadline := time.Now().Add(interactiveIdleGraceDuration)
+	ticker := time.NewTicker(interactiveIdlePollInterval)
+	defer ticker.Stop()
+
+acquireLoop:
+	for {
+		m.mu.Lock()
+		sessionData, ok := m.sessions[sessionID]
+		if ok && sessionData != nil && sessionData.execGate == nil {
+			sessionData.execGate = make(chan struct{}, 1)
+		}
+		m.mu.Unlock()
+		if !ok || sessionData == nil || sessionData.Stdin == nil {
+			return nil, nil, aitypes.ToolExecutionActionNone, "", fmt.Errorf("session not found")
+		}
+		gate := sessionData.execGate
+		for {
+			select {
+			case gate <- struct{}{}:
+				// 抢占后先处理已经排队的终止/改派,避免把命令落到旧目标上。
+				if action := pollTerminalExecControl(controlChannel); action == aitypes.ToolExecutionActionTerminate {
+					<-gate
+					return nil, nil, action, "", nil
+				}
+				if nextSessionID, ok := pollTerminalExecReassign(&reassignChannel); ok && nextSessionID != sessionID {
+					<-gate
+					return nil, nil, aitypes.ToolExecutionActionNone, nextSessionID, nil
+				}
+				m.mu.RLock()
+				current, exists := m.sessions[sessionID]
+				m.mu.RUnlock()
+				if !exists || current != sessionData {
+					<-gate
+					continue acquireLoop
+				}
+				if !queuedNotified && onQueued != nil && !time.Now().Before(graceDeadline) {
+					queuedNotified = true
+					onQueued()
+				}
+				return sessionData, newTerminalExecRelease(gate), aitypes.ToolExecutionActionNone, "", nil
+			case nextSessionID, ok := <-reassignChannel:
+				if !ok {
+					reassignChannel = nil
+					continue
+				}
+				trimmedSessionID := strings.TrimSpace(nextSessionID)
+				if trimmedSessionID == "" || trimmedSessionID == sessionID {
+					continue
+				}
+				return nil, nil, aitypes.ToolExecutionActionNone, trimmedSessionID, nil
+			case action, ok := <-controlChannel:
+				if !ok {
+					controlChannel = nil
+					continue
+				}
+				if action == aitypes.ToolExecutionActionTerminate {
+					return nil, nil, action, "", nil
+				}
+			case <-ticker.C:
+				if !queuedNotified && time.Now().After(graceDeadline) {
+					queuedNotified = true
+					if onQueued != nil {
+						onQueued()
+					}
+				}
+				m.mu.RLock()
+				current, exists := m.sessions[sessionID]
+				m.mu.RUnlock()
+				if !exists || current != sessionData {
+					continue acquireLoop
+				}
+			}
+		}
+	}
+}
+
+// pollTerminalExecControl 非阻塞读取一次控制通道,只关心终止。
+func pollTerminalExecControl(control <-chan aitypes.ToolExecutionAction) aitypes.ToolExecutionAction {
+	if control == nil {
+		return aitypes.ToolExecutionActionNone
+	}
+	select {
+	case action, ok := <-control:
+		if ok && action == aitypes.ToolExecutionActionTerminate {
+			return action
+		}
+	default:
+	}
+	return aitypes.ToolExecutionActionNone
+}
+
+// pollTerminalExecReassign 非阻塞读取一次改派通道,返回新的目标终端。
+func pollTerminalExecReassign(reassign *<-chan string) (string, bool) {
+	if *reassign == nil {
+		return "", false
+	}
+	select {
+	case nextSessionID, ok := <-*reassign:
+		if !ok {
+			*reassign = nil
+			return "", false
+		}
+		trimmedSessionID := strings.TrimSpace(nextSessionID)
+		if trimmedSessionID == "" {
+			return "", false
+		}
+		return trimmedSessionID, true
+	default:
+	}
+	return "", false
+}
+
+// newTerminalExecRelease 返回幂等的令牌归还函数,避免重复调用偷走后来者的令牌。
+func newTerminalExecRelease(gate chan struct{}) func() {
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			select {
+			case <-gate:
+			default:
+			}
+		})
+	}
+}
+
+// watchTerminalExecutionUntilDone 在命令调用已返回但远端可能仍在运行时继续持有执行令牌,
+// 直到看到本条命令的结束标记、输出关闭或终端实例被替换后才释放,避免下一条受控命令
+// 在同一终端上并发进入执行区。
+func (m *SSHManager) watchTerminalExecutionUntilDone(sessionID string, sessionData *SessionData, release func(), outputChannel <-chan []byte, cancelTap func(), endMarker string) {
+	go func() {
+		defer release()
+		defer cancelTap()
+		ticker := time.NewTicker(interactiveIdlePollInterval)
+		defer ticker.Stop()
+		tailLimit := len(endMarker) - 1
+		if tailLimit < 0 {
+			tailLimit = 0
+		}
+		tail := ""
+		for {
+			select {
+			case chunk, ok := <-outputChannel:
+				if !ok {
+					return
+				}
+				tail += string(chunk)
+				if strings.Contains(tail, endMarker) {
+					return
+				}
+				if len(tail) > tailLimit {
+					tail = tail[len(tail)-tailLimit:]
+				}
+			case <-ticker.C:
+				m.mu.RLock()
+				current := m.sessions[sessionID]
+				m.mu.RUnlock()
+				if current != sessionData {
+					return
+				}
+			}
+		}
+	}()
+}
+
 func (m *SSHManager) ExecuteCommandInTerminal(sessionID string, command string, purpose string, isMutating bool, cwd string, shellType string, timeout time.Duration) (mcpserver.CommandExecutionResult, error) {
 	result := mcpserver.CommandExecutionResult{
 		SessionID:  sessionID,
@@ -33,16 +206,24 @@ func (m *SSHManager) ExecuteCommandInTerminal(sessionID string, command string, 
 	if timeout <= 0 {
 		timeout = 5 * time.Minute
 	}
-	m.mu.RLock()
-	sessionData, ok := m.sessions[sessionID]
-	m.mu.RUnlock()
-	if !ok || sessionData == nil || sessionData.Stdin == nil {
-		return result, fmt.Errorf("session not found")
+	sessionData, release, _, _, err := m.acquireTerminalExecGate(sessionID, nil, nil, nil)
+	if err != nil {
+		return result, err
 	}
+	releaseExec := release
+	var cancelTap func()
+	defer func() {
+		if releaseExec != nil {
+			releaseExec()
+		}
+		if cancelTap != nil {
+			cancelTap()
+		}
+	}()
 	startMarker := "[LumeTerm_START_" + newCommandExecutionToken() + "]"
 	endMarker := "[LumeTerm_END_" + newCommandExecutionToken() + "]"
 	_, outputChannel, cancel := m.registerSessionOutputTap(sessionID)
-	defer cancel()
+	cancelTap = cancel
 	if _, _, _, err := m.waitForInteractiveSessionIdle(sessionID, nil, nil, outputChannel, nil); err != nil {
 		return result, err
 	}
@@ -86,6 +267,10 @@ func (m *SSHManager) ExecuteCommandInTerminal(sessionID string, command string, 
 			}
 			result.TimedOut = true
 			result.Output = sanitizeInteractiveCommandOutput(raw, startMarker, endMarker)
+			// 超时只代表调用返回,远端命令可能仍在跑:继续占用终端直到看到结束标记。
+			m.watchTerminalExecutionUntilDone(sessionID, sessionData, releaseExec, outputChannel, cancelTap, endMarker)
+			releaseExec = nil
+			cancelTap = nil
 			return result, nil
 		}
 	}
@@ -215,20 +400,48 @@ func (m *SSHManager) ExecuteCommandInTerminalControlled(sessionID string, comman
 	endMarker := "[LumeTerm_END_" + newCommandExecutionToken() + "]"
 	queuedDuringWait := false
 
-	var outputChannel <-chan []byte
-	var cancel func()
-
-	for {
-		m.mu.RLock()
-		sessionData, ok := m.sessions[currentSessionID]
-		m.mu.RUnlock()
-		if !ok || sessionData == nil || sessionData.Stdin == nil {
-			return result, aitypes.ToolExecutionActionNone, fmt.Errorf("session not found")
+	notifyQueued := func() {
+		if queuedDuringWait {
+			return
 		}
+		queuedDuringWait = true
+		if onCommandQueued != nil {
+			onCommandQueued()
+		}
+	}
 
+	var outputChannel <-chan []byte
+	var cancelTap func()
+	var releaseExec func()
+	var sessionData *SessionData
+	var wrappedCommand string
+	defer func() {
+		if releaseExec != nil {
+			releaseExec()
+		}
+		if cancelTap != nil {
+			cancelTap()
+		}
+	}()
+
+acquireLoop:
+	for {
+		acquiredSessionData, release, gateOutcome, reassignedSessionID, err := m.acquireTerminalExecGate(currentSessionID, control, reassign, notifyQueued)
+		if err != nil {
+			return result, aitypes.ToolExecutionActionNone, err
+		}
+		if gateOutcome == aitypes.ToolExecutionActionTerminate {
+			return result, aitypes.ToolExecutionActionTerminate, nil
+		}
+		if reassignedSessionID != "" && reassignedSessionID != currentSessionID {
+			currentSessionID = reassignedSessionID
+			continue
+		}
+		releaseExec = release
 		result.SessionID = currentSessionID
+
 		_, nextOutputChannel, nextCancel := m.registerSessionOutputTap(currentSessionID)
-		waitOutcome, waited, reassignedSessionID, err := m.waitForInteractiveSessionIdle(
+		waitOutcome, waited, idleReassignedSessionID, err := m.waitForInteractiveSessionIdle(
 			currentSessionID,
 			control,
 			reassign,
@@ -247,31 +460,63 @@ func (m *SSHManager) ExecuteCommandInTerminalControlled(sessionID string, comman
 		}
 		if err != nil {
 			nextCancel()
+			releaseExec()
+			releaseExec = nil
 			return result, aitypes.ToolExecutionActionNone, err
 		}
 		if waitOutcome == aitypes.ToolExecutionActionTerminate {
 			nextCancel()
+			releaseExec()
+			releaseExec = nil
 			return result, aitypes.ToolExecutionActionTerminate, nil
 		}
-		if reassignedSessionID != "" && reassignedSessionID != currentSessionID {
+		if idleReassignedSessionID != "" && idleReassignedSessionID != currentSessionID {
 			nextCancel()
-			currentSessionID = reassignedSessionID
-			continue
+			releaseExec()
+			releaseExec = nil
+			currentSessionID = idleReassignedSessionID
+			continue acquireLoop
+		}
+
+		drainInteractiveOutputChannel(nextOutputChannel)
+		preparedCommand, prepareErr := m.prepareInteractiveCommandWrapper(currentSessionID, command, cwd, shellType, startMarker, endMarker)
+		if prepareErr != nil {
+			nextCancel()
+			releaseExec()
+			releaseExec = nil
+			return result, aitypes.ToolExecutionActionNone, prepareErr
+		}
+		m.mu.RLock()
+		currentSessionData := m.sessions[currentSessionID]
+		m.mu.RUnlock()
+		if currentSessionData != acquiredSessionData {
+			// 等待期间终端实例被重连替换:丢弃旧实例的令牌,重新按新实例排队。
+			nextCancel()
+			releaseExec()
+			releaseExec = nil
+			continue acquireLoop
 		}
 
 		outputChannel = nextOutputChannel
-		cancel = nextCancel
+		cancelTap = nextCancel
+		sessionData = acquiredSessionData
+		wrappedCommand = preparedCommand
 		break
 	}
-	if cancel != nil {
-		defer cancel()
+
+	// handOffExecution 把调用返回后仍可能运行中的命令交给后台看守:
+	// 继续占用终端并监听结束标记,避免下一条受控命令写进忙碌的 shell。
+	handOffExecution := func() {
+		release := releaseExec
+		cancel := cancelTap
+		releaseExec = nil
+		cancelTap = nil
+		if release == nil || cancel == nil {
+			return
+		}
+		m.watchTerminalExecutionUntilDone(currentSessionID, sessionData, release, outputChannel, cancel, endMarker)
 	}
 
-	drainInteractiveOutputChannel(outputChannel)
-	wrappedCommand, err := m.prepareInteractiveCommandWrapper(currentSessionID, command, cwd, shellType, startMarker, endMarker)
-	if err != nil {
-		return result, aitypes.ToolExecutionActionNone, err
-	}
 	if !strings.HasSuffix(wrappedCommand, "\n") {
 		wrappedCommand += "\n"
 	}
@@ -304,6 +549,7 @@ func (m *SSHManager) ExecuteCommandInTerminalControlled(sessionID string, comman
 			case aitypes.ToolExecutionActionContinue:
 				if decisionRequired {
 					result.Output = sanitizeInteractiveCommandOutput(captured.String(), startMarker, endMarker)
+					handOffExecution()
 					return result, aitypes.ToolExecutionActionContinue, nil
 				}
 			case aitypes.ToolExecutionActionTerminate:
@@ -344,6 +590,7 @@ func (m *SSHManager) ExecuteCommandInTerminalControlled(sessionID string, comman
 			}
 		case <-terminateDeadline:
 			result.Output = sanitizeInteractiveCommandOutput(captured.String(), startMarker, endMarker)
+			handOffExecution()
 			return result, aitypes.ToolExecutionActionTerminate, nil
 		case <-deadline.C:
 			raw := captured.String()
@@ -353,6 +600,7 @@ func (m *SSHManager) ExecuteCommandInTerminalControlled(sessionID string, comman
 			}
 			result.TimedOut = true
 			result.Output = sanitizeInteractiveCommandOutput(raw, startMarker, endMarker)
+			handOffExecution()
 			if terminationRequested {
 				return result, aitypes.ToolExecutionActionTerminate, nil
 			}

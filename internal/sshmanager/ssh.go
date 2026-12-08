@@ -158,6 +158,9 @@ type SessionData struct {
 	// carries the same gen — otherwise a newer instance has replaced it and the
 	// old goroutine must leave the map alone to avoid killing the new session.
 	Gen uint64
+	// execGate 是受控命令的执行令牌:容量 1,在锁内按需创建。令牌绑定当前实例,
+	// 同一终端同时只允许一条受控命令进入执行区;不同终端(即使共享 SSH 连接)互不阻塞。
+	execGate chan struct{}
 }
 
 type transferBackend struct {

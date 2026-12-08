@@ -1442,15 +1442,21 @@ func parseAINextToolUseFromXML(xmlContent string, startIndex int) (aiParsedToolU
 
 			matchedParam := false
 			for _, paramCandidate := range paramCandidates {
-				if !strings.HasPrefix(xmlContent[cursor:], paramCandidate.OpeningTag) {
-					continue
+				if strings.HasPrefix(xmlContent[cursor:], paramCandidate.OpeningTag) {
+					currentParamName = paramCandidate.ParamName
+					cursor += len(paramCandidate.OpeningTag)
+					currentParamValueStart = cursor
+					currentParamClosingTag = paramCandidate.ClosingTag
+					matchedParam = true
+					break
 				}
-				currentParamName = paramCandidate.ParamName
-				cursor += len(paramCandidate.OpeningTag)
-				currentParamValueStart = cursor
-				currentParamClosingTag = paramCandidate.ClosingTag
-				matchedParam = true
-				break
+				if selfClosingLength, ok := matchAISelfClosingToolParam(xmlContent[cursor:], paramCandidate.ParamName); ok {
+					// 显式空参数(<terminal_id/>)必须记录下来,否则会被当作未知标签静默忽略。
+					tool.Params[paramCandidate.ParamName] = ""
+					cursor += selfClosingLength
+					matchedParam = true
+					break
+				}
 			}
 			if matchedParam {
 				continue
@@ -1466,6 +1472,17 @@ func parseAINextToolUseFromXML(xmlContent string, startIndex int) (aiParsedToolU
 	}
 
 	return aiParsedToolUse{}, 0, false
+}
+
+// matchAISelfClosingToolParam 识别 <name/> 与 <name /> 形式的显式空参数。
+func matchAISelfClosingToolParam(content string, paramName string) (int, bool) {
+	for _, suffix := range []string{"/>", " />"} {
+		tag := "<" + paramName + suffix
+		if strings.HasPrefix(content, tag) {
+			return len(tag), true
+		}
+	}
+	return 0, false
 }
 
 func parseToolUsesFromXML(xmlContent string) []aiParsedToolUse {

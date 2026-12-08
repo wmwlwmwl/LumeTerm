@@ -133,6 +133,120 @@ attempt_completion>
 	}
 }
 
+func TestParseAssistantToolUses_RecordsSelfClosingToolParam(t *testing.T) {
+	cases := []string{
+		"<terminal_id/>",
+		"<terminal_id />",
+		"<terminal_id></terminal_id>",
+		"<terminal_id>   </terminal_id>",
+	}
+	for _, paramXML := range cases {
+		raw := `<execute_command>
+<command>echo ok</command>
+<cwd>/root</cwd>
+<is_mutating>0</is_mutating>
+<purpose>ping</purpose>
+<session_id>session_1</session_id>
+<shellType>zsh</shellType>
+` + paramXML + `
+</execute_command>`
+		tools, err := parseAssistantToolUses(raw)
+		if err != nil {
+			t.Fatalf("%s: 解析失败: %v", paramXML, err)
+		}
+		if len(tools) != 1 {
+			t.Fatalf("%s: 期望解析出 1 个工具, 实际 %d", paramXML, len(tools))
+		}
+		value, ok := tools[0].Params["terminal_id"]
+		if !ok {
+			t.Fatalf("%s: 显式空参数必须被记录, 实际参数: %+v", paramXML, tools[0].Params)
+		}
+		if strings.TrimSpace(value) != "" {
+			t.Fatalf("%s: 期望空值, 实际 %q", paramXML, value)
+		}
+	}
+}
+
+func TestValidateAIBuiltinToolParamsRejectsExplicitTerminalID(t *testing.T) {
+	for _, value := range []string{"term_child1", "", "   "} {
+		tool := aiParsedToolUse{Name: "execute_command", Params: map[string]string{"terminal_id": value}}
+		if err := validateAIBuiltinToolParams(tool); err == nil {
+			t.Fatalf("显式 terminal_id=%q 应在审批/执行前被拒绝", value)
+		}
+	}
+	if err := validateAIBuiltinToolParams(aiParsedToolUse{Name: "execute_command", Params: map[string]string{"command": "ls"}}); err != nil {
+		t.Fatalf("未传 terminal_id 不应报错: %v", err)
+	}
+	if err := validateAIBuiltinToolParams(aiParsedToolUse{Name: "list_terminals", Params: map[string]string{}}); err != nil {
+		t.Fatalf("其他工具不应被这条规则拦截: %v", err)
+	}
+}
+
+func TestValidateAIBuiltinToolParamsIgnoresTerminalIDInCommandText(t *testing.T) {
+	raw := `<execute_command>
+<command>echo '<terminal_id>term_child1</terminal_id>'</command>
+<cwd>/root</cwd>
+<is_mutating>0</is_mutating>
+<purpose>echo literal</purpose>
+<session_id>session_1</session_id>
+<shellType>zsh</shellType>
+</execute_command>`
+	tools, err := parseAssistantToolUses(raw)
+	if err != nil {
+		t.Fatalf("解析失败: %v", err)
+	}
+	if len(tools) != 1 {
+		t.Fatalf("期望解析出 1 个工具, 实际 %d", len(tools))
+	}
+	if _, ok := tools[0].Params["terminal_id"]; ok {
+		t.Fatalf("命令正文中的字样不应被解析成参数: %+v", tools[0].Params)
+	}
+	if err := validateAIBuiltinToolParams(tools[0]); err != nil {
+		t.Fatalf("命令正文中出现 terminal_id 字样不应报错: %v", err)
+	}
+}
+
+func extractAIChatPromptToolBlock(section string, name string) string {
+	marker := "## " + name + "\n"
+	start := strings.Index(section, marker)
+	if start < 0 {
+		return ""
+	}
+	block := section[start:]
+	if next := strings.Index(block[len(marker):], "\n\n## "); next >= 0 {
+		block = block[:len(marker)+next]
+	}
+	return block
+}
+
+func TestBuildAIChatToolPromptSection_HidesUnsupportedTerminalTargeting(t *testing.T) {
+	section := buildAIChatToolPromptSection("session_1", AIProviderProfile{})
+
+	executeBlock := extractAIChatPromptToolBlock(section, "execute_command")
+	if executeBlock == "" {
+		t.Fatal("内置提示缺少 execute_command")
+	}
+	if strings.Contains(executeBlock, "terminal_id") {
+		t.Fatalf("内置提示不应宣告 execute_command 的 terminal_id: %s", executeBlock)
+	}
+
+	listTerminalsBlock := extractAIChatPromptToolBlock(section, "list_terminals")
+	if listTerminalsBlock == "" {
+		t.Fatal("内置提示缺少 list_terminals")
+	}
+	if strings.Contains(listTerminalsBlock, "create_terminal") || strings.Contains(listTerminalsBlock, "Pass terminal_id to execute_command") {
+		t.Fatalf("内置提示不应推荐不提供的新建/定向能力: %s", listTerminalsBlock)
+	}
+
+	sessionsBlock := extractAIChatPromptToolBlock(section, "list_connected_sessions")
+	if sessionsBlock == "" {
+		t.Fatal("内置提示缺少 list_connected_sessions")
+	}
+	if strings.Contains(sessionsBlock, "pass its terminal_id to execute_command") {
+		t.Fatalf("内置提示不应推荐严格定向: %s", sessionsBlock)
+	}
+}
+
 func TestParseAssistantToolUses_FiltersStandaloneToolFromMixedBatch(t *testing.T) {
 	raw := `<list_files>
 <path>/root</path>
