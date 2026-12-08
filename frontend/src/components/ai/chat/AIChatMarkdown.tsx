@@ -59,6 +59,10 @@ export function remarkCleanAutolinks() {
       if (!node.children) return
       const nextChildren: MarkdownAstNode[] = []
       for (const child of node.children) {
+        if ((child.type === 'link' || child.type === 'definition') && child.url) {
+          // rehype-sanitize 的协议白名单区分大小写。
+          child.url = child.url.replace(/^https?(?=:\/\/)/i, (scheme) => scheme.toLowerCase())
+        }
         if (child.type === 'link' && /^https?:\/\//.test(child.url || '')) {
           const { cleaned, removed } = cleanAutolinkUrl(child.url || '')
           if (cleaned !== child.url) {
@@ -82,23 +86,39 @@ export function remarkCleanAutolinks() {
   }
 }
 
-function openExternalLink(event: React.MouseEvent<HTMLAnchorElement>, href: unknown) {
-  const nextHref = typeof href === 'string' ? href.trim() : ''
-  if (!nextHref) {
-    return
+function MarkdownLink({ href, children }: { href?: string; children?: ReactNode }) {
+  if (!href || !/^https?:\/\/[^/?#]/i.test(href) || /[\s\\]/.test(href)) return children
+  let url: string
+  try {
+    url = new URL(href).href
+  } catch {
+    return children
   }
-  const openUrl = window?.runtime?.BrowserOpenURL
-  if (typeof openUrl === 'function') {
-    event.preventDefault()
-    openUrl(nextHref)
-  }
+
+  return (
+    <a
+      href={url}
+      target="_blank"
+      rel="noreferrer"
+      onClick={(event) => {
+        const openUrl = window.runtime?.BrowserOpenURL
+        if (typeof openUrl === 'function') {
+          event.preventDefault()
+          openUrl(url)
+        }
+      }}
+      className="text-accent underline underline-offset-[3px]"
+    >
+      {children}
+    </a>
+  )
 }
 
 // react-markdown v9 移除了 code 组件的 inline prop，用 Context 区分行内/块级代码
 const PreContext = createContext(false)
 
 // 代码块内 URL 高亮（remark-gfm 不会在 code/inlineCode 内自动链接）
-const CODE_URL_RE = /\bhttps?:\/\/[^\s]+/g
+const CODE_URL_RE = /\bhttps?:\/\/[^\s]+/gi
 
 function renderCodeChildren(children: ReactNode): ReactNode {
   const text = typeof children === 'string' ? children
@@ -113,18 +133,8 @@ function renderCodeChildren(children: ReactNode): ReactNode {
     if (match.index > lastIndex) parts.push(text.slice(lastIndex, match.index))
     const rawUrl = match[0]
     const { cleaned, removed } = cleanAutolinkUrl(rawUrl)
-    if (cleaned && /^https?:\/\//.test(cleaned)) {
-      parts.push(
-        <a key={`code-url-${match.index}`} href={cleaned} target="_blank" rel="noreferrer"
-          onClick={(event) => openExternalLink(event, cleaned)}
-          className="text-accent underline underline-offset-[3px]">
-          {cleaned}
-        </a>
-      )
-      if (removed) parts.push(removed)
-    } else {
-      parts.push(rawUrl)
-    }
+    parts.push(<MarkdownLink key={`code-url-${match.index}`} href={cleaned}>{cleaned}</MarkdownLink>)
+    if (removed) parts.push(removed)
     lastIndex = match.index + rawUrl.length
   }
   if (lastIndex < text.length) parts.push(text.slice(lastIndex))
@@ -190,17 +200,7 @@ const markdownComponents: Components = {
   ul: ({ children }) => <ul className="mb-2.5 pl-5">{children}</ul>,
   ol: ({ children }) => <ol className="mb-2.5 pl-5">{children}</ol>,
   li: ({ children }) => <li className="my-0.5 leading-[1.7]">{children}</li>,
-  a: ({ href, children }) => (
-    <a
-      href={href}
-      target="_blank"
-      rel="noreferrer"
-      onClick={(event) => openExternalLink(event, href)}
-      className="text-accent underline underline-offset-[3px]"
-    >
-      {children}
-    </a>
-  ),
+  a: MarkdownLink,
   code: MarkdownCode,
   pre: ({ children }) => (
     <PreContext.Provider value={true}>

@@ -11,6 +11,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -109,7 +110,6 @@ type App struct {
 	mainLivenessLockPath    string
 	mainLivenessLockRelease func()
 	quitting                atomic.Bool
-	closeAck                atomic.Bool
 	shutdownOnce            sync.Once
 	quitOnce                sync.Once
 	onBeforeQuit            func()
@@ -148,6 +148,15 @@ const githubContributorsRefererURL = githubRepoURL + "/graphs/contributors"
 const githubContributorsRequestTimeout = 10 * time.Second
 
 const githubContributorsMaxRetries = 5
+
+const oldExecutableSuffix = ".old"
+
+func cleanupOldExecutable(exePath string) {
+	backupPath := exePath + oldExecutableSuffix
+	if info, err := os.Lstat(backupPath); err == nil && info.Mode().IsRegular() {
+		_ = os.Remove(backupPath)
+	}
+}
 
 // NewApp creates a new App application struct
 func NewApp() *App {
@@ -188,18 +197,8 @@ func (a *App) startup(ctx context.Context) {
 		a.wsServer = wsServer
 	}
 
-	// Clean up old executable from a previous auto-update
-	exePath, err := os.Executable()
-	if err == nil {
-		dir := filepath.Dir(exePath)
-		files, err := os.ReadDir(dir)
-		if err == nil {
-			for _, file := range files {
-				if !file.IsDir() && strings.HasSuffix(file.Name(), ".old") {
-					os.Remove(filepath.Join(dir, file.Name()))
-				}
-			}
-		}
+	if exePath, err := os.Executable(); err == nil {
+		cleanupOldExecutable(exePath)
 	}
 
 	a.configManager.CleanupOrphanedHistory()
@@ -207,11 +206,6 @@ func (a *App) startup(ctx context.Context) {
 	mcpbridge.InitOutputCompression(a.configManager.GetConfigDir())
 	// MCP 客户端会连远端（内置 context7），同步握手会拖慢首屏；后台启动即可。
 	go mcpbridge.StartServer(a.configManager.GetConfigDir(), newMCPHost(a))
-}
-
-// AckClose 前端响应了关闭弹窗（tray/cancel），取消 5s 兜底强制退出
-func (a *App) AckClose() {
-	a.closeAck.Store(true)
 }
 
 // shutdown 清理应用持有的资源，可由主动退出和 Wails OnShutdown 重复调用。
@@ -297,6 +291,73 @@ func (a *App) IsPortableVersion() bool {
 // GetArch returns the current executable's CPU architecture (amd64, arm64, etc.)
 func (a *App) GetArch() string {
 	return goruntime.GOARCH
+}
+
+// GetLinuxUpdatePackageSuffix 返回和发行资产命名一致的后缀；无法确认包格式时返回空串。
+func (a *App) GetLinuxUpdatePackageSuffix() string {
+	if goruntime.GOOS != "linux" {
+		return ""
+	}
+	data, err := os.ReadFile("/etc/os-release")
+	if errors.Is(err, os.ErrNotExist) {
+		data, err = os.ReadFile("/usr/lib/os-release")
+	}
+	if err != nil {
+		return ""
+	}
+	return linuxUpdatePackageSuffix(string(data), goruntime.GOARCH, exec.LookPath)
+}
+
+func linuxUpdatePackageSuffix(osRelease, arch string, lookPath func(string) (string, error)) string {
+	var id, idLike string
+	for line := range strings.SplitSeq(osRelease, "\n") {
+		key, value, _ := strings.Cut(strings.TrimSpace(line), "=")
+		switch key {
+		case "ID":
+			id = strings.Trim(value, `"'`)
+		case "ID_LIKE":
+			idLike = strings.Trim(value, `"'`)
+		}
+	}
+
+	family := func(id string) string {
+		switch id {
+		case "debian", "ubuntu":
+			return "deb"
+		case "fedora", "rhel", "centos", "suse", "opensuse", "opensuse-leap", "opensuse-tumbleweed":
+			return "rpm"
+		}
+		return ""
+	}
+	format := family(id)
+	if format == "" {
+		for _, id := range strings.Fields(idLike) {
+			if like := family(id); like != "" {
+				if format != "" && format != like {
+					return ""
+				}
+				format = like
+			}
+		}
+	}
+	var tool string
+	switch format {
+	case "deb":
+		tool = "dpkg"
+	case "rpm":
+		tool = "rpm"
+	default:
+		return ""
+	}
+	if _, err := lookPath(tool); err != nil {
+		return ""
+	}
+	if _, err := lookPath("pkexec"); err != nil {
+		if _, err := lookPath("sudo"); err != nil {
+			return ""
+		}
+	}
+	return "-linux-" + arch + "." + format
 }
 
 // ClipboardGetText 读取系统剪贴板文本。前端在 WKWebView（macOS）下通过它绕开
@@ -2143,6 +2204,13 @@ func (a *App) UpdateApp(downloadUrl string, filename string, proxyFirst bool) er
 	if !platformupdate.IsAllowedFilename(filename) {
 		return fmt.Errorf("更新文件名无效或不受支持: %s", filename)
 	}
+	if goruntime.GOOS == "linux" {
+		suffix := a.GetLinuxUpdatePackageSuffix()
+		assetURL, err := url.Parse(downloadUrl)
+		if suffix == "" || !strings.HasSuffix(strings.ToLower(filename), suffix) || err != nil || filepath.Base(assetURL.Path) != filename {
+			return fmt.Errorf("未找到可安装的更新包，已取消自动替换")
+		}
+	}
 	// 2. 下载新文件（带超时，防止慢网络永久阻塞）
 	// ponytail: 对每个 URL 尝试完整的 下载→写入磁盘 流程，失败再试下一个。
 	// 旧实现只在 Get() 阶段切换 URL，io.Copy 阶段超时直接放弃（"failed to save update file"），
@@ -2344,9 +2412,8 @@ func (a *App) UpdateApp(downloadUrl string, filename string, proxyFirst bool) er
 		return nil
 	}
 
-	oldPath := exePath + ".old"
-	// 清理上次更新残留的 .old 文件
-	os.Remove(oldPath)
+	oldPath := exePath + oldExecutableSuffix
+	cleanupOldExecutable(exePath)
 	if err := os.Rename(exePath, oldPath); err != nil {
 		os.Remove(targetPath)
 		return fmt.Errorf("failed to rename current executable: %w", err)

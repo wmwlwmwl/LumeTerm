@@ -1271,58 +1271,62 @@ export default function useSessionConnections(deps: UseSessionConnectionsDeps): 
   }, [t]);
 
   // ── 关闭窗口通用处理 ──────────────────────────────────────────
+  const closingWindowRef = useRef(false);
   const handleCloseWindow = useCallback(async () => {
-    if (syncFailed) {
-      const choice = await window.lumeDialog?.choice?.(
-        t('云端同步未完成，确定退出吗？'),
-        t('同步未完成'),
+    if (closingWindowRef.current) return;
+    closingWindowRef.current = true;
+    try {
+      if (syncFailed) {
+        const choice = await window.lumeDialog?.choice?.(
+          t('云端同步未完成，确定退出吗？'),
+          t('同步未完成'),
+          [
+            { label: t('仍然退出'), value: 'quit', primary: true },
+            { label: t('重试同步'), value: 'retry', secondary: true },
+            { label: t('取消'), value: 'cancel', secondary: true },
+          ],
+          '',
+          { priority: 'system' },
+        );
+        if (choice === 'quit') {
+          await AppGo.DoQuit();
+        } else if (choice === 'retry') {
+          const err = await AppGo.RetrySync();
+          if (!err) {
+            setSyncFailed(null);
+            addToast(t('同步成功'), 'success', 3000);
+          }
+        }
+        return;
+      }
+      const savedAction = localStorage.getItem('windowCloseAction');
+      if (savedAction === 'quit') { await AppGo.DoQuit(); return; }
+      if (savedAction === 'tray') { WindowHide(); return; }
+      const result = await window.lumeDialog?.choice?.(
+        t('请选择操作'),
+        t('关闭窗口'),
         [
-          { label: t('仍然退出'), value: 'quit', primary: true },
-          { label: t('重试同步'), value: 'retry', secondary: true },
-          { label: t('取消'), value: 'cancel', secondary: true },
+          { label: t('退出'), value: 'quit', shortcut: 'q', primary: true },
+          { label: t('系统托盘'), value: 'tray', shortcut: 't', secondary: true },
+          { label: t('取消'), value: 'cancel', shortcut: 'c', secondary: true },
         ],
-        '',
+        t('记住选择'),
         { priority: 'system' },
       );
-      if (choice === 'quit') {
-        AppGo.DoQuit();
-      } else if (choice === 'retry') {
-        const err = await AppGo.RetrySync();
-        if (!err) {
-          setSyncFailed(null);
-          addToast(t('同步成功'), 'success', 3000);
-        }
+      if (!result) return;
+      const { value, checked } = result as { value?: string; checked?: boolean };
+      if (checked && (value === 'quit' || value === 'tray')) {
+        localStorage.setItem('windowCloseAction', value);
       }
-      return;
+      if (value === 'quit') {
+        await AppGo.DoQuit();
+      } else if (value === 'tray') {
+        WindowHide();
+      }
+    } finally {
+      closingWindowRef.current = false;
     }
-    const savedAction = localStorage.getItem('windowCloseAction');
-    if (savedAction === 'quit') { AppGo.DoQuit(); return; }
-    if (savedAction === 'tray') { AppGo.AckClose(); WindowHide(); return; }
-    const result = await window.lumeDialog?.choice?.(
-      t('请选择操作'),
-      t('关闭窗口'),
-      [
-        { label: t('退出'), value: 'quit', shortcut: 'q', primary: true },
-        { label: t('系统托盘'), value: 'tray', shortcut: 't', secondary: true },
-        { label: t('取消'), value: 'cancel', shortcut: 'c', secondary: true },
-      ],
-      t('记住选择'),
-      { priority: 'system' },
-    );
-    if (!result) return;
-    const { value, checked } = result as { value?: string; checked?: boolean };
-    if (checked && (value === 'quit' || value === 'tray')) {
-      localStorage.setItem('windowCloseAction', value);
-    }
-    if (value === 'quit') {
-      AppGo.DoQuit();
-    } else if (value === 'tray') {
-      AppGo.AckClose();
-      WindowHide();
-    } else if (value === 'cancel') {
-      AppGo.AckClose();
-    }
-  }, [t, syncFailed, addToast]);
+  }, [t, syncFailed, addToast, setSyncFailed]);
 
   // ── 监听关闭窗口请求，弹出选择对话框 ──────────────────────────
   useEffect(() => {

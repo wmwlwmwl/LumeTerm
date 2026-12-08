@@ -111,11 +111,16 @@ async function resolveDownloadAsset(data: unknown): Promise<ResolvedDownloadAsse
     return { url: targetAsset.browser_download_url as string, filename: targetAsset.name as string };
   }
 
-  // Linux: 优先选取 .deb 包，其次 .rpm（不拿无扩展名二进制当热更包）
+  // Linux: 只选后端确认的包格式和架构，不回退到其他格式或裸二进制。
   if (isLinux()) {
-    const targetAsset =
-      pickAsset(assets, (name) => name.toLowerCase().endsWith('.deb')) ||
-      pickAsset(assets, (name) => name.toLowerCase().endsWith('.rpm'));
+    let suffix: string | undefined;
+    try {
+      suffix = await window.go?.wailsapp?.App?.GetLinuxUpdatePackageSuffix?.();
+    } catch {
+      return null;
+    }
+    if (!suffix) return null;
+    const targetAsset = pickAsset(assets, (name) => name.toLowerCase().endsWith(suffix));
     if (!targetAsset) return null;
     return { url: targetAsset.browser_download_url as string, filename: targetAsset.name as string };
   }
@@ -219,7 +224,7 @@ export function useUpdateChecker({ onResult, onError }: UseUpdateCheckerOptions 
 
       const asset = await resolveDownloadAsset(data);
       if (!asset?.url || !asset?.filename) {
-        // 版本更新了，但当前平台安装包尚未上传（例如 Windows 构建较慢）
+        // 版本更新了，但未找到适合当前平台的安装包。
         const result: UpdateCheckResult = {
           hasUpdate: false,
           latestVersion: latest,

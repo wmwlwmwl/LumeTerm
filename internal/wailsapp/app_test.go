@@ -1,10 +1,43 @@
 package wailsapp
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"lumeterm/internal/config"
 )
+
+func TestCleanupOldExecutable(t *testing.T) {
+	dir := t.TempDir()
+	exePath := filepath.Join(dir, "LumeTerm.exe")
+	backupPath := exePath + ".old"
+	otherPath := filepath.Join(dir, "配置.old")
+	for _, path := range []string{exePath, backupPath, otherPath} {
+		if err := os.WriteFile(path, nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	cleanupOldExecutable(exePath)
+
+	if _, err := os.Lstat(backupPath); !os.IsNotExist(err) {
+		t.Fatalf("更新备份未清除：%v", err)
+	}
+	for _, path := range []string{exePath, otherPath} {
+		if _, err := os.Stat(path); err != nil {
+			t.Fatalf("不应删除 %s：%v", path, err)
+		}
+	}
+
+	if err := os.Mkdir(backupPath, 0700); err != nil {
+		t.Fatal(err)
+	}
+	cleanupOldExecutable(exePath)
+	if info, err := os.Stat(backupPath); err != nil || !info.IsDir() {
+		t.Fatalf("不应删除同名目录：%v", err)
+	}
+}
 
 func TestShutdownRunsOnce(t *testing.T) {
 	calls := 0
@@ -19,6 +52,46 @@ func TestShutdownRunsOnce(t *testing.T) {
 
 	if calls != 1 {
 		t.Fatalf("退出清理回调执行次数 = %d，期望 1", calls)
+	}
+}
+
+func TestLinuxUpdatePackageSuffix(t *testing.T) {
+	for _, tc := range []struct {
+		name, osRelease, arch, want string
+	}{
+		{"DEB 和 RPM 工具共存时选择 DEB", "ID=debian\n", "amd64", "-linux-amd64.deb"},
+		{"DEB 和 RPM 工具共存时选择 RPM", `ID="fedora"`, "amd64", "-linux-amd64.rpm"},
+		{"发行版衍生关系和架构", "ID=rocky\nID_LIKE='rhel centos fedora'\n", "arm64", "-linux-arm64.rpm"},
+		{"未知发行版不选包", "ID=arch\n", "amd64", ""},
+		{"包格式冲突不选包", "ID=custom\nID_LIKE=\"debian fedora\"\n", "amd64", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			lookPath := func(tool string) (string, error) { return tool, nil }
+			if got := linuxUpdatePackageSuffix(tc.osRelease, tc.arch, lookPath); got != tc.want {
+				t.Fatalf("更新包后缀 = %q，期望 %q", got, tc.want)
+			}
+		})
+	}
+
+	lookPath := func(tool string) (string, error) {
+		if tool == "dpkg" || tool == "sudo" {
+			return tool, nil
+		}
+		return "", os.ErrNotExist
+	}
+	if got := linuxUpdatePackageSuffix("ID=suse", "amd64", lookPath); got != "" {
+		t.Fatalf("缺少本机安装工具时不应选包，得到 %q", got)
+	}
+	if got := linuxUpdatePackageSuffix("ID=debian", "amd64", lookPath); got != "-linux-amd64.deb" {
+		t.Fatalf("sudo 可用时应选 DEB，得到 %q", got)
+	}
+	if got := linuxUpdatePackageSuffix("ID=debian", "amd64", func(tool string) (string, error) {
+		if tool == "sudo" {
+			return "", os.ErrNotExist
+		}
+		return lookPath(tool)
+	}); got != "" {
+		t.Fatalf("缺少提权工具时不应选包，得到 %q", got)
 	}
 }
 

@@ -2,8 +2,7 @@ package wailsapp
 
 // ponytail: 应用入口逻辑（原 main.go 的 Wails 启动 + 托盘 + 生命周期回调）。
 // main.go 仅保留 //go:embed（路径相对根目录）并把资源注入 Run。
-// 回调与 App 同包，可直接访问未导出字段（ctx/quitting/closeAck/configManager），
-// 故无需为迁移新增任何导出方法，绑定结构体方法集零变化。
+// 回调与 App 同包，可直接访问未导出字段。
 
 import (
 	"context"
@@ -316,18 +315,8 @@ func Run(assets embed.FS, icon []byte) {
 			if app.quitting.Load() {
 				return false // 用户确认退出，放行
 			}
-			app.closeAck.Store(false) // 重置，等待本次前端响应
 			wailsruntime.EventsEmit(ctx, "close-request")
-			// 超时兜底：仅当前端 5 秒内无响应（崩溃/JS 异常）时强制退出；
-			// 前端选 tray/cancel 会调 AckClose 置位 closeAck，跳过强制退出
-			go func() {
-				time.Sleep(5 * time.Second)
-				if !app.quitting.Load() && !app.closeAck.Load() {
-					// 前端无响应时也必须复用统一退出清理，先断开 SSH 再退出。
-					app.DoQuit()
-				}
-			}()
-			return true // 取消关闭，由前端弹窗决定后续操作
+			return true // 等待用户确认，前端未响应也不默认退出。
 		},
 		Bind: []interface{}{
 			app,
