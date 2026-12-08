@@ -1702,6 +1702,7 @@ export default {
   "已终止": "chấm dứt",
   "终止未确认": "Chưa xác nhận đã dừng",
   "未确认远端命令已停止，请在终端检查。": "Chưa xác nhận được lệnh từ xa đã dừng. Vui lòng kiểm tra trong thiết bị đầu cuối.",
+  "无法确认终端已空闲，请检查终端，或切换终端、重新连接后重试。": "Không thể xác nhận rằng thiết bị đầu cuối đang rảnh. Vui lòng kiểm tra thiết bị đầu cuối hoặc thử lại sau khi chuyển sang thiết bị đầu cuối khác hay kết nối lại.",
   "排队中, 等待终端空闲": "Xếp hàng, chờ thiết bị đầu cuối không hoạt động",
   "推荐终端": "Thiết bị đầu cuối được đề xuất",
   "其他终端": "thiết bị đầu cuối khác",

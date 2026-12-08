@@ -162,8 +162,9 @@ type SessionData struct {
 	Gen uint64
 	// execGate 是受控命令的执行令牌:容量 1,在锁内按需创建。令牌绑定当前实例,
 	// 同一终端同时只允许一条受控命令进入执行区;不同终端(即使共享 SSH 连接)互不阻塞。
-	execGate   chan struct{}
-	outputTaps map[chan []byte]struct{} // 与 execGate 属于同一实例，由 m.mu 保护。
+	execGate          chan struct{}
+	execUnconfirmedAt time.Time                          // 后台收尾超过此时刻后不再排队，由 m.mu 保护。
+	outputTaps        map[chan []byte]*terminalEndMarker // 与 execGate 属于同一实例，由 m.mu 保护。
 }
 
 type transferBackend struct {
@@ -1048,8 +1049,8 @@ func (m *SSHManager) registerTerminalChannel(ctx context.Context, client *ssh.Cl
 	}
 	m.emitSSHChannelUsage(connKey)
 
-	go m.pipeOutput(sessionId, sd, stdout, historyStream)
-	go m.pipeOutput(sessionId, sd, stderr, nil)
+	go m.pipeOutput(sessionId, sd, stdout, historyStream, false)
+	go m.pipeOutput(sessionId, sd, stderr, nil, true)
 	go func(expected *ssh.Session) {
 		waitErr := expected.Wait()
 		log.Printf("[disconnect] session.Wait 返回 sessionId=%s err=%v（shell 结束，触发 session_end）", sessionId, waitErr)

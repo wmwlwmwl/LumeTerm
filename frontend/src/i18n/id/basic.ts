@@ -1702,6 +1702,7 @@ export default {
   "已终止": "dihentikan",
   "终止未确认": "Penghentian belum dikonfirmasi",
   "未确认远端命令已停止，请在终端检查。": "Perintah jarak jauh belum dipastikan berhenti. Periksa di terminal.",
+  "无法确认终端已空闲，请检查终端，或切换终端、重新连接后重试。": "Tidak dapat dipastikan bahwa terminal sedang tidak digunakan. Periksa terminal atau coba lagi setelah beralih ke terminal lain atau menyambung ulang.",
   "排队中, 等待终端空闲": "Mengantri, menunggu terminal menganggur",
   "推荐终端": "Terminal yang direkomendasikan",
   "其他终端": "Terminal lainnya",

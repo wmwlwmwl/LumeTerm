@@ -327,7 +327,8 @@ func TestExecuteCommandInTerminalSerializesSameTerminal(t *testing.T) {
 	case <-time.After(300 * time.Millisecond):
 	}
 
-	manager.emitSessionOutput("t1", session, []byte("first output\n"+endFirst+"\n"))
+	firstOutput := "first output\n" + strings.Repeat(".", 80)
+	manager.emitSessionOutput("t1", session, []byte("[LumeTerm_EXIT_CODE_17]\n"+firstOutput+"\n"+endFirst+"\nshell prompt"))
 	endSecond := extractExecTestEndMarker(t, waitForExecTestWrite(t, stdin.writes))
 	manager.emitSessionOutput("t1", session, []byte("second output\n"+endSecond+"\n"))
 
@@ -336,6 +337,9 @@ func TestExecuteCommandInTerminalSerializesSameTerminal(t *testing.T) {
 		case got := <-channel:
 			if got.err != nil {
 				t.Fatalf("%s 调用失败: %v", name, got.err)
+			}
+			if name == "first" && (got.result.ExitCode == nil || *got.result.ExitCode != 17 || got.result.Output != firstOutput) {
+				t.Fatalf("应保留较早的退出码和标记前的输出: %+v", got)
 			}
 		case <-time.After(3 * time.Second):
 			t.Fatalf("%s 调用未返回", name)
@@ -383,6 +387,138 @@ func TestControlledCommandReleasesGateWhenMarkerSpansHandoff(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("下一条命令未结束")
 	}
+}
+
+func TestControlledCommandFindsCompletionWhenOutputTapIsFull(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		manager, stdins := newExecTestManager("t1")
+		session := manager.sessions["t1"]
+		defer manager.Disconnect("t1")
+		entered, resume := make(chan struct{}), make(chan struct{}, 1)
+		defer close(resume)
+		done := make(chan execTestCallResult, 1)
+		go func() {
+			result, action, err := manager.ExecuteCommandInTerminalControlled("t1", "echo test", "", false, "", "cmd", 5*time.Second, nil, nil, nil, nil, func(string) {
+				close(entered)
+				<-resume
+			})
+			done <- execTestCallResult{result: result, action: action, err: err}
+		}()
+		marker := extractExecTestEndMarker(t, waitForExecTestWrite(t, stdins["t1"].writes))
+		manager.emitSessionOutput("t1", session, []byte("running\n"))
+		<-entered
+
+		manager.mu.RLock()
+		var outputChannel chan []byte
+		for ch := range session.outputTaps {
+			outputChannel = ch
+		}
+		manager.mu.RUnlock()
+		if outputChannel == nil {
+			t.Fatal("执行中的命令应监听终端输出")
+		}
+		for range cap(outputChannel) {
+			manager.emitSessionOutput("t1", session, []byte("."))
+		}
+		if len(outputChannel) != cap(outputChannel) {
+			t.Fatal("输出缓冲区未填满")
+		}
+		split := len(marker) / 2
+		manager.emitSessionOutput("t1", session, []byte("\r\n[LumeTerm_EXIT_CODE_1"))
+		manager.emitSessionOutput("t1", session, []byte("7]\r\n"+marker[:split]))
+		manager.emitSessionOutputStream("t1", session, []byte("stderr\r\n"), true)
+		manager.emitSessionOutput("t1", session, []byte(marker[split:]+"\r\n"))
+		resume <- struct{}{}
+
+		if got := <-done; got.err != nil || got.result.TimedOut || got.result.ExitCode == nil || *got.result.ExitCode != 17 ||
+			!strings.HasPrefix(got.result.Output, "running\n") || strings.Contains(got.result.Output, "LumeTerm") {
+			t.Fatalf("输出缓冲丢包不应丢失命令完成状态或退出码: %+v", got)
+		}
+		synctest.Wait()
+		if len(session.execGate) != 0 {
+			t.Fatal("收到结束标记且写入结束后应归还令牌")
+		}
+	})
+}
+
+func TestControlledCommandRejectsUnconfirmedTerminalUntilMarkerAndWriteFinish(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		manager, stdins := newExecTestManager("t1")
+		session, stdin := manager.sessions["t1"], stdins["t1"]
+		defer manager.Disconnect("t1")
+		session.RemoteHistoryActive, session.PromptReady = true, true
+		unblock := make(chan struct{}, 1)
+		defer close(unblock)
+		stdin.unblock = unblock
+		control := make(chan aitypes.ToolExecutionAction, 1)
+		first := make(chan execTestCallResult, 1)
+		go func() {
+			result, action, err := manager.ExecuteCommandInTerminalControlled("t1", "echo first", "", false, "", "cmd", time.Second, control, nil, nil, nil, func(string) {
+				control <- aitypes.ToolExecutionActionContinue
+			})
+			first <- execTestCallResult{result: result, action: action, err: err}
+		}()
+		marker := extractExecTestEndMarker(t, waitForExecTestWrite(t, stdin.writes))
+		manager.emitSessionOutput("t1", session, []byte("running\n"))
+		if got := <-first; got.err != nil || got.action != aitypes.ToolExecutionActionContinue {
+			t.Fatalf("首条命令未转入后台: %+v", got)
+		}
+
+		queued := make(chan error, 1)
+		go func() {
+			_, err := manager.ExecuteCommandInTerminal("t1", "echo queued", "", false, "", "cmd", 5*time.Minute)
+			queued <- err
+		}()
+		manager.markInteractiveSessionPromptReady("t1", session, 0)
+		manager.emitSessionOutput("t1", session, []byte("[LumeTerm_END_othercommand]\n"))
+		synctest.Wait()
+		if len(queued) != 0 || len(stdin.writes) != 0 {
+			t.Fatal("原时限内应继续排队，普通提示符或其他命令的标记不能放行")
+		}
+		time.Sleep(2 * time.Second)
+		synctest.Wait()
+		select {
+		case err := <-queued:
+			if !errors.Is(err, errTerminalExecUnconfirmed) {
+				t.Fatalf("已排队的调用应收到终端状态无法确认的错误: %v", err)
+			}
+		default:
+			t.Fatal("已排队的调用不应等到自身超时")
+		}
+		start := time.Now()
+		if _, err := manager.ExecuteCommandInTerminal("t1", "echo retry", "", false, "", "cmd", 5*time.Minute); !errors.Is(err, errTerminalExecUnconfirmed) || !time.Now().Equal(start) {
+			t.Fatalf("新调用应立即收到终端状态无法确认的错误: %v", err)
+		}
+		if len(session.execGate) != 1 || len(stdin.writes) != 0 {
+			t.Fatal("无法确认时不能归还令牌或写入新命令")
+		}
+
+		manager.emitSessionOutput("t1", session, []byte(marker+"\n"))
+		synctest.Wait()
+		if len(session.execGate) != 1 || len(stdin.writes) != 0 {
+			t.Fatal("收到迟到标记后仍需等待在途写入结束")
+		}
+		unblock <- struct{}{}
+		synctest.Wait()
+		if len(session.execGate) != 0 {
+			t.Fatal("标记和写入均已完成后应恢复终端")
+		}
+
+		next := make(chan error, 1)
+		go func() {
+			result, err := manager.ExecuteCommandInTerminal("t1", "echo next", "", false, "", "cmd", time.Second)
+			if result.TimedOut {
+				err = context.DeadlineExceeded
+			}
+			next <- err
+		}()
+		nextMarker := extractExecTestEndMarker(t, waitForExecTestWrite(t, stdin.writes))
+		unblock <- struct{}{}
+		manager.emitSessionOutput("t1", session, []byte(nextMarker+"\n"))
+		if err := <-next; err != nil {
+			t.Fatalf("终端恢复后下一条命令应能执行: %v", err)
+		}
+	})
 }
 
 func TestControlledCommandCompletionPreservesNewerInput(t *testing.T) {

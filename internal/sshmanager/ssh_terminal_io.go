@@ -75,7 +75,7 @@ func encodeTerminalInputBytes(data []byte, terminalEncoding string) ([]byte, err
 }
 
 // ponytail: 判断是否为瞬态网络错误（连接重置、EOF、超时等），这类错误可重试
-func (m *SSHManager) pipeOutput(sessionId string, session *SessionData, r io.Reader, historyStream *terminalstream.CommandHistoryParser) {
+func (m *SSHManager) pipeOutput(sessionId string, session *SessionData, r io.Reader, historyStream *terminalstream.CommandHistoryParser, stderr bool) {
 	bufPtr := m.bufPool.Get().(*[]byte)
 	defer m.bufPool.Put(bufPtr)
 	buf := *bufPtr
@@ -132,7 +132,7 @@ func (m *SSHManager) pipeOutput(sessionId string, session *SessionData, r io.Rea
 				}
 				continue
 			}
-			if !m.emitSessionOutput(sessionId, session, data) {
+			if !m.emitSessionOutputStream(sessionId, session, data, stderr) {
 				return
 			}
 			if m.app != nil {
@@ -376,10 +376,10 @@ func (m *SSHManager) StartLocalCwdMonitor(sessionId string) {
 
 // WriteBytes sends raw bytes to the SSH PTY stdin (used by WebSocket handler)
 func (m *SSHManager) WriteBytes(sessionId string, data []byte) {
-	_, _ = m.writeTerminalInput(context.Background(), sessionId, nil, data)
+	_, _ = m.writeTerminalInput(context.Background(), sessionId, nil, data, nil)
 }
 
-func (m *SSHManager) writeTerminalInput(ctx context.Context, sessionId string, expected *SessionData, data []byte) (int, error) {
+func (m *SSHManager) writeTerminalInput(ctx context.Context, sessionId string, expected *SessionData, data []byte, markerDone <-chan struct{}) (int, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
@@ -405,6 +405,11 @@ func (m *SSHManager) writeTerminalInput(ctx context.Context, sessionId string, e
 	if m.sessions[sessionId] != s {
 		m.mu.Unlock()
 		return 0, errTerminalSessionChanged
+	}
+	// 与主输出的标记发布使用同一把锁，避免延迟的 Ctrl+C 打断已完成的命令。
+	if terminalEndMarkerSeen(markerDone) {
+		m.mu.Unlock()
+		return 0, context.Canceled
 	}
 	if s.RemoteHistoryActive && len(data) > 0 {
 		s.PromptReady = false

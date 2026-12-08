@@ -1702,6 +1702,7 @@ export default {
   "已终止": "terminato",
   "终止未确认": "Interruzione non confermata",
   "未确认远端命令已停止，请在终端检查。": "Non è stato possibile confermare che il comando remoto si sia arrestato. Controlla nel terminale.",
+  "无法确认终端已空闲，请检查终端，或切换终端、重新连接后重试。": "Non è stato possibile confermare che il terminale sia inattivo. Controlla il terminale oppure passa a un altro terminale o riconnettiti, quindi riprova.",
   "排队中, 等待终端空闲": "In coda, in attesa che il terminale sia inattivo",
   "推荐终端": "Terminale consigliato",
   "其他终端": "Altri terminali",

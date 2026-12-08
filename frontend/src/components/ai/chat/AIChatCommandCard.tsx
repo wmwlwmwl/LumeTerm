@@ -250,6 +250,7 @@ export default function AIChatCommandCard({ purpose, command, output, status = r
   const normalizedStatus = useMemo(() => normalizeAICommandStatus(status), [status])
   const displayOutput = useMemo(() => normalizeCommandOutputForDisplay(output), [output])
   const terminationUnconfirmed = normalizedStatus === '终止未确认'
+  const idleUnconfirmed = normalizedStatus === '错误' && output === '无法确认终端已空闲，请检查终端，或切换终端、重新连接后重试。'
   const expanded = isExpanded || ((normalizedStatus === '等待处理' || normalizedStatus === '后台继续' || normalizedStatus === '已终止' || terminationUnconfirmed) && Boolean(displayOutput))
   const normalizedCommand = String(command || '')
   const riskState = useMemo(() => assessSensitiveCommandRisk(normalizedCommand), [normalizedCommand])
@@ -300,7 +301,7 @@ export default function AIChatCommandCard({ purpose, command, output, status = r
   const targetLabel = typeof extra?.targetLabel === 'string' ? extra.targetLabel.trim() : ''
   const targetCwd = typeof extra?.targetCwd === 'string' ? extra.targetCwd.trim() : ''
   const resultTokenEstimateDisplay = typeof extra?.resultTokenEstimateDisplay === 'string' ? extra.resultTokenEstimateDisplay.trim() : ''
-  const hasDisplayOutput = Boolean(displayOutput)
+  const hasDisplayOutput = !idleUnconfirmed && Boolean(displayOutput)
   const {
     scrollRef: outputContainerRef,
     contentRef: outputContentRef,
@@ -344,7 +345,7 @@ export default function AIChatCommandCard({ purpose, command, output, status = r
               {resultTokenEstimateDisplay}
             </div>
           ) : null}
-          {output ? (
+          {output && !idleUnconfirmed ? (
             <button
               type="button"
               onClick={() => setIsExpanded((previous) => !previous)}
@@ -389,7 +390,9 @@ export default function AIChatCommandCard({ purpose, command, output, status = r
           {terminationUnconfirmed ? (
             <p className="m-0 text-sm text-warning">{t('未确认远端命令已停止，请在终端检查。')}</p>
           ) : null}
-          {expanded && displayOutput ? (
+          {idleUnconfirmed ? (
+            <p className="m-0 text-sm text-warning" role="alert">{t(output)}</p>
+          ) : expanded && displayOutput ? (
             <pre ref={outputContainerRef} className="m-0 max-h-[320px] overflow-x-auto overflow-y-auto overscroll-contain whitespace-pre-wrap rounded-lg border border-line-subtle bg-canvas px-3 py-2.5 font-mono text-sm leading-[1.65] text-secondary [word-break:break-word]"><span ref={outputContentRef} style={{ display: 'block' }}>{terminationUnconfirmed ? displayOutput : t(displayOutput as I18nKey)}</span></pre>
           ) : null}
         </div>

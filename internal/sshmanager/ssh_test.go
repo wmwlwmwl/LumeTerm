@@ -516,7 +516,7 @@ func TestOutputTapConcurrentClose(t *testing.T) {
 	manager := NewSSHManager()
 	session := &SessionData{}
 	manager.sessions["terminal"] = session
-	channel, cancel := manager.registerSessionOutputTap("terminal", session)
+	channel, _, cancel := manager.registerSessionOutputTap("terminal", session, "")
 	var wait sync.WaitGroup
 	wait.Add(2)
 	go func() {
@@ -538,14 +538,14 @@ func TestOutputTapConcurrentClose(t *testing.T) {
 func TestOutputTapsStayWithTerminalInstance(t *testing.T) {
 	manager, _ := newExecTestManager("terminal")
 	old := manager.sessions["terminal"]
-	oldOutput, cancelOld := manager.registerSessionOutputTap("terminal", old)
+	oldOutput, _, cancelOld := manager.registerSessionOutputTap("terminal", old, "")
 	defer cancelOld()
 
 	replacement := &SessionData{}
 	manager.mu.Lock()
 	manager.sessions["terminal"] = replacement
 	manager.mu.Unlock()
-	newOutput, cancelNew := manager.registerSessionOutputTap("terminal", replacement)
+	newOutput, _, cancelNew := manager.registerSessionOutputTap("terminal", replacement, "")
 	defer cancelNew()
 
 	manager.emitSessionOutput("terminal", old, []byte("旧终端残留输出"))

@@ -1703,7 +1703,11 @@ function GitRepositoryPanel({
             </Tiptop>
           </div>
         </div>
-        {state.error ? <div className="git-repository-error">{state.error}</div> : null}
+        {state.error ? (
+          <div className="git-repository-error" role="alert">
+            {state.error === '无法确认终端已空闲，请检查终端，或切换终端、重新连接后重试。' ? strictTranslate(state.error) : state.error}
+          </div>
+        ) : null}
         {state.loading && !state.loaded ? (
           <div className="git-repository-loading"><RefreshCw size={15} className="animate-spin" />{translate('加载中...')}</div>
         ) : state.isRepository === false ? (
