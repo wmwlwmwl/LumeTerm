@@ -636,7 +636,7 @@ if (import.meta.env.DEV) {
 
 /** 会进入 tmux 交互界面的子命令；查询/控制类命令不算（避免把 tmux ls 当成进入界面）。 */
 const TMUX_INTERACTIVE_COMMANDS = new Set([
-  '', 'new', 'new-session', 'attach', 'attach-session', 'a', 'at',
+  'new', 'new-session', 'attach', 'attach-session', 'a', 'at',
   'next', 'next-window', 'previous', 'prev', 'previous-window',
   'switch-client', 'choose-session', 'choose-client', 'choose-tree', 'menu',
 ]);
@@ -649,14 +649,17 @@ export function startsInteractiveTmux(command: string) {
   while (tokens.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(tokens[0])) tokens.shift();
   const executable = (tokens.shift() || '').replace(/\\/g, '/').split('/').pop()?.toLowerCase();
   if (executable !== 'tmux') return false;
-  // 跳过前置全局选项；-L/-S/-f/-c 带一个值（socket/配置/工作目录），值一并跳过
+  // 跳过前置全局选项；-L/-S/-f/-c/-T 带一个值（socket/配置/工作目录/特性），值一并跳过
   let i = 0;
   while (i < tokens.length && tokens[i].startsWith('-')) {
     const flag = tokens[i];
     i += 1;
-    if (/^-(?:L|S|f|c)$/.test(flag) && i < tokens.length) i += 1;
+    if (/^-(?:L|S|f|c|T)$/.test(flag) && i < tokens.length) i += 1;
   }
-  return TMUX_INTERACTIVE_COMMANDS.has((tokens[i] || '').toLowerCase());
+  const sub = (tokens[i] || '').toLowerCase();
+  // 无子命令时裸 tmux（或仅附属全局选项）会打开会话，但 -V 只打印版本后退出
+  if (!sub) return !tokens.slice(0, i).includes('-V');
+  return TMUX_INTERACTIVE_COMMANDS.has(sub);
 }
 
 if (import.meta.env.DEV) {
