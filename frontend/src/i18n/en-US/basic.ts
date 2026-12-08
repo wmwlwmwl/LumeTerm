@@ -1700,6 +1700,8 @@ export default {
   "等待处理": "Waiting for processing",
   "后台继续": "Continue in the background",
   "已终止": "Terminated",
+  "终止未确认": "Termination unconfirmed",
+  "未确认远端命令已停止，请在终端检查。": "Could not confirm that the remote command stopped. Check the terminal.",
   "排队中, 等待终端空闲": "Queuing, waiting for terminal to be idle",
   "推荐终端": "Recommended Terminal",
   "其他终端": "Other Terminals",

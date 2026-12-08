@@ -1275,7 +1275,7 @@ func (a *Service) finishAIChatAfterTerminatedTool(requestID string) {
 	a.emitAIChatEvent(map[string]interface{}{
 		"kind":      "tool_execution_terminated",
 		"requestId": trimmedRequestID,
-		"text":      "已终止当前工具，等待恢复任务",
+		"text":      "已暂停任务，等待手动恢复",
 	})
 	a.finishAIChatRequest(trimmedRequestID)
 }
@@ -1971,7 +1971,11 @@ func (a *Service) runAIChatCommandToolExecution(execution *aiToolExecutionState)
 	rawResultText := result.Output
 	rawResultSource := rawResultText
 	uiResultText := sanitizeAIToolResultText(strings.TrimSpace(result.Output))
-	stopAfterThisTool := false
+	terminationRequested := execution.isTerminated()
+	terminationUnconfirmed := outcome == aitypes.ToolExecutionActionTerminateUnconfirmed ||
+		terminationRequested && (result.TimedOut || outcome == aiToolExecutionActionContinue)
+	stopForTermination := terminationRequested || terminationUnconfirmed || outcome == aiToolExecutionActionTerminate
+	stopAfterThisTool := stopForTermination
 	exitCodeText := ""
 	if execErr == nil && result.ExitCode != nil {
 		exitCodeText = fmt.Sprintf("[LumeTerm_EXIT_CODE_%d]", *result.ExitCode)
@@ -1982,10 +1986,12 @@ func (a *Service) runAIChatCommandToolExecution(execution *aiToolExecutionState)
 		rawResultText = execErr.Error()
 		uiResultText = execErr.Error()
 		stopAfterThisTool = true
+	} else if terminationUnconfirmed {
+		statusText = "终止未确认"
 	} else if outcome == aiToolExecutionActionContinue {
 		statusText = "后台继续"
 		stopAfterThisTool = true
-	} else if outcome == aiToolExecutionActionTerminate || execution.isTerminated() {
+	} else if outcome == aiToolExecutionActionTerminate {
 		statusText = "已终止"
 		if uiResultText == "" {
 			uiResultText = "已终止"
@@ -1993,7 +1999,6 @@ func (a *Service) runAIChatCommandToolExecution(execution *aiToolExecutionState)
 		if strings.TrimSpace(rawResultText) == "" {
 			rawResultText = "已终止"
 		}
-		stopAfterThisTool = true
 	} else if result.ExitCode != nil && *result.ExitCode != 0 {
 		statusText = "错误"
 		stopAfterThisTool = true
@@ -2005,6 +2010,11 @@ func (a *Service) runAIChatCommandToolExecution(execution *aiToolExecutionState)
 			uiResultText = thresholdedResult.Content
 			rawResultText = thresholdedResult.Content
 		}
+	}
+
+	if terminationUnconfirmed && execErr == nil {
+		const notice = "未确认远端命令已停止，请在终端检查。"
+		rawResultText = strings.TrimSpace(notice + "\n" + rawResultText)
 	}
 
 	commandExtra := buildAIChatCommandMessageExtra(execution.targetSessionID(), resolveAIChatCommandDisplayCwd(result.CWD, cwd), isMutating)
@@ -2053,7 +2063,7 @@ func (a *Service) runAIChatCommandToolExecution(execution *aiToolExecutionState)
 
 	if stopAfterThisTool {
 		execution.Batch.NextToolIndex = len(execution.Batch.ParsedTools)
-		if execution.isTerminated() {
+		if stopForTermination || execution.isTerminated() {
 			a.finishAIChatAfterTerminatedTool(execution.RequestID)
 			return
 		}

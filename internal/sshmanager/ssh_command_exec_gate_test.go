@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	aitypes "lumeterm/internal/aitypes"
@@ -78,6 +79,7 @@ func extractExecTestEndMarker(t *testing.T, wrapper string) string {
 
 type execTestCallResult struct {
 	result mcpserver.CommandExecutionResult
+	action aitypes.ToolExecutionAction
 	err    error
 }
 
@@ -272,7 +274,7 @@ func TestControlledCommandDoesNotWriteToReplacement(t *testing.T) {
 				}
 			} else {
 				session.RemoteHistoryActive = true
-				onQueued = func() { manager.markInteractiveSessionPromptReady("t1", session) }
+				onQueued = func() { manager.markInteractiveSessionPromptReady("t1", session, 0) }
 				onStarted = replace
 			}
 
@@ -383,6 +385,69 @@ func TestControlledCommandReleasesGateWhenMarkerSpansHandoff(t *testing.T) {
 	}
 }
 
+func TestControlledCommandCompletionPreservesNewerInput(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		background  bool
+		manualInput bool
+	}{
+		{name: "前台正常收尾"},
+		{name: "前台收尾前有新输入", manualInput: true},
+		{name: "后台正常收尾", background: true},
+		{name: "后台收尾前有新输入", background: true, manualInput: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				manager, stdins := newExecTestManager("t1")
+				session, stdin := manager.sessions["t1"], stdins["t1"]
+				defer manager.Disconnect("t1")
+				session.RemoteHistoryActive = true
+				manager.WriteBytes("t1", []byte("echo previous\n"))
+				waitForExecTestWrite(t, stdin.writes)
+				session.PromptReady = true
+
+				unblock := make(chan struct{}, 2)
+				defer close(unblock)
+				if tc.background {
+					stdin.unblock = unblock
+				}
+				done := make(chan execTestCallResult, 1)
+				go func() {
+					result, err := manager.ExecuteCommandInTerminal("t1", "echo controlled", "", false, "", "cmd", 5*time.Second)
+					done <- execTestCallResult{result: result, err: err}
+				}()
+				marker := extractExecTestEndMarker(t, waitForExecTestWrite(t, stdin.writes))
+				synctest.Wait()
+				if !tc.background && tc.manualInput {
+					manager.WriteBytes("t1", []byte("echo manual\n"))
+				}
+				manager.emitSessionOutput("t1", session, []byte(marker))
+				if got := <-done; got.err != nil || got.result.TimedOut {
+					t.Fatalf("收到结束标记后命令应正常返回: %+v", got)
+				}
+				if tc.background {
+					if len(session.execGate) != 1 {
+						t.Fatal("命令写入未返回时应由后台保留令牌")
+					}
+					if tc.manualInput {
+						go manager.WriteBytes("t1", []byte("echo manual\n"))
+						waitForExecTestWrite(t, stdin.writes)
+						unblock <- struct{}{}
+					}
+					unblock <- struct{}{}
+				}
+				synctest.Wait()
+				if len(session.execGate) != 0 {
+					t.Fatal("命令收尾后应归还令牌")
+				}
+				if ready := session.PromptReady; ready != !tc.manualInput {
+					t.Fatalf("终端空闲状态应为 %t，实际为 %t", !tc.manualInput, ready)
+				}
+			})
+		})
+	}
+}
+
 func TestControlledCommandCancellationWhileWaiting(t *testing.T) {
 	for _, name := range []string{"执行令牌", "终端空闲"} {
 		t.Run(name, func(t *testing.T) {
@@ -398,7 +463,7 @@ func TestControlledCommandCancellationWhileWaiting(t *testing.T) {
 				defer release()
 			} else {
 				session.RemoteHistoryActive = true
-				defer manager.markInteractiveSessionPromptReady("t1", session)
+				defer manager.markInteractiveSessionPromptReady("t1", session, 0)
 			}
 
 			ctx, cancel := context.WithCancel(context.Background())
@@ -493,8 +558,8 @@ func TestControlledCommandReturnsWhileInputIsBlocked(t *testing.T) {
 			}
 			done := make(chan execTestCallResult, 1)
 			go func() {
-				result, _, err := manager.ExecuteCommandInTerminalControlledContext(ctx, "t1", "echo test", "", false, "", "cmd", timeout, control, nil, nil, nil, nil)
-				done <- execTestCallResult{result: result, err: err}
+				result, action, err := manager.ExecuteCommandInTerminalControlledContext(ctx, "t1", "echo test", "", false, "", "cmd", timeout, control, nil, nil, nil, nil)
+				done <- execTestCallResult{result: result, action: action, err: err}
 			}()
 			marker := extractExecTestEndMarker(t, waitForExecTestWrite(t, stdin.writes))
 			if tc.interrupt {
@@ -509,7 +574,11 @@ func TestControlledCommandReturnsWhileInputIsBlocked(t *testing.T) {
 			}
 			select {
 			case got := <-done:
-				if tc.cancel && (!errors.Is(got.err, context.Canceled) || got.result.TimedOut) ||
+				wantAction := aitypes.ToolExecutionActionNone
+				if tc.interrupt {
+					wantAction = aitypes.ToolExecutionActionTerminateUnconfirmed
+				}
+				if got.action != wantAction || tc.cancel && (!errors.Is(got.err, context.Canceled) || got.result.TimedOut) ||
 					!tc.cancel && (got.err != nil || !got.result.TimedOut) {
 					t.Fatalf("阻塞写入的返回结果不符合预期: %+v", got)
 				}
@@ -543,6 +612,92 @@ func TestControlledCommandReturnsWhileInputIsBlocked(t *testing.T) {
 				t.Fatalf("写入和命令都结束后应归还令牌: %v", err)
 			}
 			release()
+		})
+	}
+}
+
+func TestControlledCommandTerminationDuringCommandWrite(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		timeout   time.Duration
+		confirmed bool
+		completed bool
+		replaced  bool
+	}{
+		{name: "终止等待到期", timeout: 5 * time.Second},
+		{name: "执行时限到期", timeout: time.Second},
+		{name: "交接前收到结束标记", timeout: 5 * time.Second, confirmed: true},
+		{name: "交接后收到结束标记", timeout: 5 * time.Second, completed: true},
+		{name: "终端已被替换", timeout: 5 * time.Second, replaced: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				manager, stdins := newExecTestManager("t1")
+				session := manager.sessions["t1"]
+				defer manager.Disconnect("t1")
+				stdin := stdins["t1"]
+				unblock := make(chan struct{}, 1)
+				defer close(unblock)
+				stdin.unblock = unblock
+				control := make(chan aitypes.ToolExecutionAction, 1)
+				done := make(chan execTestCallResult, 1)
+				go func() {
+					result, action, err := manager.ExecuteCommandInTerminalControlled("t1", "echo test", "", false, "", "cmd", tc.timeout, control, nil, nil, nil, nil)
+					done <- execTestCallResult{result: result, action: action, err: err}
+				}()
+				marker := extractExecTestEndMarker(t, waitForExecTestWrite(t, stdin.writes))
+				control <- aitypes.ToolExecutionActionTerminate
+				wantAction := aitypes.ToolExecutionActionTerminateUnconfirmed
+				if tc.confirmed {
+					synctest.Wait()
+					manager.emitSessionOutput("t1", session, []byte(marker))
+					wantAction = aitypes.ToolExecutionActionTerminate
+				}
+				select {
+				case got := <-done:
+					if got.err != nil || got.action != wantAction || got.result.TimedOut != (tc.timeout == time.Second) {
+						t.Fatalf("终止结果应为 %q，实际: %+v", wantAction, got)
+					}
+				case <-time.After(4 * time.Second):
+					t.Fatal("命令写入阻塞时，终止等待没有按时返回")
+				}
+				if len(session.execGate) != 1 || len(stdin.writes) != 0 {
+					t.Fatal("命令写入结束前不能归还令牌或发送中断")
+				}
+				if tc.completed {
+					split := len(marker) / 2
+					manager.emitSessionOutput("t1", session, []byte(marker[:split]))
+					manager.emitSessionOutput("t1", session, []byte(marker[split:]))
+				}
+				if tc.replaced {
+					replacement := &execTestStdin{writes: make(chan string, 1)}
+					manager.mu.Lock()
+					manager.sessions["t1"] = &SessionData{Stdin: replacement}
+					session.closeOutputTapsLocked()
+					manager.mu.Unlock()
+					defer func() {
+						if len(replacement.writes) != 0 {
+							t.Error("延迟中断不应发到替换后的终端")
+						}
+					}()
+				}
+				unblock <- struct{}{}
+				if !tc.confirmed && !tc.completed && !tc.replaced {
+					if data := waitForExecTestWrite(t, stdin.writes); data != "\x03" {
+						t.Fatalf("后台应接续写入 Ctrl+C，实际写入 %q", data)
+					}
+					manager.emitSessionOutput("t1", session, []byte(marker))
+					synctest.Wait()
+					if len(session.execGate) != 1 {
+						t.Fatal("中断写入仍阻塞时不能归还令牌")
+					}
+					unblock <- struct{}{}
+				}
+				synctest.Wait()
+				if len(session.execGate) != 0 || len(stdin.writes) != 0 {
+					t.Fatal("结束后应归还令牌，且不得多发或补发中断")
+				}
+			})
 		})
 	}
 }

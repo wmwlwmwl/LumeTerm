@@ -1700,6 +1700,8 @@ export default {
   "等待处理": "Wachten op verwerking",
   "后台继续": "Ga verder op de achtergrond",
   "已终止": "beëindigd",
+  "终止未确认": "Beëindiging niet bevestigd",
+  "未确认远端命令已停止，请在终端检查。": "Het is niet bevestigd dat de externe opdracht is gestopt. Controleer dit in de terminal.",
   "排队中, 等待终端空闲": "In de rij staan, wachten tot de terminal inactief is",
   "推荐终端": "Aanbevolen terminal",
   "其他终端": "Andere terminals",

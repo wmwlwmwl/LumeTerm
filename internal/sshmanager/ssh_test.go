@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -385,11 +386,64 @@ func TestDisconnectConnectionClosesAllTerminals(t *testing.T) {
 	}
 }
 
-// TestDisconnectConnectionCleansOrphanedTerminals 复现「根终端已关闭、子终端成为孤儿」的泄漏：
-// 用户在根终端标签上点 X（或根 shell 自然退出）时后端只删了根 session，
-// connTerminals 里残留子终端；随后会话级关闭只携带根 id，后端因根 session 已不在
-// map 中而整体 no-op，子终端与共享 client 永久泄漏，导致每次重新进入同一服务器
-// 通道占用恒多 1 个。
+type blockingDisconnectStdin struct {
+	io.Writer
+	closing chan<- struct{}
+	resume  <-chan struct{}
+}
+
+func (s blockingDisconnectStdin) Close() error {
+	s.closing <- struct{}{}
+	<-s.resume
+	return nil
+}
+
+func TestDisconnectConnectionRejectsLateTerminalRegistration(t *testing.T) {
+	client, _ := newEnvRecordingSSHClient(t)
+	lateSession, err := client.NewSession()
+	if err != nil {
+		t.Fatalf("准备待登记的 SSH 通道失败: %v", err)
+	}
+	closing := make(chan struct{}, 2)
+	resume := make(chan struct{})
+	stdin := blockingDisconnectStdin{Writer: io.Discard, closing: closing, resume: resume}
+	manager := NewSSHManager()
+	manager.clients["server"] = &sshClientEntry{Client: client}
+	manager.sessions["root"] = &SessionData{ConnKey: "server", Stdin: stdin}
+	manager.sessions["child"] = &SessionData{ConnKey: "server", GroupSessionId: "root", Stdin: stdin}
+	manager.connTerminals["server"] = []string{"root", "child"}
+
+	done := make(chan struct{})
+	go func() {
+		manager.DisconnectConnection("root", nil)
+		close(done)
+	}()
+	defer func() {
+		close(resume)
+		select {
+		case <-done:
+		case <-time.After(3 * time.Second):
+			t.Fatal("整条连接未关闭")
+		}
+		manager.mu.RLock()
+		defer manager.mu.RUnlock()
+		if len(manager.sessions) != 0 || len(manager.clients) != 0 || len(manager.connTerminals) != 0 {
+			t.Fatal("断开后仍有终端或共享连接残留")
+		}
+	}()
+	select {
+	case <-closing:
+	case <-time.After(3 * time.Second):
+		t.Fatal("未进入逐个关闭终端的阶段")
+	}
+
+	opened := terminalChannel{session: lateSession, stdout: strings.NewReader(""), stderr: strings.NewReader("")}
+	err = manager.registerTerminalChannel(context.Background(), client, "server", "late", "root", false, "", "", "utf-8", opened)
+	if err == nil || !strings.Contains(err.Error(), "正在断开") {
+		t.Fatalf("整条连接开始关闭后必须拒绝登记，实际结果: %v", err)
+	}
+}
+
 func TestDisconnectConnectionCleansOrphanedTerminals(t *testing.T) {
 	clientConn, serverConn := net.Pipe()
 	defer serverConn.Close()
@@ -399,8 +453,8 @@ func TestDisconnectConnectionCleansOrphanedTerminals(t *testing.T) {
 	manager.sessions["child"] = &SessionData{ConnKey: "server", GroupSessionId: "root"}
 	manager.connTerminals["server"] = []string{"child"}
 
-	// 前端仍持有该会话，关闭时传入全部终端 id（含已不存在的根 id）
-	manager.DisconnectConnection("root", []string{"root", "child"})
+	// 子终端的创建事件可能还没到前端，断开不能依赖前端提供子终端 id。
+	manager.DisconnectConnection("root", nil)
 
 	if len(manager.sessions) != 0 || len(manager.clients) != 0 || len(manager.connTerminals) != 0 {
 		t.Fatalf("关闭会话后仍有资源: sessions=%d clients=%d connTerminals=%d", len(manager.sessions), len(manager.clients), len(manager.connTerminals))

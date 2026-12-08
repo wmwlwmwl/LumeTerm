@@ -1700,6 +1700,8 @@ export default {
   "等待处理": "Warten auf Bearbeitung",
   "后台继续": "Weiter im Hintergrund",
   "已终止": "beendet",
+  "终止未确认": "Abbruch nicht bestätigt",
+  "未确认远端命令已停止，请在终端检查。": "Es ist nicht bestätigt, dass der Befehl auf dem entfernten System beendet wurde. Bitte prüfen Sie dies im Terminal.",
   "排队中, 等待终端空闲": "In der Warteschlange warten, bis das Terminal frei ist",
   "推荐终端": "Empfohlenes Terminal",
   "其他终端": "Andere Terminals",

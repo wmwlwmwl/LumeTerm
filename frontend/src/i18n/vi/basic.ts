@@ -1700,6 +1700,8 @@ export default {
   "等待处理": "Đang chờ xử lý",
   "后台继续": "Tiếp tục ở chế độ nền",
   "已终止": "chấm dứt",
+  "终止未确认": "Chưa xác nhận đã dừng",
+  "未确认远端命令已停止，请在终端检查。": "Chưa xác nhận được lệnh từ xa đã dừng. Vui lòng kiểm tra trong thiết bị đầu cuối.",
   "排队中, 等待终端空闲": "Xếp hàng, chờ thiết bị đầu cuối không hoạt động",
   "推荐终端": "Thiết bị đầu cuối được đề xuất",
   "其他终端": "thiết bị đầu cuối khác",

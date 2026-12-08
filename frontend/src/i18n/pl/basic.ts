@@ -1700,6 +1700,8 @@ export default {
   "等待处理": "Oczekiwanie na przetworzenie",
   "后台继续": "Kontynuuj w tle",
   "已终止": "zakończony",
+  "终止未确认": "Zatrzymanie niepotwierdzone",
+  "未确认远端命令已停止，请在终端检查。": "Nie udało się potwierdzić zatrzymania zdalnego polecenia. Sprawdź to w terminalu.",
   "排队中, 等待终端空闲": "Kolejka, oczekiwanie, aż terminal będzie bezczynny",
   "推荐终端": "Polecany terminal",
   "其他终端": "Inne terminale",

@@ -1700,6 +1700,8 @@ export default {
   "等待处理": "Aguardando processamento",
   "后台继续": "Continuar em segundo plano",
   "已终止": "encerrado",
+  "终止未确认": "Interrupção não confirmada",
+  "未确认远端命令已停止，请在终端检查。": "Não foi possível confirmar que o comando remoto parou. Verifique no terminal.",
   "排队中, 等待终端空闲": "Na fila, esperando que o terminal fique ocioso",
   "推荐终端": "Terminal recomendado",
   "其他终端": "Outros terminais",

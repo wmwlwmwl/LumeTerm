@@ -1700,6 +1700,8 @@ export default {
   "等待处理": "Menunggu pemrosesan",
   "后台继续": "Lanjutkan di latar belakang",
   "已终止": "dihentikan",
+  "终止未确认": "Penghentian belum dikonfirmasi",
+  "未确认远端命令已停止，请在终端检查。": "Perintah jarak jauh belum dipastikan berhenti. Periksa di terminal.",
   "排队中, 等待终端空闲": "Mengantri, menunggu terminal menganggur",
   "推荐终端": "Terminal yang direkomendasikan",
   "其他终端": "Terminal lainnya",

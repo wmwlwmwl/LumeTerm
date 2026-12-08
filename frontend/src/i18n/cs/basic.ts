@@ -1700,6 +1700,8 @@ export default {
   "等待处理": "Čekání na zpracování",
   "后台继续": "Pokračujte na pozadí",
   "已终止": "ukončeno",
+  "终止未确认": "Ukončení nepotvrzeno",
+  "未确认远端命令已停止，请在终端检查。": "Není potvrzeno, že se vzdálený příkaz zastavil. Zkontrolujte to v terminálu.",
   "排队中, 等待终端空闲": "Čeká se na nečinnost terminálu",
   "推荐终端": "Doporučený terminál",
   "其他终端": "Jiné terminály",

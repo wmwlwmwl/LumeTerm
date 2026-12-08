@@ -97,6 +97,7 @@ type sshClientEntry struct {
 	SFTPReady     chan struct{}
 	SFTPReadyOnce sync.Once
 	SFTPInitErr   error
+	closing       bool // 由 m.mu 保护
 }
 
 // trackedSSHConn 记录 SSH transport 是否已读失败/被关闭。
@@ -141,6 +142,7 @@ type SessionData struct {
 	TerminalEncoding    string
 	CurrentCwd          string
 	PromptReady         bool
+	manualInputSeq      uint64 // 由 m.mu 保护，用于阻止旧命令覆盖后续手动输入。
 	// Local terminal & Serial support
 	IsLocal         bool
 	IsSerial        bool
@@ -964,7 +966,7 @@ func (m *SSHManager) setupSession(ctx context.Context, client *ssh.Client, connK
 	}
 }
 
-// registerTerminalChannel 只在调用方仍在等待、且共享连接未变化时登记新终端。
+// registerTerminalChannel 只在调用方仍在等待、且原共享连接未开始断开时登记新终端。
 func (m *SSHManager) registerTerminalChannel(ctx context.Context, client *ssh.Client, connKey, sessionId, groupSessionId string, remoteHistoryActive bool, shellPath, terminalInitPath, terminalEncoding string, opened terminalChannel) error {
 	session, stdin, stdout, stderr := opened.session, opened.stdin, opened.stdout, opened.stderr
 
@@ -982,11 +984,11 @@ func (m *SSHManager) registerTerminalChannel(ctx context.Context, client *ssh.Cl
 		go session.Close()
 		return err
 	}
-	entry, ok := m.clients[connKey]
-	if !ok || entry.Client != client || isTransportDead(entry.NetConn) {
+	entry := m.clients[connKey]
+	if entry == nil || entry.Client != client || entry.closing || isTransportDead(entry.NetConn) {
 		m.mu.Unlock()
 		go session.Close()
-		return fmt.Errorf("SSH 连接已关闭")
+		return fmt.Errorf("SSH 连接已关闭或正在断开")
 	}
 	sd := &SessionData{
 		ConnKey:             connKey,
@@ -1283,15 +1285,25 @@ func (m *SSHManager) GetSFTPClient(sessionId string) (*sftp.Client, error) {
 }
 
 // DisconnectConnection 关闭 sessionId 所属共享连接的全部终端。
-// terminalIds 由前端提供（会话已知的全部终端 id），用于兜底：
-// 根终端已关闭（如根标签被单独关闭、根 shell 自然退出）而子终端仍存活时，
-// m.sessions[sessionId] 已不存在，仅凭根 id 无法定位连接，会整体 no-op，
-// 导致子终端与共享 client 永久泄漏。逐个断开传入 id 使会话级关闭不依赖根终端存活。
 func (m *SSHManager) DisconnectConnection(sessionId string, terminalIds []string) {
-	m.mu.RLock()
-	session := m.sessions[sessionId]
-	if session == nil || session.ConnKey == "" {
-		m.mu.RUnlock()
+	m.mu.Lock()
+	root := m.sessions[sessionId]
+	connKey := ""
+	if root != nil {
+		connKey = root.ConnKey
+	}
+	cancelPendingRoot := connKey == ""
+	if cancelPendingRoot && sessionId != "" {
+		// 根终端退出后，后端仍可通过子终端定位连接，不依赖前端已收到所有标签事件。
+		for _, child := range m.sessions {
+			if child.GroupSessionId == sessionId && child.ConnKey != "" {
+				connKey = child.ConnKey
+				break
+			}
+		}
+	}
+	if connKey == "" {
+		m.mu.Unlock()
 		// 会话尚未登记：Connect 正在进行 dial/握手/认证（如等待密码输入），
 		// 此时仅凭 m.sessions 收集 targets 会整体 no-op，在途 Connect 完成后
 		// 该 session 与共享 client 永久泄漏（通道占用虚高）。Disconnect 的
@@ -1305,7 +1317,11 @@ func (m *SSHManager) DisconnectConnection(sessionId string, terminalIds []string
 		}
 		return
 	}
-	ids := append([]string{sessionId}, m.connTerminals[session.ConnKey]...)
+	// 拒绝新登记与取得快照必须在同一把锁下，否则新终端会逃过关闭名单。
+	if entry := m.clients[connKey]; entry != nil {
+		entry.closing = true
+	}
+	ids := append([]string{sessionId}, m.connTerminals[connKey]...)
 	for _, id := range terminalIds {
 		if id != "" {
 			ids = append(ids, id)
@@ -1317,7 +1333,15 @@ func (m *SSHManager) DisconnectConnection(sessionId string, terminalIds []string
 			targets[id] = current
 		}
 	}
-	m.mu.RUnlock()
+	if cancelPendingRoot {
+		m.cancelPendingConnect(sessionId)
+		delete(m.tempAcceptedKeys, sessionId)
+		delete(m.pendingHostKeys, sessionId)
+	}
+	m.mu.Unlock()
+	if cancelPendingRoot {
+		m.clearDisconnectedRecordsForSession(sessionId)
+	}
 	for id, expected := range targets {
 		m.disconnect(id, expected)
 	}
@@ -1328,6 +1352,15 @@ func (m *SSHManager) Disconnect(sessionId string) bool {
 	// 避免 MCP reconnect_server 之后误重连一个用户已放弃的会话。
 	m.clearDisconnectedRecordsForSession(sessionId)
 	return m.disconnect(sessionId, nil)
+}
+
+func (m *SSHManager) cancelPendingConnect(sessionId string) {
+	m.pendingMu.Lock()
+	if cancel, ok := m.pendingCancels[sessionId]; ok {
+		cancel()
+		delete(m.pendingCancels, sessionId)
+	}
+	m.pendingMu.Unlock()
 }
 
 func (m *SSHManager) disconnect(sessionId string, expected *SessionData) bool {
@@ -1341,12 +1374,7 @@ func (m *SSHManager) disconnect(sessionId string, expected *SessionData) bool {
 	// 先取消正在进行的连接（Connect 还没完成的情况）。迟到的旧 Session.Wait
 	// 带 expected 身份，不得取消同 ID 的新连接。
 	if expected == nil {
-		m.pendingMu.Lock()
-		if cancel, ok := m.pendingCancels[sessionId]; ok {
-			cancel()
-			delete(m.pendingCancels, sessionId)
-		}
-		m.pendingMu.Unlock()
+		m.cancelPendingConnect(sessionId)
 	}
 
 	// 1. 在锁内完成 map 清理，收集需要关闭的资源

@@ -172,17 +172,46 @@ type terminalExecWriteResult struct {
 	err error
 }
 
+// 发中断前先处理已缓冲的结束标记，不因持续输出而无限排空。
+func drainTerminalExecOutput(outputChannel <-chan []byte, onChunk func([]byte) bool) {
+	for range len(outputChannel) {
+		if onChunk(<-outputChannel) {
+			return
+		}
+	}
+}
+
 // 同一终端仍有写入，或远端命令尚未结束时，不能归还执行令牌。
-func (m *SSHManager) watchTerminalExecutionUntilDone(sessionID string, sessionData *SessionData, release func(), outputChannel <-chan []byte, cancelTap func(), endMarker, captured string, pendingWrite <-chan terminalExecWriteResult, commandWritten bool) {
+func (m *SSHManager) watchTerminalExecutionUntilDone(sessionID string, sessionData *SessionData, manualInputSeq uint64, release func(), outputChannel <-chan []byte, cancelTap func(), endMarker, captured string, pendingWrite <-chan terminalExecWriteResult, commandWritten bool, interrupt func() <-chan terminalExecWriteResult, cancelInterrupt context.CancelFunc) {
 	completed := strings.Contains(captured, endMarker)
 	tailLimit := len(endMarker) - 1
 	tail := strings.Clone(captured[max(0, len(captured)-tailLimit):])
 	go func() {
 		defer release()
 		defer cancelTap()
+		defer cancelInterrupt()
 		ticker := time.NewTicker(interactiveIdlePollInterval)
 		defer ticker.Stop()
+		onChunk := func(chunk []byte) bool {
+			if !completed {
+				tail += string(chunk)
+				completed = strings.Contains(tail, endMarker)
+				if completed {
+					cancelInterrupt()
+				} else if len(tail) > tailLimit {
+					tail = tail[len(tail)-tailLimit:]
+				}
+			}
+			return completed
+		}
 		for pendingWrite != nil || commandWritten && !completed {
+			if interrupt != nil && pendingWrite == nil {
+				drainTerminalExecOutput(outputChannel, onChunk)
+				if completed {
+					break
+				}
+				pendingWrite, interrupt = interrupt(), nil
+			}
 			select {
 			case write := <-pendingWrite:
 				pendingWrite = nil
@@ -191,13 +220,7 @@ func (m *SSHManager) watchTerminalExecutionUntilDone(sessionID string, sessionDa
 				if !ok {
 					return
 				}
-				if !completed {
-					tail += string(chunk)
-					completed = strings.Contains(tail, endMarker)
-					if len(tail) > tailLimit {
-						tail = tail[len(tail)-tailLimit:]
-					}
-				}
+				onChunk(chunk)
 			case <-ticker.C:
 				m.mu.RLock()
 				current := m.sessions[sessionID]
@@ -208,7 +231,7 @@ func (m *SSHManager) watchTerminalExecutionUntilDone(sessionID string, sessionDa
 			}
 		}
 		if completed {
-			m.markInteractiveSessionPromptReady(sessionID, sessionData)
+			m.markInteractiveSessionPromptReady(sessionID, sessionData, manualInputSeq)
 		}
 	}()
 }
@@ -308,9 +331,9 @@ func (m *SSHManager) waitForInteractiveSessionIdle(ctx context.Context, sessionI
 	}
 }
 
-func (m *SSHManager) markInteractiveSessionPromptReady(sessionID string, sessionData *SessionData) {
+func (m *SSHManager) markInteractiveSessionPromptReady(sessionID string, sessionData *SessionData, manualInputSeq uint64) {
 	m.mu.Lock()
-	if m.sessions[sessionID] == sessionData && sessionData.RemoteHistoryActive {
+	if m.sessions[sessionID] == sessionData && sessionData.RemoteHistoryActive && sessionData.manualInputSeq == manualInputSeq {
 		sessionData.PromptReady = true
 	}
 	m.mu.Unlock()
@@ -367,6 +390,7 @@ func (m *SSHManager) ExecuteCommandInTerminalControlledContext(ctx context.Conte
 	var cancelTap func()
 	var releaseExec func()
 	var sessionData *SessionData
+	var manualInputSeq uint64
 	var wrappedCommand string
 	defer func() {
 		if releaseExec != nil {
@@ -446,6 +470,7 @@ acquireLoop:
 		}
 		m.mu.RLock()
 		currentSessionData := m.sessions[currentSessionID]
+		manualInputSeq = acquiredSessionData.manualInputSeq
 		m.mu.RUnlock()
 		if currentSessionData != acquiredSessionData {
 			// 等待期间终端实例被重连替换:丢弃旧实例的令牌,重新按新实例排队。
@@ -469,28 +494,49 @@ acquireLoop:
 	if queuedDuringWait && onCommandStarted != nil {
 		onCommandStarted()
 	}
+	if pollTerminalExecControl(control) == aitypes.ToolExecutionActionTerminate {
+		return result, aitypes.ToolExecutionActionTerminate, nil
+	}
 	// 排队和执行分别计时，执行时限包含可能阻塞的终端写入。
 	execCtx, cancelExec := context.WithTimeout(ctx, timeout)
 	defer cancelExec()
-	writeInput := func(input []byte) <-chan terminalExecWriteResult {
+	// 中断可能由接管执行令牌的后台任务发出，不能随前台等待结束而取消。
+	interruptCtx, cancelInterrupt := context.WithCancel(context.Background())
+	defer func() {
+		if releaseExec != nil {
+			cancelInterrupt()
+		}
+	}()
+	writeInput := func(writeCtx context.Context, input []byte) <-chan terminalExecWriteResult {
 		done := make(chan terminalExecWriteResult, 1)
 		go func() {
-			n, err := m.writeTerminalInput(execCtx, currentSessionID, sessionData, input)
+			n, err := m.writeTerminalInput(writeCtx, currentSessionID, sessionData, input)
 			done <- terminalExecWriteResult{n, err}
 		}()
 		return done
 	}
-	pendingWrite := writeInput([]byte(wrappedCommand))
+	commandCtx, cancelCommandWrite := context.WithCancel(execCtx)
+	defer cancelCommandWrite()
+	pendingWrite := writeInput(commandCtx, []byte(wrappedCommand))
 	commandWritten := false
+	var interrupt func() <-chan terminalExecWriteResult
 	handOffExecution := func(raw string) {
 		if pendingWrite != nil || commandWritten {
-			m.watchTerminalExecutionUntilDone(currentSessionID, sessionData, releaseExec, outputChannel, cancelTap, endMarker, raw, pendingWrite, commandWritten)
+			m.watchTerminalExecutionUntilDone(currentSessionID, sessionData, manualInputSeq, releaseExec, outputChannel, cancelTap, endMarker, raw, pendingWrite, commandWritten, interrupt, cancelInterrupt)
 			releaseExec, cancelTap = nil, nil
 		}
 	}
 
 	var terminateTimer *time.Timer
 	var terminateDeadline <-chan time.Time
+	requestTermination := func() {
+		if terminateTimer == nil {
+			cancelCommandWrite()
+			terminateTimer = time.NewTimer(3 * time.Second)
+			terminateDeadline = terminateTimer.C
+			interrupt = func() <-chan terminalExecWriteResult { return writeInput(interruptCtx, []byte{3}) }
+		}
+	}
 	defer func() {
 		if terminateTimer != nil {
 			terminateTimer.Stop()
@@ -499,11 +545,46 @@ acquireLoop:
 
 	var captured strings.Builder
 	decisionRequired := false
-	terminationRequested := false
+	finishFromOutput := func(completed bool) (mcpserver.CommandExecutionResult, aitypes.ToolExecutionAction, error) {
+		raw := captured.String()
+		result.Output = sanitizeInteractiveCommandOutput(raw, startMarker, endMarker)
+		if exitCode, ok := extractInteractiveExitCode(raw); ok {
+			result.ExitCode = &exitCode
+		}
+		if completed {
+			cancelInterrupt()
+			if pendingWrite != nil {
+				handOffExecution(raw)
+			} else {
+				m.markInteractiveSessionPromptReady(currentSessionID, sessionData, manualInputSeq)
+			}
+			if terminateTimer != nil {
+				return result, aitypes.ToolExecutionActionTerminate, nil
+			}
+			return result, aitypes.ToolExecutionActionNone, nil
+		}
+		if terminateTimer != nil {
+			return result, aitypes.ToolExecutionActionTerminateUnconfirmed, nil
+		}
+		return result, aitypes.ToolExecutionActionNone, errTerminalSessionChanged
+	}
 
 	for {
+		if interrupt != nil && pendingWrite == nil && commandWritten && execCtx.Err() == nil {
+			drainTerminalExecOutput(outputChannel, func(chunk []byte) bool {
+				writeLimitedInteractiveOutput(&captured, chunk)
+				return strings.Contains(captured.String(), endMarker)
+			})
+			if strings.Contains(captured.String(), endMarker) {
+				return finishFromOutput(true)
+			}
+			pendingWrite, interrupt = interrupt(), nil
+		}
 		select {
 		case <-execCtx.Done():
+			if terminateTimer == nil && pollTerminalExecControl(control) == aitypes.ToolExecutionActionTerminate {
+				requestTermination()
+			}
 			raw := captured.String()
 			result.Output = sanitizeInteractiveCommandOutput(raw, startMarker, endMarker)
 			handOffExecution(raw)
@@ -514,27 +595,28 @@ acquireLoop:
 				result.ExitCode = &exitCode
 			}
 			result.TimedOut = true
-			if terminationRequested {
-				return result, aitypes.ToolExecutionActionTerminate, nil
+			if terminateTimer != nil {
+				return result, aitypes.ToolExecutionActionTerminateUnconfirmed, nil
 			}
 			return result, aitypes.ToolExecutionActionNone, nil
 		case write := <-pendingWrite:
 			pendingWrite = nil
 			if !commandWritten {
 				commandWritten = write.n > 0 || write.err == nil
-				if execCtx.Err() != nil {
-					continue
-				}
 				if write.err != nil {
-					handOffExecution(captured.String())
-					return result, aitypes.ToolExecutionActionNone, write.err
-				}
-				if terminationRequested {
-					pendingWrite = writeInput([]byte{3})
+					if terminateTimer == nil && pollTerminalExecControl(control) == aitypes.ToolExecutionActionTerminate {
+						requestTermination()
+					}
+					if terminateTimer != nil && !commandWritten {
+						return result, aitypes.ToolExecutionActionTerminate, nil
+					}
+					if terminateTimer == nil && execCtx.Err() == nil {
+						handOffExecution(captured.String())
+						return result, aitypes.ToolExecutionActionNone, write.err
+					}
 				}
 			} else if errors.Is(write.err, errTerminalSessionChanged) {
-				result.Output = sanitizeInteractiveCommandOutput(captured.String(), startMarker, endMarker)
-				return result, aitypes.ToolExecutionActionTerminate, nil
+				return finishFromOutput(false)
 			}
 		case action, ok := <-control:
 			if !ok {
@@ -543,63 +625,38 @@ acquireLoop:
 			}
 			switch action {
 			case aitypes.ToolExecutionActionContinue:
-				if decisionRequired {
+				if decisionRequired && terminateTimer == nil {
 					raw := captured.String()
 					result.Output = sanitizeInteractiveCommandOutput(raw, startMarker, endMarker)
 					handOffExecution(raw)
 					return result, aitypes.ToolExecutionActionContinue, nil
 				}
 			case aitypes.ToolExecutionActionTerminate:
-				if terminationRequested {
-					continue
-				}
-				terminationRequested = true
-				terminateTimer = time.NewTimer(3 * time.Second)
-				terminateDeadline = terminateTimer.C
-				if pendingWrite == nil && commandWritten {
-					pendingWrite = writeInput([]byte{3})
-				}
+				requestTermination()
 			}
 		case chunk, ok := <-outputChannel:
+			if !ok {
+				return finishFromOutput(false)
+			}
+			writeLimitedInteractiveOutput(&captured, chunk)
 			raw := captured.String()
-			if ok {
-				writeLimitedInteractiveOutput(&captured, chunk)
-				raw = captured.String()
+			if strings.Contains(raw, endMarker) {
+				return finishFromOutput(true)
 			}
-			snapshot := sanitizeInteractiveCommandOutput(raw, startMarker, endMarker)
-			completed := strings.Contains(raw, endMarker)
-			if !decisionRequired && strings.TrimSpace(snapshot) != "" && !completed {
-				decisionRequired = true
-				if onCommandOutput != nil {
-					onCommandOutput(snapshot)
-				}
-			}
-			if completed || !ok {
-				if completed {
-					if pendingWrite != nil {
-						handOffExecution(raw)
-					} else {
-						m.markInteractiveSessionPromptReady(currentSessionID, sessionData)
+			if !decisionRequired && terminateTimer == nil {
+				snapshot := sanitizeInteractiveCommandOutput(raw, startMarker, endMarker)
+				if strings.TrimSpace(snapshot) != "" {
+					decisionRequired = true
+					if onCommandOutput != nil {
+						onCommandOutput(snapshot)
 					}
 				}
-				exitCode, hasExitCode := extractInteractiveExitCode(raw)
-				if hasExitCode {
-					result.ExitCode = &exitCode
-				}
-				result.Output = snapshot
-				if terminationRequested {
-					return result, aitypes.ToolExecutionActionTerminate, nil
-				}
-				if !completed {
-					return result, aitypes.ToolExecutionActionNone, errTerminalSessionChanged
-				}
-				return result, aitypes.ToolExecutionActionNone, nil
 			}
 		case <-terminateDeadline:
 			raw := captured.String()
 			result.Output = sanitizeInteractiveCommandOutput(raw, startMarker, endMarker)
 			handOffExecution(raw)
-			return result, aitypes.ToolExecutionActionTerminate, nil
+			return result, aitypes.ToolExecutionActionTerminateUnconfirmed, nil
 		}
 	}
 }

@@ -408,6 +408,9 @@ func (m *SSHManager) writeTerminalInput(ctx context.Context, sessionId string, e
 	}
 	if s.RemoteHistoryActive && len(data) > 0 {
 		s.PromptReady = false
+		if expected == nil {
+			s.manualInputSeq++
+		}
 	}
 	m.mu.Unlock()
 	return stdin.Write(payload)

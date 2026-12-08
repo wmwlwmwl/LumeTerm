@@ -1700,6 +1700,8 @@ export default {
   "等待处理": "İşleme bekleniyor",
   "后台继续": "Arka planda devam et",
   "已终止": "sonlandırıldı",
+  "终止未确认": "Sonlandırma doğrulanmadı",
+  "未确认远端命令已停止，请在终端检查。": "Uzak komutun durduğu doğrulanamadı. Lütfen terminalden kontrol edin.",
   "排队中, 等待终端空闲": "Kuyrukta bekleme, terminalin boşta kalmasını bekleme",
   "推荐终端": "Önerilen terminal",
   "其他终端": "Diğer terminaller",

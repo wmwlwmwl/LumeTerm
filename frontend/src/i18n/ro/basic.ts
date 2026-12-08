@@ -1700,6 +1700,8 @@ export default {
   "等待处理": "Se așteaptă procesarea",
   "后台继续": "Continuați în fundal",
   "已终止": "terminat",
+  "终止未确认": "Oprire neconfirmată",
+  "未确认远端命令已停止，请在终端检查。": "Nu s-a putut confirma că s-a oprit comanda la distanță. Verificați în terminal.",
   "排队中, 等待终端空闲": "În coadă, așteptând ca terminalul să fie inactiv",
   "推荐终端": "Terminal recomandat",
   "其他终端": "Alte terminale",
