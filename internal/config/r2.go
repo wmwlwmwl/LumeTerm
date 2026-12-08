@@ -14,6 +14,8 @@ import (
 	"strings"
 	"time"
 
+	"lumeterm/internal/atomicfile"
+
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
 )
@@ -121,7 +123,7 @@ func (c *ConfigManager) SaveR2Config(config map[string]string) error {
 	if err != nil {
 		return fmt.Errorf("marshal r2 config: %w", err)
 	}
-	return atomicWriteFile(r2File, data, 0600)
+	return atomicfile.Write(r2File, data, 0600)
 }
 
 // sanitizeEndpoint 去除 URL 中的协议前缀和尾部斜杠，minio.New 会自动拼接 https://

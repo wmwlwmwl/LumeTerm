@@ -12,7 +12,7 @@
 @import "./styles/animations.css";
 
 /* Third-party library overrides */
-@import "./styles/vendor/codemirror.css";
+@import "./styles/vendor/monaco.css";
 @import "./styles/vendor/xterm.css";
 
 /* Shared & Base Components */

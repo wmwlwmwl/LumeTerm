@@ -74,7 +74,7 @@ func TestParseProbeProcSectionsComputesCPUAndCapsTop6(t *testing.T) {
 		statLine(2, "procB", 15, 0, 10, 128),
 		statLine(4, "procD", 5, 0, 10, 32),
 	}
-	procs, err := parseProbeProcSections(proc1, proc2)
+	procs, memProcs, err := parseProbeProcSections(proc1, proc2)
 	if err != nil {
 		t.Fatalf("解析失败: %v", err)
 	}
@@ -94,6 +94,10 @@ func TestParseProbeProcSectionsComputesCPUAndCapsTop6(t *testing.T) {
 	if procs[0]["cmd"] != "procA" {
 		t.Fatalf("cmd 应为 comm: %v", procs[0]["cmd"])
 	}
+	// 内存 Top 同样保留双侧采样进程,按 RSS 降序: A(1MB) > B(0.5MB)
+	if len(memProcs) != 2 || memProcs[0]["pid"] != "1" || memProcs[1]["pid"] != "2" {
+		t.Fatalf("内存 Top 排序错误: %#v", memProcs)
+	}
 }
 
 func TestParseProbeProcSectionsTop6CapAndZeroElapsed(t *testing.T) {
@@ -104,7 +108,7 @@ func TestParseProbeProcSectionsTop6CapAndZeroElapsed(t *testing.T) {
 		proc1 = append(proc1, statLine(i, "p"+strconv.Itoa(i), uint64(i), 0, 10, 64))
 		proc2 = append(proc2, statLine(i, "p"+strconv.Itoa(i), uint64(i*10), 0, 10, 64))
 	}
-	procs, err := parseProbeProcSections(proc1, proc2)
+	procs, memProcs, err := parseProbeProcSections(proc1, proc2)
 	if err != nil {
 		t.Fatalf("解析失败: %v", err)
 	}
@@ -114,6 +118,31 @@ func TestParseProbeProcSectionsTop6CapAndZeroElapsed(t *testing.T) {
 	// cpu = Δticks/1s = i*9,进程 8 应排首位
 	if procs[0]["pid"] != "8" {
 		t.Fatalf("cpu 降序排列错误: %#v", procs[0])
+	}
+	if len(memProcs) != 6 {
+		t.Fatalf("内存 Top 也应截断为 6 条, 得到 %d", len(memProcs))
+	}
+}
+
+func TestParseProbeProcSectionsSelectsMemoryTop6(t *testing.T) {
+	proc1 := []string{"1000"}
+	proc2 := []string{"1001"}
+	for i := 1; i <= 8; i++ {
+		proc1 = append(proc1, statLine(i, "p"+strconv.Itoa(i), uint64(i), 0, 10, uint64(i*100)))
+		proc2 = append(proc2, statLine(i, "p"+strconv.Itoa(i), uint64(i*10), 0, 10, uint64(i*100)))
+	}
+	_, memProcs, err := parseProbeProcSections(proc1, proc2)
+	if err != nil {
+		t.Fatalf("解析失败: %v", err)
+	}
+	if len(memProcs) != 6 {
+		t.Fatalf("内存 Top 应截断为 6 条, 得到 %d", len(memProcs))
+	}
+	// RSS 随 pid 递增: 8 > 7 > 6 > 5 > 4 > 3
+	for idx, wantPid := range []string{"8", "7", "6", "5", "4", "3"} {
+		if memProcs[idx]["pid"] != wantPid {
+			t.Fatalf("内存降序第 %d 位应为 pid %s, 得到 %#v", idx, wantPid, memProcs[idx])
+		}
 	}
 }
 
@@ -214,7 +243,7 @@ func TestParseProbeProcSectionsWithSampleFormat(t *testing.T) {
 		sampleLine(1, "procA", 160, 70, 10, 256),
 		sampleLine(2, "procB", 15, 0, 10, 128),
 	}
-	procs, err := parseProbeProcSections(proc1, proc2)
+	procs, _, err := parseProbeProcSections(proc1, proc2)
 	if err != nil {
 		t.Fatalf("解析失败: %v", err)
 	}
@@ -467,10 +496,11 @@ func TestRemoteFeatureProbeCmdDetectsBusyboxPs(t *testing.T) {
 	}
 }
 
-// 探针 PROC 段:远端双采样 join 选 top6,只传 6 条(流量与 1.2.7 ps|head -6 持平)。
-// sample_procs 用 read 内建读取(不逐 PID fork);sample_procs_select 用 join
-// 配对 + sort -rn | head -6 选 top6;emit_procs_pass 分 PROC1/PROC2 两段输出,
-// Go 端 parseProbeProcSections 照旧算 delta + 校 PID 复用。
+// 探针 PROC 段:远端双采样选 CPU Top6 + RSS Top6 并集(最多 12 条)。
+// sample_procs 用 read 内建读取(不逐 PID fork);sample_procs_select 用 awk
+// 配对并在 awk 内维护两个 Top6 有序数组;emit_procs_pass 分 PROC1/PROC2
+// 两段输出,Go 端 parseProbeProcSections 算 delta + 校 PID 复用后
+// 分别返回 CPU Top6 与内存 Top6。
 func TestDynamicProbeScriptRemoteTopProcs(t *testing.T) {
 	// 两段背靠背输出,各带时间戳变量 + emit_procs_pass 对应采样
 	for _, c := range []struct{ marker, ts, pass string }{
@@ -487,9 +517,9 @@ func TestDynamicProbeScriptRemoteTopProcs(t *testing.T) {
 sample_procs > "$proctmp"`) {
 		t.Fatal("pass1 须落盘 proctmp(sample_procs),且在 sleep 1 之前")
 	}
-	// pass2 选 top6:sample_procs | sample_procs_select > proctop
+	// pass2 选并集:sample_procs | sample_procs_select > proctop
 	if !strings.Contains(dynamicProbeScript, `sample_procs | sample_procs_select "$proctmp" > "$proctop"`) {
-		t.Fatal("pass2 须经 sample_procs_select 选 top6 落 proctop")
+		t.Fatal("pass2 须经 sample_procs_select 选并集落 proctop")
 	}
 	// 三个函数定义齐全
 	for _, fn := range []string{"sample_procs()", "sample_procs_select()", "emit_procs_pass()"} {
@@ -504,12 +534,13 @@ sample_procs > "$proctmp"`) {
 	if !strings.Contains(dynamicProbeScript, `IFS= read -r selfstat < /proc/self/stat`) || !strings.Contains(dynamicProbeScript, `[ "$pid" = "$selfpid" ] || [ "$pid" = "$$" ] && continue`) {
 		t.Fatal("sample_procs 必须排除探针及管道采样子 shell")
 	}
-	// select 必须用 awk 配对(不得依赖 join:OpenWrt BusyBox 无该 applet)+ 按 delta 降序取前 6
+	// select 必须用 awk 配对(不得依赖 join:OpenWrt BusyBox 无该 applet),
+	// 且在 awk 内同时维护 CPU Top6 与 RSS Top6
 	if !strings.Contains(dynamicProbeScript, "awk -F") {
 		t.Fatal("sample_procs_select 必须用 awk 按 pid 配对双采样")
 	}
-	if !strings.Contains(dynamicProbeScript, "sort -rn | head -6") {
-		t.Fatal("sample_procs_select 必须按 delta 降序取前 6")
+	if !strings.Contains(dynamicProbeScript, "if (cn < 6)") || !strings.Contains(dynamicProbeScript, "if (mn < 6)") {
+		t.Fatal("sample_procs_select 必须同时选 CPU Top6 与 RSS Top6")
 	}
 	if strings.Contains(dynamicProbeScript, "cat /proc/[0-9]*/stat") {
 		t.Fatal("PROC 段不得用 cat /proc/[0-9]*/stat 全量传输")
@@ -634,7 +665,7 @@ func TestParseProbeProcSectionsDropsRecycledPids(t *testing.T) {
 		statLine(7, "keep", 20, 0, 100, 64),
 		statLine(8, "new", 5, 0, 9900, 64),
 	}
-	procs, err := parseProbeProcSections(proc1, proc2)
+	procs, _, err := parseProbeProcSections(proc1, proc2)
 	if err != nil {
 		t.Fatalf("解析失败: %v", err)
 	}
@@ -703,6 +734,33 @@ func TestGetSFTPClientEntryFieldsReadUnderLock(t *testing.T) {
 	for i := 0; i < 500; i++ {
 		if _, err := m.GetSFTPClient("race-sess"); err == nil {
 			t.Fatal("SFTP 为 nil 时应返回错误")
+		}
+	}
+	<-done
+}
+
+// GetClientEntry is used by file, transfer, probe and terminal operations. Its
+// snapshot of Client/SFTP must be taken while initSFTPClient's writer lock is
+// still held; copying the entry pointer and dereferencing it after RUnlock is a
+// data race even when the pointer value being written remains nil.
+func TestGetClientEntryFieldsReadUnderLock(t *testing.T) {
+	m := NewSSHManager()
+	entry := &sshClientEntry{}
+	m.sessions["race-client-entry"] = &SessionData{ConnKey: "race-key"}
+	m.clients["race-key"] = entry
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 0; i < 500; i++ {
+			m.mu.Lock()
+			entry.SFTP = nil
+			m.mu.Unlock()
+		}
+	}()
+	for i := 0; i < 500; i++ {
+		if _, _, err := m.GetClientEntry("race-client-entry"); err != nil {
+			t.Fatal(err)
 		}
 	}
 	<-done
@@ -892,6 +950,18 @@ func TestDynamicProbeScriptEndToEndCleanProcessNames(t *testing.T) {
 	for pid, name := range want {
 		if got[pid] != name {
 			t.Fatalf("pid %s 进程名应为 %q, 得到 %q(全部: %v), 输出:\n%s", pid, name, got[pid], got, stdout.String())
+		}
+	}
+
+	// 内存 Top 同一份双采样数据:RSS 100=2MB > 300=0.5MB > 200=0.25MB
+	memProcs, _ := result["memProcesses"].([]map[string]interface{})
+	wantMemOrder := []string{"100", "300", "200"}
+	if len(memProcs) != len(wantMemOrder) {
+		t.Fatalf("内存 Top 应有 %d 个进程, 得到 %d, 输出:\n%s", len(wantMemOrder), len(memProcs), stdout.String())
+	}
+	for idx, pid := range wantMemOrder {
+		if memProcs[idx]["pid"] != pid {
+			t.Fatalf("内存 Top 第 %d 位应为 pid %s, 得到 %#v", idx, pid, memProcs[idx])
 		}
 	}
 }

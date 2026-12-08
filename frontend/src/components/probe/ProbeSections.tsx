@@ -1,4 +1,5 @@
 import type React from 'react';
+import { useEffect, useState } from 'react';
 import {
   ArrowLeftRight,
   BarChart3,
@@ -16,16 +17,20 @@ import {
   CoreHeatGrid,
   CpuBar,
   MemDonut,
+  MemoryBreakdownDonut,
   MetricCard,
   PartRow,
   ProcessHotRow,
   ProgressBar,
   SectionHeader,
   Sparkline,
+  type MemoryBreakdownItem,
 } from './ProbeVisuals.tsx';
 import {
   clampPct,
   pctColor,
+  PROBE_MEMORY_MODE_CHANGED_EVENT,
+  PROBE_MEMORY_MODE_KEY,
   type DragHandleProps,
   type ProbeHist,
   type ProbeInfo,
@@ -126,31 +131,125 @@ export function MemorySection({
   memPct: number;
   dragHandleProps?: DragHandleProps | null;
 }) {
+  const [mode, setMode] = useState<'overview' | 'detail'>(() => (
+    localStorage.getItem(PROBE_MEMORY_MODE_KEY) === 'detail' ? 'detail' : 'overview'
+  ));
+  useEffect(() => {
+    const handleModeChange = (event: Event) => {
+      setMode((event as CustomEvent<unknown>).detail === 'detail' ? 'detail' : 'overview');
+    };
+    window.addEventListener(PROBE_MEMORY_MODE_CHANGED_EVENT, handleModeChange);
+    return () => window.removeEventListener(PROBE_MEMORY_MODE_CHANGED_EVENT, handleModeChange);
+  }, []);
+  const changeMode = (next: 'overview' | 'detail') => {
+    setMode(next);
+    localStorage.setItem(PROBE_MEMORY_MODE_KEY, next);
+    window.dispatchEvent(new CustomEvent(PROBE_MEMORY_MODE_CHANGED_EVENT, { detail: next }));
+  };
+
+  const total = Math.max(info.memTotal || 0, 1);
+  const used = Math.min(Math.max(info.memUsed || 0, 0), total);
+  const cache = Math.min(Math.max(info.memCache || 0, 0), Math.max(total - used, 0));
+  const free = Math.max(total - used - cache, 0);
+  const pct = (value: number) => `${((value / total) * 100).toFixed(1)}%`;
+
+  // 探针快照内的内存 Top6 与 CPU Top6 同一份 /proc 双采样，无需额外请求。
+  const topProcesses = (Array.isArray(info.memProcesses) ? info.memProcesses : [])
+    .map((item) => ({
+      pid: String(item?.pid || ''),
+      cmd: String(item?.cmd || ''),
+      mem: Math.max(Number(item?.mem) || 0, 0),
+      cpu: Math.max(Number(item?.cpu) || 0, 0),
+    }))
+    .filter((item) => item.mem > 0)
+    .sort((a, b) => b.mem - a.mem)
+    .slice(0, 5);
+
+  const processItems: MemoryBreakdownItem[] = [];
+  // 进程分段只用紫/红系：黄/绿已代表缓存与空闲；也不用主题 accent，
+  // 因为部分主题 accent 本身就是黄/绿，会再次撞色。
+  const processColors = [
+    'var(--info)',
+    'var(--danger)',
+    'color-mix(in srgb, var(--info) 70%, var(--danger))',
+    'color-mix(in srgb, var(--info) 40%, var(--danger))',
+    'color-mix(in srgb, var(--info) 15%, var(--danger))',
+  ];
+  let remainingUsed = used;
+  topProcesses.forEach((process, index) => {
+    const value = Math.min(process.mem, remainingUsed);
+    if (value <= 0) return;
+    remainingUsed -= value;
+    processItems.push({
+      id: `process-${process.pid || index}`,
+      label: process.cmd || process.pid || `${t('进程')} ${index + 1}`,
+      value,
+      color: processColors[index % processColors.length],
+      hint: `${pct(value)}${process.pid ? ` · PID ${process.pid} · CPU ${process.cpu.toFixed(1)}%` : ''}`,
+    });
+  });
+  const detailItems: MemoryBreakdownItem[] = mode === 'detail'
+    ? (topProcesses.length > 0
+      ? [
+        ...processItems,
+        { id: 'others', label: t('其他'), value: remainingUsed, color: 'var(--text-tertiary)', hint: pct(remainingUsed) },
+        { id: 'cache', label: t('缓存'), value: cache, color: 'var(--warning)', hint: pct(cache) },
+        { id: 'free', label: t('空闲'), value: free, color: 'var(--success)', hint: pct(free) },
+      ]
+      : [
+        { id: 'used', label: t('已用'), value: used, color: 'var(--danger)', hint: pct(used) },
+        { id: 'cache', label: t('缓存'), value: cache, color: 'var(--warning)', hint: pct(cache) },
+        { id: 'free', label: t('空闲'), value: free, color: 'var(--success)', hint: pct(free) },
+      ])
+      .filter((item) => item.value > 0)
+    : [];
+
   const memItems = [
-    { dot: 'var(--danger)', label: t('已用'), val: fmem(info.memUsed || 0) },
-    { dot: 'var(--warning)', label: t('缓存'), val: fmem(info.memCache || 0) },
-    { dot: 'var(--success)', label: t('空闲'), val: fmem(info.memFree || 0) },
+    { id: 'used', dot: 'var(--danger)', label: t('已用'), val: fmem(info.memUsed || 0) },
+    { id: 'cache', dot: 'var(--warning)', label: t('缓存'), val: fmem(info.memCache || 0) },
+    { id: 'free', dot: 'var(--success)', label: t('空闲'), val: fmem(info.memFree || 0) },
   ];
   const swapPct = (info.swapTotal || 0) > 0 ? clampPct(((info.swapUsed || 0) / (info.swapTotal || 1)) * 100) : 0;
   return (
     <Card>
-      <SectionHeader icon={<MemoryStick size={14} />} title={t('内存')} badge={fmem(info.memTotal || 0)} dragHandleProps={dragHandleProps} />
+      <SectionHeader
+        icon={<MemoryStick size={14} />}
+        title={t('内存')}
+        badge={fmem(info.memTotal || 0)}
+        action={(
+          <div className="probe-memory-mode" role="group" aria-label={t('内存')}>
+            <button type="button" className={mode === 'overview' ? 'active' : ''} onClick={() => changeMode('overview')}>{t('概览')}</button>
+            <button type="button" className={mode === 'detail' ? 'active' : ''} onClick={() => changeMode('detail')}>{t('查看详情')}</button>
+          </div>
+        )}
+        dragHandleProps={dragHandleProps}
+      />
       <div className="probe-memory-layout">
-        <MemDonut used={info.memUsed || 0} free={info.memFree || 0} total={info.memTotal || 0} />
+        {mode === 'detail'
+          ? <MemoryBreakdownDonut items={detailItems} total={info.memTotal || 0} />
+          : <MemDonut used={info.memUsed || 0} free={info.memFree || 0} total={info.memTotal || 0} />}
         <div className="probe-memory-main">
           <div className="probe-memory-total">
             <span>{t('使用率')}</span>
             <b style={{ color: pctColor(memPct, 60, 85) }}>{memPct}%</b>
           </div>
           <ProgressBar value={memPct} color={pctColor(memPct, 60, 85)} />
-          <div className="probe-legend-list">
-            {memItems.map(({ dot, label, val }) => (
-              <div key={label} className="probe-legend-row">
-                <span className="probe-dot" style={{ background: dot }} />
-                <span>{label}</span>
-                <b>{val}</b>
-              </div>
-            ))}
+          <div className={`probe-legend-list${mode === 'detail' ? ' probe-memory-detail-list' : ''}`}>
+            {mode === 'detail'
+              ? detailItems.map((item) => (
+                <div key={item.id} className="probe-legend-row" title={item.hint}>
+                  <span className="probe-dot" style={{ background: item.color }} />
+                  <span>{item.label}</span>
+                  <b>{fmem(item.value)}</b>
+                </div>
+              ))
+              : memItems.map(({ id, dot, label, val }) => (
+                <div key={id} className="probe-legend-row">
+                  <span className="probe-dot" style={{ background: dot }} />
+                  <span>{label}</span>
+                  <b>{val}</b>
+                </div>
+              ))}
           </div>
         </div>
       </div>

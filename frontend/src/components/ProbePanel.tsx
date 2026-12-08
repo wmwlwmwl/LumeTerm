@@ -10,9 +10,9 @@ import {
   RefreshCw,
   Search,
 } from 'lucide-react';
-import { Button } from './ui';
+import { Button, Select } from './ui';
 import { ProbeHeader } from './probe/ProbeHeader.tsx';
-import { PortForwardSection } from './probe/ProbePortForwardSection.tsx';
+import { PortForwardSection, usePortForwards } from './probe/ProbePortForwardSection.tsx';
 import {
   CpuSection,
   DiskSection,
@@ -81,6 +81,8 @@ export default function ProbePanel(props: ProbePanelProps) {
     handlePanelDragOver,
     handlePanelDrop,
   } = useProbePanel(props);
+  const monitorActive = active && enabled && activeTab === 'monitor';
+  const { forwards: portForwards, refresh: refreshPortForwards } = usePortForwards(sessionId, monitorActive);
 
   let monitorContent: ReactNode;
 
@@ -181,16 +183,18 @@ export default function ProbePanel(props: ProbePanelProps) {
       network: <NetworkSection t={t} info={info} hist={hist} onShowNetworkDetails={handleShowNetworkDetails} dragHandleProps={getSectionDragHandleProps('network')} />,
       disk: <DiskSection t={t} info={info} diskPartitions={diskPartitions} visibleDiskPartitions={visibleDiskPartitions} diskExpanded={diskExpanded} setDiskExpanded={setDiskExpanded} dragHandleProps={getSectionDragHandleProps('disk')} />,
       process: <ProcessSection t={t} info={info} onShowAllProcesses={handleShowAllProcesses} dragHandleProps={getSectionDragHandleProps('process')} />,
-      portforward: <PortForwardSection t={t} sessionId={sessionId} active={active} onOpenPortForward={onOpenPortForward} dragHandleProps={getSectionDragHandleProps('portforward')} />,
+      portforward: <PortForwardSection t={t} sessionId={sessionId} forwards={portForwards} refresh={refreshPortForwards} onOpenPortForward={onOpenPortForward} dragHandleProps={getSectionDragHandleProps('portforward')} />,
     };
+    // 端口映射是操作卡：无映射时只保留 Header 入口，不占监控卡片位
+    const visibleCardOrder = portForwards.length > 0 ? cardOrder : cardOrder.filter((cardId) => cardId !== 'portforward');
     monitorContent = (
       <div
         className={`probe-panel${draggingCardId ? ' probe-panel-card-dragging' : ''}`}
         onDragOver={handlePanelDragOver}
         onDrop={handlePanelDrop}
       >
-        <ProbeHeader t={t} info={info} displayIP={displayIP} hideIP={hideIP} addToast={addToast} />
-        {cardOrder.map((cardId) => {
+        <ProbeHeader t={t} info={info} displayIP={displayIP} hideIP={hideIP} addToast={addToast} onOpenPortForward={onOpenPortForward} portForwardCount={portForwards.length} />
+        {visibleCardOrder.map((cardId) => {
           const cardNode = orderedSections[cardId];
           if (!cardNode) return null;
           const dropClass = dropIndicator?.targetId === cardId ? ` probe-card-drop-${dropIndicator.position}` : '';
@@ -211,27 +215,22 @@ export default function ProbePanel(props: ProbePanelProps) {
 
   return (
     <div className="probe-tab-panel">
-      <div className="probe-tab-list" role="tablist" aria-label={t('系统监控')}>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'monitor'}
-          className={`probe-tab-button${activeTab === 'monitor' ? ' active' : ''}`}
-          onClick={() => setActiveTab('monitor')}
-        >
-          {t('监控')}
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'extensions'}
-          className={`probe-tab-button${activeTab === 'extensions' ? ' active' : ''}`}
-          onClick={() => setActiveTab('extensions')}
-        >
-          {t('扩展')}
-        </button>
+      <div className="probe-tab-list">
+        <Select
+          size="sm"
+          width="100%"
+          // 文字严格居中、箭头绝对定位到右端（箭头不占位，避免文字被挤偏）
+          className="relative justify-center [&>svg]:absolute [&>svg]:right-2.5"
+          value={activeTab}
+          onChange={(value) => setActiveTab(value as ProbeSidebarTab)}
+          options={[
+            { value: 'monitor', label: t('系统监控') },
+            { value: 'extensions', label: t('扩展') },
+          ]}
+          aria-label={t('系统监控')}
+        />
       </div>
-      <div className="probe-tab-content" data-active-tab={activeTab} role="tabpanel" aria-label={t(activeTab === 'monitor' ? '监控' : '扩展')}>
+      <div className="probe-tab-content" data-active-tab={activeTab} role="tabpanel" aria-label={t(activeTab === 'monitor' ? '系统监控' : '扩展')}>
         {monitorContent}
         <GitRepositoryPanel
           serverId={String(serverId || sessionId)}

@@ -31,6 +31,7 @@ import (
 
 	aitypes "lumeterm/internal/aitypes"
 	"lumeterm/internal/apppaths"
+	"lumeterm/internal/atomicfile"
 	runtimeenv "lumeterm/module/runtimeenv"
 )
 
@@ -501,7 +502,17 @@ func (c *ConfigManager) GetConnectionsMasked() []Connection {
 	return conns
 }
 
+// SaveConnection 保留给不处理错误的内部兼容调用；Wails 等交互入口应使用
+// SaveConnectionWithError，避免把写盘失败误报成保存成功。
 func (c *ConfigManager) SaveConnection(conn Connection, noSync bool) Connection {
+	saved, err := c.SaveConnectionWithError(conn, noSync)
+	if err != nil {
+		log.Printf("[SaveConnection] failed to save connections: %v", err)
+	}
+	return saved
+}
+
+func (c *ConfigManager) SaveConnectionWithError(conn Connection, noSync bool) (Connection, error) {
 	sanitizeConnectionProxyConfig(&conn)
 	conn.TerminalEncoding = normalizeTerminalEncoding(conn.TerminalEncoding)
 	c.mu.Lock()
@@ -555,7 +566,7 @@ func (c *ConfigManager) SaveConnection(conn Connection, noSync bool) Connection 
 	}
 
 	if err := c.saveConnectionsFile(conns); err != nil {
-		log.Printf("[SaveConnection] failed to save connections: %v", err)
+		return conn, err
 	}
 	// 同 id 重新保存视为复活：清掉旧墓碑，避免被同步再压回去
 	c.clearConnectionTombstonesLocked([]string{conn.ID})
@@ -566,7 +577,7 @@ func (c *ConfigManager) SaveConnection(conn Connection, noSync bool) Connection 
 		c.bumpSnapshotTime()
 		go c.AutoSync()
 	}
-	return conn
+	return conn, nil
 }
 
 // saveConnectionsFile 加密并原子写入连接列表，调用方需持有 c.mu
@@ -600,7 +611,7 @@ func (c *ConfigManager) saveConnectionsFile(conns []Connection) error {
 		return fmt.Errorf("marshal connections: %w", err)
 	}
 	// 原子写入：先写临时文件，再 rename 覆盖，避免中断损坏原文件
-	return atomicWriteFile(c.connFile, data, 0600)
+	return atomicfile.Write(c.connFile, data, 0600)
 }
 
 // loadRawFile 读取配置文件的原始 JSON 字符串（用于同步快照）
@@ -612,29 +623,6 @@ func (c *ConfigManager) loadRawFile(path string) string {
 		return ""
 	}
 	return string(data)
-}
-
-// atomicWriteFile 原子写入文件：先写临时文件 + fsync，再 rename 覆盖。
-// fsync 防止进程快速退出时 OS 缓存未刷盘导致数据丢失。
-func atomicWriteFile(path string, data []byte, perm os.FileMode) error {
-	tmpFile := path + ".tmp"
-	f, err := os.OpenFile(tmpFile, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, perm)
-	if err != nil {
-		return fmt.Errorf("open temp file: %w", err)
-	}
-	if _, err := f.Write(data); err != nil {
-		f.Close()
-		return fmt.Errorf("write temp file: %w", err)
-	}
-	if err := f.Sync(); err != nil {
-		f.Close()
-		return fmt.Errorf("sync temp file: %w", err)
-	}
-	f.Close()
-	if err := os.Rename(tmpFile, path); err != nil {
-		return fmt.Errorf("rename temp file: %w", err)
-	}
-	return nil
 }
 
 // loadSnapshotTime 读取本地快照时间戳
@@ -651,7 +639,7 @@ func (c *ConfigManager) loadSnapshotTime() int64 {
 // bumpSnapshotTime 更新本地快照时间戳为当前时间
 func (c *ConfigManager) bumpSnapshotTime() int64 {
 	now := time.Now().UnixMilli()
-	atomicWriteFile(c.syncTimeFile, []byte(fmt.Sprintf("%d", now)), 0600)
+	atomicfile.Write(c.syncTimeFile, []byte(fmt.Sprintf("%d", now)), 0600)
 	return now
 }
 
@@ -728,7 +716,7 @@ func (c *ConfigManager) saveLastSyncTime(provider string, t int64) {
 	if err != nil {
 		return
 	}
-	atomicWriteFile(c.lastSyncFile, data, 0600)
+	atomicfile.Write(c.lastSyncFile, data, 0600)
 }
 
 // saveLastSyncTimes 批量写入多个后端的同一同步完成时间。
@@ -753,7 +741,7 @@ func (c *ConfigManager) saveLastSyncTimes(providers []string, t int64) {
 	if err != nil {
 		return
 	}
-	atomicWriteFile(c.lastSyncFile, data, 0600)
+	atomicfile.Write(c.lastSyncFile, data, 0600)
 }
 
 // SyncTombstone 同步删除墓碑：明确记录「某 id 在 deleted_at 被删」，跨后端/设备传播删除意图。
@@ -805,7 +793,7 @@ func (c *ConfigManager) saveTombstoneStore(store syncTombstoneStore) error {
 	if err != nil {
 		return err
 	}
-	return atomicWriteFile(c.tombstoneFile, data, 0600)
+	return atomicfile.Write(c.tombstoneFile, data, 0600)
 }
 
 func tombstoneMap(list []SyncTombstone) map[string]int64 {
@@ -1468,7 +1456,7 @@ func (c *ConfigManager) saveCredentialsFile(creds []Credential) error {
 	if err != nil {
 		return fmt.Errorf("marshal credentials: %w", err)
 	}
-	return atomicWriteFile(c.credFile, data, 0600)
+	return atomicfile.Write(c.credFile, data, 0600)
 }
 
 // ImportConnections 合并导入节点：按 host+port+username 判重，本地已存在则跳过，仅新增。
@@ -1628,7 +1616,7 @@ func (c *ConfigManager) SaveWebdavConfig(config map[string]string) error {
 	if err != nil {
 		return fmt.Errorf("marshal webdav config: %w", err)
 	}
-	return atomicWriteFile(c.davFile, data, 0600)
+	return atomicfile.Write(c.davFile, data, 0600)
 }
 
 func (c *ConfigManager) TestWebdavConnection(url, username, password string) error {
@@ -1751,18 +1739,35 @@ func (c *ConfigManager) GetSyncMode() string {
 		return "webdav"
 	}
 	var mode string
-	if json.Unmarshal(data, &mode) != nil || mode == "" {
+	if json.Unmarshal(data, &mode) != nil {
 		return "webdav"
 	}
-	return mode
+	if normalized, ok := normalizeSyncMode(mode); ok {
+		return normalized
+	}
+	return "webdav"
 }
 
 // SetSyncMode 设置自动同步模式
 func (c *ConfigManager) SetSyncMode(mode string) error {
+	mode, ok := normalizeSyncMode(mode)
+	if !ok {
+		return fmt.Errorf("invalid sync mode: %q", mode)
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	data, _ := json.Marshal(mode)
-	return atomicWriteFile(c.syncModeFile, data, 0600)
+	return atomicfile.Write(c.syncModeFile, data, 0600)
+}
+
+func normalizeSyncMode(mode string) (string, bool) {
+	mode = strings.ToLower(strings.TrimSpace(mode))
+	switch mode {
+	case "webdav", "r2", "ftp", "sftp", "all":
+		return mode, true
+	default:
+		return mode, false
+	}
 }
 
 func (c *ConfigManager) GetAutoSyncEnabled() bool {
@@ -1783,7 +1788,7 @@ func (c *ConfigManager) SetAutoSyncEnabled(enabled bool) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	data, _ := json.Marshal(enabled)
-	return atomicWriteFile(c.autoSyncEnabledFile, data, 0600)
+	return atomicfile.Write(c.autoSyncEnabledFile, data, 0600)
 }
 
 // ─── 恢复密码 ─────────────────────────────────────────────
@@ -1822,7 +1827,7 @@ func (c *ConfigManager) SetRecoveryPassword(password string) error {
 	if err != nil {
 		return fmt.Errorf("加密恢复密码失败: %w", err)
 	}
-	return atomicWriteFile(c.recoveryPasswordFile, []byte(enc), 0600)
+	return atomicfile.Write(c.recoveryPasswordFile, []byte(enc), 0600)
 }
 
 func sanitizeChmodDialogMode(mode string) string {
@@ -1912,7 +1917,7 @@ func (c *ConfigManager) saveFileManagerSettingsLocked(settings FileManagerSettin
 	if err != nil {
 		return fmt.Errorf("marshal file manager settings: %w", err)
 	}
-	return atomicWriteFile(c.fileManagerSettingsFile, data, 0600)
+	return atomicfile.Write(c.fileManagerSettingsFile, data, 0600)
 }
 
 func (c *ConfigManager) getAppSettingsLocked() AppSettings {
@@ -1933,7 +1938,7 @@ func (c *ConfigManager) saveAppSettingsLocked(settings AppSettings) error {
 	if err != nil {
 		return fmt.Errorf("marshal app settings: %w", err)
 	}
-	return atomicWriteFile(c.appSettingsFile, data, 0600)
+	return atomicfile.Write(c.appSettingsFile, data, 0600)
 }
 
 func (c *ConfigManager) GetWebviewGpuDisabled() bool {
@@ -1997,8 +2002,17 @@ func (c *ConfigManager) MigrateAITasksDir(targetDir string) error {
 	} else {
 		sourceDir = filepath.Join(c.configDir, "tasks")
 	}
-	if absTarget == sourceDir {
+	absSource, err := filepath.Abs(sourceDir)
+	if err != nil {
+		return fmt.Errorf("无法解析当前路径: %w", err)
+	}
+	if samePath(absTarget, absSource) {
 		return fmt.Errorf("目标目录与当前目录相同")
+	}
+	// 目标若位于源目录内，Walk 会不断把刚复制出的目标再次当成源内容，
+	// 最终形成递归目录树；而后续 RemoveAll(sourceDir) 也会把目标一起删除。
+	if isPathWithin(absTarget, absSource) {
+		return fmt.Errorf("目标目录不能位于当前目录内部")
 	}
 	// 确保目标目录存在
 	if err := os.MkdirAll(absTarget, 0755); err != nil {
@@ -2015,12 +2029,12 @@ func (c *ConfigManager) MigrateAITasksDir(targetDir string) error {
 		}
 	}
 	// 源目录不存在或为空时直接切换路径
-	sourceEntries, err := os.ReadDir(sourceDir)
+	sourceEntries, err := os.ReadDir(absSource)
 	if err != nil || len(sourceEntries) == 0 {
 		return c.SetTasksDir(absTarget)
 	}
 	// 复制全部内容
-	if err := copyDir(sourceDir, absTarget); err != nil {
+	if err := copyDir(absSource, absTarget); err != nil {
 		return fmt.Errorf("迁移失败: %w", err)
 	}
 	// 验证: 对比新旧目录条目数一致
@@ -2036,10 +2050,23 @@ func (c *ConfigManager) MigrateAITasksDir(targetDir string) error {
 		return err
 	}
 	// 删除旧目录数据, 失败仅记录不阻断（数据已在新目录）
-	if err := os.RemoveAll(sourceDir); err != nil {
+	if err := os.RemoveAll(absSource); err != nil {
 		log.Printf("[MigrateAITasksDir] 清理旧目录失败: %v (数据已迁移到 %s)", err, absTarget)
 	}
 	return nil
+}
+
+func samePath(a, b string) bool {
+	rel, err := filepath.Rel(a, b)
+	return err == nil && rel == "."
+}
+
+func isPathWithin(path, parent string) bool {
+	rel, err := filepath.Rel(parent, path)
+	if err != nil || rel == "." {
+		return false
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
 }
 
 func copyDir(source, target string) error {
@@ -2235,9 +2262,12 @@ func (c *ConfigManager) GetQuickCommands() string {
 
 // SaveQuickCommands 保存快捷命令列表（JSON 字符串），触发云端同步
 func (c *ConfigManager) SaveQuickCommands(jsonStr string) error {
+	if !json.Valid([]byte(strings.TrimSpace(jsonStr))) {
+		return fmt.Errorf("invalid quick commands JSON")
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	err := atomicWriteFile(c.quickCmdFile, []byte(jsonStr), 0600)
+	err := atomicfile.Write(c.quickCmdFile, []byte(jsonStr), 0600)
 	if err == nil {
 		c.bumpSnapshotTime()
 		go c.AutoSync()
@@ -2247,9 +2277,12 @@ func (c *ConfigManager) SaveQuickCommands(jsonStr string) error {
 
 // SaveQuickCommandsLocal 保存快捷命令列表到本地，不触发云端同步
 func (c *ConfigManager) SaveQuickCommandsLocal(jsonStr string) error {
+	if !json.Valid([]byte(strings.TrimSpace(jsonStr))) {
+		return fmt.Errorf("invalid quick commands JSON")
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return atomicWriteFile(c.quickCmdFile, []byte(jsonStr), 0600)
+	return atomicfile.Write(c.quickCmdFile, []byte(jsonStr), 0600)
 }
 
 // GetParamHistory 读取参数历史
@@ -2265,9 +2298,12 @@ func (c *ConfigManager) GetParamHistory() string {
 
 // SaveParamHistory 保存参数历史
 func (c *ConfigManager) SaveParamHistory(jsonStr string) error {
+	if !json.Valid([]byte(strings.TrimSpace(jsonStr))) {
+		return fmt.Errorf("invalid parameter history JSON")
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return atomicWriteFile(c.paramHistFile, []byte(jsonStr), 0600)
+	return atomicfile.Write(c.paramHistFile, []byte(jsonStr), 0600)
 }
 
 func normalizeWorkspacePersistenceLevel(level string) string {
@@ -2312,7 +2348,7 @@ func (c *ConfigManager) saveWorkspacePrefsLocked(prefs WorkspacePrefs) error {
 	if err != nil {
 		return err
 	}
-	return atomicWriteFile(c.workspacePrefsFile, data, 0600)
+	return atomicfile.Write(c.workspacePrefsFile, data, 0600)
 }
 
 func (c *ConfigManager) getWorkspaceSessionStatesLocked() map[string]json.RawMessage {
@@ -2338,7 +2374,7 @@ func (c *ConfigManager) saveWorkspaceSessionStatesLocked(states map[string]json.
 	if err != nil {
 		return err
 	}
-	return atomicWriteFile(c.workspaceSessionStateFile, data, 0600)
+	return atomicfile.Write(c.workspaceSessionStateFile, data, 0600)
 }
 
 func (c *ConfigManager) deleteWorkspaceSessionStateLocked(serverId string) error {
@@ -2387,7 +2423,7 @@ func (c *ConfigManager) savePortForwardsLocked(states map[string][]PersistedPort
 	if err != nil {
 		return err
 	}
-	return atomicWriteFile(c.portForwardsFile, data, 0600)
+	return atomicfile.Write(c.portForwardsFile, data, 0600)
 }
 
 func (c *ConfigManager) GetPortForwards(serverId string) []PersistedPortForward {
@@ -2498,7 +2534,7 @@ func (c *ConfigManager) SaveWorkspaceState(jsonStr string) error {
 	if !json.Valid([]byte(trimmed)) {
 		return fmt.Errorf("invalid workspace state")
 	}
-	return atomicWriteFile(c.workspaceStateFile, []byte(trimmed), 0600)
+	return atomicfile.Write(c.workspaceStateFile, []byte(trimmed), 0600)
 }
 
 func (c *ConfigManager) GetWorkspaceSessionState(serverId string) string {
@@ -2581,10 +2617,16 @@ func (c *ConfigManager) GetCommandHistory(sessionId string) string {
 func (c *ConfigManager) SaveCommandHistory(sessionId, jsonStr string) error {
 	// 防止路径穿越：保留 local_/serial_ 前缀（见 historyFileName）
 	sessionId = historyFileName(sessionId)
+	if strings.TrimSpace(sessionId) == "" {
+		return fmt.Errorf("missing sessionId")
+	}
+	if !json.Valid([]byte(strings.TrimSpace(jsonStr))) {
+		return fmt.Errorf("invalid command history JSON")
+	}
 	path := filepath.Join(c.historyDir, sessionId+".json")
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return atomicWriteFile(path, []byte(jsonStr), 0600)
+	return atomicfile.Write(path, []byte(jsonStr), 0600)
 }
 
 // GetGlobalCommandHistory 读取全局命令历史
@@ -2600,9 +2642,12 @@ func (c *ConfigManager) GetGlobalCommandHistory() string {
 
 // SaveGlobalCommandHistory 保存全局命令历史
 func (c *ConfigManager) SaveGlobalCommandHistory(jsonStr string) error {
+	if !json.Valid([]byte(strings.TrimSpace(jsonStr))) {
+		return fmt.Errorf("invalid global command history JSON")
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return atomicWriteFile(c.globalHistFile, []byte(jsonStr), 0600)
+	return atomicfile.Write(c.globalHistFile, []byte(jsonStr), 0600)
 }
 
 // CleanupOrphanedHistory 清理已不存在的连接的历史文件
@@ -2695,5 +2740,5 @@ func NormalizeTerminalEncoding(value string) string {
 }
 
 func AtomicWriteFile(path string, data []byte, perm os.FileMode) error {
-	return atomicWriteFile(path, data, perm)
+	return atomicfile.Write(path, data, perm)
 }

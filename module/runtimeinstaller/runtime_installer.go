@@ -462,7 +462,7 @@ func extractTarGzArchive(archivePath string, destinationDir string) error {
 			if err := os.MkdirAll(cleanTargetPath, 0o755); err != nil {
 				return err
 			}
-		case tar.TypeReg, tar.TypeRegA:
+		case tar.TypeReg:
 			if err := os.MkdirAll(filepath.Dir(cleanTargetPath), 0o755); err != nil {
 				return err
 			}

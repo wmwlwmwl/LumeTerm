@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"lumeterm/internal/atomicfile"
 )
 
 func sanitizeAIRestoreArtifactName(value string) string {
@@ -238,11 +240,11 @@ func (c *configBridge) WriteAIConversationRestoreArtifact(state *aiToolRestoreSt
 	if err := os.MkdirAll(filepath.Dir(artifactPath), 0700); err != nil {
 		return "", err
 	}
-	if err := atomicWriteFile(artifactPath, data, 0600); err != nil {
+	if err := atomicfile.Write(artifactPath, data, 0600); err != nil {
 		return "", err
 	}
 	if strings.TrimSpace(patchContent) != "" {
-		if err := atomicWriteFile(patchPath, []byte(patchContent), 0600); err != nil {
+		if err := atomicfile.Write(patchPath, []byte(patchContent), 0600); err != nil {
 			return "", err
 		}
 	}

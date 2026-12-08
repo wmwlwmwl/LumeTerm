@@ -193,7 +193,7 @@ export default function useAppSessionHub({
   const [monitoringEnabled, setMonitoringEnabled] = useState<Record<string, boolean>>({});
 
   const updateSessionStatus = useCallback((id: string, status: string) => {
-    setSessions(prev => prev.map(s => s.id === id ? { ...s, status } : s));
+    setSessions(prev => prev.map(s => s.id === id ? { ...s, status, pendingMcpTerminals: undefined } : s));
   }, []);
   const markConnectionCancelled = useCallback((terminalIds: string | string[]) => {
     const ids = Array.from(new Set(

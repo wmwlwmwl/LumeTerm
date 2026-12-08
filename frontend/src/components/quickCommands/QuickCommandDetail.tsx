@@ -31,7 +31,7 @@ export interface QuickCommandDetailProps {
   doExecute: (item: QuickCommandItem) => void;
   sendTarget: 'current' | 'all';
   setSendTarget: (target: 'current' | 'all') => void;
-  connectedSessions: Array<{ id: string }>;
+  connectedSessions: Array<{ id?: string }>;
   toggleAddCR: (checked: boolean) => void;
 }
 

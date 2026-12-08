@@ -83,7 +83,9 @@ export function resolveEditableTarget(target: EventTarget | null): HTMLInputElem
       target.classList.contains('xterm-helper-textarea') ||
       target.closest?.('.xterm') ||
       target.closest?.('.terminal-viewport') ||
-      target.closest?.('.xterm-screen')
+      target.closest?.('.xterm-screen') ||
+      // Monaco 自带中文右键菜单，不能被全局输入框菜单接管
+      target.closest?.('.monaco-editor')
     ) {
       return null;
     }

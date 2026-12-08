@@ -912,12 +912,12 @@ func parseProbeOutput(out string, includeNetworkConnections bool) (map[string]in
 		networkConnections = networkConnections[:200]
 	}
 
-	// ── Parse Processes (PROC1/PROC2 双采样, 远端 join 选 top6, /proc 直读) ──
-	// PROC1/PROC2 均在 ---CPU2--- 之后(lines2):pass1 落盘、pass2 选 top6 后
+	// ── Parse Processes (PROC1/PROC2 双采样, 远端选 CPU/内存 Top6 并集, /proc 直读) ──
+	// PROC1/PROC2 均在 ---CPU2--- 之后(lines2):pass1 落盘、pass2 选并集后
 	// 两段背靠背输出。PROC1 终点为 ---PROC2---(不再是 ---CPU2---)。
 	proc1Lines := extractSection(lines2, "---PROC1---", "---PROC2---")
 	proc2Lines := extractSection(lines2, "---PROC2---", "---DONE---")
-	processes, _ := parseProbeProcSections(proc1Lines, proc2Lines)
+	processes, memProcesses, _ := parseProbeProcSections(proc1Lines, proc2Lines)
 
 	return map[string]interface{}{
 		"uptime": map[string]int{"days": uptimeDays, "hours": uptimeHours, "mins": uptimeMins},
@@ -952,7 +952,8 @@ func parseProbeOutput(out string, includeNetworkConnections bool) (map[string]in
 			"interfaces":    networkInterfaces,
 			"connections":   networkConnections,
 		},
-		"processes": processes,
+		"processes":    processes,
+		"memProcesses": memProcesses,
 	}, nil
 }
 

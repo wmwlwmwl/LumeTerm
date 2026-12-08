@@ -1,4 +1,4 @@
-import { Clipboard, Eye, EyeOff, Monitor } from 'lucide-react';
+import { ArrowLeftRight, Clipboard, Eye, EyeOff, Monitor } from 'lucide-react';
 import type { I18nKey } from '../../i18n.ts';
 import Tiptop from '../Tiptop.tsx';
 import { Card } from './ProbeVisuals.tsx';
@@ -10,6 +10,8 @@ export interface ProbeHeaderProps {
   displayIP: string;
   hideIP: boolean;
   addToast?: (message: string | Error, type?: string, duration?: number, actions?: unknown[]) => number;
+  onOpenPortForward?: () => void;
+  portForwardCount?: number;
 }
 
 export function ProbeHeader({
@@ -18,6 +20,8 @@ export function ProbeHeader({
   displayIP,
   hideIP,
   addToast,
+  onOpenPortForward,
+  portForwardCount = 0,
 }: ProbeHeaderProps) {
   const osParts = info.os?.split(' ') || ['Linux'];
 
@@ -34,6 +38,23 @@ export function ProbeHeader({
           <Monitor size={14} />
           <span>{t('系统监控')}</span>
         </div>
+        {onOpenPortForward && (
+          <Tiptop text={t('端口映射')} placement="bottom">
+            <button
+              type="button"
+              onClick={onOpenPortForward}
+              aria-label={t('端口映射')}
+              className="probe-icon-btn inline-flex items-center gap-1"
+            >
+              <ArrowLeftRight size={13} />
+              {portForwardCount > 0 && (
+                <span className="min-w-[14px] px-1 rounded-full bg-accent text-white text-[9px] leading-[14px] font-semibold text-center">
+                  {portForwardCount}
+                </span>
+              )}
+            </button>
+          </Tiptop>
+        )}
       </div>
       {displayIP && (
         <div className="probe-ip-actions">

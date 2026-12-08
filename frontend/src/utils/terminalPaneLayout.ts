@@ -218,6 +218,30 @@ export function isTerminalPaneRectangular(cells: unknown): boolean {
   return sortTerminalPaneCells(getTerminalPaneCellsFromRect(rect)).join(',') === normalized.join(',');
 }
 
+/**
+ * 根终端自然结束时移除对应分屏布局。
+ * 根终端退出后其格子无人可用，若继续保留布局，子终端会被当成组内成员而无法独立显示；
+ * 移除后子终端回归普通标签。根终端仍在、仅分屏成员结束时不动布局（由工作区清理逻辑过滤）。
+ */
+export function removeEndedRootTerminalPaneLayouts(
+  layouts: Record<string, TerminalPaneLayout> | null | undefined,
+  sessionId: string,
+  endedTerminalIds: Iterable<string>,
+): { layouts: Record<string, TerminalPaneLayout>; changed: boolean } {
+  const ended = new Set(endedTerminalIds);
+  let changed = false;
+  const next: Record<string, TerminalPaneLayout> = {};
+  Object.entries(layouts || {}).forEach(([layoutId, layout]) => {
+    const rootTerminalId = layout?.rootTerminalId || layoutId;
+    if (layout?.sessionId === sessionId && ended.has(rootTerminalId)) {
+      changed = true;
+      return;
+    }
+    next[layoutId] = layout;
+  });
+  return { layouts: next, changed };
+}
+
 function getTerminalPaneCellsForOrientation(
   anchorCellId: unknown,
   orientation: unknown,

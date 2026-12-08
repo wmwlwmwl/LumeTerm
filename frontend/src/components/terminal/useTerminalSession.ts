@@ -24,6 +24,7 @@ import {
   normalizeTerminalPasteText,
   planTerminalPaste,
   startsInteractiveScreen,
+  startsInteractiveTmux,
   textDecoder,
   textEncoder,
 } from '../../utils/terminalHelpers.ts';
@@ -326,6 +327,25 @@ export function useTerminalSession(deps: {
       },
     });
     term.open(containerRef.current);
+    // 备用屏（tmux/vim/less 等）的滚轮处理，与 Windows Terminal 对齐：
+    // 1) 未开鼠标上报时由 xterm 的 alt-scroll 翻译成 ↑/↓ 发给远端（tmux copy-mode
+    //    里滚轮即移动光标），不做本地视口滚动，否则会和 tmux 自己的滚动打架；
+    // 2) 关闭备用屏的 scrollOnUserInput：它会把滚轮误当成键入，把视图弹回底部。
+    //    普通屏保持开启，键入时仍会回到提示符。
+    const syncWheelOptions = () => {
+      const isAlt = term.buffer.active.type === 'alternate';
+      const mouseReporting = term.modes.mouseTrackingMode !== 'none';
+      term.options.scrollOnUserInput = !isAlt || mouseReporting;
+      // ponytail: 直接改 xterm 内部 Viewport 选项（与它自己 onProtocolChange 的写法一致），
+      // 升级 xterm 时需复核 _viewport/_scrollableElement 字段名。
+      const viewport = (term as unknown as {
+        _core?: { _viewport?: { _scrollableElement?: { updateOptions?: (o: { handleMouseWheel?: boolean }) => void } } };
+      })._core?._viewport;
+      viewport?._scrollableElement?.updateOptions?.({ handleMouseWheel: !isAlt && !mouseReporting });
+      // 备用屏没有真实回滚（偶尔出现的行是缩窗残留），隐藏滚动条，与 Windows Terminal 一致
+      containerRef.current?.classList.toggle('term-alt-buffer', isAlt);
+    };
+    syncWheelOptions();
     screenScrollbackRef.current.pending = false;
     screenScrollbackRef.current.active = false;
 
@@ -354,6 +374,7 @@ export function useTerminalSession(deps: {
       // 升级 xterm 时需复核该字段名。
       const service = (term as unknown as { _core?: { coreMouseService?: { activeProtocol: string } } })._core?.coreMouseService;
       if (service) service.activeProtocol = MOUSE_PROTOCOL_BY_MODE[want];
+      syncWheelOptions();
     };
     const queueMouseMode = (want: 'vt200' | 'drag' | 'any' | 'none') => {
       pendingMouseMode = want;
@@ -392,9 +413,13 @@ export function useTerminalSession(deps: {
         scheduleLinkUnderlineSync();
       }
     };
+    // tmux 在真实备用屏里承载 shell：识别到 tmux 后备用屏里的回车仍按命令记录；
+    // vim/less 等 TUI 保持跳过。退出备用屏（?1049l，含 detach）时复位。
+    let tmuxActive = false;
     prepareScreenScrollbackRef.current = (command) => {
       if (screenScrollbackRef.current.active) return;
       screenScrollbackRef.current.pending = startsInteractiveScreen(command);
+      if (startsInteractiveTmux(command)) tmuxActive = true;
     };
     const screenAltModeSetDisposable = term.parser.registerCsiHandler({ prefix: '?', final: 'h' }, (params) => {
       const mode = params.length === 1 && typeof params[0] === 'number' ? params[0] : 0;
@@ -410,8 +435,12 @@ export function useTerminalSession(deps: {
     const screenAltModeResetDisposable = term.parser.registerCsiHandler({ prefix: '?', final: 'l' }, (params) => {
       const mode = params.length === 1 && typeof params[0] === 'number' ? params[0] : 0;
       if (mode !== 47 && mode !== 1047 && mode !== 1049) return false;
-      // 已经在 normal buffer 时重复退出同理，直接吞掉，避免无意义的 buffer 激活。
-      if (term.buffer.active.type === 'normal' && !screenScrollbackRef.current.active) return true;
+      tmuxActive = false;
+      // 只有 screen 兼容模式需要拦截退出；普通 TUI（vim/less/top）退出必须放行给 xterm
+      // 切回 normal buffer，否则终端会永久留在备用屏：之后多行粘贴按 TUI 处理（不弹确认框），
+      // 逐行门控又因备用屏跳过提示符检测，表现为每行等满 2.5s，只能重启恢复。
+      // 已经在 normal buffer 的重复退出仍吞掉，避免无意义的 buffer 激活。
+      if (!screenScrollbackRef.current.active) return term.buffer.active.type === 'normal';
       screenScrollbackRef.current.active = false;
       screenScrollbackRef.current.pending = false;
       syncTuiState(false);
@@ -493,7 +522,10 @@ export function useTerminalSession(deps: {
       // 事件，不会再吞掉真正的完成事件导致文件管理器漏刷新。
       // detail.terminalId 是每终端唯一的 sessionId，供门控发送器区分同一服务器
       // 会话的多个终端窗格；sessionId(serverId) 字段保持原语义供文件管理器过滤。
-      if (!awaitingCommandFinishRef.current || alternateBufferActiveRef.current) return;
+      // 只看真实 buffer：screen 兼容模式是 normal buffer（为保留 scrollback 拦截了
+      // 1049h），内层 shell 的提示符仍可识别；若按 alternateBufferActiveRef 跳过，
+      // 多行门控每行都只能等满 2.5s 超时。真正的 TUI（vim/less 等）仍是 alternate。
+      if (!awaitingCommandFinishRef.current || term.buffer.active.type !== 'normal') return;
       const buf = term.buffer.active;
       if (!buf) return;
       const lastLine = buf.getLine(buf.baseY + buf.cursorY);
@@ -523,6 +555,7 @@ export function useTerminalSession(deps: {
     });
     const bufferChangeDisposable = term.buffer.onBufferChange((buffer) => {
       syncTuiState(buffer.type === 'alternate' || screenScrollbackRef.current.active);
+      syncWheelOptions();
     });
     const wheelHandler = (e: WheelEvent) => {
       // 触控板双指滚动打断选区状态防呆：
@@ -539,6 +572,21 @@ export function useTerminalSession(deps: {
       });
     };
     containerRef.current?.addEventListener('wheel', wheelHandler, { passive: true });
+
+    // 外部入口（快捷命令面板等）往会话写命令后，请求把视图落到底部。
+    // 这类入口不走 xterm 的输入链路，拿不到 scrollOnUserInput 的自动回底。
+    const scrollTerminalToBottom = () => {
+      userPinnedRef.current = false;
+      const core = (term as unknown as { _core?: { scrollToBottom?: (disableSmoothScroll?: boolean) => void } })._core;
+      if (core?.scrollToBottom) core.scrollToBottom(true);
+      else term.scrollToBottom();
+    };
+    const handleScrollToBottomRequest = (event: Event) => {
+      const requestSessionId = (event as CustomEvent<{ sessionId?: string }>).detail?.sessionId;
+      if (requestSessionId && requestSessionId !== sessionId) return;
+      scrollTerminalToBottom();
+    };
+    window.addEventListener('terminal-scroll-to-bottom', handleScrollToBottomRequest);
 
     const isClearScreenData = (d: string | Uint8Array) => {
       if (!d) return false;
@@ -568,6 +616,8 @@ export function useTerminalSession(deps: {
         const buf = term.buffer.active;
         const offset = buf.baseY - buf.viewportY;
         term.write(writeData, () => {
+          // 期间视图已不在历史里（用户滚回底部/外部请求回底），不要再用旧偏移拉回去
+          if (!userPinnedRef.current) return;
           const newBuf = term.buffer.active;
           // 只有当 offset 变小（说明 xterm 自动滚动了）才恢复
           if (newBuf.baseY - newBuf.viewportY < offset) {
@@ -947,7 +997,7 @@ export function useTerminalSession(deps: {
       (data) => shellIntegrationHistory.handleMark(data),
     );
 
-    term.onData((data) => {
+    const dataDisposable = term.onData((data) => {
       if ((statusRef.current === 'closed' || statusRef.current === 'error') && (data.includes('\r') || data.includes('\n'))) {
         window.dispatchEvent(new CustomEvent('ssh-reconnect-trigger', { detail: sessionId }));
         return;
@@ -981,7 +1031,9 @@ export function useTerminalSession(deps: {
       // 真正被 shell 执行的命令），可正确捕捉 Tab 补全 / 方向键调历史 /
       // Ctrl+R 等 shell 编辑结果；pendingCmdRef 仅在缓冲读取失败时作兜底。
       if (out.includes('\r') || out.includes('\n')) {
-        if (term.buffer.active.type === 'alternate') {
+        // 备用屏里回车通常不是 shell 命令（vim/less 等 TUI），跳过；
+        // 但 tmux 的备用屏里跑的是 shell，仍要记录。
+        if (term.buffer.active.type === 'alternate' && !tmuxActive) {
           pendingCmdRef.current = '';
           return;
         }
@@ -1009,6 +1061,7 @@ export function useTerminalSession(deps: {
         let cmd = '';
         const buf = term.buffer.active;
         let promptFilteredThisTurn = false;
+        let cursorLineIsShellPrompt = false;
         if (buf) {
           // 长命令在终端里会折行，光标停在最后一段。只读光标行会把历史记成最后一截
           // （如 `--mirror https://…/`），因此先向前跨过 isWrapped 续行，再拼成完整逻辑行。
@@ -1021,6 +1074,7 @@ export function useTerminalSession(deps: {
             const row = buf.getLine(y);
             if (row) text += row.translateToString(y === cursorLine);
           }
+          cursorLineIsShellPrompt = isShellPromptLine(text);
           cmd = extractCommandFromBufferLine(text);
           // 含控制字符（C0 0x00-0x1F / DEL / C1 0x80-0x9F，多为 ANSI 序列残留）
           // 或交互脚本提示：视为无效，回退到逐字符累加。注意保留合法 Unicode
@@ -1033,6 +1087,12 @@ export function useTerminalSession(deps: {
           }
         }
         const pending = pendingCmdRef.current.trim();
+        // tmux 备用屏：只在下述情况记录，避免把 tmux 画面内容当成命令写进历史：
+        //   - 有可见键入（普通输入）；
+        //   - 或光标行确实是 shell 提示符行（粘贴后回车、↑ 调历史时 pending 为空）。
+        if (term.buffer.active.type === 'alternate' && !pending && !cursorLineIsShellPrompt) {
+          return;
+        }
         if (!promptFilteredThisTurn) {
           if (!cmd) {
             cmd = pending;
@@ -1128,6 +1188,7 @@ export function useTerminalSession(deps: {
       mouseModeDisposables.forEach((d) => d.dispose());
       if (mouseModeTimer !== undefined) clearTimeout(mouseModeTimer);
       resizeDisposable.dispose();
+      dataDisposable.dispose();
       try { shellIntegrationDisposable.dispose(); } catch (_) {}
       // 卸载时取消挂起的 OSC 133 兜底落库，避免向已销毁会话派发历史事件
       try { shellIntegrationHistory.dispose(); } catch (_) {}
@@ -1152,6 +1213,7 @@ export function useTerminalSession(deps: {
       cancelPacedPasteRef.current?.cancel();
       cancelPacedPasteRef.current = null;
       if (vpEl) vpEl.removeEventListener('scroll', onTermScroll);
+      window.removeEventListener('terminal-scroll-to-bottom', handleScrollToBottomRequest);
       // 移除 wheel / paste 监听器，避免内存泄漏
       containerRef.current?.removeEventListener('wheel', wheelHandler);
       containerRef.current?.removeEventListener('paste', handleNativePaste, true);
@@ -1312,6 +1374,22 @@ export function useTerminalSession(deps: {
     if (!isActive || !containerRef.current) return;
 
     let resizeTimer: ReturnType<typeof setTimeout> | null = null;
+    const panelTimers = new Set<ReturnType<typeof setTimeout>>();
+    const panelRAFs = new Set<number>();
+    const schedulePanelTimer = (delay: number) => {
+      const timer = setTimeout(() => {
+        panelTimers.delete(timer);
+        safeFit(true);
+      }, delay);
+      panelTimers.add(timer);
+    };
+    const schedulePanelRAF = (callback: () => void) => {
+      const raf = requestAnimationFrame(() => {
+        panelRAFs.delete(raf);
+        callback();
+      });
+      panelRAFs.add(raf);
+    };
     const observer = new ResizeObserver((entries) => {
       for (const entry of entries) {
         if (entry.contentRect.width > 0 && entry.contentRect.height > 0) {
@@ -1337,14 +1415,14 @@ export function useTerminalSession(deps: {
     const handleAIPanelChange = () => {
       // 侧边栏/AI面板展开或收起时，采用多阶段自适应确保尺寸与底部锚定完全就绪
       safeFit(true);
-      requestAnimationFrame(() => {
+      schedulePanelRAF(() => {
         safeFit(true);
-        requestAnimationFrame(() => {
+        schedulePanelRAF(() => {
           safeFit(true);
         });
       });
-      setTimeout(() => safeFit(true), 60);
-      setTimeout(() => safeFit(true), 150);
+      schedulePanelTimer(60);
+      schedulePanelTimer(150);
     };
     window.addEventListener('ai-panel-visibility-changed', handleAIPanelChange);
 
@@ -1352,6 +1430,8 @@ export function useTerminalSession(deps: {
       if (resizeTimer) clearTimeout(resizeTimer);
       if (windowResizeTimer) clearTimeout(windowResizeTimer);
       observer.disconnect();
+      panelTimers.forEach((timer) => clearTimeout(timer));
+      panelRAFs.forEach((raf) => cancelAnimationFrame(raf));
       window.removeEventListener('resize', handleWindowResize);
       window.removeEventListener('ai-panel-visibility-changed', handleAIPanelChange);
     };
@@ -1364,12 +1444,12 @@ export function useTerminalSession(deps: {
     // 多阶段重适应：立即执行、RAF 执行、double-RAF 以及 60ms/150ms/300ms 延迟，
     // 覆盖标签切换后容器 display:flex 恢复、子标签栏渲染以及 CSS 布局完全就绪的各个阶段
     safeFit(true);
+    let raf2: number | null = null;
     const raf1 = requestAnimationFrame(() => {
       safeFit(true);
-      const raf2 = requestAnimationFrame(() => {
+      raf2 = requestAnimationFrame(() => {
         safeFit(true);
       });
-      return () => cancelAnimationFrame(raf2);
     });
     const t1 = setTimeout(() => safeFit(true), 60);
     const t2 = setTimeout(() => safeFit(true), 150);
@@ -1377,6 +1457,7 @@ export function useTerminalSession(deps: {
 
     return () => {
       cancelAnimationFrame(raf1);
+      if (raf2 !== null) cancelAnimationFrame(raf2);
       clearTimeout(t1);
       clearTimeout(t2);
       clearTimeout(t3);

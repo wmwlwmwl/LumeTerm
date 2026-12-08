@@ -139,11 +139,6 @@ export function createLimiter(limit: number): (fn: () => unknown) => Promise<unk
   });
 }
 
-export function runWithLimit(items: unknown[], limit: number, handler: (item: unknown, index: number) => unknown) {
-  const limiter = createLimiter(limit);
-  return Promise.all(items.map((item, index) => limiter(() => handler(item, index))));
-}
-
 export function runWithLimitSettled<T>(items: T[], limit: number, handler: (item: T, index: number) => unknown): Promise<PromiseSettledResult<unknown>[]> {
   const limiter = createLimiter(limit);
   return Promise.all(items.map((item, index) => limiter(() => handler(item, index))

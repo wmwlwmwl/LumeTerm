@@ -264,6 +264,7 @@ export function useProbePanel({
         netDownTotal: data.network?.downloadTotal || 0,
         networkInterfaces: data.network?.interfaces || [],
         processes: data.processes || [],
+        memProcesses: data.memProcesses || [],
       };
       const prevHist = histRef.current || createEmptyHist();
       const nextHist: ProbeHist = {

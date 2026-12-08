@@ -3,6 +3,7 @@ import type React from 'react';
 import * as AppGo from '../../../wailsjs/go/wailsapp/App.js';
 import { useTranslation } from '../../i18n.ts';
 import { warnDev } from '../../utils/devLog';
+import { resolveSessionLiveTerminalId } from '../../utils/sessionWorkspace.ts';
 import {
   extractQuickCommandParams,
   fillQuickCommandParams,
@@ -377,9 +378,13 @@ export function useQuickCommands(
     const timestamp = new Date().toISOString();
     if (sendTarget === 'all' && connectedSessions.length > 0) {
       connectedSessions.forEach((s) => {
-        AppGo.WriteTerminal(s.id, finalCmd).catch((err) => {
+        // 根终端可能已被单独关闭，写入必须选该会话仍存活的终端
+        const writeTarget = resolveSessionLiveTerminalId(s);
+        if (!writeTarget) return;
+        AppGo.WriteTerminal(writeTarget, finalCmd).catch((err) => {
           warnDev('WriteTerminal failed:', err);
         });
+        window.dispatchEvent(new CustomEvent('terminal-scroll-to-bottom'));
         window.dispatchEvent(new CustomEvent('ssh-command-history', {
           detail: { sessionId: s.id, command: filled, time: timestamp, source: 'input' },
         }));
@@ -389,6 +394,7 @@ export function useQuickCommands(
       AppGo.WriteTerminal(sessionId, finalCmd).catch((err) => {
         warnDev('WriteTerminal failed:', err);
       });
+      window.dispatchEvent(new CustomEvent('terminal-scroll-to-bottom', { detail: { sessionId } }));
       window.dispatchEvent(new CustomEvent('ssh-command-history', {
         detail: { sessionId: historySessionId || sessionId, command: filled, time: timestamp, source: 'input' },
       }));
@@ -528,9 +534,13 @@ export function useQuickCommands(
     const timestamp = new Date().toISOString();
     if (sendTarget === 'all' && connectedSessions.length > 0) {
       connectedSessions.forEach((s) => {
-        AppGo.WriteTerminal(s.id, finalCmd).catch((err) => {
+        // 根终端可能已被单独关闭，写入必须选该会话仍存活的终端
+        const writeTarget = resolveSessionLiveTerminalId(s);
+        if (!writeTarget) return;
+        AppGo.WriteTerminal(writeTarget, finalCmd).catch((err) => {
           warnDev('WriteTerminal failed:', err);
         });
+        window.dispatchEvent(new CustomEvent('terminal-scroll-to-bottom'));
         window.dispatchEvent(new CustomEvent('ssh-command-history', {
           detail: { sessionId: s.id, command: text, time: timestamp, source: 'input' },
         }));
@@ -540,6 +550,7 @@ export function useQuickCommands(
       AppGo.WriteTerminal(sessionId, finalCmd).catch((err) => {
         warnDev('WriteTerminal failed:', err);
       });
+      window.dispatchEvent(new CustomEvent('terminal-scroll-to-bottom', { detail: { sessionId } }));
       window.dispatchEvent(new CustomEvent('ssh-command-history', {
         detail: { sessionId: historySessionId || sessionId, command: text, time: timestamp, source: 'input' },
       }));

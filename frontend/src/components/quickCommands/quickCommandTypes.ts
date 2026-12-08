@@ -18,11 +18,17 @@ export interface QuickCommandsHandle {
   showCloseConfirm: () => void;
 }
 
+/** 快捷命令可发送的会话（根终端/子终端信息用于解析存活终端） */
+export interface QuickCommandSessionLike {
+  id?: string;
+  terminals?: Array<{ id?: string; label?: string }>;
+}
+
 export interface QuickCommandsProps {
   sessionId: string;
   historySessionId?: string;
   addToast?: (message: string | Error, type?: string, duration?: number, actions?: unknown[]) => number;
-  connectedSessions?: Array<{ id: string }>;
+  connectedSessions?: QuickCommandSessionLike[];
   onClose?: () => void;
 }
 

@@ -1,6 +1,6 @@
 import { useMemo, type Dispatch, type SetStateAction } from 'react';
 import ProbePanel, { type ProbeSnapshot } from '../ProbePanel.tsx';
-import { isUnsupportedMonitorSession, type SessionLike, type WorkspaceContentTab } from '../../utils/sessionWorkspace.ts';
+import { isUnsupportedMonitorSession, resolveSessionLiveTerminalId, type SessionLike, type WorkspaceContentTab } from '../../utils/sessionWorkspace.ts';
 
 export interface AppProbePanelHostProps {
   sessions: SessionLike[];
@@ -45,6 +45,8 @@ export default function AppProbePanelHost({
     >
       {probeSessions.map((s) => {
         const isPanelActive = !probePanelCollapsed && activeSessionId === s.id;
+        // 根终端被单独关闭后 session.id 不再是后端存活终端，改用会话内仍存活的终端
+        const liveTerminalId = resolveSessionLiveTerminalId(s) || String(s.id || '');
         return (
           <div
             key={`probe-panel-${s.id}`}
@@ -55,7 +57,7 @@ export default function AppProbePanelHost({
             }}
           >
             <ProbePanel
-              sessionId={s.id || ''}
+              sessionId={liveTerminalId}
               serverId={String(s.serverId || s.id || '')}
               host={String(s.host || '')}
               addToast={addToast}
@@ -67,7 +69,7 @@ export default function AppProbePanelHost({
               onEnable={() => setMonitoringEnabled(prev => ({ ...prev, [s.id || '']: true }))}
               onShowAllProcesses={() => setContentTab('process')}
               onShowNetworkDetails={() => setContentTab('network')}
-              onOpenPortForward={() => openPortForwardDialog(s.id || '', null, 'new')}
+              onOpenPortForward={() => openPortForwardDialog(liveTerminalId, null, 'new')}
             />
           </div>
         );

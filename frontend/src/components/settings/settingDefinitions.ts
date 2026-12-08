@@ -1,6 +1,11 @@
 // 桥接模块（自 .js 收编后类型化）：设置树定义与注册表构建
 import type { I18nKey } from '../../i18n.ts'
 import type { SettingsDefinitionNode } from './SharedComponents.tsx'
+import {
+  DOWNLOAD_RENAME_SUFFIX_RANDOM,
+  DOWNLOAD_RENAME_SUFFIX_SEQUENCE,
+  DOWNLOAD_RENAME_SUFFIX_TIMESTAMP,
+} from '../../utils/fileManagerTransfer.ts'
 
 
 /** 设置节点（宽松形状：config/extra 任意字段透传；含 normalize 产出字段） */
@@ -331,9 +336,9 @@ const settingsTreeSource = rootNode(
         ]),
         conditionalNode('fileManager.conditional.download-conflict-rename', { field: 'fileManager.download-conflict', equals: 'auto_rename' }, [
           fieldGroupNode('fileManager.rename-suffix', 'renameSuffix', '自动重命名后缀', '', [
-            optionNode('fileManager.timestamp-suffix', 'timestampSuffix', '高精度时间戳', '格式：name_yyyymmdd_hhmmss_nnnnnnnnn.ext', { value: 'timestamp' }),
-            optionNode('fileManager.random-suffix', 'randomSuffix', '随机数', '格式：name_ab12cd34.ext', { value: 'random' }),
-            optionNode('fileManager.sequence-suffix', 'sequenceSuffix', '顺序号 +1', '格式：name_1.ext、name_2.ext，自动在已有最大序号上加 1', { value: 'sequence' }),
+            optionNode('fileManager.timestamp-suffix', 'timestampSuffix', '高精度时间戳', '格式：name_yyyymmdd_hhmmss_nnnnnnnnn.ext', { value: DOWNLOAD_RENAME_SUFFIX_TIMESTAMP }),
+            optionNode('fileManager.random-suffix', 'randomSuffix', '随机数', '格式：name_ab12cd34.ext', { value: DOWNLOAD_RENAME_SUFFIX_RANDOM }),
+            optionNode('fileManager.sequence-suffix', 'sequenceSuffix', '顺序号 +1', '格式：name_1.ext、name_2.ext，自动在已有最大序号上加 1', { value: DOWNLOAD_RENAME_SUFFIX_SEQUENCE }),
           ], { control: 'radio-group', stateKey: 'fileManagerDownloadRenameSuffixMode' }),
         ]),
         fieldNode('fileManager.download-default-dir', 'downloadDefaultDir', '下载默认保存位置', '支持变量：{value}（程序所在目录）', { control: 'input', stateKey: 'fileManagerDownloadDefaultDir' }),

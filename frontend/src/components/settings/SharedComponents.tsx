@@ -35,13 +35,6 @@ export function SettingsTabRoot({ children, gap = SETTINGS_TAB_GAP, style = {} }
   return <div className="flex flex-col" style={{ gap, ...style }}>{children}</div>;
 }
 
-export interface SettingsSectionProps {
-  definition?: SettingsDefinitionNode;
-  children?: React.ReactNode;
-  style?: React.CSSProperties;
-}
-
-
 interface SettingsSectionTitleProps {
   children?: React.ReactNode;
   definition?: SettingsDefinitionNode;

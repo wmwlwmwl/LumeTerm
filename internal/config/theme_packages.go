@@ -8,6 +8,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"lumeterm/internal/atomicfile"
 )
 
 const themePackageSchemaVersion = 1
@@ -230,8 +232,8 @@ func buildBaseThemeTokens(modeHint string, accent string) map[string]string {
 			"borderFocus":    accent,
 			"textPrimary":    "#111827",
 			"textSecondary":  "#334155",
-			"textTertiary":   "#526176",
-			"textMuted":      "#6b7a8f",
+			"textTertiary":   "#475569",
+			"textMuted":      "#4f5f75",
 			"probeLabel":     "#1f2937",
 			"probeDetail":    "#334155",
 			"probeFaint":     "#526176",
@@ -267,9 +269,9 @@ func buildBaseThemeTokens(modeHint string, accent string) map[string]string {
 		"borderSubtle":   "rgba(72, 86, 110, 0.32)",
 		"borderFocus":    accent,
 		"textPrimary":    "#eef3f9",
-		"textSecondary":  "#c8d1dd",
-		"textTertiary":   "#a0aabc",
-		"textMuted":      "#7a8698",
+		"textSecondary":  "#d5dee9",
+		"textTertiary":   "#b4c0d0",
+		"textMuted":      "#9daabd",
 		"probeLabel":     "#d8e0ea",
 		"probeDetail":    "#b9c4d2",
 		"probeFaint":     "#93a0b2",
@@ -982,7 +984,7 @@ func (c *ConfigManager) ensureBuiltinThemePackagesDirectory() (string, error) {
 			return "", err
 		}
 		targetPath := filepath.Join(targetDirectory, item.ID+".json")
-		if err := atomicWriteFile(targetPath, data, 0o644); err != nil {
+		if err := atomicfile.Write(targetPath, data, 0o644); err != nil {
 			return "", err
 		}
 	}
@@ -1191,7 +1193,7 @@ func (c *ConfigManager) ImportThemePackageFiles(paths []string) ([]ThemePackageS
 			return nil, err
 		}
 		targetPath := filepath.Join(userDirectory, fileName)
-		if err := atomicWriteFile(targetPath, data, 0o644); err != nil {
+		if err := atomicfile.Write(targetPath, data, 0o644); err != nil {
 			return nil, err
 		}
 		summary, err := readThemePackageSummaryFromFile(targetPath, "user")
@@ -1473,7 +1475,7 @@ func (c *ConfigManager) CopyThemePackageToMode(themeID string, targetMode string
 		return ThemePackageSummary{}, err
 	}
 	targetPath := filepath.Join(userDirectory, copied.ID+".json")
-	if err := atomicWriteFile(targetPath, data, 0o644); err != nil {
+	if err := atomicfile.Write(targetPath, data, 0o644); err != nil {
 		return ThemePackageSummary{}, err
 	}
 	return readThemePackageSummaryFromFile(targetPath, "user")

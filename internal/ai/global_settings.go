@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"lumeterm/internal/aitypes"
+	"lumeterm/internal/atomicfile"
 )
 
 // Types and normalization/persistence helpers live in internal/aitypes so that
@@ -64,7 +65,7 @@ func (c *configBridge) SaveAIProxyNodes(nodes []AIProxyNode) error {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return atomicWriteFile(c.aiProxyNodesPath(), data, 0600)
+	return atomicfile.Write(c.aiProxyNodesPath(), data, 0600)
 }
 
 func (c *configBridge) GetAIGlobalSettings() AIGlobalSettings {
@@ -113,7 +114,7 @@ func (c *configBridge) SaveAIGlobalSettings(settings AIGlobalSettings) error {
 	if err != nil {
 		return err
 	}
-	if err := atomicWriteFile(c.aiGlobalSettingsPath(), settingsData, 0600); err != nil {
+	if err := atomicfile.Write(c.aiGlobalSettingsPath(), settingsData, 0600); err != nil {
 		return err
 	}
 	if retentionCountChanged {

@@ -424,8 +424,8 @@ function buildBaseThemeTokens(modeHint: unknown, accent: string): Record<string,
       borderFocus: accent,
       textPrimary: '#111827',
       textSecondary: '#334155',
-      textTertiary: '#526176',
-      textMuted: '#6b7a8f',
+      textTertiary: '#475569',
+      textMuted: '#4f5f75',
       probeLabel: '#1f2937',
       probeDetail: '#334155',
       probeFaint: '#526176',
@@ -461,9 +461,9 @@ function buildBaseThemeTokens(modeHint: unknown, accent: string): Record<string,
     borderSubtle: 'rgba(72, 86, 110, 0.32)',
     borderFocus: accent,
     textPrimary: '#eef3f9',
-    textSecondary: '#c8d1dd',
-    textTertiary: '#a0aabc',
-    textMuted: '#7a8698',
+    textSecondary: '#d5dee9',
+    textTertiary: '#b4c0d0',
+    textMuted: '#9daabd',
     probeLabel: '#d8e0ea',
     probeDetail: '#b9c4d2',
     probeFaint: '#93a0b2',
@@ -533,9 +533,9 @@ function buildDerivedComponentDefaults(
     rowHoverBg: isLight ? 'rgba(37, 99, 235, 0.08)' : 'rgba(77, 158, 255, 0.08)',
     selectedRowBg: isLight ? 'rgba(37, 99, 235, 0.16)' : 'rgba(77, 158, 255, 0.16)',
     textColor: tokens.textPrimary || (isLight ? '#111827' : '#eef3f9'),
-    secondaryTextColor: tokens.textSecondary || (isLight ? '#334155' : '#c8d1dd'),
-    mutedTextColor: tokens.textMuted || (isLight ? '#6b7a8f' : '#7a8698'),
-    headerTextColor: tokens.textTertiary || (isLight ? '#526176' : '#a0aabc'),
+    secondaryTextColor: tokens.textSecondary || (isLight ? '#334155' : '#d5dee9'),
+    mutedTextColor: tokens.textMuted || (isLight ? '#4f5f75' : '#9daabd'),
+    headerTextColor: tokens.textTertiary || (isLight ? '#475569' : '#b4c0d0'),
     pathBg: tokens.surfaceSunken || (isLight ? '#e9ecef' : '#1b2230'),
     pathTextColor: tokens.textPrimary || (isLight ? '#111827' : '#eef3f9'),
     folderTextColor: tokens.accent || (isLight ? '#2563eb' : '#4d9eff'),
@@ -550,8 +550,8 @@ function buildDerivedComponentDefaults(
     panelBg: tokens.surfaceOverlay || tokens.surfaceRaised || (isLight ? '#ffffff' : '#1a2130'),
     borderColor: tokens.borderSubtle || (isLight ? 'rgba(28, 35, 45, 0.10)' : 'rgba(72, 86, 110, 0.32)'),
     textColor: tokens.textPrimary || (isLight ? '#111827' : '#eef3f9'),
-    secondaryTextColor: tokens.textSecondary || (isLight ? '#334155' : '#c8d1dd'),
-    mutedTextColor: tokens.textMuted || (isLight ? '#6b7a8f' : '#7a8698'),
+    secondaryTextColor: tokens.textSecondary || (isLight ? '#334155' : '#d5dee9'),
+    mutedTextColor: tokens.textMuted || (isLight ? '#4f5f75' : '#9daabd'),
     inputBg: tokens.surfaceSunken || (isLight ? '#e9ecef' : '#1b2230'),
     inputBorderColor: tokens.border || (isLight ? 'rgba(28, 35, 45, 0.14)' : 'rgba(72, 86, 110, 0.55)'),
     menuBg: tokens.surfaceOverlay || tokens.surfaceRaised || (isLight ? '#ffffff' : '#1a2130'),
@@ -570,10 +570,10 @@ function buildDerivedComponentDefaults(
     cardBg: tokens.surfaceOverlay || tokens.surfaceRaised || (isLight ? '#ffffff' : '#1a2130'),
     borderColor: tokens.borderSubtle || (isLight ? 'rgba(28, 35, 45, 0.10)' : 'rgba(72, 86, 110, 0.32)'),
     titleColor: tokens.textPrimary || (isLight ? '#111827' : '#eef3f9'),
-    secondaryTextColor: tokens.textSecondary || (isLight ? '#334155' : '#c8d1dd'),
-    mutedTextColor: tokens.textMuted || (isLight ? '#6b7a8f' : '#7a8698'),
+    secondaryTextColor: tokens.textSecondary || (isLight ? '#334155' : '#d5dee9'),
+    mutedTextColor: tokens.textMuted || (isLight ? '#4f5f75' : '#9daabd'),
     buttonBg: tokens.surfaceHover || (isLight ? '#e2e6eb' : '#243042'),
-    buttonTextColor: tokens.textSecondary || (isLight ? '#334155' : '#c8d1dd'),
+    buttonTextColor: tokens.textSecondary || (isLight ? '#334155' : '#d5dee9'),
     progressTrackColor: tokens.borderSubtle || (isLight ? 'rgba(28, 35, 45, 0.10)' : 'rgba(72, 86, 110, 0.32)'),
     shadow: isLight
       ? '0 8px 32px rgba(15, 23, 42, 0.12), 0 2px 8px rgba(15, 23, 42, 0.06)'
@@ -1108,10 +1108,6 @@ export function listThemePackages(): ThemePackage[] {
   return themePackagesCache.map((item) => ({ ...item }));
 }
 
-export function getThemeComponentTheme(name: string): ThemeComponentStyle {
-  return getResolvedThemeComponentTheme(getActiveThemePackage(), String(name || '').trim());
-}
-
 export function setThemeToolPreviewPackage(record: unknown): void {
   const normalized = normalizeThemePackageRecord(record);
   if (!normalized) {
@@ -1228,7 +1224,7 @@ export function getTerminalTheme(): TerminalTheme {
   const raised = tokens.surfaceRaised || '#ffffff';
   const sunken = tokens.surfaceSunken || '#e9ecef';
   const textPrimary = tokens.textPrimary || '#111827';
-  const textMuted = tokens.textMuted || '#6b7a8f';
+  const textMuted = tokens.textMuted || '#4f5f75';
   const borderSubtle = tokens.borderSubtle || 'rgba(28, 35, 45, 0.10)';
   const border = tokens.border || 'rgba(28, 35, 45, 0.14)';
   return {

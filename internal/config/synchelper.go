@@ -14,6 +14,7 @@ import (
 	"time"
 
 	aitypes "lumeterm/internal/aitypes"
+	"lumeterm/internal/atomicfile"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
@@ -681,7 +682,7 @@ func (c *ConfigManager) syncFromProvider(s RemoteStorage, maxBackups int, passwo
 	mergedQuickCmds := localQuickCmds
 	if remoteSnap.HasQuickCommands {
 		mergedQuickCmds = c.mergeQuickCommands(localQuickCmds, remoteSnap.QuickCommands, lastSyncTime)
-		if err := atomicWriteFile(c.quickCmdFile, []byte(mergedQuickCmds), 0600); err != nil {
+		if err := atomicfile.Write(c.quickCmdFile, []byte(mergedQuickCmds), 0600); err != nil {
 			log.Printf("[syncFromProvider] failed to write quick commands: %v", err)
 		}
 	}
@@ -1302,7 +1303,7 @@ func (c *ConfigManager) autoSyncProvider(s RemoteStorage, maxBackups int, provid
 			// ponytail: 已持写锁，不能再调 loadRawFile（它会 RLock 自死锁），直接 os.ReadFile
 			data, _ := os.ReadFile(c.quickCmdFile)
 			if quickCmdsEqual(string(data), localQuickCmds) {
-				atomicWriteFile(c.quickCmdFile, []byte(mergedQuickCmds), 0600)
+				atomicfile.Write(c.quickCmdFile, []byte(mergedQuickCmds), 0600)
 			}
 		}
 		c.mu.Unlock()
@@ -1352,7 +1353,7 @@ func (c *ConfigManager) autoSyncProvider(s RemoteStorage, maxBackups int, provid
 
 	// 仅在本轮没有生成新本地快照时，才用较新的远端时间校准本地时间戳。
 	if !syncTimeUpdated && remoteSnapTime > localSnapTime {
-		atomicWriteFile(c.syncTimeFile, []byte(fmt.Sprintf("%d", remoteSnapTime)), 0600)
+		atomicfile.Write(c.syncTimeFile, []byte(fmt.Sprintf("%d", remoteSnapTime)), 0600)
 	}
 	c.recordSyncCompleted(provider)
 
@@ -2197,7 +2198,7 @@ func (c *ConfigManager) persistSyncSnapshot(snap *SyncSnapshot) error {
 		c.mu.Unlock()
 		return fmt.Errorf("保存凭据失败：%w", err)
 	}
-	if err := atomicWriteFile(c.quickCmdFile, []byte(snap.QuickCommands), 0600); err != nil {
+	if err := atomicfile.Write(c.quickCmdFile, []byte(snap.QuickCommands), 0600); err != nil {
 		c.mu.Unlock()
 		return fmt.Errorf("保存快捷命令失败：%w", err)
 	}
@@ -2219,7 +2220,7 @@ func (c *ConfigManager) persistSyncSnapshot(snap *SyncSnapshot) error {
 	if err := c.SaveAIProxyNodes(snap.ProxyNodes); err != nil {
 		return fmt.Errorf("保存 AI 代理节点失败：%w", err)
 	}
-	if err := atomicWriteFile(c.syncTimeFile, []byte(fmt.Sprintf("%d", snap.SnapshotTime)), 0600); err != nil {
+	if err := atomicfile.Write(c.syncTimeFile, []byte(fmt.Sprintf("%d", snap.SnapshotTime)), 0600); err != nil {
 		return fmt.Errorf("保存同步时间失败：%w", err)
 	}
 	return nil
@@ -2693,7 +2694,7 @@ func (c *ConfigManager) restoreSnapshotToLocal(snap *SyncSnapshot) {
 	}
 	c.mu.Unlock()
 	if snap.HasQuickCommands {
-		if err := atomicWriteFile(c.quickCmdFile, []byte(snap.QuickCommands), 0600); err != nil {
+		if err := atomicfile.Write(c.quickCmdFile, []byte(snap.QuickCommands), 0600); err != nil {
 			log.Printf("[restoreSnapshotToLocal] failed to write quick commands: %v", err)
 		}
 	}
@@ -2730,7 +2731,7 @@ func (c *ConfigManager) restoreFromProvider(s RemoteStorage, filename string, ma
 	restoreTime := time.Now().UnixMilli()
 	markSnapshotRestored(snap, restoreTime)
 	c.restoreSnapshotToLocal(snap)
-	atomicWriteFile(c.syncTimeFile, []byte(fmt.Sprintf("%d", restoreTime)), 0600)
+	atomicfile.Write(c.syncTimeFile, []byte(fmt.Sprintf("%d", restoreTime)), 0600)
 	c.saveLastSyncTime(provider, restoreTime-1)
 	if _, err := c.backupConnections(s, maxBackups); err != nil {
 		return err
