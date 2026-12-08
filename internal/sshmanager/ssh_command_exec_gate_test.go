@@ -1,8 +1,11 @@
 package sshmanager
 
 import (
+	"context"
 	"encoding/base64"
+	"errors"
 	"regexp"
+	"strings"
 	"testing"
 	"time"
 
@@ -76,14 +79,14 @@ type execTestCallResult struct {
 
 func TestAcquireTerminalExecGateSerializesSameTerminal(t *testing.T) {
 	manager, _ := newExecTestManager("t1")
-	_, releaseFirst, _, _, err := manager.acquireTerminalExecGate("t1", nil, nil, nil)
+	_, releaseFirst, _, _, err := manager.acquireTerminalExecGate(context.Background(), "t1", nil, nil, nil)
 	if err != nil {
 		t.Fatalf("获取执行令牌失败: %v", err)
 	}
 
 	acquired := make(chan func(), 1)
 	go func() {
-		_, release, _, _, acquireErr := manager.acquireTerminalExecGate("t1", nil, nil, nil)
+		_, release, _, _, acquireErr := manager.acquireTerminalExecGate(context.Background(), "t1", nil, nil, nil)
 		if acquireErr != nil {
 			acquired <- nil
 			return
@@ -110,7 +113,7 @@ func TestAcquireTerminalExecGateSerializesSameTerminal(t *testing.T) {
 
 func TestAcquireTerminalExecGateAllowsDifferentTerminalsOnSameConnection(t *testing.T) {
 	manager, _ := newExecTestManager("t1", "t2")
-	_, releaseFirst, _, _, err := manager.acquireTerminalExecGate("t1", nil, nil, nil)
+	_, releaseFirst, _, _, err := manager.acquireTerminalExecGate(context.Background(), "t1", nil, nil, nil)
 	if err != nil {
 		t.Fatalf("获取执行令牌失败: %v", err)
 	}
@@ -118,7 +121,7 @@ func TestAcquireTerminalExecGateAllowsDifferentTerminalsOnSameConnection(t *test
 
 	done := make(chan error, 1)
 	go func() {
-		_, release, _, _, acquireErr := manager.acquireTerminalExecGate("t2", nil, nil, nil)
+		_, release, _, _, acquireErr := manager.acquireTerminalExecGate(context.Background(), "t2", nil, nil, nil)
 		if acquireErr == nil {
 			release()
 		}
@@ -136,7 +139,7 @@ func TestAcquireTerminalExecGateAllowsDifferentTerminalsOnSameConnection(t *test
 
 func TestAcquireTerminalExecGateHonorsTerminateWhileQueued(t *testing.T) {
 	manager, _ := newExecTestManager("t1")
-	_, releaseFirst, _, _, err := manager.acquireTerminalExecGate("t1", nil, nil, nil)
+	_, releaseFirst, _, _, err := manager.acquireTerminalExecGate(context.Background(), "t1", nil, nil, nil)
 	if err != nil {
 		t.Fatalf("获取执行令牌失败: %v", err)
 	}
@@ -149,7 +152,7 @@ func TestAcquireTerminalExecGateHonorsTerminateWhileQueued(t *testing.T) {
 	}
 	result := make(chan outcome, 1)
 	go func() {
-		_, _, action, _, acquireErr := manager.acquireTerminalExecGate("t1", control, nil, nil)
+		_, _, action, _, acquireErr := manager.acquireTerminalExecGate(context.Background(), "t1", control, nil, nil)
 		result <- outcome{action: action, err: acquireErr}
 	}()
 
@@ -169,7 +172,7 @@ func TestAcquireTerminalExecGateHonorsTerminateWhileQueued(t *testing.T) {
 
 func TestAcquireTerminalExecGateHonorsReassignWhileQueued(t *testing.T) {
 	manager, _ := newExecTestManager("t1", "t2")
-	_, releaseFirst, _, _, err := manager.acquireTerminalExecGate("t1", nil, nil, nil)
+	_, releaseFirst, _, _, err := manager.acquireTerminalExecGate(context.Background(), "t1", nil, nil, nil)
 	if err != nil {
 		t.Fatalf("获取执行令牌失败: %v", err)
 	}
@@ -182,7 +185,7 @@ func TestAcquireTerminalExecGateHonorsReassignWhileQueued(t *testing.T) {
 	}
 	result := make(chan outcome, 1)
 	go func() {
-		_, _, _, next, acquireErr := manager.acquireTerminalExecGate("t1", nil, reassign, nil)
+		_, _, _, next, acquireErr := manager.acquireTerminalExecGate(context.Background(), "t1", nil, reassign, nil)
 		result <- outcome{next: next, err: acquireErr}
 	}()
 
@@ -202,7 +205,7 @@ func TestAcquireTerminalExecGateHonorsReassignWhileQueued(t *testing.T) {
 
 func TestAcquireTerminalExecGateFollowsReplacedSession(t *testing.T) {
 	manager, _ := newExecTestManager("t1")
-	_, releaseOld, _, _, err := manager.acquireTerminalExecGate("t1", nil, nil, nil)
+	_, releaseOld, _, _, err := manager.acquireTerminalExecGate(context.Background(), "t1", nil, nil, nil)
 	if err != nil {
 		t.Fatalf("获取执行令牌失败: %v", err)
 	}
@@ -219,7 +222,7 @@ func TestAcquireTerminalExecGateFollowsReplacedSession(t *testing.T) {
 	}
 	result := make(chan outcome, 1)
 	go func() {
-		session, release, _, _, acquireErr := manager.acquireTerminalExecGate("t1", nil, nil, nil)
+		session, release, _, _, acquireErr := manager.acquireTerminalExecGate(context.Background(), "t1", nil, nil, nil)
 		result <- outcome{session: session, release: release, err: acquireErr}
 	}()
 
@@ -240,9 +243,65 @@ func TestAcquireTerminalExecGateFollowsReplacedSession(t *testing.T) {
 	}
 }
 
+func TestControlledCommandDoesNotWriteToReplacement(t *testing.T) {
+	for _, afterWrite := range []bool{false, true} {
+		name := "命令写入前替换"
+		if afterWrite {
+			name = "终止前替换"
+		}
+		t.Run(name, func(t *testing.T) {
+			manager, stdins := newExecTestManager("t1")
+			session := manager.sessions["t1"]
+			replacement := &SessionData{Stdin: &execTestStdin{writes: make(chan string, 1)}}
+			replace := func() {
+				manager.mu.Lock()
+				manager.sessions["t1"] = replacement
+				manager.mu.Unlock()
+			}
+			control := make(chan aitypes.ToolExecutionAction, 1)
+			var onQueued, onStarted func()
+			var onOutput func(string)
+			if afterWrite {
+				onOutput = func(string) {
+					replace()
+					control <- aitypes.ToolExecutionActionTerminate
+				}
+			} else {
+				session.RemoteHistoryActive = true
+				onQueued = func() { manager.markInteractiveSessionPromptReady("t1", session) }
+				onStarted = replace
+			}
+
+			done := make(chan error, 1)
+			go func() {
+				_, _, err := manager.ExecuteCommandInTerminalControlled("t1", "echo test", "", false, "", "cmd", time.Second, control, nil, onQueued, onStarted, onOutput)
+				done <- err
+			}()
+			if afterWrite {
+				waitForExecTestWrite(t, stdins["t1"].writes)
+				manager.emitSessionOutput("t1", session, []byte("running\n"))
+			}
+			select {
+			case err := <-done:
+				if !afterWrite && !errors.Is(err, errTerminalSessionChanged) || afterWrite && err != nil {
+					t.Fatalf("终端替换后的返回错误不符合预期: %v", err)
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatal("终端替换后命令未返回")
+			}
+			select {
+			case data := <-replacement.Stdin.(*execTestStdin).writes:
+				t.Fatalf("旧调用写入了新终端: %q", data)
+			default:
+			}
+		})
+	}
+}
+
 func TestExecuteCommandInTerminalSerializesSameTerminal(t *testing.T) {
 	manager, stdins := newExecTestManager("t1")
 	stdin := stdins["t1"]
+	session := manager.sessions["t1"]
 
 	first := make(chan execTestCallResult, 1)
 	go func() {
@@ -262,9 +321,9 @@ func TestExecuteCommandInTerminalSerializesSameTerminal(t *testing.T) {
 	case <-time.After(300 * time.Millisecond):
 	}
 
-	manager.emitSessionOutput("t1", []byte("first output\n"+endFirst+"\n"))
+	manager.emitSessionOutput("t1", session, []byte("first output\n"+endFirst+"\n"))
 	endSecond := extractExecTestEndMarker(t, waitForExecTestWrite(t, stdin.writes))
-	manager.emitSessionOutput("t1", []byte("second output\n"+endSecond+"\n"))
+	manager.emitSessionOutput("t1", session, []byte("second output\n"+endSecond+"\n"))
 
 	for name, channel := range map[string]<-chan execTestCallResult{"first": first, "second": second} {
 		select {
@@ -278,18 +337,152 @@ func TestExecuteCommandInTerminalSerializesSameTerminal(t *testing.T) {
 	}
 }
 
+func TestControlledCommandReleasesGateWhenMarkerSpansHandoff(t *testing.T) {
+	manager, stdins := newExecTestManager("t1")
+	session := manager.sessions["t1"]
+	session.RemoteHistoryActive, session.PromptReady = true, true
+	control := make(chan aitypes.ToolExecutionAction, 1)
+	first := make(chan aitypes.ToolExecutionAction, 1)
+	go func() {
+		_, action, _ := manager.ExecuteCommandInTerminalControlled("t1", "long task", "", false, "", "cmd", 5*time.Second, control, nil, nil, nil, func(string) {
+			control <- aitypes.ToolExecutionActionContinue
+		})
+		first <- action
+	}()
+	endMarker := extractExecTestEndMarker(t, waitForExecTestWrite(t, stdins["t1"].writes))
+	split := len(endMarker) / 2
+	manager.emitSessionOutput("t1", session, []byte("running\n"+endMarker[:split]))
+	select {
+	case action := <-first:
+		if action != aitypes.ToolExecutionActionContinue || len(session.execGate) != 1 {
+			t.Fatalf("转入后台后应保留令牌，实际动作: %v", action)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("命令未转入后台")
+	}
+	manager.emitSessionOutput("t1", session, []byte(endMarker[split:]+"\n"))
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := manager.ExecuteCommandInTerminal("t1", "echo two", "", false, "", "cmd", 5*time.Second)
+		done <- err
+	}()
+	marker := extractExecTestEndMarker(t, waitForExecTestWrite(t, stdins["t1"].writes))
+	manager.emitSessionOutput("t1", session, []byte(marker))
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("结束标记匹配后下一条命令失败: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("下一条命令未结束")
+	}
+}
+
+func TestControlledCommandCancellationWhileWaiting(t *testing.T) {
+	for _, name := range []string{"执行令牌", "终端空闲"} {
+		t.Run(name, func(t *testing.T) {
+			manager, stdins := newExecTestManager("t1")
+			session := manager.sessions["t1"]
+			var release func()
+			if name == "执行令牌" {
+				var err error
+				_, release, _, _, err = manager.acquireTerminalExecGate(context.Background(), "t1", nil, nil, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer release()
+			} else {
+				session.RemoteHistoryActive = true
+				defer manager.markInteractiveSessionPromptReady("t1", session)
+			}
+
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			done := make(chan error, 1)
+			go func() {
+				_, _, err := manager.ExecuteCommandInTerminalControlledContext(ctx, "t1", "echo canceled", "", false, "", "cmd", 5*time.Second, nil, nil, cancel, nil, nil)
+				done <- err
+			}()
+			select {
+			case err := <-done:
+				if !errors.Is(err, context.Canceled) {
+					t.Fatalf("排队取消应返回取消错误: %v", err)
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatal("排队取消后未及时返回")
+			}
+			if release != nil {
+				if len(session.execGate) != 1 {
+					t.Fatal("取消等待者不应归还正在使用的执行令牌")
+				}
+				release()
+			}
+			if len(session.execGate) != 0 || len(stdins["t1"].writes) != 0 {
+				t.Fatal("取消的命令不应占用执行令牌或写入终端")
+			}
+		})
+	}
+}
+
+func TestControlledCommandCancellationAfterWrite(t *testing.T) {
+	manager, stdins := newExecTestManager("t1")
+	session := manager.sessions["t1"]
+	writes := stdins["t1"].writes
+	defer manager.Disconnect("t1")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	done := make(chan error, 1)
+	go func() {
+		_, _, err := manager.ExecuteCommandInTerminalControlledContext(ctx, "t1", "long task", "", false, "", "cmd", 5*time.Second, nil, nil, nil, nil, nil)
+		done <- err
+	}()
+	marker := extractExecTestEndMarker(t, waitForExecTestWrite(t, writes))
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("运行中取消应返回取消错误: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("运行中取消后未及时返回")
+	}
+	if len(writes) != 0 || len(session.execGate) != 1 {
+		t.Fatal("取消不应向终端发送 Ctrl+C 或提前释放执行令牌")
+	}
+
+	manager.emitSessionOutput("t1", session, []byte(marker))
+	waitCtx, stopWaiting := context.WithTimeout(context.Background(), 3*time.Second)
+	defer stopWaiting()
+	_, release, _, _, err := manager.acquireTerminalExecGate(waitCtx, "t1", nil, nil, nil)
+	if err != nil {
+		t.Fatalf("远端命令结束后应可重新取得执行令牌: %v", err)
+	}
+	release()
+}
+
 func TestExecuteCommandInTerminalKeepsTerminalBusyAfterTimeout(t *testing.T) {
 	manager, stdins := newExecTestManager("t1")
 	stdin := stdins["t1"]
+	session := manager.sessions["t1"]
 
-	result, err := manager.ExecuteCommandInTerminal("t1", "long task", "p", false, "/tmp", "cmd", 200*time.Millisecond)
-	if err != nil {
-		t.Fatalf("首条命令调用失败: %v", err)
-	}
-	if !result.TimedOut {
-		t.Fatal("首条命令应按时超时返回")
-	}
+	first := make(chan execTestCallResult, 1)
+	go func() {
+		result, err := manager.ExecuteCommandInTerminal("t1", "long task", "p", false, "/tmp", "cmd", time.Second)
+		first <- execTestCallResult{result: result, err: err}
+	}()
 	endFirst := extractExecTestEndMarker(t, waitForExecTestWrite(t, stdin.writes))
+	split := len(endFirst) / 2
+	manager.emitSessionOutput("t1", session, []byte(endFirst[:split]))
+	select {
+	case got := <-first:
+		if got.err != nil || !got.result.TimedOut || !strings.HasSuffix(got.result.Output, endFirst[:split]) {
+			t.Fatalf("首条命令应在读取半个结束标记后超时: %+v", got)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("首条命令未在超时后返回")
+	}
 
 	second := make(chan execTestCallResult, 1)
 	go func() {
@@ -302,9 +495,9 @@ func TestExecuteCommandInTerminalKeepsTerminalBusyAfterTimeout(t *testing.T) {
 	case <-time.After(300 * time.Millisecond):
 	}
 
-	manager.emitSessionOutput("t1", []byte(endFirst+"\n"))
+	manager.emitSessionOutput("t1", session, []byte(endFirst[split:]+"\n"))
 	endSecond := extractExecTestEndMarker(t, waitForExecTestWrite(t, stdin.writes))
-	manager.emitSessionOutput("t1", []byte(endSecond+"\n"))
+	manager.emitSessionOutput("t1", session, []byte(endSecond+"\n"))
 
 	select {
 	case got := <-second:

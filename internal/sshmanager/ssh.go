@@ -160,7 +160,8 @@ type SessionData struct {
 	Gen uint64
 	// execGate 是受控命令的执行令牌:容量 1,在锁内按需创建。令牌绑定当前实例,
 	// 同一终端同时只允许一条受控命令进入执行区;不同终端(即使共享 SSH 连接)互不阻塞。
-	execGate chan struct{}
+	execGate   chan struct{}
+	outputTaps map[chan []byte]struct{} // 与 execGate 属于同一实例，由 m.mu 保护。
 }
 
 type transferBackend struct {
@@ -835,6 +836,7 @@ func (m *SSHManager) Connect(sessionId string, conn Connection) error {
 				sd.Session.Close()
 			}
 			delete(m.sessions, sessionId)
+			sd.closeOutputTapsLocked()
 			m.rememberClosedTerminal(sessionId, connKey)
 		}
 		if terminals, ok := m.connTerminals[connKey]; ok {
@@ -995,6 +997,7 @@ func (m *SSHManager) setupSession(ctx context.Context, client *ssh.Client, connK
 	var staleStdin io.WriteCloser
 	var staleSession *ssh.Session
 	if stale, ok := m.sessions[sessionId]; ok {
+		stale.closeOutputTapsLocked()
 		staleStdin = stale.Stdin
 		staleSession = stale.Session
 		// 防御性：旧条目挂在另一个 connKey 上（同 id 跨连接重登记，正常 id
@@ -1031,8 +1034,8 @@ func (m *SSHManager) setupSession(ctx context.Context, client *ssh.Client, connK
 	}
 	m.emitSSHChannelUsage(connKey)
 
-	go m.pipeOutput(sessionId, stdout, historyStream)
-	go m.pipeOutput(sessionId, stderr, nil)
+	go m.pipeOutput(sessionId, sd, stdout, historyStream)
+	go m.pipeOutput(sessionId, sd, stderr, nil)
 	go func(expected *ssh.Session) {
 		waitErr := expected.Wait()
 		log.Printf("[disconnect] session.Wait 返回 sessionId=%s err=%v（shell 结束，触发 session_end）", sessionId, waitErr)
@@ -1348,6 +1351,7 @@ func (m *SSHManager) disconnect(sessionId string, expected *SessionData) bool {
 	disconnected = true
 	connKey := s.ConnKey
 	delete(m.sessions, sessionId)
+	s.closeOutputTapsLocked()
 	// 会话关闭时取消该会话绑定的文件操作（压缩/解压/删除等），
 	// 避免远端 shell 命令继续占用失效连接。
 	m.abortSessionFileOperations(sessionId)
@@ -1455,7 +1459,6 @@ func (m *SSHManager) disconnect(sessionId string, expected *SessionData) bool {
 	if clientToClose != nil {
 		closeWithTimeout(clientToClose, 3*time.Second)
 	}
-	m.closeSessionOutputTaps(sessionId)
 	return disconnected
 }
 
@@ -1491,8 +1494,6 @@ func (m *SSHManager) DisconnectAll() {
 		m.Disconnect(id)
 	}
 	m.transferService.Close()
-	// ponytail: 清理输出监听注册表，防止长期运行的桌面应用累积内存
-	sshOutputTapRegistry.Delete(m)
 }
 
 // OpenTerminal 为已有连接创建新的终端通道
@@ -1516,10 +1517,12 @@ func (m *SSHManager) OpenTerminalWithID(sessionId string, preferredId string) (s
 		m.mu.RUnlock()
 		return "", fmt.Errorf("client not found for session")
 	}
-	connKey := existing.ConnKey
-	terminalEncoding := existing.TerminalEncoding
+	groupSessionId := m.parentForSessionIdLocked(sessionId)
 	m.mu.RUnlock()
+	return m.openTerminal(existing, entry.Client, groupSessionId, preferredId)
+}
 
+func (m *SSHManager) openTerminal(anchor *SessionData, client *ssh.Client, groupSessionId string, preferredId string) (string, error) {
 	newId := strings.TrimSpace(preferredId)
 	if newId != "" {
 		if !validTerminalID(newId) {
@@ -1533,9 +1536,9 @@ func (m *SSHManager) OpenTerminalWithID(sessionId string, preferredId string) (s
 		}
 		newId = fmt.Sprintf("term_%x", randomId)
 	}
-	launchCmd, remoteHistoryActive := buildShellLaunchCommand(existing.ShellPath, existing.TerminalInitPath)
+	launchCmd, remoteHistoryActive := buildShellLaunchCommand(anchor.ShellPath, anchor.TerminalInitPath)
 
-	err := m.setupSession(context.Background(), entry.Client, connKey, newId, sessionId, launchCmd, remoteHistoryActive, existing.ShellPath, existing.TerminalInitPath, terminalEncoding)
+	err := m.setupSession(context.Background(), client, anchor.ConnKey, newId, groupSessionId, launchCmd, remoteHistoryActive, anchor.ShellPath, anchor.TerminalInitPath, anchor.TerminalEncoding)
 	if err != nil {
 		return "", err
 	}

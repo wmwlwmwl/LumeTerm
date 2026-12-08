@@ -11,7 +11,7 @@ import (
 type Host interface {
 	RegistryKey() any
 	ListSessionDescriptors() ([]mcpserver.SessionDescriptor, error)
-	ExecuteCommandInTerminalControlled(sessionID string, command string, purpose string, isMutating bool, cwd string, shellType string, timeout time.Duration) (mcpserver.CommandExecutionResult, error)
+	ExecuteCommandInTerminalControlled(ctx context.Context, sessionID string, command string, purpose string, isMutating bool, cwd string, shellType string, timeout time.Duration) (mcpserver.CommandExecutionResult, error)
 	ListDirectoryContext(ctx context.Context, sessionID string, remotePath string) ([]map[string]interface{}, error)
 	ReadTextFileContext(ctx context.Context, sessionID string, remotePath string) (string, error)
 	WriteTextFileContext(ctx context.Context, sessionID string, remotePath string, content string) error
@@ -30,7 +30,7 @@ type Host interface {
 // reporter for UI visibility.
 type CommandCallbackExecutor interface {
 	ExecuteCommandInTerminalControlledCallbacks(
-		sessionID string, command string, purpose string, isMutating bool,
+		ctx context.Context, sessionID string, command string, purpose string, isMutating bool,
 		cwd string, shellType string, timeout time.Duration,
 		onQueued func(), onStarted func(), onOutput func(string),
 	) (mcpserver.CommandExecutionResult, error)

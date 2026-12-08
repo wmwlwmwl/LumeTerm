@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -17,6 +18,7 @@ import (
 )
 
 var lumetermExitCodePattern = regexp.MustCompile(`\[LumeTerm_EXIT_CODE_(\d+)\]`)
+var errTerminalSessionChanged = errors.New("终端已断开或重新连接")
 
 const maxInteractiveCapturedOutputBytes = 1 << 20
 const interactiveIdlePollInterval = 200 * time.Millisecond
@@ -26,7 +28,7 @@ const interactiveIdleGraceDuration = 600 * time.Millisecond
 // 受控命令进入执行区。令牌绑定 *SessionData:同服务器的不同终端各有独立令牌,
 // 互不阻塞;实例被重连替换后等待者会转到新实例,不继承旧实例的占用。
 // control/reassign 可为 nil;排队期间收到终止立即返回,改派到其他终端则放弃当前目标。
-func (m *SSHManager) acquireTerminalExecGate(sessionID string, control <-chan aitypes.ToolExecutionAction, reassign <-chan string, onQueued func()) (*SessionData, func(), aitypes.ToolExecutionAction, string, error) {
+func (m *SSHManager) acquireTerminalExecGate(ctx context.Context, sessionID string, control <-chan aitypes.ToolExecutionAction, reassign <-chan string, onQueued func()) (*SessionData, func(), aitypes.ToolExecutionAction, string, error) {
 	reassignChannel := reassign
 	controlChannel := control
 	queuedNotified := false
@@ -36,6 +38,9 @@ func (m *SSHManager) acquireTerminalExecGate(sessionID string, control <-chan ai
 
 acquireLoop:
 	for {
+		if err := ctx.Err(); err != nil {
+			return nil, nil, aitypes.ToolExecutionActionNone, "", err
+		}
 		m.mu.Lock()
 		sessionData, ok := m.sessions[sessionID]
 		if ok && sessionData != nil && sessionData.execGate == nil {
@@ -48,7 +53,13 @@ acquireLoop:
 		gate := sessionData.execGate
 		for {
 			select {
+			case <-ctx.Done():
+				return nil, nil, aitypes.ToolExecutionActionNone, "", ctx.Err()
 			case gate <- struct{}{}:
+				if err := ctx.Err(); err != nil {
+					<-gate
+					return nil, nil, aitypes.ToolExecutionActionNone, "", err
+				}
 				// 抢占后先处理已经排队的终止/改派,避免把命令落到旧目标上。
 				if action := pollTerminalExecControl(controlChannel); action == aitypes.ToolExecutionActionTerminate {
 					<-gate
@@ -158,17 +169,15 @@ func newTerminalExecRelease(gate chan struct{}) func() {
 // watchTerminalExecutionUntilDone 在命令调用已返回但远端可能仍在运行时继续持有执行令牌,
 // 直到看到本条命令的结束标记、输出关闭或终端实例被替换后才释放,避免下一条受控命令
 // 在同一终端上并发进入执行区。
-func (m *SSHManager) watchTerminalExecutionUntilDone(sessionID string, sessionData *SessionData, release func(), outputChannel <-chan []byte, cancelTap func(), endMarker string) {
+func (m *SSHManager) watchTerminalExecutionUntilDone(sessionID string, sessionData *SessionData, release func(), outputChannel <-chan []byte, cancelTap func(), endMarker string, captured string) {
+	// 结束标记可能跨越前后台交接点，只保留仍能参与匹配的末尾字节。
+	tailLimit := len(endMarker) - 1
+	tail := strings.Clone(captured[max(0, len(captured)-tailLimit):])
 	go func() {
 		defer release()
 		defer cancelTap()
 		ticker := time.NewTicker(interactiveIdlePollInterval)
 		defer ticker.Stop()
-		tailLimit := len(endMarker) - 1
-		if tailLimit < 0 {
-			tailLimit = 0
-		}
-		tail := ""
 		for {
 			select {
 			case chunk, ok := <-outputChannel:
@@ -177,6 +186,7 @@ func (m *SSHManager) watchTerminalExecutionUntilDone(sessionID string, sessionDa
 				}
 				tail += string(chunk)
 				if strings.Contains(tail, endMarker) {
+					m.markInteractiveSessionPromptReady(sessionID, sessionData)
 					return
 				}
 				if len(tail) > tailLimit {
@@ -206,7 +216,7 @@ func (m *SSHManager) ExecuteCommandInTerminal(sessionID string, command string, 
 	if timeout <= 0 {
 		timeout = 5 * time.Minute
 	}
-	sessionData, release, _, _, err := m.acquireTerminalExecGate(sessionID, nil, nil, nil)
+	sessionData, release, _, _, err := m.acquireTerminalExecGate(context.Background(), sessionID, nil, nil, nil)
 	if err != nil {
 		return result, err
 	}
@@ -222,20 +232,26 @@ func (m *SSHManager) ExecuteCommandInTerminal(sessionID string, command string, 
 	}()
 	startMarker := "[LumeTerm_START_" + newCommandExecutionToken() + "]"
 	endMarker := "[LumeTerm_END_" + newCommandExecutionToken() + "]"
-	_, outputChannel, cancel := m.registerSessionOutputTap(sessionID)
+	outputChannel, cancel := m.registerSessionOutputTap(sessionID, sessionData)
 	cancelTap = cancel
-	if _, _, _, err := m.waitForInteractiveSessionIdle(sessionID, nil, nil, outputChannel, nil); err != nil {
+	if _, _, _, err := m.waitForInteractiveSessionIdle(context.Background(), sessionID, sessionData, nil, nil, outputChannel, nil); err != nil {
 		return result, err
 	}
 	drainInteractiveOutputChannel(outputChannel)
-	wrappedCommand, err := m.prepareInteractiveCommandWrapper(sessionID, command, cwd, shellType, startMarker, endMarker)
+	wrappedCommand, err := m.prepareInteractiveCommandWrapper(context.Background(), sessionID, command, cwd, shellType, startMarker, endMarker)
 	if err != nil {
 		return result, err
 	}
 	if !strings.HasSuffix(wrappedCommand, "\n") {
 		wrappedCommand += "\n"
 	}
-	m.WriteBytes(sessionID, []byte(wrappedCommand))
+	if n, err := m.writeTerminalInput(context.Background(), sessionID, sessionData, []byte(wrappedCommand)); err != nil {
+		if n > 0 {
+			m.watchTerminalExecutionUntilDone(sessionID, sessionData, releaseExec, outputChannel, cancelTap, endMarker, "")
+			releaseExec, cancelTap = nil, nil
+		}
+		return result, err
+	}
 	deadline := time.NewTimer(timeout)
 	defer deadline.Stop()
 	var captured strings.Builder
@@ -250,13 +266,16 @@ func (m *SSHManager) ExecuteCommandInTerminal(sessionID string, command string, 
 			completed := strings.Contains(raw, endMarker)
 			if completed || !ok {
 				if completed {
-					m.markInteractiveSessionPromptReady(sessionID)
+					m.markInteractiveSessionPromptReady(sessionID, sessionData)
 				}
 				exitCode, hasExitCode := extractInteractiveExitCode(raw)
 				if hasExitCode {
 					result.ExitCode = &exitCode
 				}
 				result.Output = sanitizeInteractiveCommandOutput(raw, startMarker, endMarker)
+				if !completed {
+					return result, errTerminalSessionChanged
+				}
 				return result, nil
 			}
 		case <-deadline.C:
@@ -268,7 +287,7 @@ func (m *SSHManager) ExecuteCommandInTerminal(sessionID string, command string, 
 			result.TimedOut = true
 			result.Output = sanitizeInteractiveCommandOutput(raw, startMarker, endMarker)
 			// 超时只代表调用返回,远端命令可能仍在跑:继续占用终端直到看到结束标记。
-			m.watchTerminalExecutionUntilDone(sessionID, sessionData, releaseExec, outputChannel, cancelTap, endMarker)
+			m.watchTerminalExecutionUntilDone(sessionID, sessionData, releaseExec, outputChannel, cancelTap, endMarker, raw)
 			releaseExec = nil
 			cancelTap = nil
 			return result, nil
@@ -276,13 +295,15 @@ func (m *SSHManager) ExecuteCommandInTerminal(sessionID string, command string, 
 	}
 }
 
-func (m *SSHManager) waitForInteractiveSessionIdle(sessionID string, control <-chan aitypes.ToolExecutionAction, reassign <-chan string, outputChannel <-chan []byte, onWaitStart func()) (aitypes.ToolExecutionAction, bool, string, error) {
+func (m *SSHManager) waitForInteractiveSessionIdle(ctx context.Context, sessionID string, sessionData *SessionData, control <-chan aitypes.ToolExecutionAction, reassign <-chan string, outputChannel <-chan []byte, onWaitStart func()) (aitypes.ToolExecutionAction, bool, string, error) {
 	waitingNotified := false
 	reassignChannel := reassign
 	graceDeadline := time.Time{}
 
 	waitOnce := func(waitDuration time.Duration) (aitypes.ToolExecutionAction, string, error) {
 		select {
+		case <-ctx.Done():
+			return aitypes.ToolExecutionActionNone, "", ctx.Err()
 		case nextSessionID, ok := <-reassignChannel:
 			if !ok {
 				reassignChannel = nil
@@ -303,7 +324,7 @@ func (m *SSHManager) waitForInteractiveSessionIdle(sessionID string, control <-c
 			return aitypes.ToolExecutionActionNone, "", nil
 		case _, ok := <-outputChannel:
 			if !ok {
-				return aitypes.ToolExecutionActionNone, "", fmt.Errorf("session output unavailable")
+				return aitypes.ToolExecutionActionNone, "", errTerminalSessionChanged
 			}
 			return aitypes.ToolExecutionActionNone, "", nil
 		case <-time.After(waitDuration):
@@ -312,12 +333,15 @@ func (m *SSHManager) waitForInteractiveSessionIdle(sessionID string, control <-c
 	}
 
 	for {
+		if err := ctx.Err(); err != nil {
+			return aitypes.ToolExecutionActionNone, waitingNotified, "", err
+		}
 		m.mu.RLock()
-		sessionData, ok := m.sessions[sessionID]
-		shouldWait := ok && sessionData != nil && sessionData.RemoteHistoryActive && !sessionData.PromptReady
+		sameSession := m.sessions[sessionID] == sessionData
+		shouldWait := sessionData.RemoteHistoryActive && !sessionData.PromptReady
 		m.mu.RUnlock()
-		if !ok || sessionData == nil {
-			return aitypes.ToolExecutionActionNone, waitingNotified, "", fmt.Errorf("session not found")
+		if !sameSession {
+			return aitypes.ToolExecutionActionNone, waitingNotified, "", errTerminalSessionChanged
 		}
 		if !shouldWait {
 			return aitypes.ToolExecutionActionNone, waitingNotified, "", nil
@@ -361,9 +385,9 @@ func (m *SSHManager) waitForInteractiveSessionIdle(sessionID string, control <-c
 	}
 }
 
-func (m *SSHManager) markInteractiveSessionPromptReady(sessionID string) {
+func (m *SSHManager) markInteractiveSessionPromptReady(sessionID string, sessionData *SessionData) {
 	m.mu.Lock()
-	if sessionData, ok := m.sessions[sessionID]; ok && sessionData != nil && sessionData.RemoteHistoryActive {
+	if m.sessions[sessionID] == sessionData && sessionData.RemoteHistoryActive {
 		sessionData.PromptReady = true
 	}
 	m.mu.Unlock()
@@ -383,6 +407,10 @@ func drainInteractiveOutputChannel(outputChannel <-chan []byte) {
 }
 
 func (m *SSHManager) ExecuteCommandInTerminalControlled(sessionID string, command string, purpose string, isMutating bool, cwd string, shellType string, timeout time.Duration, control <-chan aitypes.ToolExecutionAction, reassign <-chan string, onCommandQueued func(), onCommandStarted func(), onCommandOutput func(string)) (mcpserver.CommandExecutionResult, aitypes.ToolExecutionAction, error) {
+	return m.ExecuteCommandInTerminalControlledContext(context.Background(), sessionID, command, purpose, isMutating, cwd, shellType, timeout, control, reassign, onCommandQueued, onCommandStarted, onCommandOutput)
+}
+
+func (m *SSHManager) ExecuteCommandInTerminalControlledContext(ctx context.Context, sessionID string, command string, purpose string, isMutating bool, cwd string, shellType string, timeout time.Duration, control <-chan aitypes.ToolExecutionAction, reassign <-chan string, onCommandQueued func(), onCommandStarted func(), onCommandOutput func(string)) (mcpserver.CommandExecutionResult, aitypes.ToolExecutionAction, error) {
 	result := mcpserver.CommandExecutionResult{
 		SessionID:  sessionID,
 		Command:    command,
@@ -426,7 +454,7 @@ func (m *SSHManager) ExecuteCommandInTerminalControlled(sessionID string, comman
 
 acquireLoop:
 	for {
-		acquiredSessionData, release, gateOutcome, reassignedSessionID, err := m.acquireTerminalExecGate(currentSessionID, control, reassign, notifyQueued)
+		acquiredSessionData, release, gateOutcome, reassignedSessionID, err := m.acquireTerminalExecGate(ctx, currentSessionID, control, reassign, notifyQueued)
 		if err != nil {
 			return result, aitypes.ToolExecutionActionNone, err
 		}
@@ -440,9 +468,11 @@ acquireLoop:
 		releaseExec = release
 		result.SessionID = currentSessionID
 
-		_, nextOutputChannel, nextCancel := m.registerSessionOutputTap(currentSessionID)
+		nextOutputChannel, nextCancel := m.registerSessionOutputTap(currentSessionID, acquiredSessionData)
 		waitOutcome, waited, idleReassignedSessionID, err := m.waitForInteractiveSessionIdle(
+			ctx,
 			currentSessionID,
+			acquiredSessionData,
 			control,
 			reassign,
 			nextOutputChannel,
@@ -462,6 +492,9 @@ acquireLoop:
 			nextCancel()
 			releaseExec()
 			releaseExec = nil
+			if errors.Is(err, errTerminalSessionChanged) {
+				continue acquireLoop
+			}
 			return result, aitypes.ToolExecutionActionNone, err
 		}
 		if waitOutcome == aitypes.ToolExecutionActionTerminate {
@@ -479,7 +512,7 @@ acquireLoop:
 		}
 
 		drainInteractiveOutputChannel(nextOutputChannel)
-		preparedCommand, prepareErr := m.prepareInteractiveCommandWrapper(currentSessionID, command, cwd, shellType, startMarker, endMarker)
+		preparedCommand, prepareErr := m.prepareInteractiveCommandWrapper(ctx, currentSessionID, command, cwd, shellType, startMarker, endMarker)
 		if prepareErr != nil {
 			nextCancel()
 			releaseExec()
@@ -506,15 +539,9 @@ acquireLoop:
 
 	// handOffExecution 把调用返回后仍可能运行中的命令交给后台看守:
 	// 继续占用终端并监听结束标记,避免下一条受控命令写进忙碌的 shell。
-	handOffExecution := func() {
-		release := releaseExec
-		cancel := cancelTap
-		releaseExec = nil
-		cancelTap = nil
-		if release == nil || cancel == nil {
-			return
-		}
-		m.watchTerminalExecutionUntilDone(currentSessionID, sessionData, release, outputChannel, cancel, endMarker)
+	handOffExecution := func(raw string) {
+		m.watchTerminalExecutionUntilDone(currentSessionID, sessionData, releaseExec, outputChannel, cancelTap, endMarker, raw)
+		releaseExec, cancelTap = nil, nil
 	}
 
 	if !strings.HasSuffix(wrappedCommand, "\n") {
@@ -523,7 +550,12 @@ acquireLoop:
 	if queuedDuringWait && onCommandStarted != nil {
 		onCommandStarted()
 	}
-	m.WriteBytes(currentSessionID, []byte(wrappedCommand))
+	if n, err := m.writeTerminalInput(ctx, currentSessionID, sessionData, []byte(wrappedCommand)); err != nil {
+		if n > 0 {
+			handOffExecution("")
+		}
+		return result, aitypes.ToolExecutionActionNone, err
+	}
 	deadline := time.NewTimer(timeout)
 	defer deadline.Stop()
 
@@ -541,20 +573,31 @@ acquireLoop:
 
 	for {
 		select {
+		case <-ctx.Done():
+			raw := captured.String()
+			result.Output = sanitizeInteractiveCommandOutput(raw, startMarker, endMarker)
+			// 调用方取消不等于远端任务终止，仍须等到结束标记才归还令牌。
+			handOffExecution(raw)
+			return result, aitypes.ToolExecutionActionNone, ctx.Err()
 		case action, ok := <-control:
 			if !ok {
+				control = nil
 				continue
 			}
 			switch action {
 			case aitypes.ToolExecutionActionContinue:
 				if decisionRequired {
-					result.Output = sanitizeInteractiveCommandOutput(captured.String(), startMarker, endMarker)
-					handOffExecution()
+					raw := captured.String()
+					result.Output = sanitizeInteractiveCommandOutput(raw, startMarker, endMarker)
+					handOffExecution(raw)
 					return result, aitypes.ToolExecutionActionContinue, nil
 				}
 			case aitypes.ToolExecutionActionTerminate:
 				terminationRequested = true
-				m.WriteBytes(currentSessionID, []byte{3})
+				if _, err := m.writeTerminalInput(ctx, currentSessionID, sessionData, []byte{3}); errors.Is(err, errTerminalSessionChanged) {
+					result.Output = sanitizeInteractiveCommandOutput(captured.String(), startMarker, endMarker)
+					return result, aitypes.ToolExecutionActionTerminate, nil
+				}
 				if terminateTimer == nil {
 					terminateTimer = time.NewTimer(3 * time.Second)
 					terminateDeadline = terminateTimer.C
@@ -576,7 +619,7 @@ acquireLoop:
 			}
 			if completed || !ok {
 				if completed {
-					m.markInteractiveSessionPromptReady(currentSessionID)
+					m.markInteractiveSessionPromptReady(currentSessionID, sessionData)
 				}
 				exitCode, hasExitCode := extractInteractiveExitCode(raw)
 				if hasExitCode {
@@ -586,11 +629,15 @@ acquireLoop:
 				if terminationRequested {
 					return result, aitypes.ToolExecutionActionTerminate, nil
 				}
+				if !completed {
+					return result, aitypes.ToolExecutionActionNone, errTerminalSessionChanged
+				}
 				return result, aitypes.ToolExecutionActionNone, nil
 			}
 		case <-terminateDeadline:
-			result.Output = sanitizeInteractiveCommandOutput(captured.String(), startMarker, endMarker)
-			handOffExecution()
+			raw := captured.String()
+			result.Output = sanitizeInteractiveCommandOutput(raw, startMarker, endMarker)
+			handOffExecution(raw)
 			return result, aitypes.ToolExecutionActionTerminate, nil
 		case <-deadline.C:
 			raw := captured.String()
@@ -600,7 +647,7 @@ acquireLoop:
 			}
 			result.TimedOut = true
 			result.Output = sanitizeInteractiveCommandOutput(raw, startMarker, endMarker)
-			handOffExecution()
+			handOffExecution(raw)
 			if terminationRequested {
 				return result, aitypes.ToolExecutionActionTerminate, nil
 			}
@@ -615,7 +662,10 @@ type unixInteractiveCommandPlan struct {
 	terminalCommand string
 }
 
-func (m *SSHManager) prepareInteractiveCommandWrapper(sessionID string, command string, cwd string, shellType string, startMarker string, endMarker string) (string, error) {
+func (m *SSHManager) prepareInteractiveCommandWrapper(ctx context.Context, sessionID string, command string, cwd string, shellType string, startMarker string, endMarker string) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	normalizedShellType := strings.TrimSpace(shellType)
 	if normalizedShellType == "" {
 		normalizedShellType = "zsh"
@@ -623,7 +673,7 @@ func (m *SSHManager) prepareInteractiveCommandWrapper(sessionID string, command 
 	switch normalizedShellType {
 	case "zsh":
 		plan := buildUnixInteractiveCommandPlan(command, cwd, startMarker, endMarker)
-		if err := m.stageUnixInteractiveCommandScript(sessionID, plan.scriptPath, plan.scriptContent); err != nil {
+		if err := m.stageUnixInteractiveCommandScript(ctx, sessionID, plan.scriptPath, plan.scriptContent); err != nil {
 			return "", err
 		}
 		return plan.terminalCommand, nil
@@ -662,24 +712,31 @@ func buildUnixInteractiveCommandPlan(command string, cwd string, startMarker str
 	}
 }
 
-func (m *SSHManager) stageUnixInteractiveCommandScript(sessionID string, scriptPath string, scriptContent string) error {
-	sftpErr := m.stageUnixInteractiveCommandScriptViaSFTP(sessionID, scriptPath, scriptContent)
+func (m *SSHManager) stageUnixInteractiveCommandScript(ctx context.Context, sessionID string, scriptPath string, scriptContent string) error {
+	sftpErr := m.stageUnixInteractiveCommandScriptViaSFTP(ctx, sessionID, scriptPath, scriptContent)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if sftpErr == nil {
 		return nil
 	}
-	execErr := m.stageUnixInteractiveCommandScriptViaExec(sessionID, scriptPath, scriptContent)
+	execErr := m.stageUnixInteractiveCommandScriptViaExec(ctx, sessionID, scriptPath, scriptContent)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if execErr != nil {
 		return fmt.Errorf("stage via sftp failed: %v; fallback exec failed: %w", sftpErr, execErr)
 	}
 	return nil
 }
 
-func (m *SSHManager) stageUnixInteractiveCommandScriptViaSFTP(sessionID string, scriptPath string, scriptContent string) error {
-	stageCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+func (m *SSHManager) stageUnixInteractiveCommandScriptViaSFTP(ctx context.Context, sessionID string, scriptPath string, scriptContent string) error {
+	stageCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	if err := m.WriteFileContext(stageCtx, sessionID, scriptPath, scriptContent); err != nil {
 		return err
 	}
+	// 写入成功后即使请求已取消，也要收紧脚本权限。
 	sftpClient, err := m.GetSFTPClient(sessionID)
 	if err != nil {
 		return err
@@ -691,14 +748,18 @@ func (m *SSHManager) stageUnixInteractiveCommandScriptViaSFTP(sessionID string, 
 	return nil
 }
 
-func (m *SSHManager) stageUnixInteractiveCommandScriptViaExec(sessionID string, scriptPath string, scriptContent string) error {
+func (m *SSHManager) stageUnixInteractiveCommandScriptViaExec(ctx context.Context, sessionID string, scriptPath string, scriptContent string) error {
 	client, _, err := m.GetClientEntry(sessionID)
 	if err != nil {
 		return err
 	}
-	stageCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	stageCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	_, err = m.ExecuteCmdWithClientContext(stageCtx, client, buildUnixInteractiveCommandStageExecCommand(scriptPath, scriptContent))
+	stageCommand := buildUnixInteractiveCommandStageExecCommand(scriptPath, scriptContent)
+	if err := stageCtx.Err(); err != nil {
+		return err
+	}
+	_, err = m.ExecuteCmdWithClientContext(stageCtx, client, stageCommand)
 	return err
 }
 

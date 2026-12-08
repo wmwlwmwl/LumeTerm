@@ -65,35 +65,28 @@ func (m *SSHManager) CreateTerminalForMCP(sessionID string, title string) (MCPTe
 		return MCPTerminalCreationOutcome{}, fmt.Errorf("本地终端或串口终端暂不支持由 MCP 新建标签页")
 	}
 	connKey := sessionData.ConnKey
-	rootSessionID := trimmedSessionID
-	// 沿 GroupSessionId 回溯到仍存活的根终端,保证前端能按会话 id 收编标签页。
-	for depth := 0; depth < 8; depth++ {
-		current, exists := m.sessions[rootSessionID]
-		if !exists || current == nil || current.GroupSessionId == "" || current.GroupSessionId == rootSessionID {
-			break
-		}
-		nextID := current.GroupSessionId
-		if next, nextExists := m.sessions[nextID]; !nextExists || next == nil {
-			break
-		}
-		rootSessionID = nextID
-	}
+	entry := m.clients[connKey]
+	parentSessionID := m.parentForSessionIdLocked(trimmedSessionID)
 	m.mu.RUnlock()
+	if entry == nil {
+		return MCPTerminalCreationOutcome{}, fmt.Errorf("会话对应的 SSH 连接已断开")
+	}
 
-	newTerminalID, err := m.OpenTerminal(rootSessionID)
+	// 通过仍在线的目标终端打开通道；逻辑父会话不依赖根终端存活。
+	newTerminalID, err := m.openTerminal(sessionData, entry.Client, parentSessionID, "")
 	if err != nil {
 		return MCPTerminalCreationOutcome{}, err
 	}
 	if m.ctx != nil {
 		runtime.EventsEmit(m.ctx, "ssh-mcp-terminal-created", map[string]interface{}{
-			"sessionId":  rootSessionID,
+			"sessionId":  parentSessionID,
 			"terminalId": newTerminalID,
 			"label":      strings.TrimSpace(title),
 			"connKey":    connKey,
 		})
 	}
 	return MCPTerminalCreationOutcome{
-		ParentSessionID: rootSessionID,
+		ParentSessionID: parentSessionID,
 		TerminalID:      newTerminalID,
 		ConnKey:         connKey,
 	}, nil

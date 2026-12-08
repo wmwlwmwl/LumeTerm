@@ -460,22 +460,56 @@ func TestDisconnectPreservesSharedClient(t *testing.T) {
 
 func TestOutputTapConcurrentClose(t *testing.T) {
 	manager := NewSSHManager()
-	_, channel, cancel := manager.registerSessionOutputTap("terminal")
+	session := &SessionData{}
+	manager.sessions["terminal"] = session
+	channel, cancel := manager.registerSessionOutputTap("terminal", session)
 	var wait sync.WaitGroup
 	wait.Add(2)
 	go func() {
 		defer wait.Done()
 		for i := 0; i < 1000; i++ {
-			manager.emitSessionOutput("terminal", []byte("output"))
+			manager.emitSessionOutput("terminal", session, []byte("output"))
 		}
 	}()
 	go func() {
 		defer wait.Done()
-		manager.closeSessionOutputTaps("terminal")
+		manager.Disconnect("terminal")
 		cancel()
 	}()
 	wait.Wait()
 	for range channel {
+	}
+}
+
+func TestOutputTapsStayWithTerminalInstance(t *testing.T) {
+	manager, _ := newExecTestManager("terminal")
+	old := manager.sessions["terminal"]
+	oldOutput, cancelOld := manager.registerSessionOutputTap("terminal", old)
+	defer cancelOld()
+
+	replacement := &SessionData{}
+	manager.mu.Lock()
+	manager.sessions["terminal"] = replacement
+	manager.mu.Unlock()
+	newOutput, cancelNew := manager.registerSessionOutputTap("terminal", replacement)
+	defer cancelNew()
+
+	manager.emitSessionOutput("terminal", old, []byte("旧终端残留输出"))
+	manager.mu.Lock()
+	old.closeOutputTapsLocked()
+	manager.mu.Unlock()
+	if _, ok := <-oldOutput; ok {
+		t.Fatal("旧终端监听应关闭")
+	}
+
+	manager.emitSessionOutput("terminal", replacement, []byte("新终端输出"))
+	select {
+	case got := <-newOutput:
+		if string(got) != "新终端输出" {
+			t.Fatalf("新终端监听收到不属于它的输出或关闭信号: %q", got)
+		}
+	default:
+		t.Fatal("旧终端关闭后，新终端应仍能接收输出")
 	}
 }
 

@@ -200,22 +200,22 @@ func (h Host) CreateTerminal(sessionID string, title string) (mcpserver.CreateTe
 	}, nil
 }
 
-func (h Host) ExecuteCommandInTerminalControlled(sessionID string, command string, purpose string, isMutating bool, cwd string, shellType string, timeout time.Duration) (mcpserver.CommandExecutionResult, error) {
+func (h Host) ExecuteCommandInTerminalControlled(ctx context.Context, sessionID string, command string, purpose string, isMutating bool, cwd string, shellType string, timeout time.Duration) (mcpserver.CommandExecutionResult, error) {
 	if h.sshMgr == nil {
 		return mcpserver.CommandExecutionResult{}, fmt.Errorf("ssh manager unavailable")
 	}
-	result, _, err := h.sshMgr.ExecuteCommandInTerminalControlled(sessionID, command, purpose, isMutating, cwd, shellType, timeout, nil, nil, nil, nil, nil)
+	result, _, err := h.sshMgr.ExecuteCommandInTerminalControlledContext(ctx, sessionID, command, purpose, isMutating, cwd, shellType, timeout, nil, nil, nil, nil, nil)
 	return result, err
 }
 
 // ExecuteCommandInTerminalControlledCallbacks satisfies mcp.CommandCallbackExecutor.
 // It forwards the lifecycle callbacks to the SSH manager so the external MCP
 // path gains the same queued/started/output visibility as the built-in AI.
-func (h Host) ExecuteCommandInTerminalControlledCallbacks(sessionID string, command string, purpose string, isMutating bool, cwd string, shellType string, timeout time.Duration, onQueued func(), onStarted func(), onOutput func(string)) (mcpserver.CommandExecutionResult, error) {
+func (h Host) ExecuteCommandInTerminalControlledCallbacks(ctx context.Context, sessionID string, command string, purpose string, isMutating bool, cwd string, shellType string, timeout time.Duration, onQueued func(), onStarted func(), onOutput func(string)) (mcpserver.CommandExecutionResult, error) {
 	if h.sshMgr == nil {
 		return mcpserver.CommandExecutionResult{}, fmt.Errorf("ssh manager unavailable")
 	}
-	result, _, err := h.sshMgr.ExecuteCommandInTerminalControlled(sessionID, command, purpose, isMutating, cwd, shellType, timeout, nil, nil, onQueued, onStarted, onOutput)
+	result, _, err := h.sshMgr.ExecuteCommandInTerminalControlledContext(ctx, sessionID, command, purpose, isMutating, cwd, shellType, timeout, nil, nil, onQueued, onStarted, onOutput)
 	return result, err
 }
 
