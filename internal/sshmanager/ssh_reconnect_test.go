@@ -177,7 +177,7 @@ func TestEvictionClearsFailureCounts(t *testing.T) {
 // 只执行一次完整恢复(单次拨号/重开子终端),其余调用幂等命中 AlreadyConnected,
 // 不重复创建子终端(回归:per-connKey 序列锁覆盖整个恢复序列)。
 func TestConcurrentReconnectSingleRecovery(t *testing.T) {
-	host, port, hostKeyLine, cleanup := newCycleTestServer(t)
+	host, port, hostKeyLine, cleanup := newCycleTestServer(t, nil)
 	defer cleanup()
 	manager := setupCycleTestManager(t, host, port, hostKeyLine)
 	// 隔离配置目录,避免测试写入真实用户配置

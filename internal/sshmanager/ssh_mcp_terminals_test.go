@@ -167,7 +167,7 @@ func TestCreateTerminalForMCPStopsDuringSSHSetup(t *testing.T) {
 }
 
 func TestCreateTerminalForMCPKeepsClosedRootForReconnect(t *testing.T) {
-	host, port, hostKeyLine, cleanup := newCycleTestServer(t)
+	host, port, hostKeyLine, cleanup := newCycleTestServer(t, nil)
 	defer cleanup()
 	manager := setupCycleTestManager(t, host, port, hostKeyLine)
 	defer manager.DisconnectAll()

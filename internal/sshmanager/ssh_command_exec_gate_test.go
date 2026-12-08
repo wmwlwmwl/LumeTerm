@@ -17,11 +17,15 @@ import (
 // 而同一 SSH 连接上的不同终端互不阻塞。
 
 type execTestStdin struct {
-	writes chan string
+	writes  chan string
+	unblock <-chan struct{}
 }
 
 func (s *execTestStdin) Write(p []byte) (int, error) {
 	s.writes <- string(p)
+	if s.unblock != nil {
+		<-s.unblock
+	}
 	return len(p), nil
 }
 
@@ -460,6 +464,87 @@ func TestControlledCommandCancellationAfterWrite(t *testing.T) {
 		t.Fatalf("远端命令结束后应可重新取得执行令牌: %v", err)
 	}
 	release()
+}
+
+func TestControlledCommandReturnsWhileInputIsBlocked(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		cancel    bool
+		interrupt bool
+	}{
+		{name: "写命令时取消", cancel: true},
+		{name: "写命令时超时"},
+		{name: "写入终止信号时超时", interrupt: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			manager, stdins := newExecTestManager("t1")
+			session := manager.sessions["t1"]
+			defer manager.Disconnect("t1")
+			unblock := make(chan struct{}, 1)
+			defer close(unblock)
+			stdin := stdins["t1"]
+			stdin.unblock = unblock
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			control := make(chan aitypes.ToolExecutionAction, 1)
+			timeout := 500 * time.Millisecond
+			if tc.cancel {
+				timeout = 5 * time.Second
+			}
+			done := make(chan execTestCallResult, 1)
+			go func() {
+				result, _, err := manager.ExecuteCommandInTerminalControlledContext(ctx, "t1", "echo test", "", false, "", "cmd", timeout, control, nil, nil, nil, nil)
+				done <- execTestCallResult{result: result, err: err}
+			}()
+			marker := extractExecTestEndMarker(t, waitForExecTestWrite(t, stdin.writes))
+			if tc.interrupt {
+				unblock <- struct{}{}
+				control <- aitypes.ToolExecutionActionTerminate
+				if data := waitForExecTestWrite(t, stdin.writes); data != "\x03" {
+					t.Fatalf("终止应写入 Ctrl+C，实际写入 %q", data)
+				}
+			}
+			if tc.cancel {
+				cancel()
+			}
+			select {
+			case got := <-done:
+				if tc.cancel && (!errors.Is(got.err, context.Canceled) || got.result.TimedOut) ||
+					!tc.cancel && (got.err != nil || !got.result.TimedOut) {
+					t.Fatalf("阻塞写入的返回结果不符合预期: %+v", got)
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatal("写入阻塞时未能及时返回")
+			}
+			if tc.interrupt {
+				manager.emitSessionOutput("t1", session, []byte(marker))
+			} else if !tc.cancel {
+				unblock <- struct{}{}
+			}
+			waitCtx, stopWaiting := context.WithTimeout(context.Background(), 50*time.Millisecond)
+			defer stopWaiting()
+			_, release, _, _, err := manager.acquireTerminalExecGate(waitCtx, "t1", nil, nil, nil)
+			if err == nil {
+				release()
+			}
+			if !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("写入和命令都结束之前，下一条命令不得取得令牌: %v", err)
+			}
+			if tc.cancel || tc.interrupt {
+				unblock <- struct{}{}
+			}
+			if !tc.interrupt {
+				manager.emitSessionOutput("t1", session, []byte(marker))
+			}
+			readyCtx, stopReady := context.WithTimeout(context.Background(), 3*time.Second)
+			defer stopReady()
+			_, release, _, _, err = manager.acquireTerminalExecGate(readyCtx, "t1", nil, nil, nil)
+			if err != nil {
+				t.Fatalf("写入和命令都结束后应归还令牌: %v", err)
+			}
+			release()
+		})
+	}
 }
 
 func TestExecuteCommandInTerminalKeepsTerminalBusyAfterTimeout(t *testing.T) {

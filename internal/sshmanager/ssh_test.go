@@ -604,7 +604,7 @@ func TestAuthFailedIsIdentifiableSentinel(t *testing.T) {
 // 每次连接的 session 通道：exec 请求回复 true 后关闭通道（命令立即结束）；
 // shell 请求回复 true 并保持通道打开（模拟 shell 常驻）；sftp 子系统直接拒绝，
 // 让 initSFTPClient 快速失败（测试只关心终端通道计数）。
-func newCycleTestServer(t *testing.T) (host string, port int, hostKeyLine string, cleanup func()) {
+func newCycleTestServer(t *testing.T, onCommandProbe func()) (host string, port int, hostKeyLine string, cleanup func()) {
 	t.Helper()
 	_, privateKey, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -653,6 +653,12 @@ func newCycleTestServer(t *testing.T) (host string, port int, hostKeyLine string
 							for request := range channelRequests {
 								switch request.Type {
 								case "exec":
+									if onCommandProbe != nil {
+										var payload struct{ Command string }
+										if ssh.Unmarshal(request.Payload, &payload) == nil && payload.Command == "true" {
+											onCommandProbe()
+										}
+									}
 									// 命令立即结束：回复 true，补发 exit-status 再关闭通道。
 									// 缺 exit-status 时客户端 session.Wait 返回
 									// "remote command exited without exit status or exit signal"，
@@ -706,11 +712,67 @@ func setupCycleTestManager(t *testing.T, host string, port int, hostKeyLine stri
 	return NewSSHManager()
 }
 
+func TestConnectDoesNotExposeTerminalBeforeCommandProbe(t *testing.T) {
+	pauseProbe, resumeProbe := make(chan struct{}), make(chan struct{})
+	probeStarted := make(chan struct{}, 1)
+	host, port, hostKeyLine, cleanup := newCycleTestServer(t, func() {
+		select {
+		case <-pauseProbe:
+			probeStarted <- struct{}{}
+			<-resumeProbe
+		default:
+		}
+	})
+	defer cleanup()
+	manager := setupCycleTestManager(t, host, port, hostKeyLine)
+	defer manager.DisconnectAll()
+	defer close(resumeProbe)
+	conn := Connection{ID: "server", Username: "test", Host: host, Port: port}
+	if err := manager.Connect("ready", conn); err != nil {
+		t.Fatal(err)
+	}
+
+	close(pauseProbe)
+	done := make(chan error, 1)
+	go func() { done <- manager.Connect("connecting", conn) }()
+	select {
+	case <-probeStarted:
+	case <-time.After(3 * time.Second):
+		t.Fatal("未到达命令通道探测")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if child, err := manager.CreateTerminalForMCP(ctx, "connecting", ""); err == nil {
+		t.Errorf("探测未完成时不应允许创建子终端: %s", child.TerminalID)
+	}
+	manager.Disconnect("connecting")
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("命令通道探测取消后建连不应成功")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("命令通道探测取消后建连未返回")
+	}
+
+	manager.mu.RLock()
+	terminals := slices.Clone(manager.connTerminals[conn.ID])
+	sessionCount := len(manager.sessions)
+	manager.mu.RUnlock()
+	if sessionCount != 1 || !slices.Equal(terminals, []string{"ready"}) {
+		t.Fatalf("探测失败后应只保留原有终端: 会话数 %d，终端 %v", sessionCount, terminals)
+	}
+	if _, err := manager.CreateTerminalForMCP(ctx, "ready", ""); err != nil {
+		t.Fatalf("探测失败不应影响共享连接上的原有终端: %v", err)
+	}
+}
+
 // TestConnectDisconnectCycleTerminalCount 模拟用户反复「进入 → 退出」同一服务器：
 // 每次进入 Connect 应恰好登记 1 个终端，每次退出（会话级关闭）应清零，
 // 通道占用不能出现 1↔2 循环。
 func TestConnectDisconnectCycleTerminalCount(t *testing.T) {
-	host, port, hostKeyLine, cleanup := newCycleTestServer(t)
+	host, port, hostKeyLine, cleanup := newCycleTestServer(t, nil)
 	defer cleanup()
 	manager := setupCycleTestManager(t, host, port, hostKeyLine)
 	conn := Connection{ID: "server-1", Username: "test", Host: host, Port: port, AuthMethod: ""}
@@ -737,7 +799,7 @@ func TestConnectDisconnectCycleTerminalCount(t *testing.T) {
 // TestConnectDisconnectCycleViaTerminalClose 模拟用户通过「终端标签 X」关闭：
 // 单终端会话走 DisconnectSSH（与 forceCloseSession 不同路径），同样必须清零。
 func TestConnectDisconnectCycleViaTerminalClose(t *testing.T) {
-	host, port, hostKeyLine, cleanup := newCycleTestServer(t)
+	host, port, hostKeyLine, cleanup := newCycleTestServer(t, nil)
 	defer cleanup()
 	manager := setupCycleTestManager(t, host, port, hostKeyLine)
 	conn := Connection{ID: "server-2", Username: "test", Host: host, Port: port, AuthMethod: ""}
@@ -763,7 +825,7 @@ func TestConnectDisconnectCycleViaTerminalClose(t *testing.T) {
 // 并发仅作压力测试——竞争下 Connect 可能瞬时失败（另一个会话关闭正在关闭共享
 // transport），这是可接受的瞬时错误；但结束后不得残留终端/客户端（泄漏）。
 func TestConnectDisconnectCycleConcurrent(t *testing.T) {
-	host, port, hostKeyLine, cleanup := newCycleTestServer(t)
+	host, port, hostKeyLine, cleanup := newCycleTestServer(t, nil)
 	defer cleanup()
 	manager := setupCycleTestManager(t, host, port, hostKeyLine)
 	conn := Connection{ID: "server-3", Username: "test", Host: host, Port: port, AuthMethod: ""}
@@ -797,7 +859,7 @@ func TestConnectDisconnectCycleConcurrent(t *testing.T) {
 // sessionId 可能被 setupSession 重复登记：幂等化后 connTerminals 不得出现
 // 重复 id，旧通道被释放。
 func TestSetupSessionIdempotentRegistration(t *testing.T) {
-	host, port, hostKeyLine, cleanup := newCycleTestServer(t)
+	host, port, hostKeyLine, cleanup := newCycleTestServer(t, nil)
 	defer cleanup()
 	manager := setupCycleTestManager(t, host, port, hostKeyLine)
 	conn := Connection{ID: "server-4", Username: "test", Host: host, Port: port, AuthMethod: ""}
@@ -848,7 +910,7 @@ func TestDisconnectRemovesAllDuplicateIds(t *testing.T) {
 // TestOpenTerminalWithIDReusesId 重连复用旧终端 id：新会话以旧 id 登记，
 // 且该 id 的断连现场记录要被清掉；非法 id 直接拒绝。
 func TestOpenTerminalWithIDReusesId(t *testing.T) {
-	host, port, hostKeyLine, cleanup := newCycleTestServer(t)
+	host, port, hostKeyLine, cleanup := newCycleTestServer(t, nil)
 	defer cleanup()
 	manager := setupCycleTestManager(t, host, port, hostKeyLine)
 	conn := Connection{ID: "server-reuse", Username: "test", Host: host, Port: port, AuthMethod: ""}
