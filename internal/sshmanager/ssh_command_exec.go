@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
 	"regexp"
 	"strings"
 	"sync"
@@ -781,9 +782,6 @@ func (m *SSHManager) stageUnixInteractiveCommandScript(ctx context.Context, sess
 		return nil, err
 	}
 	path := plan.scriptPath
-	cleanup := func() {
-		_, _ = m.ExecuteCmdWithClientContextTimeout(context.Background(), client, "rm -f "+quotePOSIX(path), 3*time.Second)
-	}
 	if sftpErr == nil {
 		stageCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		sftpErr = writeFileWithSFTPContext(stageCtx, sftpClient, path, plan.scriptContent)
@@ -795,6 +793,25 @@ func (m *SSHManager) stageUnixInteractiveCommandScript(ctx context.Context, sess
 				_ = sftpClient.Remove(path)
 			}
 		}
+	}
+	cleanup := func() {
+		const cleanupTimeout = 3 * time.Second
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), cleanupTimeout)
+		defer cancel()
+		if sftpErr == nil {
+			// Remove 不支持取消，超时只停止等待，不能关闭共享的 SFTP 通道。
+			removed := make(chan error, 1)
+			go func() { removed <- sftpClient.Remove(path) }()
+			select {
+			case err := <-removed:
+				if err == nil || errors.Is(err, fs.ErrNotExist) {
+					return
+				}
+			case <-cleanupCtx.Done():
+				return
+			}
+		}
+		_, _ = m.ExecuteCmdWithClientContextTimeout(cleanupCtx, client, "rm -f "+quotePOSIX(path), cleanupTimeout)
 	}
 	if err := ctx.Err(); err != nil {
 		return cleanup, err

@@ -4,11 +4,15 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"net"
+	"os"
 	"regexp"
 	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/pkg/sftp"
 
 	aitypes "lumeterm/internal/aitypes"
 	"lumeterm/internal/mcpserver"
@@ -347,6 +351,42 @@ func TestControlledCommandCleansUnstartedUnixScriptOnOriginalClient(t *testing.T
 				t.Fatal("放弃启动后不能写入终端或操作新连接，且应归还执行令牌")
 			}
 		})
+	}
+}
+
+func TestControlledCommandCleansUnstartedUnixScriptOverSFTP(t *testing.T) {
+	serverConn, clientConn := net.Pipe()
+	t.Cleanup(func() { _ = serverConn.Close() })
+	t.Cleanup(func() { _ = clientConn.Close() })
+	server := sftp.NewRequestServer(serverConn, sftp.InMemHandler())
+	go func() { _ = server.Serve() }()
+	client, err := sftp.NewClientPipe(clientConn, clientConn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+	if err := client.Mkdir("/tmp"); err != nil {
+		t.Fatal(err)
+	}
+
+	manager, _ := newExecTestManager("t1")
+	session := manager.sessions["t1"]
+	// 没有可用的执行通道，暂存和清理只能通过 SFTP。
+	manager.clients[session.ConnKey] = &sshClientEntry{SFTP: client}
+	plan := buildUnixInteractiveCommandPlan("echo test", "", "start", "end")
+	cleanup, err := manager.stageUnixInteractiveCommandScript(context.Background(), "t1", session, plan)
+	if err != nil {
+		t.Fatalf("暂存脚本失败: %v", err)
+	}
+	if _, err := client.Stat(plan.scriptPath); err != nil {
+		t.Fatalf("应已暂存脚本: %v", err)
+	}
+	manager.mu.Lock()
+	manager.clients[session.ConnKey] = &sshClientEntry{}
+	manager.mu.Unlock()
+	cleanup()
+	if _, err := client.Stat(plan.scriptPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("应在原 SFTP 通道删除未启动脚本，查询结果: %v", err)
 	}
 }
 

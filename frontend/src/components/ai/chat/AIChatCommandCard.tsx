@@ -246,12 +246,12 @@ interface AIChatCommandCardProps {
 
 export default function AIChatCommandCard({ purpose, command, output, status = runningStatusKey, extra = {} }: AIChatCommandCardProps) {
   const { t } = useTranslation()
-  const [isExpanded, setIsExpanded] = useState(false)
+  const [expandedOverride, setExpandedOverride] = useState<boolean>()
   const normalizedStatus = useMemo(() => normalizeAICommandStatus(status), [status])
   const displayOutput = useMemo(() => normalizeCommandOutputForDisplay(output), [output])
   const terminationUnconfirmed = normalizedStatus === '终止未确认'
   const idleUnconfirmed = normalizedStatus === '错误' && output === '无法确认终端已空闲，请检查终端，或切换终端、重新连接后重试。'
-  const expanded = isExpanded || ((normalizedStatus === '等待处理' || normalizedStatus === '后台继续' || normalizedStatus === '已终止' || terminationUnconfirmed) && Boolean(displayOutput))
+  const expanded = expandedOverride ?? ((normalizedStatus === '等待处理' || normalizedStatus === '后台继续' || normalizedStatus === '已终止' || terminationUnconfirmed) && Boolean(displayOutput))
   const normalizedCommand = String(command || '')
   const riskState = useMemo(() => assessSensitiveCommandRisk(normalizedCommand), [normalizedCommand])
   const riskBadgePalette = useMemo(() => getRiskBadgePalette(riskState.severity), [riskState.severity])
@@ -348,7 +348,9 @@ export default function AIChatCommandCard({ purpose, command, output, status = r
           {output && !idleUnconfirmed ? (
             <button
               type="button"
-              onClick={() => setIsExpanded((previous) => !previous)}
+              aria-label={t(expanded ? '收起' : '展开')}
+              aria-expanded={expanded}
+              onClick={() => setExpandedOverride(!expanded)}
               className="inline-flex h-6 w-6 cursor-pointer items-center justify-center border-none bg-transparent">
               <ChevronDown
                 size={14}
