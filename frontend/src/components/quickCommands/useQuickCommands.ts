@@ -19,10 +19,13 @@ import {
   saveCommandsLocal,
   type ContextMenuState,
   type QuickCommandDialogState,
+  type QuickCommandDropTarget,
   type QuickCommandItem,
   type QuickCommandsHandle,
   type QuickCommandsProps,
 } from './quickCommandTypes.ts';
+
+const QUICK_COMMAND_DRAG_TYPE = 'application/x-lumeterm-quick-command';
 
 export function useQuickCommands(
   props: QuickCommandsProps,
@@ -54,16 +57,17 @@ export function useQuickCommands(
   const [historyDropdown, setHistoryDropdown] = useState<{ cmdKey: string; paramNum: number; left: number; top: number } | null>(null);
   const [historySearch, setHistorySearch] = useState('');
   const [searchText, setSearchText] = useState('');
-  const [rootDragOver, setRootDragOver] = useState(false);
-  const [dragVersion, setDragVersion] = useState(0);
+  const [dropTarget, setDropTarget] = useState<QuickCommandDropTarget | null>(null);
   const [dirty, setDirty] = useState(false);
   const [confirmUnsaved, setConfirmUnsaved] = useState<{ close?: boolean; pendingPath?: string } | null>(null);
   const [editGroupName, setEditGroupName] = useState('');
   const [editCmdName, setEditCmdName] = useState('');
   const [editCmdText, setEditCmdText] = useState('');
 
-  const dragSourceRef = useRef<string | null>(null);
+  const dragSourceRef = useRef<{ path: string; list: QuickCommandItem[] } | null>(null);
+  const savingRef = useRef(false);
   const mountedRef = useRef(true);
+  const canReorder = !searchText && !dirty && !dialog;
 
   useEffect(() => {
     mountedRef.current = true;
@@ -75,82 +79,130 @@ export function useQuickCommands(
     showCloseConfirm: () => setConfirmUnsaved({ close: true }),
   }));
 
-  const handleDragStart = (path: string) => {
-    dragSourceRef.current = path;
+  const parsePath = (path: string) => path.split('/').map(Number);
+  const hasPathPrefix = (parts: number[], prefix: number[]) => prefix.every((value, index) => parts[index] === value);
+
+  const adjustPathAfterSplice = (parts: number[], at: number[], delta: -1 | 1) => {
+    const depth = at.length - 1;
+    const firstAffected = at[depth] + (delta === -1 ? 1 : 0);
+    if (parts[depth] >= firstAffected && hasPathPrefix(parts, at.slice(0, depth))) {
+      const adjusted = [...parts];
+      adjusted[depth] += delta;
+      return adjusted;
+    }
+    return parts;
+  };
+
+  const save = async (list: QuickCommandItem[]) => {
+    if (savingRef.current) return false;
+    savingRef.current = true;
+    try {
+      if (!await saveCommands(list)) {
+        addToast?.(t('保存失败'), 'error', 2000);
+        return false;
+      }
+      setCommands(list);
+      return true;
+    } finally {
+      savingRef.current = false;
+    }
+  };
+
+  const getMovePath = (srcPath: string, { path, position }: QuickCommandDropTarget) => {
+    if (srcPath === path || path?.startsWith(`${srcPath}/`)) return null;
+    let insertion = [commands.length];
+    if (path !== null) {
+      const { item } = resolvePath(commands, path);
+      if (!item || (position === 'inside' && item.type !== 'group')) return null;
+      insertion = parsePath(path);
+      if (position === 'inside') insertion.push(item.children?.length ?? 0);
+      if (position === 'after') insertion[insertion.length - 1] += 1;
+    }
+    const movedParts = adjustPathAfterSplice(insertion, parsePath(srcPath), -1);
+    return movedParts.join('/') === srcPath ? null : movedParts;
+  };
+
+  const moveItem = async (srcPath: string, target: QuickCommandDropTarget) => {
+    if (!canReorder || savingRef.current) return null;
+    const movedParts = getMovePath(srcPath, target);
+    if (!movedParts) return null;
+
+    const list = structuredClone(commands);
+    const src = resolvePath(list, srcPath);
+    if (!src.item) return null;
+    const [moved] = src.parent.splice(src.idx, 1);
+    const parentPath = movedParts.slice(0, -1).join('/');
+    const group = parentPath ? resolvePath(list, parentPath).item : null;
+    if (parentPath && group?.type !== 'group') return null;
+    const destination = group ? (group.children ??= []) : list;
+    destination.splice(movedParts[movedParts.length - 1], 0, moved);
+    if (target.position === 'inside' && group) group.expanded = true;
+    moved.last_modified = Date.now();
+    if (!await save(list)) return null;
+
+    const srcParts = parsePath(srcPath);
+    const movedPath = movedParts.join('/');
+    const remapPath = (path: string) => {
+      if (path === srcPath || path.startsWith(`${srcPath}/`)) return movedPath + path.slice(srcPath.length);
+      const afterRemoval = adjustPathAfterSplice(parsePath(path), srcParts, -1);
+      return adjustPathAfterSplice(afterRemoval, movedParts, 1).join('/');
+    };
+    setSelectedPath((path) => path && remapPath(path));
+    setContextMenu(null);
+    return { movedPath, remapPath };
   };
 
   const clearDrag = () => {
     dragSourceRef.current = null;
-    setRootDragOver(false);
-    setDragVersion((v) => v + 1);
+    setDropTarget(null);
   };
 
-  const parsePath = (path: string) => path.split('/').map(Number);
-  const hasPathPrefix = (parts: number[], prefix: number[]) => prefix.every((value, index) => parts[index] === value);
+  const dragItemProps = (path: string) => ({
+    draggable: canReorder,
+    onDragStart: (e: React.DragEvent<HTMLElement>) => {
+      if (!canReorder || savingRef.current) { e.preventDefault(); return; }
+      e.stopPropagation();
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData(QUICK_COMMAND_DRAG_TYPE, '1');
+      dragSourceRef.current = { path, list: commands };
+    },
+    onDragEnd: (e: React.DragEvent<HTMLElement>) => { e.stopPropagation(); clearDrag(); },
+  });
 
-  const adjustPathAfterRemoval = (targetParts: number[], srcParts: number[]) => {
-    const srcParentParts = srcParts.slice(0, -1);
-    const srcIdx = srcParts[srcParts.length - 1];
-    if (!hasPathPrefix(targetParts, srcParentParts)) return targetParts;
-    const affectedIndex = srcParentParts.length;
-    if (targetParts[affectedIndex] > srcIdx) {
-      const adjusted = [...targetParts];
-      adjusted[affectedIndex] -= 1;
-      return adjusted;
-    }
-    return targetParts;
-  };
-
-  const save = async (list: QuickCommandItem[]) => {
-    await saveCommands(list);
-    const data = await loadCommands();
-    if (data.length > 0) setCommands(data);
-  };
-
-  const handleDropItem = (targetPath: string, pos: string) => {
-    const srcPath = dragSourceRef.current;
-    if (!srcPath || srcPath === targetPath) { clearDrag(); return; }
-    if (targetPath.startsWith(srcPath + '/')) { clearDrag(); return; }
-
-    const srcParts = parsePath(srcPath);
-    const targetParts = parsePath(targetPath);
-    const list = structuredClone(commands);
-    const src = resolvePath(list, srcPath);
-    if (!src.item) { clearDrag(); return; }
-
-    const [moved] = src.parent.splice(src.idx, 1);
-    moved.last_modified = Date.now();
-
-    const adjustedTargetPath = adjustPathAfterRemoval(targetParts, srcParts).join('/');
-    const tgt = resolvePath(list, adjustedTargetPath);
-    if (!tgt.item) { clearDrag(); return; }
-
-    if (pos === 'inside' && tgt.item.type === 'group') {
-      if (!tgt.item.children) tgt.item.children = [];
-      tgt.item.children.push(moved);
-      tgt.item.expanded = true;
-    } else {
-      const insertIdx = tgt.idx + (pos === 'after' ? 1 : 0);
-      tgt.parent.splice(insertIdx, 0, moved);
-    }
-
-    save(list);
-    setSelectedPath(null);
-    clearDrag();
-  };
-
-  const handleDropToRoot = () => {
-    const srcPath = dragSourceRef.current;
-    if (!srcPath) { clearDrag(); return; }
-    const list = structuredClone(commands);
-    const src = resolvePath(list, srcPath);
-    if (!src.item) { clearDrag(); return; }
-    const [moved] = src.parent.splice(src.idx, 1);
-    moved.last_modified = Date.now();
-    list.push(moved);
-    save(list);
-    setSelectedPath(null);
-    clearDrag();
+  const dropProps = (
+    getTarget: (e: React.DragEvent<HTMLElement>, sourcePath: string) => QuickCommandDropTarget | null,
+    onMove: (...args: Parameters<typeof moveItem>) => void = moveItem,
+  ) => {
+    const getDrop = (e: React.DragEvent<HTMLElement>) => {
+      const source = dragSourceRef.current;
+      if (!canReorder || savingRef.current || source?.list !== commands ||
+        !e.dataTransfer.types.includes(QUICK_COMMAND_DRAG_TYPE)) return null;
+      const target = getTarget(e, source.path);
+      return target && getMovePath(source.path, target) ? { source, target } : null;
+    };
+    return {
+      onDragOver: (e: React.DragEvent<HTMLElement>) => {
+        const drop = getDrop(e);
+        if (!drop) { setDropTarget(null); return; }
+        const { target } = drop;
+        e.preventDefault();
+        e.stopPropagation();
+        e.dataTransfer.dropEffect = 'move';
+        setDropTarget((prev) => prev?.path === target.path && prev.position === target.position ? prev : target);
+      },
+      onDragLeave: (e: React.DragEvent<HTMLElement>) => {
+        e.stopPropagation();
+        if (!(e.relatedTarget instanceof Node) || !e.currentTarget.contains(e.relatedTarget)) setDropTarget(null);
+      },
+      onDrop: (e: React.DragEvent<HTMLElement>) => {
+        const drop = getDrop(e);
+        if (!drop) return;
+        e.preventDefault();
+        e.stopPropagation();
+        clearDrag();
+        onMove(drop.source.path, drop.target);
+      },
+    };
   };
 
   useEffect(() => {
@@ -226,83 +278,57 @@ export function useQuickCommands(
     return list;
   }, [commands, selectedPath, editCmdName, editCmdText, dirty]);
 
-  const handleMove = (path: string, direction: number) => {
-    const list = structuredClone(commands);
-    const { parent, idx } = resolvePath(list, path);
-    const newIdx = idx + direction;
-    if (newIdx < 0 || newIdx >= parent.length) return;
-    [parent[idx], parent[newIdx]] = [parent[newIdx], parent[idx]];
-    parent[idx].last_modified = Date.now();
-    parent[newIdx].last_modified = Date.now();
-    save(list);
-    setSelectedPath(path.replace(/\/\d+$/, `/${newIdx}`));
-    setContextMenu(null);
+  const selectItem = (path: string, list = commands, toggleGroup = false) => {
+    const { item } = resolvePath(list, path);
+    if (!item) return;
+    setSelectedPath(path);
+    if (item.type === 'group' && toggleGroup && !searchText && !savingRef.current) {
+      const next = cloneAlongPath(list, path);
+      const { parent, idx } = resolvePath(next, path);
+      parent[idx].expanded = item.expanded === false;
+      setCommands(next);
+      saveCommandsLocal(next);
+    }
+    if (path === selectedPath && list === commands) return;
+    const command = item.type === 'group' ? '' : item.command || '';
+    const history = paramHistory[command];
+    setParamValues(Object.fromEntries(extractQuickCommandParams(command).map(({ num }) => [num, history?.[num]?.[0] || ''])));
+  };
+
+  const handleMove = (path: string, direction: -1 | 1) => {
+    const { idx } = resolvePath(commands, path);
+    void moveItem(path, {
+      path: path.replace(/\d+$/, String(idx + direction)),
+      position: direction < 0 ? 'before' : 'after',
+    });
   };
 
   const handleSelect = (path: string) => {
-    commitCmdEdit();
-    if (selectedPath && selectedPath !== path && dirty) {
-      setConfirmUnsaved({ pendingPath: path });
-      return;
-    }
-    setSelectedPath(path);
-    setContextMenu(null);
-    const { item } = resolvePath(commands, path);
-    if (item?.type === 'group') {
-      const list = cloneAlongPath(commands, path);
-      const r = resolvePath(list, path);
-      if (r.item) r.item.expanded = !r.item.expanded;
-      setCommands(list);
-      saveCommandsLocal(list);
-      setParamValues({});
+    if (path !== selectedPath) {
+      commitCmdEdit();
+      if (selectedPath && dirty) {
+        setConfirmUnsaved({ pendingPath: path });
+        return;
+      }
       setDirty(false);
-      return;
     }
-    if (item?.command) {
-      const params = extractQuickCommandParams(item.command);
-      const hist = paramHistory[item.command] || {};
-      const initial: Record<number, string> = {};
-      params.forEach((p) => { initial[p.num] = (hist[p.num]?.[0]) || ''; });
-      setParamValues(initial);
-    } else {
-      setParamValues({});
-    }
-    setDirty(false);
+    selectItem(path, commands, true);
+    setContextMenu(null);
   };
 
-  const handleConfirmSave = () => {
+  const handleConfirmSave = async () => {
     if (!confirmUnsaved) return;
-    const isClose = confirmUnsaved.close;
-    const path = confirmUnsaved.pendingPath;
-    const committed = commitCmdEdit();
-    save(committed || commands);
+    const { close, pendingPath } = confirmUnsaved;
+    const list = commitCmdEdit() || commands;
+    if (!await save(list)) return;
     setDirty(false);
     dirtyRef.current = false;
     setConfirmUnsaved(null);
-    if (isClose) {
+    if (close) {
       onClose?.();
-    } else if (path) {
-      const { item } = resolvePath(commands, path);
-      if (item?.type === 'group') {
-        const list = structuredClone(commands);
-        const r = resolvePath(list, path);
-        if (r.item) r.item.expanded = !r.item.expanded;
-        setCommands(list);
-        saveCommandsLocal(list);
-        setParamValues({});
-        return;
-      }
-      setSelectedPath(path);
+    } else if (pendingPath) {
+      selectItem(pendingPath, list, true);
       setContextMenu(null);
-      if (item?.command) {
-        const params = extractQuickCommandParams(item.command);
-        const hist = paramHistory[item.command] || {};
-        const initial: Record<number, string> = {};
-        params.forEach((p) => { initial[p.num] = (hist[p.num]?.[0]) || ''; });
-        setParamValues(initial);
-      } else {
-        setParamValues({});
-      }
     }
   };
 
@@ -316,34 +342,15 @@ export function useQuickCommands(
     if (isClose) {
       onClose?.();
     } else if (path) {
-      const { item: currentItem } = resolvePath(commands, path);
       const data = await loadCommands();
       if (!mountedRef.current) return;
       setCommands(data);
-      if (currentItem?.type === 'group') {
-        const list = structuredClone(data);
-        const r = resolvePath(list, path);
-        if (r.item) r.item.expanded = !r.item.expanded;
-        saveCommandsLocal(list);
-        setParamValues({});
-        return;
-      }
-      setSelectedPath(path);
+      selectItem(path, data, true);
       setContextMenu(null);
-      const { item } = resolvePath(data, path);
-      if (item?.command) {
-        const params = extractQuickCommandParams(item.command);
-        const hist = paramHistory[item.command] || {};
-        const initial: Record<number, string> = {};
-        params.forEach((p) => { initial[p.num] = (hist[p.num]?.[0]) || ''; });
-        setParamValues(initial);
-      } else {
-        setParamValues({});
-      }
     }
   };
 
-  const handleContextMenu = (e: React.MouseEvent, path: string, type: 'group' | 'command', index: number) => {
+  const handleContextMenu = (e: React.MouseEvent, path: string, type: 'group' | 'command') => {
     setContextMenu({
       anchorX: e.clientX,
       anchorY: e.clientY,
@@ -351,9 +358,8 @@ export function useQuickCommands(
       y: e.clientY,
       path,
       type,
-      index,
     });
-    setSelectedPath(path);
+    selectItem(path);
   };
 
   const closeContextMenu = () => setContextMenu(null);
@@ -407,13 +413,35 @@ export function useQuickCommands(
     sendCommand(item.command, paramValues, item.addCR !== false);
   };
 
+  const openAddCmdDialog = (path: string | null) => {
+    const targetGroupPath = path && resolvePath(commands, path).item?.type === 'group' ? path : '';
+    setDialog({ type: 'add', targetGroupPath, sourceList: commands });
+    setDlgName('');
+    setDlgCmd('');
+    setDlgAddCR(true);
+  };
+
+  const openEditCmdDialog = (path: string) => {
+    const { item } = resolvePath(commands, path);
+    if (!item || item.type === 'group') return;
+    setDialog({
+      type: 'edit',
+      contextPath: path,
+      targetGroupPath: path.split('/').slice(0, -1).join('/'),
+      sourceList: commands,
+    });
+    setDlgName(item.name || '');
+    setDlgCmd(item.command || '');
+    setDlgAddCR(item.addCR !== false);
+  };
+
   const doContextAction = async (action: 'addGroup' | 'addCmd' | 'edit' | 'editGroup' | 'delete' | 'execute') => {
     if (!contextMenu) return;
     const { path, type } = contextMenu;
     closeContextMenu();
 
     if (action === 'addGroup') {
-      setDialog({ type: 'addGroup', contextPath: path, parentList: commands });
+      setDialog({ type: 'addGroup', contextPath: path, sourceList: commands });
       setDlgName('');
       setDlgCmd('');
       setDlgAddCR(true);
@@ -421,53 +449,49 @@ export function useQuickCommands(
     }
 
     if (action === 'addCmd') {
-      const list = structuredClone(commands);
-      const r = resolvePath(list, path);
-      let targetChildren = list;
-      if (r?.item?.type === 'group') {
-        if (!r.item.children) r.item.children = [];
-        targetChildren = r.item.children;
-      }
-      setDialog({ type: 'add', targetChildren, parentList: list, groupName: r?.item?.name || '' });
-      setDlgName('');
-      setDlgCmd('');
-      setDlgAddCR(true);
+      openAddCmdDialog(path);
       return;
     }
 
     if (action === 'edit' && type === 'command') {
-      const { parent, idx } = resolvePath(commands, path);
-      const item = parent[idx];
-      setDialog({ type: 'edit', parent, idx });
-      setDlgName(item.name || '');
-      setDlgCmd(item.command || '');
-      setDlgAddCR(item.addCR !== false);
+      openEditCmdDialog(path);
       return;
     }
 
     if (action === 'editGroup' && type === 'group') {
-      const { parent, idx } = resolvePath(commands, path);
-      setDialog({ type: 'editGroup', contextPath: path });
-      setDlgName(parent[idx].name || '');
+      const { item } = resolvePath(commands, path);
+      if (item?.type !== 'group') return;
+      setDialog({ type: 'editGroup', contextPath: path, sourceList: commands });
+      setDlgName(item.name || '');
       setDlgCmd('');
       setDlgAddCR(true);
       return;
     }
 
     if (action === 'delete') {
+      if (savingRef.current) return;
+      savingRef.current = true;
       try {
         const list = structuredClone(commands);
         const r = resolvePath(list, path);
+        if (!r.item) return;
         r.parent.splice(r.idx, 1);
         await AppGo.SaveQuickCommands(JSON.stringify(list));
         window.dispatchEvent(new CustomEvent('quick-commands-changed'));
         setCommands(list);
         setSelectedPath(null);
         if (addToast) addToast(t('已删除'), 'success', 1500);
+        const removed = parsePath(path);
+        return (groupPath: string) => {
+          if (groupPath === path || groupPath.startsWith(`${path}/`)) return removed.slice(0, -1).join('/') || null;
+          return adjustPathAfterSplice(parsePath(groupPath), removed, -1).join('/');
+        };
       } catch {
         const data = await loadCommands();
         if (data.length > 0) setCommands(data);
         if (addToast) addToast(t('删除失败'), 'error', 2000);
+      } finally {
+        savingRef.current = false;
       }
       return;
     }
@@ -478,52 +502,77 @@ export function useQuickCommands(
     }
   };
 
-  const handleDlgSave = () => {
-    if (!dialog) return;
-    if (!dlgName.trim()) return;
-    const isGroup = dialog.type === 'addGroup' || dialog.type === 'editGroup';
+  const renameGroup = async (path: string, name: string) => {
+    const nextName = name.trim();
+    const { item } = resolvePath(commands, path);
+    if (!nextName || item?.type !== 'group') return false;
+    if (item.name === nextName) return true;
+    const list = cloneAlongPath(commands, path);
+    const { parent, idx } = resolvePath(list, path);
+    parent[idx].name = nextName;
+    parent[idx].last_modified = Date.now();
+    return save(list);
+  };
 
-    if (isGroup) {
-      if (dialog.type === 'addGroup') {
-        const list = structuredClone(dialog.parentList || commands);
-        const parts = (dialog.contextPath || '').split('/').map(Number);
-        if (dialog.contextPath && parts.length === 1 && list[parts[0]]?.type === 'group') {
-          list[parts[0]].children = [...(list[parts[0]].children || []), { type: 'group', name: dlgName.trim(), expanded: true, children: [], last_modified: Date.now() }];
-        } else if (dialog.contextPath) {
-          let cur = list;
-          for (let i = 0; i < parts.length - 1; i++) cur = cur[parts[i]].children || [];
-          cur.splice(parts[parts.length - 1] + 1, 0, { type: 'group', name: dlgName.trim(), expanded: true, children: [], last_modified: Date.now() });
-        } else {
-          list.push({ type: 'group', name: dlgName.trim(), expanded: true, children: [], last_modified: Date.now() });
-        }
-        save(list);
-      } else if (dialog.type === 'editGroup') {
-        const list = cloneAlongPath(commands, dialog.contextPath || '');
-        const r = resolvePath(list, dialog.contextPath || '');
-        r.parent[r.idx].name = dlgName.trim();
-        r.parent[r.idx].last_modified = Date.now();
-        save(list);
-      }
-      setDialog(null);
+  const handleDlgSave = async () => {
+    if (!dialog || !dlgName.trim()) return;
+    if (dialog.sourceList !== commands) {
+      addToast?.(t('保存失败'), 'error', 2000);
+      return;
+    }
+
+    if (dialog.type === 'addGroup') {
+      const list = structuredClone(commands);
+      const group = dialog.contextPath ? resolvePath(list, dialog.contextPath).item : null;
+      if (dialog.contextPath && group?.type !== 'group') return;
+      const children = group ? (group.children ??= []) : list;
+      children.push({ type: 'group', name: dlgName.trim(), expanded: true, children: [], last_modified: Date.now() });
+      if (await save(list)) setDialog(null);
+      return;
+    }
+    if (dialog.type === 'editGroup') {
+      if (await renameGroup(dialog.contextPath, dlgName)) setDialog(null);
       return;
     }
 
     if (!dlgCmd.trim()) return;
+    const list = structuredClone(commands);
+    const { targetGroupPath } = dialog;
+    const targetGroup = targetGroupPath ? resolvePath(list, targetGroupPath).item : null;
+    if (targetGroupPath && targetGroup?.type !== 'group') {
+      addToast?.(t('保存失败'), 'error', 2000);
+      return;
+    }
+    const target = targetGroup ? (targetGroup.children ??= []) : list;
     const newItem: QuickCommandItem = { name: dlgName.trim(), command: dlgCmd.trim(), addCR: dlgAddCR, last_modified: Date.now() };
 
     if (dialog.type === 'add') {
-      dialog.targetChildren?.push(newItem);
-      save(dialog.parentList || commands);
-    } else if (dialog.type === 'edit') {
-      const list = cloneAlongPath(commands, selectedPath || '');
-      const r = resolvePath(list, selectedPath || '');
-      r.parent[r.idx] = { ...r.parent[r.idx], ...newItem };
-      setEditCmdName(newItem.name || '');
-      setEditCmdText(newItem.command || '');
-      setDirty(false);
-      save(list);
+      target.push(newItem);
+      if (await save(list)) setDialog(null);
+      return;
     }
+
+    const { contextPath } = dialog;
+    const { item, parent, idx } = resolvePath(list, contextPath);
+    if (!item || item.type === 'group') return;
+    const keepParams = contextPath === selectedPath && item.command === newItem.command;
+    Object.assign(item, newItem);
+    let nextPath = contextPath;
+    let remapPath: ((path: string) => string) | undefined;
+    if (target !== parent) {
+      parent.splice(idx, 1);
+      target.push(item);
+      const removed = parsePath(contextPath);
+      remapPath = (path) => adjustPathAfterSplice(parsePath(path), removed, -1).join('/');
+      nextPath = targetGroupPath ? `${remapPath(targetGroupPath)}/${target.length - 1}` : String(target.length - 1);
+    }
+
+    if (!await save(list)) return;
+    if (keepParams) setSelectedPath(nextPath);
+    else selectItem(nextPath, list);
+    setDirty(false);
     setDialog(null);
+    return remapPath;
   };
 
   const sendEditorCommand = useCallback(() => {
@@ -606,9 +655,8 @@ export function useQuickCommands(
     setHistorySearch,
     searchText,
     setSearchText,
-    rootDragOver,
-    setRootDragOver,
-    dragVersion,
+    canReorder,
+    dropTarget,
     dirty,
     setDirty,
     confirmUnsaved,
@@ -619,10 +667,10 @@ export function useQuickCommands(
     setEditCmdName,
     editCmdText,
     setEditCmdText,
-    handleDragStart,
     clearDrag,
-    handleDropItem,
-    handleDropToRoot,
+    dragItemProps,
+    dropProps,
+    moveItem,
     handleMove,
     handleSelect,
     handleConfirmSave,
@@ -631,6 +679,9 @@ export function useQuickCommands(
     closeContextMenu,
     doExecute,
     doContextAction,
+    openAddCmdDialog,
+    openEditCmdDialog,
+    renameGroup,
     handleDlgSave,
     sendEditorCommand,
     save,

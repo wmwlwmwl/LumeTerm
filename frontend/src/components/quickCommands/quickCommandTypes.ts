@@ -9,9 +9,18 @@ export interface QuickCommandItem {
   last_modified?: number;
   expanded?: boolean;
   children?: QuickCommandItem[];
-  _filteredChildren?: QuickCommandItem[];
-  _isFilteredGroup?: boolean;
 }
+
+export interface QuickCommandTreeEntry {
+  item: QuickCommandItem;
+  path: string;
+  children: QuickCommandTreeEntry[];
+}
+
+export type QuickCommandDropTarget = {
+  path: string | null;
+  position: 'before' | 'inside' | 'after';
+};
 
 export interface QuickCommandsHandle {
   isDirty: () => boolean;
@@ -39,18 +48,13 @@ export interface ContextMenuState {
   y: number;
   path: string;
   type: 'group' | 'command';
-  index: number;
 }
 
-export interface QuickCommandDialogState {
-  type: 'add' | 'edit' | 'addGroup' | 'editGroup';
-  contextPath?: string;
-  parentList?: QuickCommandItem[];
-  targetChildren?: QuickCommandItem[];
-  groupName?: string;
-  parent?: QuickCommandItem[];
-  idx?: number;
-}
+export type QuickCommandDialogState =
+  | { type: 'add'; targetGroupPath: string; sourceList: QuickCommandItem[] }
+  | { type: 'edit'; contextPath: string; targetGroupPath: string; sourceList: QuickCommandItem[] }
+  | { type: 'addGroup'; contextPath: string; sourceList: QuickCommandItem[] }
+  | { type: 'editGroup'; contextPath: string; sourceList: QuickCommandItem[] };
 
 export async function loadCommands(): Promise<QuickCommandItem[]> {
   try {
@@ -65,8 +69,10 @@ export async function saveCommands(list: QuickCommandItem[]) {
   try {
     await AppGo.SaveQuickCommands(JSON.stringify(list));
     window.dispatchEvent(new CustomEvent('quick-commands-changed'));
+    return true;
   } catch (e) {
     warnDev('[QuickCommands] saveCommands failed:', e);
+    return false;
   }
 }
 
@@ -76,27 +82,16 @@ export async function saveCommandsLocal(list: QuickCommandItem[]) {
   } catch (_) {}
 }
 
-export function filterTree(items: QuickCommandItem[], keyword: string, parentPath = ''): QuickCommandItem[] {
-  if (!keyword) return items;
+export function filterTree(items: QuickCommandItem[], keyword: string, parentPath = ''): QuickCommandTreeEntry[] {
   const kw = keyword.toLowerCase();
-  const result: QuickCommandItem[] = [];
+  const result: QuickCommandTreeEntry[] = [];
   items.forEach((item, i) => {
     const path = parentPath ? `${parentPath}/${i}` : String(i);
-    if (item.type === 'group') {
-      const nameMatch = (item.name || '').toLowerCase().includes(kw);
-      if (item.children && item.children.length > 0) {
-        const matchedChildren = filterTree(item.children, kw, path);
-        if (nameMatch || matchedChildren.length > 0) {
-          result.push({ ...item, expanded: true, _filteredChildren: matchedChildren, _isFilteredGroup: true });
-        }
-      } else if (nameMatch) {
-        result.push(item);
-      }
-    } else {
-      if ((item.name || '').toLowerCase().includes(kw) ||
-          (item.command || '').toLowerCase().includes(kw)) {
-        result.push(item);
-      }
+    const isGroup = item.type === 'group';
+    const children = isGroup && item.children ? filterTree(item.children, kw, path) : [];
+    if (!kw || children.length > 0 || (item.name || '').toLowerCase().includes(kw) ||
+        (!isGroup && (item.command || '').toLowerCase().includes(kw))) {
+      result.push({ item, path, children });
     }
   });
   return result;
@@ -114,7 +109,7 @@ export const resolvePath = (
     parent = cur;
     idx = parts[i];
     if (i === parts.length - 1) return { parent, idx, item: cur[idx] };
-    cur = cur[idx].children || [];
+    cur = cur[idx]?.children || [];
   }
   return { parent, idx, item: null };
 };
@@ -134,17 +129,16 @@ export const cloneAlongPath = (list: QuickCommandItem[], path: string) => {
   return newList;
 };
 
-export const collectGroups = (list: QuickCommandItem[], basePath = '') => {
-  const groups: Array<{ name?: string; path: string; children?: QuickCommandItem[] }> = [];
+export const collectGroups = (list: QuickCommandItem[], unnamedGroup: string, basePath = '', baseLabel = '') => {
+  const groups: Array<{ label: string; path: string }> = [];
   if (!Array.isArray(list)) return groups;
   list.forEach((item, i) => {
+    if (item.type !== 'group') return;
     const path = basePath ? `${basePath}/${i}` : String(i);
-    if (item.type === 'group') {
-      groups.push({ name: item.name, path, children: item.children || [] });
-      if (item.children) {
-        groups.push(...collectGroups(item.children, path));
-      }
-    }
+    const name = item.name || unnamedGroup;
+    const label = baseLabel ? `${baseLabel} / ${name}` : name;
+    groups.push({ label, path });
+    if (item.children) groups.push(...collectGroups(item.children, unnamedGroup, path, label));
   });
   return groups;
 };

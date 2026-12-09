@@ -1,10 +1,11 @@
+import { useId, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type React from 'react';
-import { Rocket, Save, SquarePen, Trash2, Zap } from 'lucide-react';
+import { ChevronDown, ChevronUp, Rocket, Save, SquarePen, Trash2, Zap } from 'lucide-react';
 import { Z } from '../../constants/zIndex.ts';
 import { useTranslation } from '../../i18n.ts';
 import { useOverlayScrollLock } from '../../hooks/useOverlayScrollLock.ts';
-import { extractQuickCommandParams } from '../../utils/quickCommandParams.ts';
+import { extractQuickCommandParams, fillQuickCommandParams } from '../../utils/quickCommandParams.ts';
 import { Button, EmptyState, Select } from '../ui';
 import {
   inputClass,
@@ -17,8 +18,6 @@ export interface QuickCommandDetailProps {
   setEditGroupName: (name: string) => void;
   saveGroupName: () => void;
   openAddCmdToGroup: () => void;
-  editCmdName: string;
-  editCmdText: string;
   openEditCmdDialog: () => void;
   paramValues: Record<number, string>;
   setParamValues: React.Dispatch<React.SetStateAction<Record<number, string>>>;
@@ -41,8 +40,6 @@ export function QuickCommandDetail({
   setEditGroupName,
   saveGroupName,
   openAddCmdToGroup,
-  editCmdName,
-  editCmdText,
   openEditCmdDialog,
   paramValues,
   setParamValues,
@@ -59,6 +56,8 @@ export function QuickCommandDetail({
   toggleAddCR,
 }: QuickCommandDetailProps) {
   const { t } = useTranslation();
+  const [showPreview, setShowPreview] = useState(false);
+  const previewId = useId();
   // 历史下拉打开期间锁定背景滚动（Linux WebKitGTK 滚动条穿透，见 useOverlayScrollLock）
   useOverlayScrollLock(historyDropdown !== null);
 
@@ -81,6 +80,7 @@ export function QuickCommandDetail({
           <Button
             variant="primary"
             size="sm"
+            disabled={!editGroupName.trim()}
             onClick={saveGroupName}
           >
             <Save size={13} /> {t('保存名称')}
@@ -101,22 +101,31 @@ export function QuickCommandDetail({
   }
 
   if (selectedItem) {
-    const cmdKey = editCmdText || selectedItem.command || '';
+    const cmdKey = selectedItem.command || '';
+    const cmdName = selectedItem.name || t('未命名命令');
     const params = extractQuickCommandParams(cmdKey);
 
     return (
       <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
         <div className="flex-1 min-h-0 overflow-auto px-3 py-2.5 flex flex-col gap-2">
           <div className="flex items-center gap-2 shrink-0 px-2.5 py-2 bg-sunken border border-line rounded-[var(--radius-md)]">
-            <span className="badge shrink-0">
-              {editCmdName || selectedItem.name || t('未命名命令')}
+            <span className="badge min-w-0 max-w-[40%]" title={cmdName}>
+              <span className="truncate">{cmdName}</span>
             </span>
-            <span
-              className="flex-1 min-w-0 font-mono text-sm text-primary overflow-hidden text-ellipsis whitespace-nowrap"
-              title={cmdKey}
-            >
+            <span className="flex-1 min-w-0 font-mono text-sm text-primary truncate" title={cmdKey}>
               {cmdKey}
             </span>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="shrink-0"
+              aria-expanded={showPreview}
+              aria-controls={previewId}
+              onClick={() => setShowPreview((open) => !open)}
+            >
+              {showPreview ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+              {showPreview ? t('收起') : t('展开')}
+            </Button>
             <Button
               variant="secondary"
               size="sm"
@@ -127,9 +136,7 @@ export function QuickCommandDetail({
             </Button>
           </div>
 
-          {params.length === 0 ? (
-            <div className="flex-1 min-h-3" />
-          ) : (
+          {params.length > 0 && (
             <div className="overflow-x-auto overflow-y-visible shrink-0 pb-1">
               <div className="flex gap-3 flex-wrap items-end">
                 {params.map((p) => {
@@ -280,6 +287,14 @@ export function QuickCommandDetail({
               </div>
             </div>
           )}
+
+          <pre
+            id={previewId}
+            hidden={!showPreview}
+            className="shrink-0 whitespace-pre-wrap [overflow-wrap:anywhere] select-text px-2.5 py-2 bg-sunken border border-line rounded-[var(--radius-md)] font-mono text-sm text-primary"
+          >
+            {showPreview ? fillQuickCommandParams(cmdKey, paramValues) : null}
+          </pre>
         </div>
 
         <div className="flex items-center gap-2 shrink-0 px-3 py-2 border-t border-line-subtle bg-overlay">
@@ -331,7 +346,7 @@ export function QuickCommandDetail({
           <Zap size={26} />
         </span>
       )}
-      text={t('选择左侧命令或添加新命令')}
+      text={t('选择命令或添加新命令')}
     />
   );
 }

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react';
 import { createPortal } from 'react-dom';
 import { Z } from '../../constants/zIndex.ts';
 import { useOverlayScrollLock } from '../../hooks/useOverlayScrollLock.ts';
@@ -128,6 +128,7 @@ export function MenuPanel({
   className = '',
   style,
   onContextMenu,
+  ref,
   ...rest
 }: {
   children: ReactNode;
@@ -135,10 +136,12 @@ export function MenuPanel({
   className?: string;
   style?: React.CSSProperties;
   onContextMenu?: React.MouseEventHandler<HTMLDivElement>;
+  ref?: Ref<HTMLDivElement>;
   [key: string]: unknown;
 }) {
   return (
     <div
+      ref={ref}
       className={`bg-overlay border border-line rounded-md shadow-md py-1 overflow-y-auto ${className}`}
       style={{ minWidth, ...style }}
       onContextMenu={onContextMenu}
@@ -205,6 +208,7 @@ export function ContextMenu({ x, y, items, onClose, zIndex = Z.MENU, minWidth }:
         }}
       />
       <MenuPanel
+        ref={panelRef}
         minWidth={minWidth}
         data-context-menu="true"
         className="fixed animate-[fadeIn_0.08s_ease]"
@@ -215,9 +219,7 @@ export function ContextMenu({ x, y, items, onClose, zIndex = Z.MENU, minWidth }:
           e.stopPropagation();
         }}
       >
-        <div ref={panelRef}>
-          <MenuList items={items} onClose={onClose} />
-        </div>
+        <MenuList items={items} onClose={onClose} />
       </MenuPanel>
     </>
   );
