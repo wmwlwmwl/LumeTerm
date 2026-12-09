@@ -2,7 +2,6 @@ import { ArrowLeftRight, ArrowRight, Hash, MonitorSmartphone, Server } from 'luc
 import type { ChangeEvent } from 'react';
 import { useTranslation } from '../../i18n.ts';
 import { cn } from '../../utils/cn.ts';
-import { Button } from '../ui';
 
 const INPUT_CLASS =
   'w-full box-border px-2.5 py-2 text-base bg-sunken border border-line rounded-sm text-primary outline-none transition-[border-color,box-shadow] duration-[80ms] placeholder:text-muted focus:border-accent focus:shadow-[0_0_0_2px_color-mix(in_srgb,var(--accent)_18%,transparent)]';
@@ -108,9 +107,6 @@ export interface PortForwardNewTabProps {
   remotePort: string;
   setRemotePort: (val: string) => void;
   error: string;
-  submitting: boolean;
-  onClose: () => void;
-  onCreate: () => Promise<void>;
 }
 
 export function PortForwardNewTab({
@@ -125,9 +121,6 @@ export function PortForwardNewTab({
   remotePort,
   setRemotePort,
   error,
-  submitting,
-  onClose,
-  onCreate,
 }: PortForwardNewTabProps) {
   const { t } = useTranslation();
 
@@ -224,15 +217,6 @@ export function PortForwardNewTab({
       {error && (
         <div className="text-danger mt-1">{error}</div>
       )}
-
-      <div className="flex justify-end gap-2.5 mt-2">
-        <Button variant="secondary" onClick={onClose} disabled={submitting}>
-          {t('关闭')}
-        </Button>
-        <Button variant="primary" onClick={() => void onCreate()} disabled={submitting}>
-          {submitting ? t('创建中...') : t('创建映射')}
-        </Button>
-      </div>
     </div>
   );
 }
