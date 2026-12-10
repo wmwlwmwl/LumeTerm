@@ -2017,4 +2017,8 @@ export default {
   "增大字号": "Yazı tipi boyutunu artır",
   "减小字号": "Yazı tipi boyutunu azalt",
   "编辑器界面语言将在下次启动软件后生效。": "Düzenleyici arayüz dili bir sonraki uygulama başlatmasında uygulanır.",
+  "服务器连接通道已满，系统监控已暂停": "Sunucu bağlantı kanalları dolu; sistem izleme duraklatıldı",
+  "当前 {total} / 上限 {max}（终端 {terminals}、文件 {files}、上传 {uploads}）；关闭一个终端后会自动恢复": "Şu anda {total} / sınır {max} (terminaller {terminals}, dosyalar {files}, yüklemeler {uploads}); bir terminali kapattığınızda izleme otomatik olarak devam eder",
+  "关闭一个终端后会自动恢复": "Bir terminali kapattığınızda izleme otomatik olarak devam eder",
+  "服务器连接通道已满，相关操作已暂停": "Sunucu bağlantı kanalları dolu; ilgili işlemler duraklatıldı",
 } satisfies I18nDict;

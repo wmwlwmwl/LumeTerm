@@ -2017,4 +2017,8 @@ export default {
   "增大字号": "Schriftgröße erhöhen",
   "减小字号": "Schriftgröße verringern",
   "编辑器界面语言将在下次启动软件后生效。": "Die UI-Sprache des Editors wird beim nächsten App-Start übernommen.",
+  "服务器连接通道已满，系统监控已暂停": "Serververbindungskanäle sind ausgelastet; Systemüberwachung pausiert",
+  "当前 {total} / 上限 {max}（终端 {terminals}、文件 {files}、上传 {uploads}）；关闭一个终端后会自动恢复": "Aktuell {total} / Limit {max} (Terminals {terminals}, Dateien {files}, Uploads {uploads}); nach dem Schließen eines Terminals wird sie automatisch fortgesetzt",
+  "关闭一个终端后会自动恢复": "Nach dem Schließen eines Terminals wird die Überwachung automatisch fortgesetzt",
+  "服务器连接通道已满，相关操作已暂停": "Serververbindungskanäle sind ausgelastet; zugehörige Vorgänge pausiert",
 } satisfies I18nDict;

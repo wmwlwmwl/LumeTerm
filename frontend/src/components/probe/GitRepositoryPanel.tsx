@@ -67,6 +67,8 @@ type GitRepoState = {
   loaded: boolean;
   isRepository: boolean | null;
   error: string;
+  /** 服务器连接通道被占满，刷新等操作暂时无法建立 exec 通道 */
+  channelBusy: boolean;
   branchName: string;
   hasRemote: boolean;
   upstreamName: string;
@@ -93,6 +95,7 @@ type GitResult = {
   error?: string;
   exitCode?: number;
   timedOut?: boolean;
+  channelBusy?: boolean;
 };
 
 type GitTerminalCandidate = {
@@ -127,6 +130,7 @@ function createEmptyRepoState(): GitRepoState {
     loaded: false,
     isRepository: null,
     error: '',
+    channelBusy: false,
     branchName: '',
     hasRemote: false,
     upstreamName: '',
@@ -816,7 +820,7 @@ function GitRepositoryPanel({
 
   const loadRepository = useCallback(async (repoPath: string, interactiveRefresh = false, refreshCommitMessage = false) => {
     captureGitDrawerAnchors(repoPath);
-    updateRepoState(repoPath, { loading: true, logsLoadFailed: false, error: '' });
+    updateRepoState(repoPath, { loading: true, logsLoadFailed: false, error: '', channelBusy: false });
     try {
       if (interactiveRefresh) {
         const targetSessionId = await resolveInteractiveTerminal();
@@ -825,11 +829,20 @@ function GitRepositoryPanel({
         }
         const refreshResult = await invokeGit(targetSessionId, repoPath, ['status', '--short', '--untracked-files=all'], true);
         if (refreshResult.success !== true) {
+          if (refreshResult.channelBusy) {
+            updateRepoState(repoPath, { loading: false, channelBusy: true });
+            return;
+          }
           throw new Error(refreshResult.error || translate('刷新 Git 仓库失败'));
         }
       }
       const statusResult = await invokeGit(sessionId, repoPath, ['status', '--short', '--untracked-files=all'], false);
       if (statusResult.success !== true) {
+        if (statusResult.channelBusy) {
+          // 通道被终端/上传占满：保留现有数据，通道释放后自动刷新会恢复
+          updateRepoState(repoPath, { loading: false, channelBusy: true });
+          return;
+        }
         if (isGitRepositoryError(statusResult.error)) {
           updateRepoState(repoPath, {
             loading: false,
@@ -884,6 +897,7 @@ function GitRepositoryPanel({
         loaded: true,
         isRepository: true,
         error: '',
+        channelBusy: false,
         branchName,
         hasRemote,
         upstreamName,
@@ -1703,6 +1717,11 @@ function GitRepositoryPanel({
             </Tiptop>
           </div>
         </div>
+        {state.channelBusy ? (
+          <div className="git-repository-error git-repository-channel-busy" role="status">
+            {translate('服务器连接通道已满，相关操作已暂停')}
+          </div>
+        ) : null}
         {state.error ? (
           <div className="git-repository-error" role="alert">
             {state.error === '无法确认终端已空闲，请检查终端，或切换终端、重新连接后重试。' ? strictTranslate(state.error) : state.error}

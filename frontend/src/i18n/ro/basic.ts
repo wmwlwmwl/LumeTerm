@@ -2017,4 +2017,8 @@ export default {
   "增大字号": "Mărește dimensiunea fontului",
   "减小字号": "Micșorează dimensiunea fontului",
   "编辑器界面语言将在下次启动软件后生效。": "Limba interfeței editorului se va aplica la următoarea pornire a aplicației.",
+  "服务器连接通道已满，系统监控已暂停": "Canalele de conexiune la server sunt pline; monitorizarea sistemului este în pauză",
+  "当前 {total} / 上限 {max}（终端 {terminals}、文件 {files}、上传 {uploads}）；关闭一个终端后会自动恢复": "În prezent {total} / limită {max} (terminale {terminals}, fișiere {files}, încărcări {uploads}); monitorizarea se reia automat după închiderea unui terminal",
+  "关闭一个终端后会自动恢复": "Monitorizarea se reia automat după închiderea unui terminal",
+  "服务器连接通道已满，相关操作已暂停": "Canalele de conexiune la server sunt pline; operațiunile asociate sunt în pauză",
 } satisfies I18nDict;

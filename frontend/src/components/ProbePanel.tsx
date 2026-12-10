@@ -42,6 +42,7 @@ export default function ProbePanel(props: ProbePanelProps) {
     onOpenPortForward,
     serverId,
     isConnected,
+    channelUsage,
   } = props;
   const sidebarServerId = String(serverId || sessionId || '').trim();
   const [sidebarState, setSidebarState] = useState(() => readProbeSidebarState(sidebarServerId));
@@ -67,6 +68,7 @@ export default function ProbePanel(props: ProbePanelProps) {
     setProbeError,
     probeErrorDetail,
     setProbeErrorDetail,
+    channelBusy,
     probeErrorCountRef,
     cardOrder,
     draggingCardId,
@@ -192,6 +194,22 @@ export default function ProbePanel(props: ProbePanelProps) {
         onDragOver={handlePanelDragOver}
         onDrop={handlePanelDrop}
       >
+        {channelBusy && (
+          <div className="probe-channel-busy" role="status">
+            <div>{t('服务器连接通道已满，系统监控已暂停')}</div>
+            <div className="probe-channel-busy-desc">
+              {channelUsage
+                ? t('当前 {total} / 上限 {max}（终端 {terminals}、文件 {files}、上传 {uploads}）；关闭一个终端后会自动恢复', {
+                    total: channelUsage.total ?? 0,
+                    max: channelUsage.maxSessions ?? 10,
+                    terminals: channelUsage.terminals ?? 0,
+                    files: channelUsage.sharedSftp ?? 0,
+                    uploads: channelUsage.uploadPool ?? 0,
+                  })
+                : t('关闭一个终端后会自动恢复')}
+            </div>
+          </div>
+        )}
         <ProbeHeader t={t} info={info} displayIP={displayIP} hideIP={hideIP} onOpenPortForward={onOpenPortForward} portForwardCount={portForwards.length} />
         {visibleCardOrder.map((cardId) => {
           const cardNode = orderedSections[cardId];

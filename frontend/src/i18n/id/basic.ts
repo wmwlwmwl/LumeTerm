@@ -2017,4 +2017,8 @@ export default {
   "增大字号": "Perbesar ukuran font",
   "减小字号": "Perkecil ukuran font",
   "编辑器界面语言将在下次启动软件后生效。": "Bahasa UI editor akan diterapkan saat aplikasi dijalankan berikutnya.",
+  "服务器连接通道已满，系统监控已暂停": "Kanal koneksi server penuh; pemantauan sistem dijeda",
+  "当前 {total} / 上限 {max}（终端 {terminals}、文件 {files}、上传 {uploads}）；关闭一个终端后会自动恢复": "Saat ini {total} / batas {max} (terminal {terminals}, file {files}, unggahan {uploads}); pemantauan dilanjutkan otomatis setelah Anda menutup terminal",
+  "关闭一个终端后会自动恢复": "Pemantauan dilanjutkan otomatis setelah Anda menutup terminal",
+  "服务器连接通道已满，相关操作已暂停": "Kanal koneksi server penuh; operasi terkait dijeda",
 } satisfies I18nDict;

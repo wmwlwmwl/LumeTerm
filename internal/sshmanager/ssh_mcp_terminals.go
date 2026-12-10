@@ -74,7 +74,7 @@ func (m *SSHManager) CreateTerminalForMCP(ctx context.Context, sessionID string,
 	}
 
 	// 通过仍在线的目标终端打开通道；逻辑父会话不依赖根终端存活。
-	newTerminalID, err := m.openTerminal(ctx, sessionData, entry.Client, parentSessionID, "")
+	newTerminalID, err := m.openTerminal(ctx, trimmedSessionID, sessionData, entry.Client, parentSessionID, "")
 	if err != nil {
 		return MCPTerminalCreationOutcome{}, err
 	}

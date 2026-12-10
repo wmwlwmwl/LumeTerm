@@ -2017,4 +2017,8 @@ export default {
   "增大字号": "Increase font size",
   "减小字号": "Decrease font size",
   "编辑器界面语言将在下次启动软件后生效。": "The editor UI language will take effect after the app restarts.",
+  "服务器连接通道已满，系统监控已暂停": "Server connection channels are full; system monitoring is paused",
+  "当前 {total} / 上限 {max}（终端 {terminals}、文件 {files}、上传 {uploads}）；关闭一个终端后会自动恢复": "Currently {total} / limit {max} (terminals {terminals}, files {files}, uploads {uploads}); monitoring resumes automatically after you close a terminal",
+  "关闭一个终端后会自动恢复": "Monitoring resumes automatically after you close a terminal",
+  "服务器连接通道已满，相关操作已暂停": "Server connection channels are full; related operations are paused",
 } satisfies I18nDict;

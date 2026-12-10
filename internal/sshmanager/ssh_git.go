@@ -352,6 +352,9 @@ func gitExecutionPayload(sessionID string, repoPath string, command string, inte
 	}
 	if commandError != nil {
 		payload["error"] = commandError.Error()
+		if isChannelOpenUnavailableError(commandError) {
+			payload["channelBusy"] = true
+		}
 	}
 	return payload
 }

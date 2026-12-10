@@ -5,6 +5,7 @@ import { useTranslation } from '../../i18n.ts';
 import {
   createEmptyHist,
   HISTORY_SIZE,
+  isProbeChannelBusyError,
   normalizeProbeCardOrder,
   persistProbeCardOrder,
   PROBE_CARD_ORDER_CHANGED_EVENT,
@@ -42,6 +43,7 @@ export function useProbePanel({
   const [diskExpanded, setDiskExpanded] = useState(false);
   const [probeError, setProbeError] = useState(false);
   const [probeErrorDetail, setProbeErrorDetail] = useState('');
+  const [channelBusy, setChannelBusy] = useState(false);
   const probeErrorCountRef = useRef(0);
   const staticInfoRef = useRef<{ os?: string; timezone?: string; cpuModel?: string; ip?: string } | null>(null);
   const activeRef = useRef(active);
@@ -279,9 +281,19 @@ export function useProbePanel({
       probeErrorCountRef.current = 0;
       setProbeError(false);
       setProbeErrorDetail('');
+      setChannelBusy(false);
     } catch (err) {
       const rawMessage = err instanceof Error ? err.message : String(err || '');
+      if (isProbeChannelBusyError(rawMessage)) {
+        // 通道被上传/多终端占满属于暂时状态：保留现有数据，通道释放后自动恢复
+        probeErrorCountRef.current = 0;
+        setProbeError(false);
+        setProbeErrorDetail('');
+        setChannelBusy(true);
+        return;
+      }
       const errorMessage = translateProbeError(rawMessage);
+      setChannelBusy(false);
       probeErrorCountRef.current += 1;
       if (probeErrorCountRef.current >= 3) {
         setProbeError(true);
@@ -366,6 +378,7 @@ export function useProbePanel({
     setProbeError,
     probeErrorDetail,
     setProbeErrorDetail,
+    channelBusy,
     probeErrorCountRef,
     cardOrder,
     draggingCardId,

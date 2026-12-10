@@ -43,6 +43,7 @@ export default function AppWorkspaceView({ orchestrator }: AppWorkspaceViewProps
       monitoringEnabled={panelLayout.monitoringEnabled}
       probeSnapshots={panelLayout.probeSnapshots}
       probePanelCollapsed={panelLayout.probePanelCollapsed}
+      sshChannelUsage={sessionState.sshChannelUsage}
       setProbeSnapshots={panelLayout.setProbeSnapshots}
       setMonitoringEnabled={panelLayout.setMonitoringEnabled}
       setContentTab={sessionState.setContentTab}

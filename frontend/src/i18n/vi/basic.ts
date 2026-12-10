@@ -2017,4 +2017,8 @@ export default {
   "增大字号": "Tăng cỡ chữ",
   "减小字号": "Giảm cỡ chữ",
   "编辑器界面语言将在下次启动软件后生效。": "Ngôn ngữ giao diện của trình soạn thảo sẽ có hiệu lực vào lần khởi động ứng dụng tiếp theo.",
+  "服务器连接通道已满，系统监控已暂停": "Kênh kết nối máy chủ đã đầy; giám sát hệ thống đã tạm dừng",
+  "当前 {total} / 上限 {max}（终端 {terminals}、文件 {files}、上传 {uploads}）；关闭一个终端后会自动恢复": "Hiện tại {total} / giới hạn {max} (terminal {terminals}, tệp {files}, tải lên {uploads}); giám sát sẽ tự động tiếp tục sau khi đóng một terminal",
+  "关闭一个终端后会自动恢复": "Giám sát sẽ tự động tiếp tục sau khi đóng một terminal",
+  "服务器连接通道已满，相关操作已暂停": "Kênh kết nối máy chủ đã đầy; các thao tác liên quan đã tạm dừng",
 } satisfies I18nDict;

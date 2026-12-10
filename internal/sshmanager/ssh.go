@@ -199,8 +199,12 @@ func (b transferBackend) RenameRemote(ctx context.Context, sessionID string, old
 	return b.manager.RenameItemContext(ctx, sessionID, oldPath, newPath)
 }
 
-func (b transferBackend) UpdateUploadChannels(sessionID string, delta int) {
-	b.manager.trackUploadChannelDelta(sessionID, delta)
+func (b transferBackend) TryReserveUploadChannel(sessionID string) bool {
+	return b.manager.tryReserveUploadChannel(sessionID)
+}
+
+func (b transferBackend) ReleaseUploadChannels(sessionID string, count int) {
+	b.manager.releaseUploadChannels(sessionID, count)
 }
 
 type transferSink struct {
@@ -292,6 +296,8 @@ type SSHManager struct {
 	// 兜底解析到同服务器最新终端,未记录的 id 不会路由到任何连接。
 	recentClosed map[string]closedTerminalRecord
 	mu           sync.RWMutex
+	// uploadGateMu 串行化上传通道额度的检查与扣减，保证并发上传池不会一起越过预留水位。
+	uploadGateMu sync.Mutex
 	pendingMu    sync.Mutex
 	// connectLocks 按 connKey 串行化 Connect 的拨号流程:防止前端手动/自动重连与
 	// MCP reconnect_server 并发对同一服务器各建一条 transport(重复连接泄漏)。
@@ -1562,10 +1568,13 @@ func (m *SSHManager) OpenTerminalWithID(sessionId string, preferredId string) (s
 	}
 	groupSessionId := m.parentForSessionIdLocked(sessionId)
 	m.mu.RUnlock()
-	return m.openTerminal(context.Background(), existing, entry.Client, groupSessionId, preferredId)
+	return m.openTerminal(context.Background(), sessionId, existing, entry.Client, groupSessionId, preferredId)
 }
 
-func (m *SSHManager) openTerminal(ctx context.Context, anchor *SessionData, client *ssh.Client, groupSessionId string, preferredId string) (string, error) {
+func (m *SSHManager) openTerminal(ctx context.Context, sessionId string, anchor *SessionData, client *ssh.Client, groupSessionId string, preferredId string) (string, error) {
+	if !m.ensureTerminalChannelHeadroom(sessionId) {
+		return "", fmt.Errorf("TERMINAL_CHANNEL_LIMIT|服务器通道已接近上限，请等待上传完成或减少上传通道后重试")
+	}
 	newId := strings.TrimSpace(preferredId)
 	if newId != "" {
 		if !validTerminalID(newId) {

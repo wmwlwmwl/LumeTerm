@@ -2017,4 +2017,8 @@ export default {
   "增大字号": "Aumenta dimensione carattere",
   "减小字号": "Riduci dimensione carattere",
   "编辑器界面语言将在下次启动软件后生效。": "La lingua dell'interfaccia dell'editor verrà applicata al prossimo avvio dell'app.",
+  "服务器连接通道已满，系统监控已暂停": "I canali di connessione al server sono pieni; il monitoraggio del sistema è in pausa",
+  "当前 {total} / 上限 {max}（终端 {terminals}、文件 {files}、上传 {uploads}）；关闭一个终端后会自动恢复": "Attualmente {total} / limite {max} (terminali {terminals}, file {files}, caricamenti {uploads}); riprende automaticamente dopo aver chiuso un terminale",
+  "关闭一个终端后会自动恢复": "Riprende automaticamente dopo aver chiuso un terminale",
+  "服务器连接通道已满，相关操作已暂停": "I canali di connessione al server sono pieni; le operazioni correlate sono in pausa",
 } satisfies I18nDict;

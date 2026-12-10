@@ -51,6 +51,14 @@ export interface ProbeSnapshot {
   hist: ProbeHist;
 }
 
+export interface ProbeChannelUsage {
+  terminals?: number;
+  sharedSftp?: number;
+  uploadPool?: number;
+  total?: number;
+  maxSessions?: number;
+}
+
 export interface ProbePanelProps {
   sessionId: string;
   serverId?: string;
@@ -59,6 +67,7 @@ export interface ProbePanelProps {
   enabled: boolean;
   active: boolean;
   snapshot?: ProbeSnapshot;
+  channelUsage?: ProbeChannelUsage;
   onSnapshot: (snapshot: ProbeSnapshot) => void;
   onEnable: () => void;
   onShowAllProcesses: () => void;
@@ -212,6 +221,9 @@ export const maskAddress = (addr: string) => {
   if (/^\d{1,3}(\.\d{1,3}){3}$/.test(addr)) return '***.***.***.***';
   return '*'.repeat(Math.min(addr.length, 16));
 };
+
+/** 通道被多终端/上传占满：等待通道释放后会自动恢复，不应累计为采集错误。 */
+export const isProbeChannelBusyError = (error: string) => error.includes('PROBE_CHANNEL_BUSY');
 
 export function translateProbeError(error: string): string {
   if (!error || !error.startsWith('PROBE_')) return error;

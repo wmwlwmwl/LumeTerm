@@ -1,6 +1,7 @@
 import { useMemo, type Dispatch, type SetStateAction } from 'react';
 import ProbePanel, { type ProbeSnapshot } from '../ProbePanel.tsx';
 import { isUnsupportedMonitorSession, resolveSessionLiveTerminalId, type SessionLike, type WorkspaceContentTab } from '../../utils/sessionWorkspace.ts';
+import type { SshChannelUsage } from '../../hooks/useSessionConnections.ts';
 
 export interface AppProbePanelHostProps {
   sessions: SessionLike[];
@@ -8,6 +9,7 @@ export interface AppProbePanelHostProps {
   monitoringEnabled: Record<string, boolean>;
   probeSnapshots: Record<string, ProbeSnapshot>;
   probePanelCollapsed: boolean;
+  sshChannelUsage: Record<string, SshChannelUsage>;
   setProbeSnapshots: Dispatch<SetStateAction<Record<string, ProbeSnapshot>>>;
   setMonitoringEnabled: Dispatch<SetStateAction<Record<string, boolean>>>;
   setContentTab: Dispatch<SetStateAction<WorkspaceContentTab>>;
@@ -20,6 +22,7 @@ export default function AppProbePanelHost({
   monitoringEnabled,
   probeSnapshots,
   probePanelCollapsed,
+  sshChannelUsage,
   setProbeSnapshots,
   setMonitoringEnabled,
   setContentTab,
@@ -62,6 +65,7 @@ export default function AppProbePanelHost({
               enabled={!!monitoringEnabled[s.id || '']}
               active={isPanelActive && s.status === 'connected'}
               snapshot={probeSnapshots[s.id || '']}
+              channelUsage={sshChannelUsage[s.id || '']}
               onSnapshot={(snapshot: ProbeSnapshot) => setProbeSnapshots(prev => ({ ...prev, [s.id || '']: snapshot }))}
               onEnable={() => setMonitoringEnabled(prev => ({ ...prev, [s.id || '']: true }))}
               onShowAllProcesses={() => setContentTab('process')}

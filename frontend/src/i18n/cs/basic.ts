@@ -2017,4 +2017,8 @@ export default {
   "增大字号": "Zvětšit velikost písma",
   "减小字号": "Zmenšit velikost písma",
   "编辑器界面语言将在下次启动软件后生效。": "Jazyk rozhraní editoru se projeví při příštím spuštění aplikace.",
+  "服务器连接通道已满，系统监控已暂停": "Kanály připojení k serveru jsou plné; monitorování systému je pozastaveno",
+  "当前 {total} / 上限 {max}（终端 {terminals}、文件 {files}、上传 {uploads}）；关闭一个终端后会自动恢复": "Aktuálně {total} / limit {max} (terminály {terminals}, soubory {files}, nahrávání {uploads}); monitorování se automaticky obnoví po zavření terminálu",
+  "关闭一个终端后会自动恢复": "Monitorování se automaticky obnoví po zavření terminálu",
+  "服务器连接通道已满，相关操作已暂停": "Kanály připojení k serveru jsou plné; související operace pozastaveny",
 } satisfies I18nDict;

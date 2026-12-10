@@ -2017,4 +2017,8 @@ export default {
   "增大字号": "Lettergrootte vergroten",
   "减小字号": "Lettergrootte verkleinen",
   "编辑器界面语言将在下次启动软件后生效。": "De interfacetaal van de editor wordt toegepast bij de volgende start van de app.",
+  "服务器连接通道已满，系统监控已暂停": "Serververbindingskanalen zijn vol; systeemmonitoring is gepauzeerd",
+  "当前 {total} / 上限 {max}（终端 {terminals}、文件 {files}、上传 {uploads}）；关闭一个终端后会自动恢复": "Momenteel {total} / limiet {max} (terminals {terminals}, bestanden {files}, uploads {uploads}); monitoring hervat automatisch nadat je een terminal sluit",
+  "关闭一个终端后会自动恢复": "Monitoring hervat automatisch nadat je een terminal sluit",
+  "服务器连接通道已满，相关操作已暂停": "Serververbindingskanalen zijn vol; gerelateerde bewerkingen zijn gepauzeerd",
 } satisfies I18nDict;

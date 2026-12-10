@@ -9,6 +9,9 @@ import { remapSessionFileManagerPathCaches, type FileManagerWorkspaceState } fro
 import type { SnapshotOverrides, WorkspaceSessionSnapshot } from './useWorkspacePersistence.ts';
 import type { AIWorkspaceTabGroup } from '../utils/aiWorkspaceTabs.ts';
 
+/** 后端终端通道额度不足（服务器 MaxSessions 接近上限）。 */
+const isTerminalChannelLimitError = (err: unknown) => String(err).includes('TERMINAL_CHANNEL_LIMIT');
+
 /** 连接中的服务器卡片 */
 export interface ConnectingServer {
   server: { id: string; name?: string; host: string; port?: number };
@@ -491,7 +494,14 @@ export default function useSessionConnections(deps: UseSessionConnectionsDeps): 
       } catch (err) {
         console.error('[reconnect] 子终端重开失败', sub.id, err);
         if (!suppressToast) {
-          addToast(`${t('重新连接失败')}: ${String(err)}`, 'error', 5000);
+          const limitError = isTerminalChannelLimitError(err);
+          addToast(
+            limitError
+              ? t('接近服务器通道上限后将无法建立新的终端或传输')
+              : `${t('重新连接失败')}: ${String(err)}`,
+            limitError ? 'warning' : 'error',
+            5000,
+          );
         }
       }
     }
@@ -1948,7 +1958,11 @@ export default function useSessionConnections(deps: UseSessionConnectionsDeps): 
       }
       void awaitDisconnectTerminals([terminalId]);
     } catch (err) {
-      addToast(`${t('新建终端失败')}: ${String(err)}`, 'error', 5000);
+      if (isTerminalChannelLimitError(err)) {
+        addToast(t('接近服务器通道上限后将无法建立新的终端或传输'), 'warning', 6000);
+      } else {
+        addToast(`${t('新建终端失败')}: ${String(err)}`, 'error', 5000);
+      }
     }
     creatingTerminalRef.current = null;
     if (mountedRef.current) setCreatingTerminalSessionId(null);

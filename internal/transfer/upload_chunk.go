@@ -32,10 +32,13 @@ type sftpUploadPool struct {
 	// closeFns 保存每个池 client 的「先关 SSH session、再关 sftp client」关闭函数。
 	// 上传卡死时只有关闭 session 才能唤醒阻塞的 WriteAt；sftp.Client 自身拿不到
 	// 底层 session，所以必须在创建时把 closeFn 一起存下来。
-	closeFns       map[*sftp.Client]func()
-	created        int
-	closed         bool
-	onChannelDelta func(int)
+	closeFns map[*sftp.Client]func()
+	created  int
+	closed   bool
+	// tryReserveChannel 申请全局上传通道额度；nil 表示不做限制。
+	tryReserveChannel func() bool
+	// releaseChannels 归还 n 个上传通道额度。
+	releaseChannels func(n int)
 }
 
 type chunkedUploadTask struct {
@@ -118,9 +121,14 @@ func (p *sftpUploadPool) Acquire() (*sftp.Client, error) {
 			p.mu.Unlock()
 			return client, nil
 		}
+		if p.tryReserveChannel != nil && !p.tryReserveChannel() {
+			p.mu.Unlock()
+			// 通道额度被终端/监控占用：稍后重试，期间 Close 会让下一轮循环退出
+			time.Sleep(200 * time.Millisecond)
+			continue
+		}
 		p.created++
 		p.mu.Unlock()
-		p.notifyChannelDelta(1)
 		client, closeFn, err := newPoolSFTPClient(p.sshClient, p.tuning)
 		if err == nil {
 			p.mu.Lock()
@@ -144,7 +152,7 @@ func (p *sftpUploadPool) Acquire() (*sftp.Client, error) {
 		p.cond.Broadcast()
 		p.mu.Unlock()
 		if released {
-			p.notifyChannelDelta(-1)
+			p.releaseUploadChannels(1)
 		}
 		if closed {
 			return nil, fmt.Errorf("upload pool closed")
@@ -166,9 +174,58 @@ func (p *sftpUploadPool) Discard(client *sftp.Client) {
 	p.releaseClient(client, true)
 }
 
-func (p *sftpUploadPool) notifyChannelDelta(delta int) {
-	if p.onChannelDelta != nil && delta != 0 {
-		p.onChannelDelta(delta)
+// CloseIdleClients 关闭最多 max 个空闲池 client 并归还通道额度，返回实际关闭数量。
+// 新建终端或监控需要通道时调用，让上传任务主动让出通道。
+func (p *sftpUploadPool) CloseIdleClients(max int) int {
+	if max <= 0 {
+		return 0
+	}
+	p.mu.Lock()
+	if p.closed || len(p.idleClients) == 0 {
+		p.mu.Unlock()
+		return 0
+	}
+	n := max
+	if n > len(p.idleClients) {
+		n = len(p.idleClients)
+	}
+	start := len(p.idleClients) - n
+	clients := append([]*sftp.Client(nil), p.idleClients[start:]...)
+	p.idleClients = p.idleClients[:start]
+	if p.created >= n {
+		p.created -= n
+	} else {
+		p.created = 0
+	}
+	closeFns := make([]func(), 0, n)
+	for _, client := range clients {
+		if closeFn, ok := p.closeFns[client]; ok {
+			closeFns = append(closeFns, closeFn)
+			delete(p.closeFns, client)
+		} else {
+			closeFns = append(closeFns, nil)
+		}
+	}
+	p.cond.Broadcast()
+	p.mu.Unlock()
+	for i, client := range clients {
+		if closeFns[i] != nil {
+			closeFns[i]()
+			continue
+		}
+		go func(c *sftp.Client) {
+			if c != nil {
+				_ = c.Close()
+			}
+		}(client)
+	}
+	p.releaseUploadChannels(n)
+	return n
+}
+
+func (p *sftpUploadPool) releaseUploadChannels(n int) {
+	if p.releaseChannels != nil && n > 0 {
+		p.releaseChannels(n)
 	}
 }
 
@@ -204,7 +261,7 @@ func (p *sftpUploadPool) releaseClient(client *sftp.Client, broken bool) {
 		p.mu.Unlock()
 		p.closeClient(client)
 		if released {
-			p.notifyChannelDelta(-1)
+			p.releaseUploadChannels(1)
 		}
 		return
 	}
@@ -243,7 +300,7 @@ func (p *sftpUploadPool) Close() {
 	}
 	p.cond.Broadcast()
 	if releasedCount > 0 {
-		p.notifyChannelDelta(-releasedCount)
+		p.releaseUploadChannels(releasedCount)
 	}
 }
 
@@ -313,8 +370,11 @@ func (s *Service) BeginChunkedUploadTask(sessionId string, remoteDir string, max
 	}
 	taskID := newUploadObjectID("upload_task")
 	pool := newSFTPUploadPool(client, maxClients, s.Tuning())
-	pool.onChannelDelta = func(delta int) {
-		s.backend.UpdateUploadChannels(sessionId, delta)
+	pool.tryReserveChannel = func() bool {
+		return s.backend.TryReserveUploadChannel(sessionId)
+	}
+	pool.releaseChannels = func(n int) {
+		s.backend.ReleaseUploadChannels(sessionId, n)
 	}
 	task := &chunkedUploadTask{
 		sessionId:     sessionId,

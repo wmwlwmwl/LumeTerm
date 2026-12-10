@@ -31,6 +31,35 @@ const (
 	probeTotalBudget = 70 * time.Second
 )
 
+// isChannelOpenUnavailableError 判断错误是否由 SSH channel 无法建立引起
+// （sshd MaxSessions 打满、上传/终端并发占满、服务器拒绝 session channel）。
+// 这类失败会随通道释放自动恢复，不能计入探针的永久放弃/重部署计数。
+func isChannelOpenUnavailableError(err error) bool {
+	if err == nil {
+		return false
+	}
+	var openErr *ssh.OpenChannelError
+	if errors.As(err, &openErr) {
+		return true
+	}
+	message := strings.ToLower(err.Error())
+	for _, marker := range []string{
+		"open failed",
+		"administratively prohibited",
+		"resource shortage",
+		"connect failed",
+		"channel open failure",
+		"too many sessions",
+		"no more sessions",
+		"maxsessions",
+	} {
+		if strings.Contains(message, marker) {
+			return true
+		}
+	}
+	return false
+}
+
 // deployProbeScript writes probe.sh to ~/.lumeterm and /tmp/.lumeterm on the remote
 // server via an exec-channel heredoc. 不依赖 SFTP：OpenWrt/Dropbear 未装
 // openssh-sftp-server 时系统监控也必须可用。
@@ -67,6 +96,9 @@ func (m *SSHManager) deployProbeScript(ctx context.Context, client *ssh.Client, 
 			return deployCtx.Err()
 		}
 		if err != nil {
+			if isChannelOpenUnavailableError(err) {
+				return fmt.Errorf("PROBE_CHANNEL_BUSY|%v", err)
+			}
 			m.mu.Lock()
 			m.probeFailed[connKey]++
 			m.mu.Unlock()
@@ -106,7 +138,7 @@ chmod 755 ~/.lumeterm/probe.sh /tmp/.lumeterm/probe.sh 2>/dev/null
 func (m *SSHManager) deployProbeScriptIO(ctx context.Context, client *ssh.Client) error {
 	_, err := m.ExecuteCmdWithClientContext(ctx, client, wrapShCmd(probeDeployCmd()))
 	if err != nil {
-		return fmt.Errorf("PROBE_DEPLOY_IO|%v", err)
+		return fmt.Errorf("PROBE_DEPLOY_IO|%w", err)
 	}
 	return nil
 }
@@ -261,6 +293,9 @@ func (m *SSHManager) getSystemInfoWithMode(sessionId string, includeNetworkConne
 	}
 	out, err := m.ExecuteCmdWithClientContextTimeout(probeCtx, client, buildProbeScriptRunCommand(probeArg), probeRunTimeout)
 	if err != nil || len(strings.TrimSpace(out)) == 0 {
+		if isChannelOpenUnavailableError(err) {
+			return nil, fmt.Errorf("PROBE_CHANNEL_BUSY|%v", err)
+		}
 		// ponytail: 偶发失败(服务器慢/运行超时)不立即删 probeDeployed 重走部署,
 		// 避免每次重试都重新 heredoc 传输探针脚本。连续失败 3 次才怀疑脚本损坏,强制重新部署。
 		m.mu.Lock()
