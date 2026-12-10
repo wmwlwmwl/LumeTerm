@@ -73,7 +73,8 @@ export interface ProbePanelProps {
   onShowAllProcesses: () => void;
   onShowNetworkDetails: () => void;
   onOpenPortForward: () => void;
-  onOpenContainerTerminal?: (containerId: string, containerName: string) => void;
+  onOpenContainerTerminal?: (containerId: string, containerName: string, shell: string) => void;
+  addToast: (message: string | Error, type?: string, duration?: number) => number;
 }
 
 export interface DragHandleProps {

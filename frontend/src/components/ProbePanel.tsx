@@ -45,6 +45,7 @@ export default function ProbePanel(props: ProbePanelProps) {
     isConnected,
     channelUsage,
     onOpenContainerTerminal,
+    addToast,
   } = props;
   const sidebarServerId = String(serverId || sessionId || '').trim();
   const [sidebarState, setSidebarState] = useState(() => readProbeSidebarState(sidebarServerId));
@@ -266,6 +267,7 @@ export default function ProbePanel(props: ProbePanelProps) {
           isConnected={isConnected !== false}
           active={activeTab === 'docker'}
           onOpenContainerTerminal={onOpenContainerTerminal}
+          addToast={addToast}
         />
       </div>
     </div>

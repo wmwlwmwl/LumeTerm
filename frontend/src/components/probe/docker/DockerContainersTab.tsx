@@ -1,13 +1,14 @@
 import { Pencil, Play, Plus, RefreshCw, RotateCcw, Search, Square, Terminal, Trash2 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { t } from '../../../i18n.ts';
-import { writeClipboardText } from '../../../utils/terminalHelpers.ts';
 import { Button, Modal } from '../../ui';
 import { alertDockerError, confirmDockerAction } from './dockerDialog.ts';
 import { runDockerOperation } from './dockerApi.ts';
+import DockerContainerCopyCommandModal from './DockerContainerCopyCommandModal.tsx';
 import DockerContainerFormModal from './DockerContainerFormModal.tsx';
 import DockerContainerInfoModal from './DockerContainerInfoModal.tsx';
 import DockerContainerLogsModal from './DockerContainerLogsModal.tsx';
+import DockerContainerTerminalModal from './DockerContainerTerminalModal.tsx';
 import { DockerTable } from './DockerTable.tsx';
 import { useDockerList } from './useDockerList.ts';
 import {
@@ -22,27 +23,23 @@ import {
 export default function DockerContainersTab({
   sessionId,
   onOpenContainerTerminal,
+  addToast,
 }: {
   sessionId: string;
-  onOpenContainerTerminal?: (containerId: string, containerName: string) => void;
+  onOpenContainerTerminal?: (containerId: string, containerName: string, shell: string) => void;
+  addToast: (message: string | Error, type?: string, duration?: number) => number;
 }) {
   const { rows, loading, error, reload } = useDockerList<DockerContainerRow>(sessionId, 'containers', (items) => items as DockerContainerRow[]);
   const [query, setQuery] = useState('');
   const [busy, setBusy] = useState('');
-  const [copyState, setCopyState] = useState<{ id: string; state: 'ok' | 'fail' } | null>(null);
-  const copyTimerRef = useRef(0);
   const [renameId, setRenameId] = useState('');
   const [renameName, setRenameName] = useState('');
   const [infoId, setInfoId] = useState('');
   const [logsTarget, setLogsTarget] = useState<{ id: string; name: string } | null>(null);
+  const [terminalTarget, setTerminalTarget] = useState<{ id: string; name: string } | null>(null);
+  const [copyTarget, setCopyTarget] = useState<{ id: string; name: string } | null>(null);
   const [formOpen, setFormOpen] = useState(false);
   const [editId, setEditId] = useState('');
-
-  useEffect(() => () => {
-    if (copyTimerRef.current) {
-      window.clearTimeout(copyTimerRef.current);
-    }
-  }, []);
 
   const filteredRows = useMemo(() => {
     const keyword = query.trim().toLowerCase();
@@ -63,20 +60,6 @@ export default function DockerContainersTab({
     }
     await reload();
     return true;
-  };
-
-  const handleCopyExec = async (row: DockerContainerRow) => {
-    const id = String(row.ID || '');
-    try {
-      await writeClipboardText(`docker exec -it ${id} sh`);
-      setCopyState({ id, state: 'ok' });
-    } catch {
-      setCopyState({ id, state: 'fail' });
-    }
-    if (copyTimerRef.current) {
-      window.clearTimeout(copyTimerRef.current);
-    }
-    copyTimerRef.current = window.setTimeout(() => setCopyState(null), 2000);
   };
 
   const openRename = (row: DockerContainerRow) => {
@@ -154,15 +137,15 @@ export default function DockerContainersTab({
           const state = String(row.State || '').toLowerCase();
           return (
             <>
-              <Button size="sm" variant="ghost" disabled={Boolean(busy)} onClick={() => setInfoId(id)}>{t('详情')}</Button>
-              <Button size="sm" variant="ghost" disabled={Boolean(busy)} onClick={() => setLogsTarget({ id, name: dockerContainerName(row) })}>{t('日志')}</Button>
-              <Button size="sm" variant="secondary" disabled={Boolean(busy) || !onOpenContainerTerminal} onClick={() => onOpenContainerTerminal?.(id, dockerContainerName(row))}>
+              <Button size="sm" variant="secondary" disabled={Boolean(busy)} onClick={() => setInfoId(id)}>{t('详情')}</Button>
+              <Button size="sm" variant="secondary" disabled={Boolean(busy)} onClick={() => setLogsTarget({ id, name: dockerContainerName(row) })}>{t('日志')}</Button>
+              <Button size="sm" variant="secondary" disabled={Boolean(busy) || !onOpenContainerTerminal} onClick={() => setTerminalTarget({ id, name: dockerContainerName(row) })}>
                 <Terminal size={12} /> {t('容器内终端')}
               </Button>
-              <Button size="sm" variant="ghost" disabled={Boolean(busy)} onClick={() => void handleCopyExec(row)}>
-                {copyState?.id === id ? (copyState.state === 'ok' ? t('已复制') : t('复制失败')) : t('复制 docker exec 命令')}
+              <Button size="sm" variant="secondary" disabled={Boolean(busy)} onClick={() => setCopyTarget({ id, name: dockerContainerName(row) })}>
+                {t('复制 docker exec 命令')}
               </Button>
-              <Button size="sm" variant="ghost" disabled={Boolean(busy)} onClick={() => openRename(row)}><Pencil size={12} /> {t('重命名')}</Button>
+              <Button size="sm" variant="secondary" disabled={Boolean(busy)} onClick={() => openRename(row)}><Pencil size={12} /> {t('重命名')}</Button>
               {state === 'running' ? (
                 <>
                   <Button size="sm" variant="secondary" disabled={Boolean(busy)} onClick={() => void run('container.stop', { id })}><Square size={12} /> {t('停止')}</Button>
@@ -205,6 +188,24 @@ export default function DockerContainersTab({
         containerName={logsTarget?.name || ''}
         open={Boolean(logsTarget)}
         onClose={() => setLogsTarget(null)}
+      />
+      <DockerContainerTerminalModal
+        open={Boolean(terminalTarget)}
+        containerId={terminalTarget?.id || ''}
+        containerName={terminalTarget?.name || ''}
+        onOpen={(shell) => {
+          if (terminalTarget) {
+            onOpenContainerTerminal?.(terminalTarget.id, terminalTarget.name, shell);
+          }
+        }}
+        onClose={() => setTerminalTarget(null)}
+      />
+      <DockerContainerCopyCommandModal
+        open={Boolean(copyTarget)}
+        containerId={copyTarget?.id || ''}
+        containerName={copyTarget?.name || ''}
+        onClose={() => setCopyTarget(null)}
+        addToast={addToast}
       />
       <DockerContainerFormModal
         sessionId={sessionId}

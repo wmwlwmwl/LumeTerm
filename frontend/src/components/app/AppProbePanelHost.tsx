@@ -15,6 +15,7 @@ export interface AppProbePanelHostProps {
   setContentTab: Dispatch<SetStateAction<WorkspaceContentTab>>;
   openPortForwardDialog: (sessionId: string, initialMapping?: unknown, initialTab?: string) => void;
   openNewTerminal: (sessionId: string, options?: { initialCommand?: string; label?: string }) => Promise<void>;
+  addToast: (message: string | Error, type?: string, duration?: number) => number;
 }
 
 export default function AppProbePanelHost({
@@ -29,6 +30,7 @@ export default function AppProbePanelHost({
   setContentTab,
   openPortForwardDialog,
   openNewTerminal,
+  addToast,
 }: AppProbePanelHostProps) {
   const probeSessions = useMemo(() => sessions.filter((s) => !s.isSerial && !isUnsupportedMonitorSession(s) && (
     s.status === 'connected' || (s.status === 'closed' && monitoringEnabled[s.id || ''])
@@ -73,12 +75,13 @@ export default function AppProbePanelHost({
               onShowAllProcesses={() => setContentTab('process')}
               onShowNetworkDetails={() => setContentTab('network')}
               onOpenPortForward={() => openPortForwardDialog(liveTerminalId, null, 'new')}
-              onOpenContainerTerminal={(containerId, containerName) => {
+              onOpenContainerTerminal={(containerId, containerName, shell) => {
                 void openNewTerminal(String(s.id || ''), {
-                  initialCommand: `docker exec -it ${containerId} sh`,
+                  initialCommand: `docker exec -it ${containerId} ${shell}`,
                   label: `Docker: ${containerName}`,
                 });
               }}
+              addToast={addToast}
             />
           </div>
         );

@@ -2124,4 +2124,7 @@ export default {
   "无权限访问 Docker，请检查当前用户权限": "無權限存取 Docker，請檢查目前使用者權限",
   "当前服务器不支持 docker compose": "目前伺服器不支援 docker compose",
   "容器内终端": "容器內終端機",
+  "打开终端": "開啟終端機",
+  "Shell": "Shell",
+  "请输入 Shell 路径": "請輸入 Shell 路徑",
 } satisfies I18nDict;

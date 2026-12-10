@@ -49,6 +49,7 @@ export default function AppWorkspaceView({ orchestrator }: AppWorkspaceViewProps
       setContentTab={sessionState.setContentTab}
       openPortForwardDialog={(sId: string, initialMapping?: unknown, initialTab?: string) => openPortForwardDialog(sId, initialMapping as string | number | null | undefined, initialTab)}
       openNewTerminal={sessionState.openNewTerminal}
+      addToast={shared.addToast}
     />
   );
 

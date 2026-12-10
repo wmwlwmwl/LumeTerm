@@ -2124,4 +2124,7 @@ export default {
   "无权限访问 Docker，请检查当前用户权限": "Permission denied while accessing Docker; check the current user's permissions",
   "当前服务器不支持 docker compose": "docker compose is not supported on this server",
   "容器内终端": "Container Terminal",
+  "打开终端": "Open Terminal",
+  "Shell": "Shell",
+  "请输入 Shell 路径": "Enter a shell path",
 } satisfies I18nDict;

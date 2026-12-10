@@ -2123,4 +2123,7 @@ export default {
   "无权限访问 Docker，请检查当前用户权限": "无权限访问 Docker，请检查当前用户权限",
   "当前服务器不支持 docker compose": "当前服务器不支持 docker compose",
   "容器内终端": "容器内终端",
+  "打开终端": "打开终端",
+  "Shell": "Shell",
+  "请输入 Shell 路径": "请输入 Shell 路径",
 };

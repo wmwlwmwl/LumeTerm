@@ -22,11 +22,13 @@ export default function DockerPage({
   isConnected,
   active,
   onOpenContainerTerminal,
+  addToast,
 }: {
   sessionId: string;
   isConnected: boolean;
   active: boolean;
-  onOpenContainerTerminal?: (containerId: string, containerName: string) => void;
+  onOpenContainerTerminal?: (containerId: string, containerName: string, shell: string) => void;
+  addToast: (message: string | Error, type?: string, duration?: number) => number;
 }) {
   const [activeTab, setActiveTab] = useState<DockerTab>('containers');
 
@@ -56,7 +58,7 @@ export default function DockerPage({
           <div className="docker-state">{t('连接已断开')}</div>
         ) : active ? (
           <>
-            {activeTab === 'containers' ? <DockerContainersTab key={sessionId} sessionId={sessionId} onOpenContainerTerminal={onOpenContainerTerminal} /> : null}
+            {activeTab === 'containers' ? <DockerContainersTab key={sessionId} sessionId={sessionId} onOpenContainerTerminal={onOpenContainerTerminal} addToast={addToast} /> : null}
             {activeTab === 'compose' ? <DockerComposeTab key={sessionId} sessionId={sessionId} /> : null}
             {activeTab === 'images' ? <DockerImagesTab key={sessionId} sessionId={sessionId} /> : null}
             {activeTab === 'networks' ? <DockerNetworksTab key={sessionId} sessionId={sessionId} /> : null}
