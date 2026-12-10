@@ -38,7 +38,17 @@ export default function DockerPage({
 
   return (
     <div className="probe-docker-panel">
-      <div className="probe-extension-subtabs" role="tablist" aria-label={t('Docker')}>
+      <div
+        className="probe-extension-subtabs"
+        role="tablist"
+        aria-label={t('Docker')}
+        onWheel={(event) => {
+          const el = event.currentTarget;
+          if (el.scrollWidth > el.clientWidth) {
+            el.scrollLeft += event.deltaY;
+          }
+        }}
+      >
         {DOCKER_TABS.map((item) => (
           <button
             key={item.id}
