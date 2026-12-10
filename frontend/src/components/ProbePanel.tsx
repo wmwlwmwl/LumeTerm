@@ -29,6 +29,7 @@ import {
   type ProbeSidebarTab,
 } from './probe/probeTypes.ts';
 import GitRepositoryPanel from './probe/GitRepositoryPanel.tsx';
+import DockerPage from './probe/DockerPage.tsx';
 import { useProbePanel } from './probe/useProbePanel.ts';
 
 export type { ProbeHist, ProbeInfo, ProbePanelProps, ProbeSnapshot } from './probe/probeTypes.ts';
@@ -43,6 +44,7 @@ export default function ProbePanel(props: ProbePanelProps) {
     serverId,
     isConnected,
     channelUsage,
+    onOpenContainerTerminal,
   } = props;
   const sidebarServerId = String(serverId || sessionId || '').trim();
   const [sidebarState, setSidebarState] = useState(() => readProbeSidebarState(sidebarServerId));
@@ -55,6 +57,7 @@ export default function ProbePanel(props: ProbePanelProps) {
   };
   const {
     t,
+    lang,
     info,
     hist,
     showConfirm,
@@ -242,12 +245,13 @@ export default function ProbePanel(props: ProbePanelProps) {
           onChange={(value) => setActiveTab(value as ProbeSidebarTab)}
           options={[
             { value: 'monitor', label: t('系统监控') },
-            { value: 'extensions', label: t('扩展') },
+            { value: 'git', label: t('Git仓库') },
+            { value: 'docker', label: t('Docker') },
           ]}
           aria-label={t('系统监控')}
         />
       </div>
-      <div className="probe-tab-content" data-active-tab={activeTab} role="tabpanel" aria-label={t(activeTab === 'monitor' ? '系统监控' : '扩展')}>
+      <div className="probe-tab-content" data-active-tab={activeTab} role="tabpanel" aria-label={t(activeTab === 'monitor' ? '系统监控' : activeTab === 'git' ? 'Git仓库' : 'Docker')}>
         {monitorContent}
         <GitRepositoryPanel
           serverId={String(serverId || sessionId)}
@@ -255,6 +259,13 @@ export default function ProbePanel(props: ProbePanelProps) {
           isConnected={isConnected !== false}
           activeSubTab={sidebarState.activeExtensionTab}
           onActiveSubTabChange={setActiveExtensionTab}
+          language={lang}
+        />
+        <DockerPage
+          sessionId={sessionId}
+          isConnected={isConnected !== false}
+          active={activeTab === 'docker'}
+          onOpenContainerTerminal={onOpenContainerTerminal}
         />
       </div>
     </div>

@@ -1,0 +1,223 @@
+package sshmanager
+
+import (
+	"errors"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+func TestValidateDockerValues(t *testing.T) {
+	validRefs := []string{"web", "web-1", "web_1", "a", "0123abc", strings.Repeat("a", 128)}
+	for _, value := range validRefs {
+		if _, err := validateDockerRef(value); err != nil {
+			t.Fatalf("validateDockerRef(%q) unexpected error: %v", value, err)
+		}
+	}
+	invalidRefs := []string{"", "-web", "web/1", "web 1", "web\nx", strings.Repeat("a", 129)}
+	for _, value := range invalidRefs {
+		if _, err := validateDockerRef(value); err == nil {
+			t.Fatalf("validateDockerRef(%q) expected error", value)
+		}
+	}
+
+	for _, value := range []string{"nginx", "nginx:1.25", "library/nginx:latest", "ghcr.io/foo/bar@sha256:abcd"} {
+		if _, err := validateDockerImage(value); err != nil {
+			t.Fatalf("validateDockerImage(%q) unexpected error: %v", value, err)
+		}
+	}
+	for _, value := range []string{"", "bad image", "nginx image", "nginx;rm"} {
+		if _, err := validateDockerImage(value); err == nil {
+			t.Fatalf("validateDockerImage(%q) expected error", value)
+		}
+	}
+
+	for _, value := range []string{"blog", "my-app_1", "a"} {
+		if _, err := validateDockerComposeName(value); err != nil {
+			t.Fatalf("validateDockerComposeName(%q) unexpected error: %v", value, err)
+		}
+	}
+	for _, value := range []string{"", "Blog", "-app", "app/sub", "app space"} {
+		if _, err := validateDockerComposeName(value); err == nil {
+			t.Fatalf("validateDockerComposeName(%q) expected error", value)
+		}
+	}
+
+	if got, err := validateDockerRemotePath("/data/./docker/../images/"); err != nil || got != "/data/images" {
+		t.Fatalf("validateDockerRemotePath clean = %q, %v", got, err)
+	}
+	for _, value := range []string{"", "data", "/data\x00"} {
+		if _, err := validateDockerRemotePath(value); err == nil {
+			t.Fatalf("validateDockerRemotePath(%q) expected error", value)
+		}
+	}
+}
+
+func TestSplitCommandArgs(t *testing.T) {
+	cases := []struct {
+		input string
+		want  []string
+	}{
+		{"", nil},
+		{"   ", nil},
+		{"sh -c \"echo hi\"", []string{"sh", "-c", "echo hi"}},
+		{`echo 'a b' c\ d`, []string{"echo", "a b", "c d"}},
+		{`"" ''`, []string{"", ""}},
+		{"a\tb\nc", []string{"a", "b", "c"}},
+		{`say \'hi\'`, []string{"say", "'hi'"}},
+	}
+	for _, tc := range cases {
+		got, err := splitCommandArgs(tc.input)
+		if err != nil {
+			t.Fatalf("splitCommandArgs(%q) error: %v", tc.input, err)
+		}
+		if !reflect.DeepEqual(got, tc.want) {
+			t.Fatalf("splitCommandArgs(%q) = %#v, want %#v", tc.input, got, tc.want)
+		}
+	}
+	for _, input := range []string{`"unclosed`, `'unclosed`, `trailing\`, "bad\x00arg"} {
+		if _, err := splitCommandArgs(input); err == nil {
+			t.Fatalf("splitCommandArgs(%q) expected error", input)
+		}
+	}
+}
+
+func TestBuildDockerRunArgs(t *testing.T) {
+	spec := DockerContainerSpec{
+		Name:           "web",
+		Image:          "nginx:1.25",
+		Command:        `sh -c "echo hi"`,
+		RestartPolicy:  "unless-stopped",
+		TTY:            true,
+		OpenStdin:      true,
+		AutoRemove:     true,
+		Privileged:     true,
+		Init:           true,
+		ReadOnlyRootfs: true,
+		Hostname:       "web1",
+		Network:        "appnet",
+		StaticIP:       "172.18.0.5",
+		NetworkAliases: []string{"web"},
+		DNS:            []string{"8.8.8.8"},
+		ExtraHosts:     []string{"db:10.0.0.5"},
+		Ports: []DockerPortSpec{
+			{Host: 8080, Container: 80, Protocol: "tcp"},
+			{Container: 53, Protocol: "udp"},
+		},
+		Volumes: []DockerVolumeMountSpec{
+			{Host: "/data", Container: "/usr/share/nginx/html", Mode: "ro"},
+		},
+		Env:     []DockerKeyValue{{Key: "A", Value: "1"}},
+		Labels:  []DockerKeyValue{{Key: "role", Value: "web"}},
+		Devices: []string{"/dev/fuse"},
+		Ulimits: []DockerUlimitSpec{{Name: "nofile", Soft: 1024, Hard: 2048}},
+	}
+	got, err := buildDockerRunArgs(spec)
+	if err != nil {
+		t.Fatalf("buildDockerRunArgs error: %v", err)
+	}
+	want := []string{
+		"run", "-d", "--name", "web", "--restart", "unless-stopped",
+		"-t", "-i", "--rm", "--privileged", "--init", "--read-only",
+		"--hostname", "web1", "--network", "appnet", "--ip", "172.18.0.5",
+		"--network-alias", "web", "--dns", "8.8.8.8", "--add-host", "db:10.0.0.5",
+		"-p", "8080:80/tcp", "-p", "53/udp",
+		"-v", "/data:/usr/share/nginx/html:ro",
+		"-e", "A=1", "--label", "role=web", "--device", "/dev/fuse",
+		"--ulimit", "nofile=1024:2048", "nginx:1.25", "sh", "-c", "echo hi",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("buildDockerRunArgs mismatch:\n got %#v\nwant %#v", got, want)
+	}
+
+	invalid := []DockerContainerSpec{
+		{Image: "bad image"},
+		{Image: "nginx", RestartPolicy: "sometimes"},
+		{Image: "nginx", Ports: []DockerPortSpec{{Container: 70000}}},
+		{Image: "nginx", Ports: []DockerPortSpec{{Container: 80, Protocol: "http"}}},
+		{Image: "nginx", Volumes: []DockerVolumeMountSpec{{Host: "/data", Container: "relative"}}},
+		{Image: "nginx", StaticIP: "not-an-ip"},
+		{Image: "nginx", Command: `"unclosed`},
+	}
+	for _, item := range invalid {
+		if _, err := buildDockerRunArgs(item); err == nil {
+			t.Fatalf("buildDockerRunArgs(%#v) expected error", item)
+		}
+	}
+}
+
+func TestParseDockerJSON(t *testing.T) {
+	output := "WARNING: something\n{\"ID\":\"a\",\"Names\":\"web\"}\n\n{\"ID\":\"b\",\"Names\":\"db\"}\n"
+	items, err := parseDockerJSONLines(output)
+	if err != nil {
+		t.Fatalf("parseDockerJSONLines error: %v", err)
+	}
+	if len(items) != 2 || items[0]["Names"] != "web" || items[1]["ID"] != "b" {
+		t.Fatalf("parseDockerJSONLines unexpected: %#v", items)
+	}
+	if _, err := parseDockerJSONLines("{\"broken\""); err == nil {
+		t.Fatal("parseDockerJSONLines expected error for broken JSON")
+	}
+
+	arrayOutput := "warning line\n[{\"Name\":\"blog\",\"Status\":\"running(1)\",\"ConfigFiles\":\"/root/.lumeterm/docker/compose/blog/docker-compose.yml\"}]"
+	objects, err := parseDockerJSONArray(arrayOutput)
+	if err != nil {
+		t.Fatalf("parseDockerJSONArray error: %v", err)
+	}
+	if len(objects) != 1 || objects[0]["Name"] != "blog" {
+		t.Fatalf("parseDockerJSONArray unexpected: %#v", objects)
+	}
+	if empty, err := parseDockerJSONArray(""); err != nil || len(empty) != 0 {
+		t.Fatalf("parseDockerJSONArray empty = %#v, %v", empty, err)
+	}
+}
+
+func TestBuildDockerComposeItems(t *testing.T) {
+	status := indexComposeStatus([]map[string]interface{}{
+		{"Name": "blog", "Status": "running(2)", "ConfigFiles": "/x/blog/docker-compose.yml"},
+	})
+	items := buildDockerComposeItems("blog\t1700000000\nfresh\t0\n", status)
+	if len(items) != 2 {
+		t.Fatalf("buildDockerComposeItems len = %d", len(items))
+	}
+	if items[0]["Status"] != "running(2)" || items[0]["CreatedAt"] != int64(1700000000) {
+		t.Fatalf("unexpected blog item: %#v", items[0])
+	}
+	if items[1]["Status"] != "unknown" || items[1]["Name"] != "fresh" {
+		t.Fatalf("unexpected fresh item: %#v", items[1])
+	}
+}
+
+func TestDockerListArgs(t *testing.T) {
+	cases := map[string][]string{
+		"containers": {"ps", "-a", "--format", "{{json .}}"},
+		"images":     {"image", "ls", "--format", "{{json .}}"},
+		"networks":   {"network", "ls", "-q"},
+		"volumes":    {"volume", "ls", "-q"},
+	}
+	for kind, want := range cases {
+		if got := dockerListArgs(kind); !reflect.DeepEqual(got, want) {
+			t.Fatalf("dockerListArgs(%q) = %#v, want %#v", kind, got, want)
+		}
+	}
+}
+
+func TestDockerErrorCode(t *testing.T) {
+	cases := []struct {
+		output string
+		err    error
+		want   string
+	}{
+		{"", errors.New("permission denied while trying to connect to the Docker daemon socket"), "DOCKER_PERMISSION_DENIED"},
+		{"", errors.New("Cannot connect to the Docker daemon at unix:///var/run/docker.sock"), "DOCKER_DAEMON_UNAVAILABLE"},
+		{"", errors.New("exec: \"docker\": executable file not found in $PATH"), ""},
+		{"", errors.New("/bin/sh: docker: not found"), "DOCKER_UNAVAILABLE"},
+		{"", errors.New("docker: 'compose' is not a docker command"), "DOCKER_COMPOSE_UNAVAILABLE"},
+		{"unknown flag", nil, ""},
+	}
+	for _, tc := range cases {
+		if got := dockerErrorCode(tc.output, tc.err); got != tc.want {
+			t.Fatalf("dockerErrorCode(%q, %v) = %q, want %q", tc.output, tc.err, got, tc.want)
+		}
+	}
+}

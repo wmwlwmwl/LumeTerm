@@ -48,6 +48,7 @@ export default function AppWorkspaceView({ orchestrator }: AppWorkspaceViewProps
       setMonitoringEnabled={panelLayout.setMonitoringEnabled}
       setContentTab={sessionState.setContentTab}
       openPortForwardDialog={(sId: string, initialMapping?: unknown, initialTab?: string) => openPortForwardDialog(sId, initialMapping as string | number | null | undefined, initialTab)}
+      openNewTerminal={sessionState.openNewTerminal}
     />
   );
 

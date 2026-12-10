@@ -182,6 +182,8 @@ export interface UseSessionConnectionsResult {
     sourceTerminalId?: string;
     cloneFileManagerWorkspace?: boolean;
     cloneCwd?: boolean;
+    initialCommand?: string;
+    label?: string;
   }) => Promise<void>;
   handleRenameTerminalTab: (sessionId: string, terminalId: string) => Promise<void>;
   closeTerminal: (sessionId: string, terminalId: string, e?: React.MouseEvent) => void;
@@ -1873,11 +1875,12 @@ export default function useSessionConnections(deps: UseSessionConnectionsDeps): 
     terminalId: string;
     sourceWorkspace: FileManagerWorkspaceState | null;
     sourceCwdPromise: Promise<string>;
+    initialCommand: string;
   } | null>(null);
 
   useEffect(() => {
     if (!pendingTerminal) return;
-    const { sessionId, terminalId, sourceWorkspace, sourceCwdPromise } = pendingTerminal;
+    const { sessionId, terminalId, sourceWorkspace, sourceCwdPromise, initialCommand } = pendingTerminal;
     setPendingTerminal(null);
     creatingTerminalRef.current = null;
     setCreatingTerminalSessionId(null);
@@ -1897,6 +1900,9 @@ export default function useSessionConnections(deps: UseSessionConnectionsDeps): 
         window.setTimeout(() => { void AppGo.WriteTerminal(terminalId, command).catch(() => {}); }, 80);
       }
     });
+    if (initialCommand) {
+      window.setTimeout(() => { void AppGo.WriteTerminal(terminalId, `${initialCommand}\n`).catch(() => {}); }, 120);
+    }
 
     lastTerminalRef.current[sessionId] = terminalId;
     if (activeSessionIdRef.current !== sessionId) return;
@@ -1923,6 +1929,8 @@ export default function useSessionConnections(deps: UseSessionConnectionsDeps): 
     sourceTerminalId?: string;
     cloneFileManagerWorkspace?: boolean;
     cloneCwd?: boolean;
+    initialCommand?: string;
+    label?: string;
   } = {}) => {
     markWorkspaceRestoreNavigationOverride();
     if (creatingTerminalRef.current) return;
@@ -1939,6 +1947,8 @@ export default function useSessionConnections(deps: UseSessionConnectionsDeps): 
       : baseTermId;
     const cloneFileManagerWorkspace = options?.cloneFileManagerWorkspace === true;
     const cloneCwd = options?.cloneCwd === true;
+    const initialCommand = typeof options?.initialCommand === 'string' ? options.initialCommand.trim() : '';
+    const terminalLabel = typeof options?.label === 'string' ? options.label.trim() : '';
     const sourceWorkspace = cloneFileManagerWorkspace
       ? cloneSessionFileManagerWorkspaceState(getSessionFileManagerWorkspace(sourceTerminalId))
       : null;
@@ -1951,9 +1961,9 @@ export default function useSessionConnections(deps: UseSessionConnectionsDeps): 
     try {
       const terminalId = await AppGo.OpenTerminal(baseTermId);
       if (mountedRef.current) {
-        const fallbackLabel = t('终端');
+        const fallbackLabel = terminalLabel || t('终端');
         setSessions((prev) => appendSessionTerminal(prev, sessionId, terminalId, fallbackLabel, { activate: true }));
-        setPendingTerminal({ sessionId, terminalId, sourceWorkspace, sourceCwdPromise });
+        setPendingTerminal({ sessionId, terminalId, sourceWorkspace, sourceCwdPromise, initialCommand });
         return;
       }
       void awaitDisconnectTerminals([terminalId]);

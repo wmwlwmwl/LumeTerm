@@ -1,0 +1,1321 @@
+package sshmanager
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"path"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"golang.org/x/crypto/ssh"
+)
+
+// Docker 管理全部通过 SSH exec + docker CLI 实现，不引入 Docker SDK。
+// 这里只负责：参数白名单校验、命令构造、执行、JSON 解析。
+
+const (
+	dockerListTimeout     = 20 * time.Second
+	dockerActionTimeout   = 60 * time.Second
+	dockerPruneTimeout    = 2 * time.Minute
+	dockerPullTimeout     = 30 * time.Minute
+	dockerTransferTimeout = 10 * time.Minute
+	dockerComposeTimeout  = 5 * time.Minute
+	dockerComposeRoot     = "$HOME/.lumeterm/docker/compose"
+	dockerMaxComposeSize  = 512 * 1024
+)
+
+var (
+	dockerRefPattern       = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
+	dockerImagePattern     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/:@-]{0,255}$`)
+	dockerComposeNamePat   = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
+	dockerHostnamePattern  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$`)
+	dockerHostValuePattern = regexp.MustCompile(`^[A-Za-z0-9_.:\[\]-]+$`)
+	dockerExtraHostPattern = regexp.MustCompile(`^[A-Za-z0-9_.:-]+$`)
+	dockerDevicePattern    = regexp.MustCompile(`^[A-Za-z0-9_./:@-]+$`)
+	dockerUlimitPattern    = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
+	dockerRestartPattern   = regexp.MustCompile(`^(no|always|unless-stopped|on-failure(:[0-9]+)?)$`)
+)
+
+// DockerPortSpec 端口映射；Host 为 0 表示随机宿主端口。
+type DockerPortSpec struct {
+	Host      int
+	Container int
+	Protocol  string
+}
+
+type DockerVolumeMountSpec struct {
+	Host      string
+	Container string
+	Mode      string
+}
+
+type DockerKeyValue struct {
+	Key   string
+	Value string
+}
+
+type DockerUlimitSpec struct {
+	Name string
+	Soft int64
+	Hard int64
+}
+
+// DockerContainerSpec 容器创建/更新参数。
+type DockerContainerSpec struct {
+	Name           string
+	Image          string
+	Command        string
+	RestartPolicy  string
+	TTY            bool
+	OpenStdin      bool
+	AutoRemove     bool
+	Privileged     bool
+	Init           bool
+	ReadOnlyRootfs bool
+	Hostname       string
+	Network        string
+	StaticIP       string
+	NetworkAliases []string
+	DNS            []string
+	ExtraHosts     []string
+	Ports          []DockerPortSpec
+	Volumes        []DockerVolumeMountSpec
+	Env            []DockerKeyValue
+	Labels         []DockerKeyValue
+	Devices        []string
+	Ulimits        []DockerUlimitSpec
+}
+
+func validateDockerRef(value string) (string, error) {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" {
+		return "", fmt.Errorf("容器 ID 或名称为空")
+	}
+	if !dockerRefPattern.MatchString(trimmed) {
+		return "", fmt.Errorf("容器 ID 或名称包含非法字符")
+	}
+	return trimmed, nil
+}
+
+func validateDockerImage(value string) (string, error) {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" {
+		return "", fmt.Errorf("镜像名称为空")
+	}
+	if !dockerImagePattern.MatchString(trimmed) {
+		return "", fmt.Errorf("镜像名称包含非法字符")
+	}
+	return trimmed, nil
+}
+
+func validateDockerComposeName(value string) (string, error) {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" {
+		return "", fmt.Errorf("编排名称为空")
+	}
+	if !dockerComposeNamePat.MatchString(trimmed) {
+		return "", fmt.Errorf("编排名称包含非法字符")
+	}
+	return trimmed, nil
+}
+
+func validateDockerRemotePath(value string) (string, error) {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" {
+		return "", fmt.Errorf("路径为空")
+	}
+	if strings.IndexByte(trimmed, 0) >= 0 {
+		return "", fmt.Errorf("路径包含非法字符")
+	}
+	if !strings.HasPrefix(trimmed, "/") {
+		return "", fmt.Errorf("路径必须是绝对路径")
+	}
+	cleaned := path.Clean(trimmed)
+	if cleaned != "/" && strings.HasPrefix(cleaned, "/..") {
+		return "", fmt.Errorf("路径包含非法片段")
+	}
+	return cleaned, nil
+}
+
+// splitCommandArgs 解析用户输入的容器命令，支持单/双引号与反斜杠转义。
+// 结果会逐项做 shell 引用后再拼进远端命令，避免命令注入到宿主机 shell。
+func splitCommandArgs(input string) ([]string, error) {
+	var args []string
+	var current strings.Builder
+	inSingle := false
+	inDouble := false
+	escaped := false
+	hasToken := false
+	for _, r := range input {
+		if r == 0 {
+			return nil, fmt.Errorf("命令包含非法字符")
+		}
+		if escaped {
+			current.WriteRune(r)
+			escaped = false
+			hasToken = true
+			continue
+		}
+		if inSingle {
+			if r == '\'' {
+				inSingle = false
+			} else {
+				current.WriteRune(r)
+				hasToken = true
+			}
+			continue
+		}
+		if inDouble {
+			switch r {
+			case '"':
+				inDouble = false
+			case '\\':
+				escaped = true
+			default:
+				current.WriteRune(r)
+				hasToken = true
+			}
+			continue
+		}
+		switch r {
+		case '\\':
+			escaped = true
+		case '\'':
+			inSingle = true
+			hasToken = true
+		case '"':
+			inDouble = true
+			hasToken = true
+		case ' ', '\t', '\n', '\r':
+			if hasToken {
+				args = append(args, current.String())
+				current.Reset()
+				hasToken = false
+			}
+		default:
+			current.WriteRune(r)
+			hasToken = true
+		}
+	}
+	if escaped {
+		return nil, fmt.Errorf("命令以转义符结尾")
+	}
+	if inSingle || inDouble {
+		return nil, fmt.Errorf("命令引号未闭合")
+	}
+	if hasToken {
+		args = append(args, current.String())
+	}
+	return args, nil
+}
+
+func buildDockerCommand(args []string) string {
+	parts := make([]string, 0, len(args)+2)
+	parts = append(parts, "LC_ALL=C", "docker")
+	for _, arg := range args {
+		parts = append(parts, shellQuotePath(arg))
+	}
+	return strings.Join(parts, " ")
+}
+
+// buildDockerRunArgs 生成 docker run 参数；镜像之后是拆分后的用户命令。
+func buildDockerRunArgs(spec DockerContainerSpec) ([]string, error) {
+	image, err := validateDockerImage(spec.Image)
+	if err != nil {
+		return nil, err
+	}
+	args := []string{"run", "-d"}
+	if name := strings.TrimSpace(spec.Name); name != "" {
+		if _, err = validateDockerRef(name); err != nil {
+			return nil, fmt.Errorf("容器名称非法")
+		}
+		args = append(args, "--name", name)
+	}
+	if policy := strings.TrimSpace(spec.RestartPolicy); policy != "" {
+		if !dockerRestartPattern.MatchString(policy) {
+			return nil, fmt.Errorf("重启策略非法")
+		}
+		args = append(args, "--restart", policy)
+	}
+	if spec.TTY {
+		args = append(args, "-t")
+	}
+	if spec.OpenStdin {
+		args = append(args, "-i")
+	}
+	if spec.AutoRemove {
+		args = append(args, "--rm")
+	}
+	if spec.Privileged {
+		args = append(args, "--privileged")
+	}
+	if spec.Init {
+		args = append(args, "--init")
+	}
+	if spec.ReadOnlyRootfs {
+		args = append(args, "--read-only")
+	}
+	if hostname := strings.TrimSpace(spec.Hostname); hostname != "" {
+		if !dockerHostnamePattern.MatchString(hostname) {
+			return nil, fmt.Errorf("主机名非法")
+		}
+		args = append(args, "--hostname", hostname)
+	}
+	if network := strings.TrimSpace(spec.Network); network != "" {
+		if _, err = validateDockerRef(network); err != nil {
+			return nil, fmt.Errorf("网络名称非法")
+		}
+		args = append(args, "--network", network)
+	}
+	if ip := strings.TrimSpace(spec.StaticIP); ip != "" {
+		if net.ParseIP(ip) == nil {
+			return nil, fmt.Errorf("静态 IP 非法")
+		}
+		args = append(args, "--ip", ip)
+	}
+	for _, alias := range spec.NetworkAliases {
+		alias = strings.TrimSpace(alias)
+		if alias == "" {
+			continue
+		}
+		if !dockerRefPattern.MatchString(alias) {
+			return nil, fmt.Errorf("网络别名非法")
+		}
+		args = append(args, "--network-alias", alias)
+	}
+	for _, dns := range spec.DNS {
+		dns = strings.TrimSpace(dns)
+		if dns == "" {
+			continue
+		}
+		if !dockerHostValuePattern.MatchString(dns) {
+			return nil, fmt.Errorf("DNS 非法")
+		}
+		args = append(args, "--dns", dns)
+	}
+	for _, host := range spec.ExtraHosts {
+		host = strings.TrimSpace(host)
+		if host == "" {
+			continue
+		}
+		if !dockerExtraHostPattern.MatchString(host) {
+			return nil, fmt.Errorf("额外主机非法")
+		}
+		args = append(args, "--add-host", host)
+	}
+	for _, port := range spec.Ports {
+		if port.Container < 1 || port.Container > 65535 {
+			return nil, fmt.Errorf("容器端口非法")
+		}
+		protocol := strings.ToLower(strings.TrimSpace(port.Protocol))
+		if protocol == "" {
+			protocol = "tcp"
+		}
+		if protocol != "tcp" && protocol != "udp" && protocol != "sctp" {
+			return nil, fmt.Errorf("端口协议非法")
+		}
+		publish := fmt.Sprintf("%d/%s", port.Container, protocol)
+		if port.Host > 0 {
+			if port.Host > 65535 {
+				return nil, fmt.Errorf("宿主端口非法")
+			}
+			publish = fmt.Sprintf("%d:%d/%s", port.Host, port.Container, protocol)
+		}
+		args = append(args, "-p", publish)
+	}
+	for _, mount := range spec.Volumes {
+		host := strings.TrimSpace(mount.Host)
+		containerPath := strings.TrimSpace(mount.Container)
+		if host == "" || containerPath == "" {
+			return nil, fmt.Errorf("挂载参数不完整")
+		}
+		if strings.IndexByte(host, 0) >= 0 || strings.IndexByte(containerPath, 0) >= 0 {
+			return nil, fmt.Errorf("挂载参数包含非法字符")
+		}
+		if strings.HasPrefix(host, "/") {
+			if _, err = validateDockerRemotePath(host); err != nil {
+				return nil, fmt.Errorf("挂载宿主机路径非法")
+			}
+		} else if !dockerRefPattern.MatchString(host) {
+			return nil, fmt.Errorf("挂载卷名称非法")
+		}
+		if !strings.HasPrefix(containerPath, "/") {
+			return nil, fmt.Errorf("容器内路径必须是绝对路径")
+		}
+		mode := strings.ToLower(strings.TrimSpace(mount.Mode))
+		if mode == "" {
+			mode = "rw"
+		}
+		if mode != "rw" && mode != "ro" {
+			return nil, fmt.Errorf("挂载模式非法")
+		}
+		args = append(args, "-v", host+":"+containerPath+":"+mode)
+	}
+	for _, item := range spec.Env {
+		if strings.TrimSpace(item.Key) == "" || strings.ContainsAny(item.Key, "=\x00\n") {
+			return nil, fmt.Errorf("环境变量名称非法")
+		}
+		if strings.IndexByte(item.Value, 0) >= 0 {
+			return nil, fmt.Errorf("环境变量值非法")
+		}
+		args = append(args, "-e", item.Key+"="+item.Value)
+	}
+	for _, item := range spec.Labels {
+		if strings.TrimSpace(item.Key) == "" || strings.ContainsAny(item.Key, "=\x00\n") {
+			return nil, fmt.Errorf("标签名称非法")
+		}
+		if strings.IndexByte(item.Value, 0) >= 0 {
+			return nil, fmt.Errorf("标签值非法")
+		}
+		args = append(args, "--label", item.Key+"="+item.Value)
+	}
+	for _, device := range spec.Devices {
+		device = strings.TrimSpace(device)
+		if device == "" {
+			continue
+		}
+		if !dockerDevicePattern.MatchString(device) {
+			return nil, fmt.Errorf("设备参数非法")
+		}
+		args = append(args, "--device", device)
+	}
+	for _, limit := range spec.Ulimits {
+		name := strings.TrimSpace(limit.Name)
+		if name == "" || !dockerUlimitPattern.MatchString(name) {
+			return nil, fmt.Errorf("Ulimit 名称非法")
+		}
+		if limit.Soft < 0 || limit.Hard < 0 {
+			return nil, fmt.Errorf("Ulimit 数值非法")
+		}
+		value := fmt.Sprintf("%s=%d", name, limit.Soft)
+		if limit.Hard > 0 {
+			value = fmt.Sprintf("%s=%d:%d", name, limit.Soft, limit.Hard)
+		}
+		args = append(args, "--ulimit", value)
+	}
+	args = append(args, image)
+	if command := strings.TrimSpace(spec.Command); command != "" {
+		tokens, err := splitCommandArgs(command)
+		if err != nil {
+			return nil, err
+		}
+		args = append(args, tokens...)
+	}
+	return args, nil
+}
+
+func parseDockerJSONLines(output string) ([]map[string]interface{}, error) {
+	items := make([]map[string]interface{}, 0)
+	for _, line := range strings.Split(output, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || !strings.HasPrefix(line, "{") {
+			continue
+		}
+		var item map[string]interface{}
+		if err := json.Unmarshal([]byte(line), &item); err != nil {
+			return nil, fmt.Errorf("解析 Docker 输出失败: %w", err)
+		}
+		items = append(items, item)
+	}
+	return items, nil
+}
+
+func parseDockerJSONArray(output string) ([]map[string]interface{}, error) {
+	trimmed := strings.TrimSpace(output)
+	start := strings.IndexByte(trimmed, '[')
+	end := strings.LastIndexByte(trimmed, ']')
+	if start < 0 || end <= start {
+		return []map[string]interface{}{}, nil
+	}
+	var items []map[string]interface{}
+	if err := json.Unmarshal([]byte(trimmed[start:end+1]), &items); err != nil {
+		return nil, fmt.Errorf("解析 Docker 输出失败: %w", err)
+	}
+	if items == nil {
+		return []map[string]interface{}{}, nil
+	}
+	return items, nil
+}
+
+func dockerErrorCode(output string, err error) string {
+	var exitErr *ssh.ExitError
+	exitStatus := -1
+	if errors.As(err, &exitErr) {
+		exitStatus = exitErr.ExitStatus()
+	}
+	message := strings.ToLower(output)
+	if err != nil {
+		message += " " + strings.ToLower(err.Error())
+	}
+	switch {
+	case strings.Contains(message, "permission denied"):
+		return "DOCKER_PERMISSION_DENIED"
+	case strings.Contains(message, "cannot connect to the docker daemon") || strings.Contains(message, "is the docker daemon running"):
+		return "DOCKER_DAEMON_UNAVAILABLE"
+	case strings.Contains(message, "docker: not found") || strings.Contains(message, "docker: command not found") || exitStatus == 127:
+		return "DOCKER_UNAVAILABLE"
+	case strings.Contains(message, "docker: 'compose' is not a docker command") ||
+		strings.Contains(message, "unknown command: compose") ||
+		strings.Contains(message, "docker-compose: not found") ||
+		strings.Contains(message, "docker-compose: command not found"):
+		return "DOCKER_COMPOSE_UNAVAILABLE"
+	}
+	return ""
+}
+
+func dockerErrorMessage(output string, err error) string {
+	message := strings.TrimSpace(output)
+	if err != nil {
+		if message == "" {
+			message = strings.TrimSpace(err.Error())
+		} else {
+			message += "\n" + strings.TrimSpace(err.Error())
+		}
+	}
+	if len(message) > 4000 {
+		message = message[:4000]
+	}
+	return message
+}
+
+func dockerResult(success bool, code string, message string, channelBusy bool) map[string]interface{} {
+	return map[string]interface{}{
+		"success":     success,
+		"code":        code,
+		"message":     message,
+		"channelBusy": channelBusy,
+	}
+}
+
+func dockerFailure(err error) map[string]interface{} {
+	return dockerResult(false, "", strings.TrimSpace(err.Error()), false)
+}
+
+// runDockerShell 执行已构造好的完整命令（调用方负责引用所有外部输入）。
+func (m *SSHManager) runDockerShell(sessionID string, command string, timeout time.Duration) (string, error) {
+	client, _, err := m.GetClientEntry(sessionID)
+	if err != nil {
+		return "", err
+	}
+	var output string
+	var commandErr error
+	for attempt := 0; attempt < 3; attempt++ {
+		output, commandErr = m.ExecuteCmdWithClientContextTimeout(context.Background(), client, command, timeout)
+		if commandErr == nil || !isChannelOpenUnavailableError(commandErr) {
+			break
+		}
+		time.Sleep(time.Duration(attempt+1) * 180 * time.Millisecond)
+	}
+	return output, commandErr
+}
+
+func (m *SSHManager) runDocker(sessionID string, args []string, timeout time.Duration) (string, error) {
+	return m.runDockerShell(sessionID, buildDockerCommand(args), timeout)
+}
+
+func dockerItemsToInterface(items []map[string]interface{}) []interface{} {
+	result := make([]interface{}, 0, len(items))
+	for _, item := range items {
+		result = append(result, item)
+	}
+	return result
+}
+
+// dockerListArgs 返回各类资源列表命令；network/volume 子命令是单数形式。
+func dockerListArgs(kind string) []string {
+	switch kind {
+	case "containers":
+		return []string{"ps", "-a", "--format", "{{json .}}"}
+	case "images":
+		return []string{"image", "ls", "--format", "{{json .}}"}
+	case "volumes":
+		return []string{"volume", "ls", "-q"}
+	default:
+		return []string{"network", "ls", "-q"}
+	}
+}
+
+// ListDockerResources 返回统一 payload：success/code/message/items/channelBusy。
+func (m *SSHManager) ListDockerResources(sessionID string, kind string) (map[string]interface{}, error) {
+	switch kind {
+	case "containers", "images", "networks", "volumes":
+	case "compose":
+		return m.listDockerCompose(sessionID), nil
+	default:
+		return dockerFailure(fmt.Errorf("不支持的 Docker 资源类型: %s", kind)), nil
+	}
+	args := dockerListArgs(kind)
+	output, err := m.runDocker(sessionID, args, dockerListTimeout)
+	if err != nil {
+		result := dockerResult(false, dockerErrorCode(output, err), dockerErrorMessage(output, err), isChannelOpenUnavailableError(err))
+		result["items"] = []interface{}{}
+		return result, nil
+	}
+	var items []map[string]interface{}
+	switch kind {
+	case "containers", "images":
+		items, err = parseDockerJSONLines(output)
+	case "networks":
+		items, err = m.inspectDockerIDs(sessionID, "network", output)
+	case "volumes":
+		items, err = m.inspectDockerIDs(sessionID, "volume", output)
+	}
+	if err != nil {
+		result := dockerResult(false, "", strings.TrimSpace(err.Error()), false)
+		result["items"] = []interface{}{}
+		return result, nil
+	}
+	result := dockerResult(true, "", "", false)
+	result["items"] = dockerItemsToInterface(items)
+	return result, nil
+}
+
+// inspectDockerIDs 先拿到 ID 列表，再一次性 inspect，补齐子网/挂载点等字段。
+func (m *SSHManager) inspectDockerIDs(sessionID string, kind string, listOutput string) ([]map[string]interface{}, error) {
+	ids := make([]string, 0)
+	for _, line := range strings.Split(listOutput, "\n") {
+		line = strings.TrimSpace(line)
+		if line != "" {
+			ids = append(ids, line)
+		}
+	}
+	if len(ids) == 0 {
+		return []map[string]interface{}{}, nil
+	}
+	args := append([]string{kind, "inspect"}, ids...)
+	output, err := m.runDocker(sessionID, args, dockerListTimeout)
+	if err != nil && strings.TrimSpace(output) == "" {
+		return nil, err
+	}
+	return parseDockerJSONArray(output)
+}
+
+func (m *SSHManager) listDockerCompose(sessionID string) map[string]interface{} {
+	output, err := m.runDocker(sessionID, []string{"compose", "ls", "-a", "--format", "json"}, dockerListTimeout)
+	code := dockerErrorCode(output, err)
+	statusByName := make(map[string]map[string]interface{})
+	if err == nil {
+		if items, parseErr := parseDockerJSONArray(output); parseErr == nil {
+			statusByName = indexComposeStatus(items)
+		}
+	} else if code != "DOCKER_COMPOSE_UNAVAILABLE" {
+		result := dockerResult(false, code, dockerErrorMessage(output, err), isChannelOpenUnavailableError(err))
+		result["items"] = []interface{}{}
+		return result
+	}
+
+	dirOutput, dirErr := m.runDockerShell(sessionID, composeListDirectoriesCommand(), dockerListTimeout)
+	if dirErr != nil {
+		result := dockerResult(false, dockerErrorCode(dirOutput, dirErr), dockerErrorMessage(dirOutput, dirErr), isChannelOpenUnavailableError(dirErr))
+		result["items"] = []interface{}{}
+		return result
+	}
+	items := make([]interface{}, 0)
+	for _, item := range buildDockerComposeItems(dirOutput, statusByName) {
+		items = append(items, item)
+	}
+	result := dockerResult(true, "", "", false)
+	result["items"] = items
+	return result
+}
+
+func indexComposeStatus(items []map[string]interface{}) map[string]map[string]interface{} {
+	statusByName := make(map[string]map[string]interface{}, len(items))
+	for _, item := range items {
+		name := strings.TrimSpace(toDockerString(item["Name"]))
+		if name != "" {
+			statusByName[name] = item
+		}
+	}
+	return statusByName
+}
+
+// buildDockerComposeItems 合并目录列表与 docker compose ls 状态。
+func buildDockerComposeItems(dirOutput string, statusByName map[string]map[string]interface{}) []map[string]interface{} {
+	items := make([]map[string]interface{}, 0)
+	for _, line := range strings.Split(dirOutput, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		name := line
+		createdAt := int64(0)
+		if idx := strings.IndexByte(line, '\t'); idx >= 0 {
+			name = strings.TrimSpace(line[:idx])
+			if parsed, parseErr := strconv.ParseInt(strings.TrimSpace(line[idx+1:]), 10, 64); parseErr == nil {
+				createdAt = parsed
+			}
+		}
+		if name == "" {
+			continue
+		}
+		status := "unknown"
+		configFiles := ""
+		if matched, ok := statusByName[name]; ok {
+			status = toDockerString(matched["Status"])
+			configFiles = toDockerString(matched["ConfigFiles"])
+		}
+		items = append(items, map[string]interface{}{
+			"Name":        name,
+			"Path":        dockerComposeRoot + "/" + name,
+			"Status":      status,
+			"ConfigFiles": configFiles,
+			"CreatedAt":   createdAt,
+		})
+	}
+	return items
+}
+
+func composeListDirectoriesCommand() string {
+	return "for d in " + dockerComposeRoot + "/*/; do [ -d \"$d\" ] || continue; n=${d%/}; n=${n##*/}; t=$(stat -c %Y \"$d\" 2>/dev/null || echo 0); printf '%s\\t%s\\n' \"$n\" \"$t\"; done"
+}
+
+func composeProjectFile(name string) string {
+	return `"$HOME/.lumeterm/docker/compose/` + name + `/docker-compose.yml"`
+}
+
+func composeProjectEnvFile(name string) string {
+	return `"$HOME/.lumeterm/docker/compose/` + name + `/.env"`
+}
+
+func composeProjectDir(name string) string {
+	return `"$HOME/.lumeterm/docker/compose/` + name + `"`
+}
+
+// InspectDockerResource 返回原始 JSON 与第一项解析结果。
+func (m *SSHManager) InspectDockerResource(sessionID string, kind string, ref string) (map[string]interface{}, error) {
+	var normalizedRef string
+	var err error
+	switch kind {
+	case "containers", "networks", "volumes":
+		normalizedRef, err = validateDockerRef(ref)
+	case "images":
+		normalizedRef, err = validateDockerImage(ref)
+	default:
+		return dockerFailure(fmt.Errorf("不支持的 Docker 资源类型: %s", kind)), nil
+	}
+	if err != nil {
+		return dockerFailure(err), nil
+	}
+	output, commandErr := m.runDocker(sessionID, []string{"inspect", normalizedRef}, dockerListTimeout)
+	if commandErr != nil {
+		return dockerResult(false, dockerErrorCode(output, commandErr), dockerErrorMessage(output, commandErr), isChannelOpenUnavailableError(commandErr)), nil
+	}
+	items, parseErr := parseDockerJSONArray(output)
+	if parseErr != nil {
+		return dockerFailure(parseErr), nil
+	}
+	result := dockerResult(true, "", "", false)
+	result["raw"] = output
+	if len(items) > 0 {
+		result["item"] = items[0]
+	}
+	return result, nil
+}
+
+// ReadDockerCompose 读取编排文件与 .env。
+func (m *SSHManager) ReadDockerCompose(sessionID string, name string) (map[string]interface{}, error) {
+	normalizedName, err := validateDockerComposeName(name)
+	if err != nil {
+		return dockerFailure(err), nil
+	}
+	file := composeProjectFile(normalizedName)
+	envFile := composeProjectEnvFile(normalizedName)
+	command := "if [ -f " + file + " ]; then cat " + file + "; fi; printf '\\n---LUMETERM-ENV---\\n'; if [ -f " + envFile + " ]; then cat " + envFile + "; fi"
+	output, commandErr := m.runDockerShell(sessionID, command, dockerListTimeout)
+	if commandErr != nil {
+		return dockerResult(false, dockerErrorCode(output, commandErr), dockerErrorMessage(output, commandErr), isChannelOpenUnavailableError(commandErr)), nil
+	}
+	content, env := output, ""
+	if idx := strings.Index(output, "\n---LUMETERM-ENV---\n"); idx >= 0 {
+		content = output[:idx]
+		env = output[idx+len("\n---LUMETERM-ENV---\n"):]
+	}
+	result := dockerResult(true, "", "", false)
+	result["content"] = content
+	result["env"] = env
+	return result, nil
+}
+
+// DockerOperation 统一执行所有修改类操作。
+func (m *SSHManager) DockerOperation(sessionID string, action string, params map[string]interface{}) (map[string]interface{}, error) {
+	switch action {
+	case "container.start", "container.stop", "container.restart", "container.pause", "container.unpause", "container.kill":
+		return m.dockerContainerSimpleAction(sessionID, action, params), nil
+	case "container.rename":
+		return m.dockerContainerRename(sessionID, params), nil
+	case "container.remove":
+		ref, err := dockerParamRef(params, "id")
+		if err != nil {
+			return dockerFailure(err), nil
+		}
+		return m.runDockerAction(sessionID, []string{"rm", "-f", ref}, dockerActionTimeout), nil
+	case "container.prune":
+		return m.runDockerAction(sessionID, []string{"container", "prune", "-f"}, dockerPruneTimeout), nil
+	case "container.create":
+		return m.dockerContainerCreate(sessionID, params), nil
+	case "container.update":
+		return m.dockerContainerUpdate(sessionID, params), nil
+	case "container.logs":
+		return m.dockerContainerLogs(sessionID, params), nil
+	case "image.pull":
+		ref, err := dockerParamImage(params, "ref")
+		if err != nil {
+			return dockerFailure(err), nil
+		}
+		return m.runDockerAction(sessionID, []string{"pull", ref}, dockerPullTimeout), nil
+	case "image.remove":
+		ref, err := dockerParamImage(params, "ref")
+		if err != nil {
+			return dockerFailure(err), nil
+		}
+		return m.runDockerAction(sessionID, []string{"rmi", ref}, dockerActionTimeout), nil
+	case "image.prune":
+		return m.runDockerAction(sessionID, []string{"image", "prune", "-f"}, dockerPruneTimeout), nil
+	case "image.export":
+		return m.dockerImageExport(sessionID, params), nil
+	case "image.import":
+		return m.dockerImageImport(sessionID, params), nil
+	case "network.create":
+		return m.dockerNetworkCreate(sessionID, params), nil
+	case "network.remove":
+		ref, err := dockerParamRef(params, "id")
+		if err != nil {
+			return dockerFailure(err), nil
+		}
+		return m.runDockerAction(sessionID, []string{"network", "rm", ref}, dockerActionTimeout), nil
+	case "network.prune":
+		return m.runDockerAction(sessionID, []string{"network", "prune", "-f"}, dockerPruneTimeout), nil
+	case "volume.create":
+		return m.dockerVolumeCreate(sessionID, params), nil
+	case "volume.remove":
+		ref, err := dockerParamRef(params, "name")
+		if err != nil {
+			return dockerFailure(err), nil
+		}
+		return m.runDockerAction(sessionID, []string{"volume", "rm", ref}, dockerActionTimeout), nil
+	case "volume.prune":
+		return m.runDockerAction(sessionID, []string{"volume", "prune", "-f"}, dockerPruneTimeout), nil
+	case "compose.save":
+		return m.dockerComposeSave(sessionID, params), nil
+	case "compose.up":
+		return m.dockerComposeUp(sessionID, params), nil
+	case "compose.down":
+		return m.dockerComposeDown(sessionID, params), nil
+	case "compose.remove":
+		return m.dockerComposeRemove(sessionID, params), nil
+	}
+	return dockerFailure(fmt.Errorf("不支持的操作: %s", action)), nil
+}
+
+func (m *SSHManager) runDockerAction(sessionID string, args []string, timeout time.Duration) map[string]interface{} {
+	output, err := m.runDocker(sessionID, args, timeout)
+	if err != nil {
+		return dockerResult(false, dockerErrorCode(output, err), dockerErrorMessage(output, err), isChannelOpenUnavailableError(err))
+	}
+	result := dockerResult(true, "", "", false)
+	result["output"] = strings.TrimSpace(output)
+	return result
+}
+
+func dockerParamString(params map[string]interface{}, key string) string {
+	if params == nil {
+		return ""
+	}
+	return strings.TrimSpace(toDockerString(params[key]))
+}
+
+func toDockerString(value interface{}) string {
+	switch typed := value.(type) {
+	case string:
+		return typed
+	case fmt.Stringer:
+		return typed.String()
+	case nil:
+		return ""
+	default:
+		return fmt.Sprint(value)
+	}
+}
+
+func dockerParamRef(params map[string]interface{}, key string) (string, error) {
+	return validateDockerRef(dockerParamString(params, key))
+}
+
+func dockerParamImage(params map[string]interface{}, key string) (string, error) {
+	return validateDockerImage(dockerParamString(params, key))
+}
+
+func (m *SSHManager) dockerContainerSimpleAction(sessionID string, action string, params map[string]interface{}) map[string]interface{} {
+	ref, err := dockerParamRef(params, "id")
+	if err != nil {
+		return dockerFailure(err)
+	}
+	verb := strings.TrimPrefix(action, "container.")
+	return m.runDockerAction(sessionID, []string{verb, ref}, dockerActionTimeout)
+}
+
+func (m *SSHManager) dockerContainerRename(sessionID string, params map[string]interface{}) map[string]interface{} {
+	ref, err := dockerParamRef(params, "id")
+	if err != nil {
+		return dockerFailure(err)
+	}
+	name, err := validateDockerRef(dockerParamString(params, "name"))
+	if err != nil {
+		return dockerFailure(fmt.Errorf("新名称非法"))
+	}
+	return m.runDockerAction(sessionID, []string{"rename", ref, name}, dockerActionTimeout)
+}
+
+func (m *SSHManager) dockerContainerCreate(sessionID string, params map[string]interface{}) map[string]interface{} {
+	spec, err := dockerSpecFromParams(params["spec"])
+	if err != nil {
+		return dockerFailure(err)
+	}
+	args, err := buildDockerRunArgs(spec)
+	if err != nil {
+		return dockerFailure(err)
+	}
+	return m.runDockerAction(sessionID, args, dockerTransferTimeout)
+}
+
+func (m *SSHManager) dockerContainerUpdate(sessionID string, params map[string]interface{}) map[string]interface{} {
+	ref, err := dockerParamRef(params, "id")
+	if err != nil {
+		return dockerFailure(err)
+	}
+	spec, err := dockerSpecFromParams(params["spec"])
+	if err != nil {
+		return dockerFailure(err)
+	}
+	args, err := buildDockerRunArgs(spec)
+	if err != nil {
+		return dockerFailure(err)
+	}
+	if output, stopErr := m.runDocker(sessionID, []string{"stop", ref}, dockerActionTimeout); stopErr != nil {
+		if !strings.Contains(strings.ToLower(output+stopErr.Error()), "is not running") {
+			return dockerResult(false, dockerErrorCode(output, stopErr), dockerErrorMessage(output, stopErr), isChannelOpenUnavailableError(stopErr))
+		}
+	}
+	if output, rmErr := m.runDocker(sessionID, []string{"rm", "-f", ref}, dockerActionTimeout); rmErr != nil {
+		return dockerResult(false, dockerErrorCode(output, rmErr), dockerErrorMessage(output, rmErr), isChannelOpenUnavailableError(rmErr))
+	}
+	return m.runDockerAction(sessionID, args, dockerTransferTimeout)
+}
+
+func (m *SSHManager) dockerContainerLogs(sessionID string, params map[string]interface{}) map[string]interface{} {
+	ref, err := dockerParamRef(params, "id")
+	if err != nil {
+		return dockerFailure(err)
+	}
+	tail := 500
+	if raw, ok := params["tail"]; ok {
+		if parsed := int(toDockerFloat(raw)); parsed > 0 {
+			tail = parsed
+		}
+	}
+	if tail > 5000 {
+		tail = 5000
+	}
+	command := buildDockerCommand([]string{"logs", "--tail", strconv.Itoa(tail), ref}) + " 2>&1"
+	output, commandErr := m.runDockerShell(sessionID, command, dockerActionTimeout)
+	if commandErr != nil {
+		return dockerResult(false, dockerErrorCode(output, commandErr), dockerErrorMessage(output, commandErr), isChannelOpenUnavailableError(commandErr))
+	}
+	result := dockerResult(true, "", "", false)
+	result["output"] = output
+	return result
+}
+
+func toDockerFloat(value interface{}) float64 {
+	switch typed := value.(type) {
+	case float64:
+		return typed
+	case float32:
+		return float64(typed)
+	case int:
+		return float64(typed)
+	case int64:
+		return float64(typed)
+	case json.Number:
+		if parsed, err := typed.Float64(); err == nil {
+			return parsed
+		}
+	case string:
+		if parsed, err := strconv.ParseFloat(strings.TrimSpace(typed), 64); err == nil {
+			return parsed
+		}
+	}
+	return 0
+}
+
+func (m *SSHManager) dockerImageExport(sessionID string, params map[string]interface{}) map[string]interface{} {
+	ref, err := dockerParamImage(params, "ref")
+	if err != nil {
+		return dockerFailure(err)
+	}
+	dir, err := validateDockerRemotePath(dockerParamString(params, "dir"))
+	if err != nil {
+		return dockerFailure(err)
+	}
+	fileName := strings.NewReplacer("/", "_", ":", "_", "@", "_").Replace(ref)
+	fileName = strings.Map(func(r rune) rune {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '.', r == '_', r == '-':
+			return r
+		default:
+			return '_'
+		}
+	}, fileName)
+	if fileName == "" {
+		fileName = "image"
+	}
+	target := path.Join(dir, fileName+".tar")
+	command := "mkdir -p " + shellQuotePath(dir) + " && " + buildDockerCommand([]string{"save", "-o", target, ref})
+	output, commandErr := m.runDockerShell(sessionID, command, dockerTransferTimeout)
+	if commandErr != nil {
+		return dockerResult(false, dockerErrorCode(output, commandErr), dockerErrorMessage(output, commandErr), isChannelOpenUnavailableError(commandErr))
+	}
+	result := dockerResult(true, "", "", false)
+	result["path"] = target
+	return result
+}
+
+func (m *SSHManager) dockerImageImport(sessionID string, params map[string]interface{}) map[string]interface{} {
+	target, err := validateDockerRemotePath(dockerParamString(params, "path"))
+	if err != nil {
+		return dockerFailure(err)
+	}
+	return m.runDockerAction(sessionID, []string{"load", "-i", target}, dockerTransferTimeout)
+}
+
+func (m *SSHManager) dockerNetworkCreate(sessionID string, params map[string]interface{}) map[string]interface{} {
+	name, err := validateDockerRef(dockerParamString(params, "name"))
+	if err != nil {
+		return dockerFailure(fmt.Errorf("网络名称非法"))
+	}
+	driver := strings.ToLower(dockerParamString(params, "driver"))
+	if driver == "" {
+		driver = "bridge"
+	}
+	switch driver {
+	case "bridge", "host", "overlay", "macvlan", "ipvlan", "none":
+	default:
+		return dockerFailure(fmt.Errorf("网络驱动非法"))
+	}
+	args := []string{"network", "create", "--driver", driver}
+	if dockerParamBool(params, "internal") {
+		args = append(args, "--internal")
+	}
+	if dockerParamBool(params, "attachable") {
+		args = append(args, "--attachable")
+	}
+	if dockerParamBool(params, "ipv6") {
+		args = append(args, "--ipv6")
+	}
+	for _, key := range []string{"ipv4Subnet", "ipv4Gateway", "ipv4Range", "ipv6Subnet", "ipv6Gateway", "ipv6Range"} {
+		value := dockerParamString(params, key)
+		if value == "" {
+			continue
+		}
+		var flag string
+		switch {
+		case strings.HasSuffix(key, "Subnet"):
+			flag = "--subnet"
+			if _, _, err := net.ParseCIDR(value); err != nil {
+				return dockerFailure(fmt.Errorf("子网格式非法"))
+			}
+		case strings.HasSuffix(key, "Gateway"):
+			flag = "--gateway"
+			if net.ParseIP(value) == nil {
+				return dockerFailure(fmt.Errorf("网关格式非法"))
+			}
+		default:
+			flag = "--ip-range"
+			if _, _, err := net.ParseCIDR(value); err != nil {
+				return dockerFailure(fmt.Errorf("IP 范围格式非法"))
+			}
+		}
+		args = append(args, flag, value)
+	}
+	for _, item := range dockerParamKeyValues(params, "labels") {
+		args = append(args, "--label", item.Key+"="+item.Value)
+	}
+	for _, item := range dockerParamKeyValues(params, "options") {
+		args = append(args, "--opt", item.Key+"="+item.Value)
+	}
+	args = append(args, name)
+	return m.runDockerAction(sessionID, args, dockerActionTimeout)
+}
+
+func dockerParamBool(params map[string]interface{}, key string) bool {
+	if params == nil {
+		return false
+	}
+	switch typed := params[key].(type) {
+	case bool:
+		return typed
+	case string:
+		return typed == "true"
+	case float64:
+		return typed != 0
+	}
+	return false
+}
+
+func dockerParamKeyValues(params map[string]interface{}, key string) []DockerKeyValue {
+	if params == nil {
+		return nil
+	}
+	raw, ok := params[key]
+	if !ok || raw == nil {
+		return nil
+	}
+	list, ok := raw.([]interface{})
+	if !ok {
+		return nil
+	}
+	items := make([]DockerKeyValue, 0, len(list))
+	for _, entry := range list {
+		mapped, ok := entry.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		keyValue := DockerKeyValue{
+			Key:   strings.TrimSpace(toDockerString(dockerMapValue(mapped, "Key", "key"))),
+			Value: toDockerString(dockerMapValue(mapped, "Value", "value")),
+		}
+		if keyValue.Key == "" {
+			continue
+		}
+		items = append(items, keyValue)
+	}
+	return items
+}
+
+func dockerMapValue(mapped map[string]interface{}, keys ...string) interface{} {
+	for _, key := range keys {
+		if value, ok := mapped[key]; ok {
+			return value
+		}
+	}
+	return nil
+}
+
+func (m *SSHManager) dockerVolumeCreate(sessionID string, params map[string]interface{}) map[string]interface{} {
+	name, err := validateDockerRef(dockerParamString(params, "name"))
+	if err != nil {
+		return dockerFailure(fmt.Errorf("卷名称非法"))
+	}
+	driver := strings.TrimSpace(dockerParamString(params, "driver"))
+	if driver == "" {
+		driver = "local"
+	}
+	if !dockerRefPattern.MatchString(driver) {
+		return dockerFailure(fmt.Errorf("卷驱动非法"))
+	}
+	args := []string{"volume", "create", "--driver", driver}
+	for _, item := range dockerParamKeyValues(params, "labels") {
+		args = append(args, "--label", item.Key+"="+item.Value)
+	}
+	for _, item := range dockerParamKeyValues(params, "options") {
+		args = append(args, "--opt", item.Key+"="+item.Value)
+	}
+	args = append(args, name)
+	return m.runDockerAction(sessionID, args, dockerActionTimeout)
+}
+
+func (m *SSHManager) dockerComposeSave(sessionID string, params map[string]interface{}) map[string]interface{} {
+	name, err := validateDockerComposeName(dockerParamString(params, "name"))
+	if err != nil {
+		return dockerFailure(err)
+	}
+	content := toDockerString(params["content"])
+	if strings.TrimSpace(content) == "" {
+		return dockerFailure(fmt.Errorf("compose 文件内容为空"))
+	}
+	if len(content) > dockerMaxComposeSize {
+		return dockerFailure(fmt.Errorf("compose 文件过大"))
+	}
+	var envBuilder strings.Builder
+	for _, item := range dockerParamKeyValues(params, "envs") {
+		envBuilder.WriteString(item.Key)
+		envBuilder.WriteString("=")
+		envBuilder.WriteString(item.Value)
+		envBuilder.WriteString("\n")
+	}
+	contentB64 := base64.StdEncoding.EncodeToString([]byte(content))
+	envB64 := base64.StdEncoding.EncodeToString([]byte(envBuilder.String()))
+	command := "mkdir -p " + composeProjectDir(name) +
+		" && printf '%s' " + shellQuotePath(contentB64) + " | base64 -d > " + composeProjectFile(name) +
+		" && printf '%s' " + shellQuotePath(envB64) + " | base64 -d > " + composeProjectEnvFile(name)
+	output, commandErr := m.runDockerShell(sessionID, command, dockerActionTimeout)
+	if commandErr != nil {
+		return dockerResult(false, dockerErrorCode(output, commandErr), dockerErrorMessage(output, commandErr), isChannelOpenUnavailableError(commandErr))
+	}
+	return dockerResult(true, "", "", false)
+}
+
+func composeShellCommand(name string, action string, extra string) string {
+	return "LC_ALL=C docker compose -p " + shellQuotePath(name) + " -f " + composeProjectFile(name) + " " + action + extra
+}
+
+func (m *SSHManager) dockerComposeUp(sessionID string, params map[string]interface{}) map[string]interface{} {
+	name, err := validateDockerComposeName(dockerParamString(params, "name"))
+	if err != nil {
+		return dockerFailure(err)
+	}
+	extra := ""
+	if dockerParamBool(params, "forcePull") {
+		extra = " --pull always"
+	}
+	command := composeShellCommand(name, "up", " -d"+extra)
+	output, commandErr := m.runDockerShell(sessionID, command, dockerComposeTimeout)
+	if commandErr != nil {
+		return dockerResult(false, dockerErrorCode(output, commandErr), dockerErrorMessage(output, commandErr), isChannelOpenUnavailableError(commandErr))
+	}
+	result := dockerResult(true, "", "", false)
+	result["output"] = strings.TrimSpace(output)
+	return result
+}
+
+func (m *SSHManager) dockerComposeDown(sessionID string, params map[string]interface{}) map[string]interface{} {
+	name, err := validateDockerComposeName(dockerParamString(params, "name"))
+	if err != nil {
+		return dockerFailure(err)
+	}
+	output, commandErr := m.runDockerShell(sessionID, composeShellCommand(name, "down", ""), dockerComposeTimeout)
+	if commandErr != nil {
+		return dockerResult(false, dockerErrorCode(output, commandErr), dockerErrorMessage(output, commandErr), isChannelOpenUnavailableError(commandErr))
+	}
+	result := dockerResult(true, "", "", false)
+	result["output"] = strings.TrimSpace(output)
+	return result
+}
+
+func (m *SSHManager) dockerComposeRemove(sessionID string, params map[string]interface{}) map[string]interface{} {
+	name, err := validateDockerComposeName(dockerParamString(params, "name"))
+	if err != nil {
+		return dockerFailure(err)
+	}
+	// down 失败（例如从未启动）不阻塞目录清理。
+	_, _ = m.runDockerShell(sessionID, composeShellCommand(name, "down", ""), dockerComposeTimeout)
+	output, commandErr := m.runDockerShell(sessionID, "rm -rf "+composeProjectDir(name), dockerActionTimeout)
+	if commandErr != nil {
+		return dockerResult(false, dockerErrorCode(output, commandErr), dockerErrorMessage(output, commandErr), isChannelOpenUnavailableError(commandErr))
+	}
+	return dockerResult(true, "", "", false)
+}
+
+func dockerSpecFromParams(raw interface{}) (DockerContainerSpec, error) {
+	var spec DockerContainerSpec
+	mapped, ok := raw.(map[string]interface{})
+	if !ok || mapped == nil {
+		return spec, fmt.Errorf("容器参数为空")
+	}
+	spec.Name = dockerParamString(mapped, "name")
+	spec.Image = dockerParamString(mapped, "image")
+	spec.Command = toDockerString(mapped["command"])
+	spec.RestartPolicy = dockerParamString(mapped, "restartPolicy")
+	spec.TTY = dockerParamBool(mapped, "tty")
+	spec.OpenStdin = dockerParamBool(mapped, "openStdin")
+	spec.AutoRemove = dockerParamBool(mapped, "autoRemove")
+	spec.Privileged = dockerParamBool(mapped, "privileged")
+	spec.Init = dockerParamBool(mapped, "init")
+	spec.ReadOnlyRootfs = dockerParamBool(mapped, "readOnlyRootfs")
+	spec.Hostname = dockerParamString(mapped, "hostname")
+	spec.Network = dockerParamString(mapped, "network")
+	spec.StaticIP = dockerParamString(mapped, "staticIP")
+	if spec.StaticIP == "" {
+		spec.StaticIP = dockerParamString(mapped, "staticIp")
+	}
+	spec.NetworkAliases = dockerToStringSlice(mapped["networkAliases"])
+	spec.DNS = dockerToStringSlice(mapped["dns"])
+	spec.ExtraHosts = dockerToStringSlice(mapped["extraHosts"])
+	spec.Devices = dockerToStringSlice(mapped["devices"])
+	if list, ok := mapped["ports"].([]interface{}); ok {
+		for _, entry := range list {
+			portMap, ok := entry.(map[string]interface{})
+			if !ok {
+				continue
+			}
+			spec.Ports = append(spec.Ports, DockerPortSpec{
+				Host:      int(toDockerFloat(dockerMapValue(portMap, "Host", "host"))),
+				Container: int(toDockerFloat(dockerMapValue(portMap, "Container", "container"))),
+				Protocol:  strings.TrimSpace(toDockerString(dockerMapValue(portMap, "Protocol", "protocol"))),
+			})
+		}
+	}
+	if list, ok := mapped["volumes"].([]interface{}); ok {
+		for _, entry := range list {
+			mountMap, ok := entry.(map[string]interface{})
+			if !ok {
+				continue
+			}
+			spec.Volumes = append(spec.Volumes, DockerVolumeMountSpec{
+				Host:      strings.TrimSpace(toDockerString(dockerMapValue(mountMap, "Host", "host"))),
+				Container: strings.TrimSpace(toDockerString(dockerMapValue(mountMap, "Container", "container"))),
+				Mode:      strings.TrimSpace(toDockerString(dockerMapValue(mountMap, "Mode", "mode"))),
+			})
+		}
+	}
+	if list, ok := mapped["env"].([]interface{}); ok {
+		for _, entry := range list {
+			envMap, ok := entry.(map[string]interface{})
+			if !ok {
+				continue
+			}
+			spec.Env = append(spec.Env, DockerKeyValue{
+				Key:   strings.TrimSpace(toDockerString(dockerMapValue(envMap, "Key", "key"))),
+				Value: toDockerString(dockerMapValue(envMap, "Value", "value")),
+			})
+		}
+	}
+	if list, ok := mapped["labels"].([]interface{}); ok {
+		for _, entry := range list {
+			labelMap, ok := entry.(map[string]interface{})
+			if !ok {
+				continue
+			}
+			spec.Labels = append(spec.Labels, DockerKeyValue{
+				Key:   strings.TrimSpace(toDockerString(dockerMapValue(labelMap, "Key", "key"))),
+				Value: toDockerString(dockerMapValue(labelMap, "Value", "value")),
+			})
+		}
+	}
+	if list, ok := mapped["ulimits"].([]interface{}); ok {
+		for _, entry := range list {
+			limitMap, ok := entry.(map[string]interface{})
+			if !ok {
+				continue
+			}
+			spec.Ulimits = append(spec.Ulimits, DockerUlimitSpec{
+				Name: strings.TrimSpace(toDockerString(dockerMapValue(limitMap, "Name", "name"))),
+				Soft: int64(toDockerFloat(dockerMapValue(limitMap, "Soft", "soft"))),
+				Hard: int64(toDockerFloat(dockerMapValue(limitMap, "Hard", "hard"))),
+			})
+		}
+	}
+	return spec, nil
+}
+
+func dockerToStringSlice(raw interface{}) []string {
+	list, ok := raw.([]interface{})
+	if !ok {
+		return nil
+	}
+	items := make([]string, 0, len(list))
+	for _, entry := range list {
+		value := strings.TrimSpace(toDockerString(entry))
+		if value != "" {
+			items = append(items, value)
+		}
+	}
+	return items
+}

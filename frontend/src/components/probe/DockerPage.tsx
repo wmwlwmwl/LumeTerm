@@ -1,0 +1,69 @@
+import { Container, Database, Image as ImageIcon, Network, ScrollText } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { t } from '../../i18n.ts';
+import DockerComposeTab from './docker/DockerComposeTab.tsx';
+import DockerContainersTab from './docker/DockerContainersTab.tsx';
+import DockerImagesTab from './docker/DockerImagesTab.tsx';
+import DockerNetworksTab from './docker/DockerNetworksTab.tsx';
+import DockerVolumesTab from './docker/DockerVolumesTab.tsx';
+
+type DockerTab = 'containers' | 'compose' | 'images' | 'networks' | 'volumes';
+
+const DOCKER_TABS = [
+  { id: 'containers', label: '容器', icon: <Container size={13} /> },
+  { id: 'compose', label: '编排', icon: <ScrollText size={13} /> },
+  { id: 'images', label: '镜像', icon: <ImageIcon size={13} /> },
+  { id: 'networks', label: '网络', icon: <Network size={13} /> },
+  { id: 'volumes', label: '卷', icon: <Database size={13} /> },
+] as const;
+
+export default function DockerPage({
+  sessionId,
+  isConnected,
+  active,
+  onOpenContainerTerminal,
+}: {
+  sessionId: string;
+  isConnected: boolean;
+  active: boolean;
+  onOpenContainerTerminal?: (containerId: string, containerName: string) => void;
+}) {
+  const [activeTab, setActiveTab] = useState<DockerTab>('containers');
+
+  useEffect(() => {
+    setActiveTab('containers');
+  }, [sessionId]);
+
+  return (
+    <div className="probe-docker-panel">
+      <div className="probe-extension-subtabs" role="tablist" aria-label={t('Docker')}>
+        {DOCKER_TABS.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            role="tab"
+            aria-selected={activeTab === item.id}
+            className={`probe-extension-subtab${activeTab === item.id ? ' active' : ''}`}
+            onClick={() => setActiveTab(item.id)}
+          >
+            {item.icon}
+            {t(item.label)}
+          </button>
+        ))}
+      </div>
+      <div className="docker-panel-content">
+        {!isConnected ? (
+          <div className="docker-state">{t('连接已断开')}</div>
+        ) : active ? (
+          <>
+            {activeTab === 'containers' ? <DockerContainersTab key={sessionId} sessionId={sessionId} onOpenContainerTerminal={onOpenContainerTerminal} /> : null}
+            {activeTab === 'compose' ? <DockerComposeTab key={sessionId} sessionId={sessionId} /> : null}
+            {activeTab === 'images' ? <DockerImagesTab key={sessionId} sessionId={sessionId} /> : null}
+            {activeTab === 'networks' ? <DockerNetworksTab key={sessionId} sessionId={sessionId} /> : null}
+            {activeTab === 'volumes' ? <DockerVolumesTab key={sessionId} sessionId={sessionId} /> : null}
+          </>
+        ) : null}
+      </div>
+    </div>
+  );
+}

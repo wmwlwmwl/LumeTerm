@@ -31,7 +31,7 @@ export function useProbePanel({
   onShowAllProcesses,
   onShowNetworkDetails,
 }: ProbePanelProps) {
-  const { t } = useTranslation();
+  const { t, lang } = useTranslation();
   const [info, setInfo] = useState<ProbeInfo | null>(() => snapshot?.info || null);
   const [hist, setHist] = useState<ProbeHist>(() => snapshot?.hist || createEmptyHist());
   const histRef = useRef(hist);
@@ -365,6 +365,7 @@ export function useProbePanel({
 
   return {
     t,
+    lang,
     info,
     hist,
     showConfirm,

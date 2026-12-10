@@ -576,6 +576,7 @@ function GitRepositoryPanel({
   isConnected: boolean;
   activeSubTab?: string;
   onActiveSubTabChange?: (subTab: string) => void;
+  language?: string;
 }) {
   const normalizedServerId = String(serverId || sessionId || '').trim();
   const reviewTerminalId = String(sessionId || '').trim();
@@ -1957,7 +1958,7 @@ function GitRepositoryPanel({
 
   return (
     <div className="probe-extension-panel">
-      <div className="probe-extension-subtabs" role="tablist" aria-label={translate('扩展')}>
+      <div className="probe-extension-subtabs" role="tablist" aria-label={translate('Git仓库')}>
         <button type="button" role="tab" aria-selected={activeSubTab === 'git'} className={`probe-extension-subtab${activeSubTab === 'git' ? ' active' : ''}`} onClick={() => onActiveSubTabChange?.('git')}>
           <GitBranch size={13} />
           {translate('Git仓库')}
@@ -2005,4 +2006,5 @@ export default memo(GitRepositoryPanel, (previous, next) => (
   && previous.sessionId === next.sessionId
   && previous.isConnected === next.isConnected
   && previous.activeSubTab === next.activeSubTab
+  && previous.language === next.language
 ));

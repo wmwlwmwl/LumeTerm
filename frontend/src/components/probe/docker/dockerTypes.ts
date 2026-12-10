@@ -1,0 +1,217 @@
+import { t, type I18nKey } from '../../../i18n.ts';
+
+export interface DockerPayload {
+  success?: boolean;
+  code?: string;
+  message?: string;
+  channelBusy?: boolean;
+  items?: unknown[];
+  raw?: string;
+  item?: Record<string, unknown>;
+  output?: string;
+  content?: string;
+  env?: string;
+  path?: string;
+}
+
+export interface DockerContainerRow {
+  ID?: string;
+  Names?: string;
+  Image?: string;
+  State?: string;
+  Status?: string;
+  Ports?: string;
+  CreatedAt?: string;
+}
+
+export interface DockerImageRow {
+  ID?: string;
+  Repository?: string;
+  Tag?: string;
+  Size?: string;
+  CreatedAt?: string;
+}
+
+export interface DockerNetworkRow {
+  Id?: string;
+  Name?: string;
+  Driver?: string;
+  Scope?: string;
+  Created?: string;
+  Internal?: boolean;
+  Attachable?: boolean;
+  EnableIPv6?: boolean;
+  IPAM?: { Config?: Array<{ Subnet?: string; Gateway?: string; IPRange?: string }> };
+  Labels?: Record<string, string>;
+  Options?: Record<string, string>;
+}
+
+export interface DockerVolumeRow {
+  Name?: string;
+  Driver?: string;
+  Scope?: string;
+  Mountpoint?: string;
+  CreatedAt?: string;
+  Labels?: Record<string, string>;
+  Options?: Record<string, string>;
+}
+
+export interface DockerComposeRow {
+  Name?: string;
+  Path?: string;
+  Status?: string;
+  ConfigFiles?: string;
+  CreatedAt?: number;
+}
+
+export interface DockerKeyValueRow {
+  Key: string;
+  Value: string;
+}
+
+export interface DockerPortRow {
+  Host: string;
+  Container: string;
+  Protocol: string;
+}
+
+export interface DockerMountRow {
+  Host: string;
+  Container: string;
+  Mode: string;
+}
+
+export interface DockerUlimitRow {
+  Name: string;
+  Soft: string;
+  Hard: string;
+}
+
+export interface DockerContainerSpec {
+  name: string;
+  image: string;
+  command: string;
+  restartPolicy: string;
+  tty: boolean;
+  openStdin: boolean;
+  autoRemove: boolean;
+  privileged: boolean;
+  init: boolean;
+  readOnlyRootfs: boolean;
+  hostname: string;
+  network: string;
+  staticIP: string;
+  networkAliases: string[];
+  dns: string[];
+  extraHosts: string[];
+  ports: DockerPortRow[];
+  volumes: DockerMountRow[];
+  env: DockerKeyValueRow[];
+  labels: DockerKeyValueRow[];
+  devices: string[];
+  ulimits: DockerUlimitRow[];
+}
+
+export const EMPTY_CONTAINER_SPEC: DockerContainerSpec = {
+  name: '',
+  image: '',
+  command: '',
+  restartPolicy: '',
+  tty: false,
+  openStdin: false,
+  autoRemove: false,
+  privileged: false,
+  init: false,
+  readOnlyRootfs: false,
+  hostname: '',
+  network: '',
+  staticIP: '',
+  networkAliases: [],
+  dns: [],
+  extraHosts: [],
+  ports: [],
+  volumes: [],
+  env: [],
+  labels: [],
+  devices: [],
+  ulimits: [],
+};
+
+const ERROR_CODE_KEYS: Record<string, I18nKey> = {
+  DOCKER_UNAVAILABLE: 'Docker 未安装或不可用',
+  DOCKER_DAEMON_UNAVAILABLE: '无法连接 Docker 守护进程',
+  DOCKER_PERMISSION_DENIED: '无权限访问 Docker，请检查当前用户权限',
+  DOCKER_COMPOSE_UNAVAILABLE: '当前服务器不支持 docker compose',
+};
+
+export function dockerPayloadMessage(payload: DockerPayload | null | undefined): string {
+  if (!payload) {
+    return t('操作失败');
+  }
+  if (payload.channelBusy) {
+    return t('服务器连接通道已满，请稍后重试');
+  }
+  const codeKey = payload.code ? ERROR_CODE_KEYS[payload.code] : '';
+  if (codeKey) {
+    return t(codeKey);
+  }
+  const message = String(payload.message || '').trim();
+  if (message) {
+    return message.slice(0, 2000);
+  }
+  return t('操作失败');
+}
+
+export function dockerContainerName(row: DockerContainerRow): string {
+  return String(row.Names || '').replace(/^\//, '') || String(row.ID || '').slice(0, 12);
+}
+
+export function dockerImageRef(row: DockerImageRow): string {
+  const repository = String(row.Repository || '');
+  const tag = String(row.Tag || '');
+  if (!repository || repository === '<none>') {
+    return String(row.ID || '').slice(7, 19);
+  }
+  return tag && tag !== '<none>' ? `${repository}:${tag}` : repository;
+}
+
+export function dockerNetworkSubnet(row: DockerNetworkRow): string {
+  const list = row.IPAM?.Config || [];
+  return list.map((item) => String(item.Subnet || '')).filter(Boolean).join(', ') || '-';
+}
+
+export function dockerNetworkGateway(row: DockerNetworkRow): string {
+  const list = row.IPAM?.Config || [];
+  return list.map((item) => String(item.Gateway || '')).filter(Boolean).join(', ') || '-';
+}
+
+export function formatDockerTime(value: string | number | undefined): string {
+  if (value === undefined || value === null || value === '') {
+    return '-';
+  }
+  if (typeof value === 'number') {
+    if (!value) return '-';
+    return new Date(value * 1000).toLocaleString();
+  }
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleString();
+}
+
+export function formatDockerBadge(state?: string): string {
+  return String(state || '').toLowerCase().split('(')[0].trim();
+}
+
+export function statusBadgeClass(state?: string): string {
+  switch (formatDockerBadge(state)) {
+    case 'running':
+      return 'docker-badge docker-badge-running';
+    case 'paused':
+    case 'restarting':
+      return 'docker-badge docker-badge-warning';
+    case 'exited':
+    case 'dead':
+      return 'docker-badge docker-badge-danger';
+    default:
+      return 'docker-badge';
+  }
+}
