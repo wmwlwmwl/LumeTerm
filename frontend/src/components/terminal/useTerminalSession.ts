@@ -737,8 +737,25 @@ export function useTerminalSession(deps: {
       // 单行：不走逐行执行链，vim/less 等备用屏里也保持旧的「插入 + 按需回车」行为
       // （TUI 里粘贴一行带尾换行 = 插入文本 + 一个回车，是用户预期）。
       if (!plan.multiline) {
+        // 粘贴前先看光标行：远端开了 bracketed paste(2004) 时，粘贴内容与随后的回车
+        // 都不经过 onData 的屏幕文本记账（2004 分支直接返回），「粘贴带尾换行的命令 →
+        // 自动执行」会整条不进历史。干净提示符上粘贴时按粘贴内容补记一条；
+        // 接在已输入内容后面（行内已有命令）的粘贴留给 onData，避免把半截当成整条。
+        const buf = currentTerm.buffer.active;
+        const bufLine = buf.getLine(buf.baseY + buf.cursorY);
+        const existing = extractCommandFromBufferLine(bufLine ? bufLine.translateToString(true) : '');
+        const pastedCmd = plan.payload.trim();
         currentTerm.paste(plan.payload);
-        if (plan.execute) currentTerm.input('\r');
+        if (plan.execute) {
+          if (!options?.insertOnly && buf.type !== 'alternate' && !existing && !awaitingPasswordRef.current
+            && pastedCmd.length > 1 && !/^\d+$/.test(pastedCmd) && !isInteractivePromptText(pastedCmd)) {
+            prepareScreenScrollbackRef.current(pastedCmd);
+            window.dispatchEvent(new CustomEvent('ssh-command-history', {
+              detail: { sessionId: serverIdRef.current, command: pastedCmd, time: new Date().toISOString(), source: 'input' }
+            }));
+          }
+          currentTerm.input('\r');
+        }
         currentTerm.focus();
         return;
       }
