@@ -37,7 +37,7 @@ export default function DockerPage({
   }, [sessionId]);
 
   return (
-    <div className="probe-docker-panel">
+    <div className="docker-page">
       <div
         className="probe-extension-subtabs"
         role="tablist"

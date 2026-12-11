@@ -22,6 +22,19 @@ export interface DockerContainerRow {
   Status?: string;
   Ports?: string;
   CreatedAt?: string;
+  Labels?: string;
+}
+
+export interface DockerContainerStats {
+  ID?: string;
+  Container?: string;
+  Name?: string;
+  CPUPerc?: string;
+  MemUsage?: string;
+  MemPerc?: string;
+  NetIO?: string;
+  BlockIO?: string;
+  PIDs?: string;
 }
 
 export interface DockerImageRow {
@@ -164,6 +177,37 @@ export function dockerPayloadMessage(payload: DockerPayload | null | undefined):
 
 export function dockerContainerName(row: DockerContainerRow): string {
   return String(row.Names || '').replace(/^\//, '') || String(row.ID || '').slice(0, 12);
+}
+
+// compose 项目名来自 docker ps 的 Labels（逗号分隔的 key=value）。
+export function dockerContainerProject(row: DockerContainerRow): string {
+  const labels = String(row.Labels || '');
+  const match = labels.match(/(?:^|,)com\.docker\.compose\.project=([^,]+)/);
+  return match ? match[1] : '';
+}
+
+// docker stats 的 NetIO 形如 "1.2kB / 3.4kB"（接收 / 发送）。
+export function dockerStatsNetIO(value?: string): { rx: string; tx: string } {
+  const [rx = '', tx = ''] = String(value || '').split('/').map((part) => part.trim());
+  return { rx, tx };
+}
+
+export function indexDockerStats(items: DockerContainerStats[]): Map<string, DockerContainerStats> {
+  const index = new Map<string, DockerContainerStats>();
+  items.forEach((item) => {
+    const shortId = String(item.ID || item.Container || '').slice(0, 12);
+    if (shortId) index.set(shortId, item);
+    const name = String(item.Name || '').trim();
+    if (name) index.set(name, item);
+  });
+  return index;
+}
+
+export function dockerStatsForContainer(
+  row: DockerContainerRow,
+  index: Map<string, DockerContainerStats>,
+): DockerContainerStats | undefined {
+  return index.get(String(row.ID || '').slice(0, 12)) || index.get(dockerContainerName(row));
 }
 
 export function dockerImageRef(row: DockerImageRow): string {

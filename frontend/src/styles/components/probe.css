@@ -255,27 +255,21 @@
   min-height: 0;
   overflow: hidden;
 }
-.probe-tab-content[data-active-tab='monitor'] > .probe-extension-panel,
-.probe-tab-content[data-active-tab='monitor'] > .probe-docker-panel {
+.probe-tab-content[data-active-tab='monitor'] > .probe-extension-panel {
   display: none;
 }
 .probe-tab-content[data-active-tab='git'] > :not(.probe-extension-panel) {
   display: none;
 }
-.probe-tab-content[data-active-tab='docker'] > :not(.probe-docker-panel) {
-  display: none;
-}
 .probe-tab-content > .probe-welcome,
 .probe-tab-content > .probe-state-panel,
 .probe-tab-content > .probe-loading-panel,
-.probe-extension-panel,
-.probe-docker-panel {
+.probe-extension-panel {
   flex: 1;
   min-width: 0;
   min-height: 0;
 }
-.probe-extension-panel,
-.probe-docker-panel {
+.probe-extension-panel {
   display: flex;
   min-width: 0;
   min-height: 0;
@@ -1360,6 +1354,15 @@
 }
 
 /* ── Docker 页签 ── */
+.docker-page {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--surface-base);
+}
 .docker-panel-content {
   display: flex;
   min-width: 0;
@@ -1529,6 +1532,196 @@
   background: color-mix(in srgb, var(--danger) 12%, transparent);
   color: var(--danger);
 }
+/* ── Docker 容器卡片列表 ── */
+.docker-container-list {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  overflow-y: auto;
+}
+.docker-container-card {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+}
+.docker-container-card:hover {
+  border-color: color-mix(in srgb, var(--accent) 35%, var(--border));
+}
+.docker-container-avatar {
+  position: relative;
+  display: inline-flex;
+  width: 34px;
+  height: 34px;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent);
+}
+.docker-container-dot {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 9px;
+  height: 9px;
+  border: 2px solid var(--surface-raised);
+  border-radius: 50%;
+  background: var(--text-tertiary);
+}
+.docker-container-dot-running {
+  background: var(--success);
+}
+.docker-container-dot-paused {
+  background: var(--warning);
+}
+.docker-container-dot-danger {
+  background: var(--danger);
+}
+.docker-container-body {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 3px;
+}
+.docker-container-head {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+}
+.docker-container-name {
+  overflow: hidden;
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.docker-container-uptime {
+  overflow: hidden;
+  color: var(--text-tertiary);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.docker-container-meta {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  color: var(--text-tertiary);
+  font-size: 11px;
+}
+.docker-container-meta > span {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+  align-items: center;
+  gap: 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.docker-container-project {
+  color: var(--text-secondary);
+}
+.docker-container-image {
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+}
+.docker-net-rx {
+  color: var(--success);
+}
+.docker-net-tx {
+  color: var(--accent);
+}
+.docker-container-error {
+  color: var(--danger);
+}
+.docker-link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-size: 11px;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.docker-container-actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 3px;
+}
+.docker-icon-btn {
+  display: inline-flex;
+  width: 26px;
+  height: 26px;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.docker-icon-btn:hover:not(:disabled) {
+  border-color: var(--border);
+  background: var(--surface-base);
+  color: var(--text-primary);
+}
+.docker-icon-btn.active {
+  border-color: var(--border);
+  background: var(--surface-base);
+  color: var(--text-primary);
+}
+.docker-icon-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.docker-icon-btn-danger {
+  color: var(--danger);
+}
+.docker-icon-btn-danger:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--danger) 35%, var(--border));
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  color: var(--danger);
+}
+.docker-icon-btn-success {
+  color: var(--success);
+}
+.docker-icon-btn-success:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--success) 35%, var(--border));
+  background: color-mix(in srgb, var(--success) 12%, transparent);
+  color: var(--success);
+}
+.docker-container-footer {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-top: 1px solid var(--border);
+  color: var(--text-tertiary);
+  font-size: 11px;
+}
+.docker-stats-error {
+  color: var(--warning);
+}
+
 .docker-state {
   display: flex;
   flex: 1;

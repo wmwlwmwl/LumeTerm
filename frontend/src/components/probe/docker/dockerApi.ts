@@ -24,3 +24,7 @@ export function runDockerOperation(sessionId: string, action: string, params: Re
 export function readDockerCompose(sessionId: string, name: string): Promise<DockerPayload> {
   return invoke(AppGo.ReadDockerCompose(sessionId, name));
 }
+
+export function fetchDockerStats(sessionId: string): Promise<DockerPayload> {
+  return invoke(AppGo.DockerOperation(sessionId, 'container.stats', {}));
+}

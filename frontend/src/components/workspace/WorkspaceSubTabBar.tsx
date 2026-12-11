@@ -1,4 +1,4 @@
-import { ChevronDown, Cpu, Folder, Globe, Monitor, Plus, RefreshCw, ScrollText, Search, X } from 'lucide-react';
+import { ChevronDown, Container, Cpu, Folder, Globe, Monitor, Plus, RefreshCw, ScrollText, Search, X } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Tiptop from '../Tiptop.tsx';
 import { getTerminalTabDoubleClickAction, isUnsupportedMonitorSession, type SessionLike } from '../../utils/sessionWorkspace.ts';
@@ -157,7 +157,7 @@ export default function WorkspaceSubTabBar({
     }
   }, [closeTerminalList, terminalSubTabOverflow]);
 
-  const shouldShowSubTabBar = activeSession && isActiveSessionConnected && (contentTab === 'terminal' || contentTab === 'process' || contentTab === 'network' || contentTab === 'history' || (fileManagerPosition === 'tab' && contentTab === 'files')) && isSessionWorkspaceVisible(activeSession) && activeSession.terminals && activeSession.terminals.length >= 1;
+  const shouldShowSubTabBar = activeSession && isActiveSessionConnected && (contentTab === 'terminal' || contentTab === 'process' || contentTab === 'network' || contentTab === 'history' || contentTab === 'docker' || (fileManagerPosition === 'tab' && contentTab === 'files')) && isSessionWorkspaceVisible(activeSession) && activeSession.terminals && activeSession.terminals.length >= 1;
 
   if (!shouldShowSubTabBar) {
     return null;
@@ -297,6 +297,17 @@ export default function WorkspaceSubTabBar({
               >
                 <Globe size={14} />
                 {!terminalToolbarIconOnly && t('网络监控')}
+              </button>
+            </Tiptop>
+          )}
+          {activeSession?.isSerial || isUnsupportedMonitorSession(activeSession) ? null : (
+            <Tiptop text={terminalToolbarIconOnly ? t('Docker') : null} placement="bottom">
+              <button
+                className={`${TERMINAL_TAB_TOOL_BTN} terminal-tool-btn ${contentTab === 'docker' ? 'active' : ''}`}
+                onClick={() => setContentTab(contentTab === 'docker' ? 'terminal' : 'docker')}
+              >
+                <Container size={14} />
+                {!terminalToolbarIconOnly && t('Docker')}
               </button>
             </Tiptop>
           )}

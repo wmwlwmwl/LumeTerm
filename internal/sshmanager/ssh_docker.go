@@ -764,6 +764,8 @@ func (m *SSHManager) DockerOperation(sessionID string, action string, params map
 		return m.dockerContainerUpdate(sessionID, params), nil
 	case "container.logs":
 		return m.dockerContainerLogs(sessionID, params), nil
+	case "container.stats":
+		return m.dockerContainerStats(sessionID), nil
 	case "image.pull":
 		ref, err := dockerParamImage(params, "ref")
 		if err != nil {
@@ -821,6 +823,25 @@ func (m *SSHManager) runDockerAction(sessionID string, args []string, timeout ti
 	}
 	result := dockerResult(true, "", "", false)
 	result["output"] = strings.TrimSpace(output)
+	return result
+}
+
+// dockerContainerStats 返回一次性的 docker stats 快照（--no-stream，不常驻）。
+func (m *SSHManager) dockerContainerStats(sessionID string) map[string]interface{} {
+	output, err := m.runDocker(sessionID, []string{"stats", "--no-stream", "--format", "{{json .}}"}, dockerListTimeout)
+	if err != nil {
+		result := dockerResult(false, dockerErrorCode(output, err), dockerErrorMessage(output, err), isChannelOpenUnavailableError(err))
+		result["items"] = []interface{}{}
+		return result
+	}
+	items, parseErr := parseDockerJSONLines(output)
+	if parseErr != nil {
+		result := dockerResult(false, "", strings.TrimSpace(parseErr.Error()), false)
+		result["items"] = []interface{}{}
+		return result
+	}
+	result := dockerResult(true, "", "", false)
+	result["items"] = dockerItemsToInterface(items)
 	return result
 }
 

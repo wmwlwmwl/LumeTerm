@@ -1,24 +1,28 @@
-import { Pencil, Play, Plus, RefreshCw, RotateCcw, Search, Square, Terminal, Trash2 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { Plus, RefreshCw, Search, Trash2 } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { t } from '../../../i18n.ts';
 import { Button, Modal } from '../../ui';
 import { alertDockerError, confirmDockerAction } from './dockerDialog.ts';
-import { runDockerOperation } from './dockerApi.ts';
+import { fetchDockerStats, runDockerOperation } from './dockerApi.ts';
+import DockerContainerCard from './DockerContainerCard.tsx';
 import DockerContainerCopyCommandModal from './DockerContainerCopyCommandModal.tsx';
 import DockerContainerFormModal from './DockerContainerFormModal.tsx';
 import DockerContainerInfoModal from './DockerContainerInfoModal.tsx';
 import DockerContainerLogsModal from './DockerContainerLogsModal.tsx';
 import DockerContainerTerminalModal from './DockerContainerTerminalModal.tsx';
-import { DockerTable } from './DockerTable.tsx';
 import { useDockerList } from './useDockerList.ts';
 import {
   dockerContainerName,
+  dockerContainerProject,
   dockerPayloadMessage,
-  formatDockerTime,
-  statusBadgeClass,
+  dockerStatsForContainer,
+  indexDockerStats,
   type DockerContainerRow,
+  type DockerContainerStats,
   type DockerPayload,
 } from './dockerTypes.ts';
+
+const STATS_REFRESH_MS = 15000;
 
 export default function DockerContainersTab({
   sessionId,
@@ -32,6 +36,8 @@ export default function DockerContainersTab({
   const { rows, loading, error, reload } = useDockerList<DockerContainerRow>(sessionId, 'containers', (items) => items as DockerContainerRow[]);
   const [query, setQuery] = useState('');
   const [busy, setBusy] = useState('');
+  const [statsItems, setStatsItems] = useState<DockerContainerStats[]>([]);
+  const [statsError, setStatsError] = useState('');
   const [renameId, setRenameId] = useState('');
   const [renameName, setRenameName] = useState('');
   const [infoId, setInfoId] = useState('');
@@ -44,8 +50,34 @@ export default function DockerContainersTab({
   const filteredRows = useMemo(() => {
     const keyword = query.trim().toLowerCase();
     if (!keyword) return rows;
-    return rows.filter((row) => [row.Names, row.Image, row.Ports, row.State].some((value) => String(value || '').toLowerCase().includes(keyword)));
+    return rows.filter((row) => [row.Names, row.Image, row.Ports, row.State, row.Status, dockerContainerProject(row)]
+      .some((value) => String(value || '').toLowerCase().includes(keyword)));
   }, [rows, query]);
+
+  const statsIndex = useMemo(() => indexDockerStats(statsItems), [statsItems]);
+
+  const loadStats = useCallback(async () => {
+    if (!sessionId) {
+      setStatsItems([]);
+      return;
+    }
+    const payload = await fetchDockerStats(sessionId);
+    if (!payload.success) {
+      setStatsError(dockerPayloadMessage(payload));
+      return;
+    }
+    setStatsError('');
+    setStatsItems(Array.isArray(payload.items) ? payload.items as DockerContainerStats[] : []);
+  }, [sessionId]);
+
+  // 容器列表在页签打开时轮询一次资源占用（docker stats --no-stream，不常驻）。
+  useEffect(() => {
+    void loadStats();
+    const timer = window.setInterval(() => {
+      if (!document.hidden) void loadStats();
+    }, STATS_REFRESH_MS);
+    return () => window.clearInterval(timer);
+  }, [loadStats]);
 
   const run = async (action: string, params: Record<string, unknown>, confirmMessage?: string): Promise<boolean> => {
     if (confirmMessage && !(await confirmDockerAction(confirmMessage))) {
@@ -59,6 +91,7 @@ export default function DockerContainersTab({
       return false;
     }
     await reload();
+    void loadStats();
     return true;
   };
 
@@ -78,6 +111,43 @@ export default function DockerContainersTab({
 
   const isBusy = (action: string, id: string) => busy === action + id;
 
+  let listContent;
+  if (loading) {
+    listContent = <div className="docker-state">{t('加载中...')}</div>;
+  } else if (error) {
+    listContent = (
+      <div className="docker-state docker-state-error">
+        <div className="docker-error-text">{error}</div>
+        <Button size="sm" onClick={() => void reload()}>{t('刷新')}</Button>
+      </div>
+    );
+  } else if (filteredRows.length === 0) {
+    listContent = <div className="docker-state">{t('容器列表为空')}</div>;
+  } else {
+    listContent = (
+      <div className="docker-container-list">
+        {filteredRows.map((row) => {
+          const id = String(row.ID || '');
+          return (
+            <DockerContainerCard
+              key={id || dockerContainerName(row)}
+              row={row}
+              stats={dockerStatsForContainer(row, statsIndex)}
+              busy={Boolean(busy) && busy.endsWith(id)}
+              onAction={run}
+              onInfo={() => setInfoId(id)}
+              onLogs={() => setLogsTarget({ id, name: dockerContainerName(row) })}
+              onTerminal={() => setTerminalTarget({ id, name: dockerContainerName(row) })}
+              onCopyCommand={() => setCopyTarget({ id, name: dockerContainerName(row) })}
+              onRename={() => openRename(row)}
+              onEdit={() => { setEditId(id); setFormOpen(true); }}
+            />
+          );
+        })}
+      </div>
+    );
+  }
+
   return (
     <div className="docker-tab">
       <div className="docker-toolbar">
@@ -85,7 +155,7 @@ export default function DockerContainersTab({
           <Search size={13} />
           <input className="docker-search-input" value={query} placeholder={t('搜索')} onChange={(event) => setQuery(event.target.value)} />
         </div>
-        <Button size="sm" variant="ghost" onClick={() => void reload()} disabled={loading || Boolean(busy)}>
+        <Button size="sm" variant="ghost" onClick={() => { void reload(); void loadStats(); }} disabled={loading || Boolean(busy)}>
           <RefreshCw size={13} /> {t('刷新')}
         </Button>
         <Button size="sm" variant="primary" onClick={() => { setEditId(''); setFormOpen(true); }} disabled={Boolean(busy)}>
@@ -100,70 +170,11 @@ export default function DockerContainersTab({
           <Trash2 size={13} /> {t('已停止容器清理')}
         </Button>
       </div>
-      <DockerTable
-        columns={[
-          {
-            key: 'name',
-            title: t('容器名称'),
-            render: (row) => (
-              <div className="docker-name-cell">
-                <strong>{dockerContainerName(row)}</strong>
-                <span>{String(row.ID || '').slice(0, 12)}</span>
-              </div>
-            ),
-          },
-          {
-            key: 'state',
-            title: t('状态'),
-            render: (row) => (
-              <div className="docker-state-cell">
-                <span className={statusBadgeClass(row.State)}>{row.State || '-'}</span>
-                <span>{row.Status || ''}</span>
-              </div>
-            ),
-          },
-          { key: 'image', title: t('镜像'), render: (row) => row.Image || '-' },
-          { key: 'ports', title: t('端口'), className: 'docker-cell-path', render: (row) => row.Ports || '-' },
-          { key: 'created', title: t('创建时间'), render: (row) => formatDockerTime(row.CreatedAt) },
-        ]}
-        rows={filteredRows}
-        rowKey={(row, index) => String(row.ID || index)}
-        loading={loading}
-        error={error}
-        emptyText={t('容器列表为空')}
-        onRetry={() => void reload()}
-        actions={(row) => {
-          const id = String(row.ID || '');
-          const state = String(row.State || '').toLowerCase();
-          return (
-            <>
-              <Button size="sm" variant="secondary" disabled={Boolean(busy)} onClick={() => setInfoId(id)}>{t('详情')}</Button>
-              <Button size="sm" variant="secondary" disabled={Boolean(busy)} onClick={() => setLogsTarget({ id, name: dockerContainerName(row) })}>{t('日志')}</Button>
-              <Button size="sm" variant="secondary" disabled={Boolean(busy) || !onOpenContainerTerminal} onClick={() => setTerminalTarget({ id, name: dockerContainerName(row) })}>
-                <Terminal size={12} /> {t('容器内终端')}
-              </Button>
-              <Button size="sm" variant="secondary" disabled={Boolean(busy)} onClick={() => setCopyTarget({ id, name: dockerContainerName(row) })}>
-                {t('复制 docker exec 命令')}
-              </Button>
-              <Button size="sm" variant="secondary" disabled={Boolean(busy)} onClick={() => openRename(row)}><Pencil size={12} /> {t('重命名')}</Button>
-              {state === 'running' ? (
-                <>
-                  <Button size="sm" variant="secondary" disabled={Boolean(busy)} onClick={() => void run('container.stop', { id })}><Square size={12} /> {t('停止')}</Button>
-                  <Button size="sm" variant="secondary" disabled={Boolean(busy)} onClick={() => void run('container.restart', { id })}><RotateCcw size={12} /> {t('重启')}</Button>
-                  <Button size="sm" variant="secondary" disabled={Boolean(busy)} onClick={() => void run('container.pause', { id })}>{t('暂停')}</Button>
-                </>
-              ) : state === 'paused' ? (
-                <Button size="sm" variant="secondary" disabled={Boolean(busy)} onClick={() => void run('container.unpause', { id })}>{t('恢复')}</Button>
-              ) : (
-                <Button size="sm" variant="success" disabled={Boolean(busy)} onClick={() => void run('container.start', { id })}><Play size={12} /> {t('启动')}</Button>
-              )}
-              <Button size="sm" variant="danger" disabled={Boolean(busy)} onClick={() => void run('container.kill', { id }, t('确定强制停止该容器吗？'))}>{t('强制停止')}</Button>
-              <Button size="sm" variant="secondary" disabled={Boolean(busy)} onClick={() => { setEditId(id); setFormOpen(true); }}>{t('编辑')}</Button>
-              <Button size="sm" variant="danger" disabled={Boolean(busy)} onClick={() => void run('container.remove', { id }, t('确定删除容器 {name} 吗？', { name: dockerContainerName(row) }))}>{t('删除')}</Button>
-            </>
-          );
-        }}
-      />
+      {listContent}
+      <div className="docker-container-footer">
+        <span>{t('共 {count} 个容器', { count: filteredRows.length })}</span>
+        {statsError ? <span className="docker-stats-error" title={statsError}>{t('资源占用读取失败')}</span> : null}
+      </div>
       <Modal
         open={Boolean(renameId)}
         onClose={() => setRenameId('')}
@@ -212,7 +223,7 @@ export default function DockerContainersTab({
         open={formOpen}
         editId={editId}
         onClose={() => setFormOpen(false)}
-        onSaved={() => void reload()}
+        onSaved={() => { void reload(); void loadStats(); }}
       />
     </div>
   );
