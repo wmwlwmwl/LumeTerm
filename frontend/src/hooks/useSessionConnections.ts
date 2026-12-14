@@ -182,6 +182,8 @@ export interface UseSessionConnectionsResult {
     sourceTerminalId?: string;
     cloneFileManagerWorkspace?: boolean;
     cloneCwd?: boolean;
+    initialCommand?: string;
+    label?: string;
   }) => Promise<void>;
   handleRenameTerminalTab: (sessionId: string, terminalId: string) => Promise<void>;
   closeTerminal: (sessionId: string, terminalId: string, e?: React.MouseEvent) => void;
@@ -386,11 +388,13 @@ export default function useSessionConnections(deps: UseSessionConnectionsDeps): 
     const tab = normalizeWorkspaceContentTab(lastContentTabRef.current[sessionId] || 'terminal');
     // 文件管理器已停靠时，files 页签不可用，回落终端
     if (tab === 'files' && fileManagerPosition !== 'tab') return 'terminal';
-    // 串口会话不支持文件管理/进程/网络（无 SFTP/probe），回落终端
+    // 串口会话不支持文件管理/进程/网络/Docker（无 SFTP/probe），回落终端
     const sess = sessionsRef.current.find((s) => s.id === sessionId);
-    if (sess?.isSerial && (tab === 'files' || tab === 'process' || tab === 'network')) return 'terminal';
-    // PowerShell/CMD 无 probe 后端，进程/网络监控不可用（文件管理仍可用），回落终端
-    if (isUnsupportedMonitorSession(sess) && (tab === 'process' || tab === 'network')) return 'terminal';
+    if (sess?.isSerial && (tab === 'files' || tab === 'process' || tab === 'network' || tab === 'docker')) return 'terminal';
+    // 本地会话的内置 SSH 只提供 SFTP，Docker 走 exec 无法使用，回落终端。
+    if (sess?.isLocal && tab === 'docker') return 'terminal';
+    // PowerShell/CMD 无 probe 后端，进程/网络监控/Docker 不可用（文件管理仍可用），回落终端
+    if (isUnsupportedMonitorSession(sess) && (tab === 'process' || tab === 'network' || tab === 'docker')) return 'terminal';
     return tab;
   }, [fileManagerPosition]);
 
@@ -1873,11 +1877,12 @@ export default function useSessionConnections(deps: UseSessionConnectionsDeps): 
     terminalId: string;
     sourceWorkspace: FileManagerWorkspaceState | null;
     sourceCwdPromise: Promise<string>;
+    initialCommand: string;
   } | null>(null);
 
   useEffect(() => {
     if (!pendingTerminal) return;
-    const { sessionId, terminalId, sourceWorkspace, sourceCwdPromise } = pendingTerminal;
+    const { sessionId, terminalId, sourceWorkspace, sourceCwdPromise, initialCommand } = pendingTerminal;
     setPendingTerminal(null);
     creatingTerminalRef.current = null;
     setCreatingTerminalSessionId(null);
@@ -1897,6 +1902,9 @@ export default function useSessionConnections(deps: UseSessionConnectionsDeps): 
         window.setTimeout(() => { void AppGo.WriteTerminal(terminalId, command).catch(() => {}); }, 80);
       }
     });
+    if (initialCommand) {
+      window.setTimeout(() => { void AppGo.WriteTerminal(terminalId, `${initialCommand}\n`).catch(() => {}); }, 120);
+    }
 
     lastTerminalRef.current[sessionId] = terminalId;
     if (activeSessionIdRef.current !== sessionId) return;
@@ -1923,6 +1931,8 @@ export default function useSessionConnections(deps: UseSessionConnectionsDeps): 
     sourceTerminalId?: string;
     cloneFileManagerWorkspace?: boolean;
     cloneCwd?: boolean;
+    initialCommand?: string;
+    label?: string;
   } = {}) => {
     markWorkspaceRestoreNavigationOverride();
     if (creatingTerminalRef.current) return;
@@ -1939,6 +1949,8 @@ export default function useSessionConnections(deps: UseSessionConnectionsDeps): 
       : baseTermId;
     const cloneFileManagerWorkspace = options?.cloneFileManagerWorkspace === true;
     const cloneCwd = options?.cloneCwd === true;
+    const initialCommand = typeof options?.initialCommand === 'string' ? options.initialCommand.trim() : '';
+    const terminalLabel = typeof options?.label === 'string' ? options.label.trim() : '';
     const sourceWorkspace = cloneFileManagerWorkspace
       ? cloneSessionFileManagerWorkspaceState(getSessionFileManagerWorkspace(sourceTerminalId))
       : null;
@@ -1951,9 +1963,9 @@ export default function useSessionConnections(deps: UseSessionConnectionsDeps): 
     try {
       const terminalId = await AppGo.OpenTerminal(baseTermId);
       if (mountedRef.current) {
-        const fallbackLabel = t('终端');
-        setSessions((prev) => appendSessionTerminal(prev, sessionId, terminalId, fallbackLabel, { activate: true }));
-        setPendingTerminal({ sessionId, terminalId, sourceWorkspace, sourceCwdPromise });
+        // 自定义标签必须走 title，fallbackLabel 会被服务器名编号算法覆盖。
+        setSessions((prev) => appendSessionTerminal(prev, sessionId, terminalId, t('终端'), { activate: true, title: terminalLabel }));
+        setPendingTerminal({ sessionId, terminalId, sourceWorkspace, sourceCwdPromise, initialCommand });
         return;
       }
       void awaitDisconnectTerminals([terminalId]);

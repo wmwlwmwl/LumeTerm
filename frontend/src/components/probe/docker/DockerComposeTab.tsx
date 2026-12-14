@@ -1,0 +1,176 @@
+import { Plus, RefreshCw, Search } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { t } from '../../../i18n.ts';
+import { Button } from '../../ui';
+import { alertDockerError, confirmDockerAction } from './dockerDialog.ts';
+import { listDockerResources, runDockerOperation } from './dockerApi.ts';
+import DockerComposeCard from './DockerComposeCard.tsx';
+import DockerComposeDetailModal from './DockerComposeDetailModal.tsx';
+import DockerComposeFormModal from './DockerComposeFormModal.tsx';
+import { useDockerList } from './useDockerList.ts';
+import {
+  dockerComposeConfigFile,
+  dockerComposeDir,
+  dockerContainerProject,
+  dockerPayloadMessage,
+  isManagedDockerCompose,
+  type DockerComposeRow,
+  type DockerContainerRow,
+  type DockerPayload,
+} from './dockerTypes.ts';
+
+export default function DockerComposeTab({ sessionId }: { sessionId: string }) {
+  const { rows, loading, error, reload } = useDockerList<DockerComposeRow>(sessionId, 'compose', (items) => items as DockerComposeRow[]);
+  const [containers, setContainers] = useState<DockerContainerRow[]>([]);
+  const [query, setQuery] = useState('');
+  const [busy, setBusy] = useState('');
+  const [formOpen, setFormOpen] = useState(false);
+  const [detail, setDetail] = useState<{ name: string; path: string; configFile: string; configFiles: string; managed: boolean; status: string; tab: 'containers' | 'yaml' } | null>(null);
+
+  const loadContainers = useCallback(async () => {
+    if (!sessionId) return;
+    const payload = await listDockerResources(sessionId, 'containers');
+    setContainers(Array.isArray(payload.items) ? payload.items as DockerContainerRow[] : []);
+  }, [sessionId]);
+
+  useEffect(() => {
+    void loadContainers();
+  }, [loadContainers]);
+
+  const containersByProject = useMemo(() => {
+    const map = new Map<string, DockerContainerRow[]>();
+    containers.forEach((row) => {
+      const project = dockerContainerProject(row);
+      if (!project) return;
+      const list = map.get(project);
+      if (list) {
+        list.push(row);
+      } else {
+        map.set(project, [row]);
+      }
+    });
+    return map;
+  }, [containers]);
+
+  const filteredRows = useMemo(() => {
+    const keyword = query.trim().toLowerCase();
+    if (!keyword) return rows;
+    return rows.filter((row) => [row.Name, row.Path, row.Status, row.ConfigFiles]
+      .some((value) => String(value || '').toLowerCase().includes(keyword)));
+  }, [rows, query]);
+
+  const refreshAll = async () => {
+    await Promise.all([reload(), loadContainers()]);
+  };
+
+  const run = async (action: string, params: Record<string, unknown>, confirmMessage?: string): Promise<boolean> => {
+    if (confirmMessage && !(await confirmDockerAction(confirmMessage))) {
+      return false;
+    }
+    setBusy(`${action}:${String(params.name || '')}`);
+    const payload: DockerPayload = await runDockerOperation(sessionId, action, params);
+    setBusy('');
+    if (!payload.success) {
+      await alertDockerError(dockerPayloadMessage(payload));
+      return false;
+    }
+    await refreshAll();
+    return true;
+  };
+
+  let listContent;
+  if (loading) {
+    listContent = <div className="docker-state">{t('加载中...')}</div>;
+  } else if (error) {
+    listContent = (
+      <div className="docker-state docker-state-error">
+        <div className="docker-error-text">{error}</div>
+        <Button size="sm" onClick={() => void refreshAll()}>{t('刷新')}</Button>
+      </div>
+    );
+  } else if (filteredRows.length === 0) {
+    listContent = <div className="docker-state">{t('项目列表为空')}</div>;
+  } else {
+    listContent = (
+      <div className="docker-container-list">
+        {filteredRows.map((row) => {
+          const name = String(row.Name || '');
+          const dir = dockerComposeDir(row);
+          const configFiles = String(row.ConfigFiles || '');
+          const managed = isManagedDockerCompose(row);
+          const openDetail = (tab: 'containers' | 'yaml') => setDetail({
+            name,
+            path: dir,
+            configFile: dockerComposeConfigFile(row),
+            configFiles,
+            managed,
+            status: String(row.Status || ''),
+            tab,
+          });
+          return (
+            <DockerComposeCard
+              key={`${name}|${dir}`}
+              row={row}
+              containers={containersByProject.get(name) || []}
+              busy={Boolean(busy) && busy.endsWith(`:${name}`)}
+              onOpen={() => openDetail('containers')}
+              onEdit={() => openDetail('yaml')}
+              onStart={() => { void run('compose.up', { name, dir, configFiles, forcePull: false }); }}
+              onStop={() => { void run('compose.down', { name, dir, configFiles }, t('停止项目 {name}？', { name })); }}
+              onForcePull={() => { void run('compose.up', { name, dir, configFiles, forcePull: true }, t('强制拉取镜像并启动项目 {name}？', { name })); }}
+              onDelete={() => {
+                const confirmMessage = managed
+                  ? t('确定删除项目 {name} 吗？', { name })
+                  : t('确定停止外部项目 {name} 吗？不会删除文件', { name });
+                void run('compose.remove', { name, dir, configFiles }, confirmMessage).then((ok) => {
+                  if (ok && detail?.name === name) setDetail(null);
+                });
+              }}
+            />
+          );
+        })}
+      </div>
+    );
+  }
+
+  return (
+    <div className="docker-tab">
+      <div className="docker-toolbar">
+        <div className="docker-search">
+          <Search size={13} />
+          <input className="docker-search-input" value={query} placeholder={t('搜索')} onChange={(event) => setQuery(event.target.value)} />
+        </div>
+        <Button size="sm" variant="ghost" onClick={() => void refreshAll()} disabled={loading || Boolean(busy)}>
+          <RefreshCw size={13} /> {t('刷新')}
+        </Button>
+        <Button size="sm" variant="primary" onClick={() => setFormOpen(true)} disabled={Boolean(busy)}>
+          <Plus size={13} /> {t('新建项目')}
+        </Button>
+      </div>
+      {listContent}
+      <div className="docker-container-footer">
+        <span>{t('共 {count} 个项目', { count: filteredRows.length })}</span>
+      </div>
+      <DockerComposeFormModal
+        sessionId={sessionId}
+        open={formOpen}
+        existingNames={rows.map((row) => String(row.Name || ''))}
+        onClose={() => setFormOpen(false)}
+        onCreated={() => { void refreshAll(); }}
+      />
+      <DockerComposeDetailModal
+        sessionId={sessionId}
+        projectName={detail?.name || ''}
+        path={detail?.path}
+        configFile={detail?.configFile}
+        configFiles={detail?.configFiles}
+        managed={detail?.managed}
+        status={detail?.status}
+        open={Boolean(detail)}
+        initialTab={detail?.tab || 'containers'}
+        onClose={() => setDetail(null)}
+        onChanged={() => { void refreshAll(); }}
+      />
+    </div>
+  );
+}

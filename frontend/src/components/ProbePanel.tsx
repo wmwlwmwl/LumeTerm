@@ -55,6 +55,7 @@ export default function ProbePanel(props: ProbePanelProps) {
   };
   const {
     t,
+    lang,
     info,
     hist,
     showConfirm,
@@ -242,12 +243,12 @@ export default function ProbePanel(props: ProbePanelProps) {
           onChange={(value) => setActiveTab(value as ProbeSidebarTab)}
           options={[
             { value: 'monitor', label: t('系统监控') },
-            { value: 'extensions', label: t('扩展') },
+            { value: 'git', label: t('Git仓库') },
           ]}
           aria-label={t('系统监控')}
         />
       </div>
-      <div className="probe-tab-content" data-active-tab={activeTab} role="tabpanel" aria-label={t(activeTab === 'monitor' ? '系统监控' : '扩展')}>
+      <div className="probe-tab-content" data-active-tab={activeTab} role="tabpanel" aria-label={t(activeTab === 'monitor' ? '系统监控' : 'Git仓库')}>
         {monitorContent}
         <GitRepositoryPanel
           serverId={String(serverId || sessionId)}
@@ -255,6 +256,7 @@ export default function ProbePanel(props: ProbePanelProps) {
           isConnected={isConnected !== false}
           activeSubTab={sidebarState.activeExtensionTab}
           onActiveSubTabChange={setActiveExtensionTab}
+          language={lang}
         />
       </div>
     </div>

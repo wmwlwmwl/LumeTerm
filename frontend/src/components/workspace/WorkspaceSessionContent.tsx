@@ -4,6 +4,7 @@ import CommandHistory from '../CommandHistory.tsx';
 import ConnectingCard from '../ConnectingCard.tsx';
 import NetworkPage from '../NetworkPage.tsx';
 import ProcessPage from '../ProcessPage.tsx';
+import DockerPage from '../probe/DockerPage.tsx';
 import QuickCommands, { type QuickCommandsHandle } from '../QuickCommands.tsx';
 import SessionAuthCard from '../SessionAuthCard.tsx';
 import WorkspaceTerminalGrid from './WorkspaceTerminalGrid.tsx';
@@ -39,6 +40,13 @@ export interface WorkspaceSessionContentProps {
   resolvePasswordPrompt: (sessionId: string, connId: string, result: { value: string; persist: boolean } | null) => Promise<void>;
   resolveHostKeyChoice: (sessionId: string, chosen: number) => Promise<void>;
   addToast: (message: string | Error, type?: string, duration?: number, actions?: unknown[]) => number;
+  openNewTerminal: (sessionId: string, options?: {
+    sourceTerminalId?: string;
+    cloneFileManagerWorkspace?: boolean;
+    cloneCwd?: boolean;
+    initialCommand?: string;
+    label?: string;
+  }) => Promise<void>;
   t: (key: string, vars?: Record<string, unknown>) => string;
   // Terminal Grid props
   activeTerminalId: string | null;
@@ -77,6 +85,7 @@ export default function WorkspaceSessionContent({
   resolvePasswordPrompt,
   resolveHostKeyChoice,
   addToast,
+  openNewTerminal,
   t,
   activeTerminalId,
   isSessionWorkspaceVisible,
@@ -96,6 +105,7 @@ export default function WorkspaceSessionContent({
   const showSplitFileManager = shouldMountFileManager
     && contentTab !== 'process'
     && contentTab !== 'network'
+    && contentTab !== 'docker'
     && fileManagerPosition !== 'tab';
   const showTabFileManager = shouldMountFileManager
     && fileManagerPosition === 'tab'
@@ -368,6 +378,22 @@ export default function WorkspaceSessionContent({
             <NetworkPage
               sessionId={liveTerminalId}
               active={contentTab === 'network' && activeSessionId === s.id}
+            />
+          </div>
+        )}
+        {s.status === 'connected' && mountedSessions.has(s.id || '') && !s.isSerial && !s.isLocal && !isUnsupportedMonitorSession(s) && (
+          <div className="h-full flex-1 min-w-0 min-h-0" style={{ display: contentTab === 'docker' ? 'flex' : 'none' }}>
+            <DockerPage
+              sessionId={liveTerminalId}
+              isConnected={s.status === 'connected'}
+              active={contentTab === 'docker' && activeSessionId === s.id}
+              onOpenContainerTerminal={(containerId, containerName, shell) => {
+                void openNewTerminal(String(s.id || ''), {
+                  initialCommand: `docker exec -it ${containerId} ${shell}`,
+                  label: `Docker: ${containerName}`,
+                });
+              }}
+              addToast={addToast}
             />
           </div>
         )}

@@ -91,6 +91,8 @@ export interface SessionWorkspaceSessionProps {
     sourceTerminalId?: string;
     cloneFileManagerWorkspace?: boolean;
     cloneCwd?: boolean;
+    initialCommand?: string;
+    label?: string;
   }) => Promise<void>;
   persistWorkspaceSnapshotRef: React.RefObject<((overrides?: Record<string, unknown>) => void) | null>;
   rememberSessionActiveTerminal: (sessionId: string, terminalId: string, label: string) => void;

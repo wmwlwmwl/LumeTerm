@@ -252,6 +252,7 @@ export default function SessionWorkspace({
                     resolvePasswordPrompt={resolvePasswordPrompt}
                     resolveHostKeyChoice={resolveHostKeyChoice}
                     addToast={addToast}
+                    openNewTerminal={openNewTerminal}
                     t={t}
                     activeTerminalId={activeTerminalId}
                     isSessionWorkspaceVisible={isSessionWorkspaceVisible}

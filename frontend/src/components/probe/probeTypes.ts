@@ -96,7 +96,7 @@ export const clampPct = (value: number) => Math.min(Math.max(Number(value) || 0,
 export const pctColor = (pct: number, warn = 60, danger = 85) => (pct >= danger ? 'var(--danger)' : (pct >= warn ? 'var(--warning)' : 'var(--success)'));
 export const createEmptyHist = (): ProbeHist => ({ cpu: Array(HISTORY_SIZE).fill(0), up: Array(HISTORY_SIZE).fill(0), down: Array(HISTORY_SIZE).fill(0) });
 
-export type ProbeSidebarTab = 'monitor' | 'extensions';
+export type ProbeSidebarTab = 'monitor' | 'git';
 
 export interface ProbeSidebarState {
   version: 1;
@@ -154,9 +154,10 @@ export const reorderProbeCard = (order: string[], activeId: string, targetId: st
 
 export const normalizeProbeSidebarState = (value: unknown): ProbeSidebarState => {
   const source = value && typeof value === 'object' ? value as Record<string, unknown> : {};
+  const activeTab = source.activeTab === 'git' ? source.activeTab : 'monitor';
   return {
     version: 1,
-    activeTab: source.activeTab === 'extensions' ? 'extensions' : 'monitor',
+    activeTab,
     activeExtensionTab: typeof source.activeExtensionTab === 'string' && source.activeExtensionTab.trim()
       ? source.activeExtensionTab.trim()
       : 'git',
