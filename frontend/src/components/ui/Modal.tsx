@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 import { t } from '../../i18n.ts';
@@ -7,6 +7,9 @@ import { useOverlayScrollLock } from '../../hooks/useOverlayScrollLock.ts';
 import { ModalDragStrip } from './ModalDragStrip.tsx';
 
 export type ModalSize = 'sm' | 'md' | 'lg' | 'xl';
+
+// 弹窗可以叠加（例如表单上再开目录选择器），Esc 只应关闭最上层那个。
+const modalStack: symbol[] = [];
 
 const SIZE_CLASS: Record<ModalSize, string> = {
   sm: 'max-w-[420px]',
@@ -52,17 +55,29 @@ export function Modal({
   overlayProps,
   children,
 }: ModalProps) {
+  const [modalId] = useState(() => Symbol('modal'));
+
+  // 入栈顺序即打开顺序，Esc 只关闭栈顶弹窗。
+  useEffect(() => {
+    if (!open) return undefined;
+    modalStack.push(modalId);
+    return () => {
+      const index = modalStack.lastIndexOf(modalId);
+      if (index >= 0) modalStack.splice(index, 1);
+    };
+  }, [open, modalId]);
+
   useEffect(() => {
     if (!open || !closeOnEscape) return undefined;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.stopPropagation();
-        onClose();
-      }
+      if (e.key !== 'Escape') return;
+      if (modalStack[modalStack.length - 1] !== modalId) return;
+      e.stopPropagation();
+      onClose();
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [open, closeOnEscape, onClose]);
+  }, [open, closeOnEscape, onClose, modalId]);
 
   useOverlayScrollLock(open);
 
