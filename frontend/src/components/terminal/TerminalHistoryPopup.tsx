@@ -101,13 +101,13 @@ export function TerminalHistoryPopup({
         <span className="text-[var(--term-status-color)] text-xs font-semibold">{t('历史命令')}</span>
         <div className="ml-auto flex flex-wrap items-center justify-end gap-2 text-xs text-secondary">
           <div className="flex items-center gap-1.5">
-            <Switch size="sm" checked={altOpenHistoryEnabled} aria-label={t('Alt 打开历史指令')} onChange={() => {
+            <Switch size="sm" checked={altOpenHistoryEnabled} aria-label={t('Alt 打开历史命令')} onChange={() => {
               const enabled = !altOpenHistoryEnabled;
               setAltOpenHistoryEnabled(enabled);
               localStorage.setItem('altOpenHistory', String(enabled));
               window.dispatchEvent(new CustomEvent('alt-open-history-changed', { detail: enabled }));
             }} />
-            <span>{t('Alt 打开历史指令')}</span>
+            <span>{t('Alt 打开历史命令')}</span>
           </div>
           <button
             type="button"
@@ -211,7 +211,7 @@ export function TerminalHistoryPopup({
           name="terminal-history-search"
           autoComplete="off"
           role="combobox"
-          aria-label={t('搜索命令历史')}
+          aria-label={t('搜索历史命令')}
           aria-autocomplete="list"
           aria-haspopup="grid"
           aria-expanded={displayHistory.length > 0}

@@ -1,6 +1,5 @@
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp } from 'lucide-react';
 import type React from 'react';
-import CommandHistory from '../CommandHistory.tsx';
 import ConnectingCard from '../ConnectingCard.tsx';
 import NetworkPage from '../NetworkPage.tsx';
 import ProcessPage from '../ProcessPage.tsx';
@@ -353,16 +352,6 @@ export default function WorkspaceSessionContent({
             restoringWorkspaceSessionIds={restoringWorkspaceSessionIds}
             t={t}
           />
-        )}
-        {s.status === 'connected' && mountedSessions.has(s.id || '') && (
-          <div className="h-full flex-1" style={{ display: contentTab === 'history' ? 'block' : 'none' }}>
-            <CommandHistory
-              sessionId={s.id || ''}
-              historyServerId={s.serverId ? String(s.serverId) : ''}
-              terminalId={activeTerminalId || liveTerminalId}
-              addToast={addToast}
-            />
-          </div>
         )}
         {s.status === 'connected' && mountedSessions.has(s.id || '') && !s.isSerial && !isUnsupportedMonitorSession(s) && (
           <div className="h-full flex-1 min-w-0 min-h-0" style={{ display: contentTab === 'process' ? 'flex' : 'none' }}>

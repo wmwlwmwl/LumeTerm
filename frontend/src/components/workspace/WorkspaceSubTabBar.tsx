@@ -1,4 +1,4 @@
-import { ChevronDown, Cpu, Folder, Globe, Monitor, Plus, RefreshCw, ScrollText, Search, X } from 'lucide-react';
+import { ChevronDown, Cpu, Folder, Globe, Monitor, Plus, RefreshCw, Search, X } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Tiptop from '../Tiptop.tsx';
 import DockerLogo from '../probe/docker/DockerLogo.tsx';
@@ -158,7 +158,7 @@ export default function WorkspaceSubTabBar({
     }
   }, [closeTerminalList, terminalSubTabOverflow]);
 
-  const shouldShowSubTabBar = activeSession && isActiveSessionConnected && (contentTab === 'terminal' || contentTab === 'process' || contentTab === 'network' || contentTab === 'history' || contentTab === 'docker' || (fileManagerPosition === 'tab' && contentTab === 'files')) && isSessionWorkspaceVisible(activeSession) && activeSession.terminals && activeSession.terminals.length >= 1;
+  const shouldShowSubTabBar = activeSession && isActiveSessionConnected && (contentTab === 'terminal' || contentTab === 'process' || contentTab === 'network' || contentTab === 'docker' || (fileManagerPosition === 'tab' && contentTab === 'files')) && isSessionWorkspaceVisible(activeSession) && activeSession.terminals && activeSession.terminals.length >= 1;
 
   if (!shouldShowSubTabBar) {
     return null;
@@ -313,15 +313,6 @@ export default function WorkspaceSubTabBar({
               </button>
             </Tiptop>
           )}
-          <Tiptop text={terminalToolbarIconOnly ? t('历史指令') : null} placement="bottom">
-            <button
-              className={`${TERMINAL_TAB_TOOL_BTN} terminal-tool-btn ${contentTab === 'history' ? 'active' : ''}`}
-              onClick={() => setContentTab(contentTab === 'history' ? 'terminal' : 'history')}
-            >
-              <ScrollText size={14} />
-              {!terminalToolbarIconOnly && t('历史指令')}
-            </button>
-          </Tiptop>
           {/* ── 新建终端按钮 ── */}
           {!activeSession?.isSerial && (
             <Tiptop text={terminalToolbarIconOnly ? t('新建终端') : null} placement="bottom">

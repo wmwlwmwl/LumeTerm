@@ -231,8 +231,8 @@ export function useTerminalHistory(deps: {
       let shouldSave = true;
       if (isClear) {
         const result = await window.lumeDialog?.confirm(t(historyMode === 'global'
-          ? '确定要清空全部服务器的历史指令吗？'
-          : '确定要清空该服务器的历史指令吗？'));
+          ? '确定要清空全部服务器的历史命令吗？'
+          : '确定要清空该服务器的历史命令吗？'));
         if (!(typeof result === 'object' ? result?.confirmed : result === true)) return;
       } else {
         // 列表打开后可能新增了指令，不能用旧快照覆盖整份历史。
