@@ -397,6 +397,19 @@ func TestComposeFileExistsProbe(t *testing.T) {
 	}
 }
 
+func TestDockerComposeFilePattern(t *testing.T) {
+	for _, name := range []string{"docker-compose.yml", "compose.yaml", "custom.yml", "a.b.yaml"} {
+		if !dockerComposeFilePat.MatchString(name) {
+			t.Fatalf("dockerComposeFilePat(%q) = false, want true", name)
+		}
+	}
+	for _, name := range []string{"", ".yml", "../x.yml", "a/b.yml", "x.txt", "x.yml.bak"} {
+		if dockerComposeFilePat.MatchString(name) {
+			t.Fatalf("dockerComposeFilePat(%q) = true, want false", name)
+		}
+	}
+}
+
 func TestDockerListArgs(t *testing.T) {
 	cases := map[string][]string{
 		"containers": {"ps", "-a", "--format", "{{json .}}"},

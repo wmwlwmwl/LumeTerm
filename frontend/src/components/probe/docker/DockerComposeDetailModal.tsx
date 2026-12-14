@@ -139,16 +139,16 @@ export default function DockerComposeDetailModal({
       await alertDockerError(t('compose 文件内容不能为空'));
       return;
     }
-    const envs = envText
-      .split('\n')
-      .map((line) => line.trim())
-      .filter((line) => line && !line.startsWith('#') && line.includes('='))
-      .map((line) => {
-        const index = line.indexOf('=');
-        return { Key: line.slice(0, index), Value: line.slice(index + 1) };
-      });
+    const fileName = (configFile || 'docker-compose.yml').split('/').pop() || 'docker-compose.yml';
     setSaving(true);
-    const payload: DockerPayload = await runDockerOperation(sessionId, 'compose.save', { name: projectName, dir: path || '', content, envs, writeEnv: true });
+    const payload: DockerPayload = await runDockerOperation(sessionId, 'compose.save', {
+      name: projectName,
+      dir: path || '',
+      fileName,
+      content,
+      envContent: envText,
+      writeEnv: true,
+    });
     setSaving(false);
     if (!payload.success) {
       await alertDockerError(dockerPayloadMessage(payload));

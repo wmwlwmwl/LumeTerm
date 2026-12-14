@@ -1,7 +1,9 @@
 package sshmanager
 
 import (
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"regexp"
@@ -30,6 +32,11 @@ var (
 
 func normalizeDockerProxyName(value string) string {
 	return strings.ToUpper(strings.TrimSpace(value))
+}
+
+func sha256Hex(value string) string {
+	sum := sha256.Sum256([]byte(value))
+	return hex.EncodeToString(sum[:])
 }
 
 func isDockerProxyName(name string) bool {
@@ -338,7 +345,15 @@ func (m *SSHManager) dockerRegistrySave(sessionID string, params map[string]inte
 		if daemonExists {
 			command += " && " + prefix + "cp -a " + dockerDaemonConfig + " " + dockerDaemonConfig + ".bak.$(date +%Y%m%d%H%M%S)"
 		}
-		command += " && printf '%s' " + shellQuotePath(encoded) + " | base64 -d | " + prefix + "tee " + dockerDaemonConfig + " >/dev/null"
+		// 先解码到变量再写临时文件、最后原子替换：解码失败或文件被并发修改都不会破坏原配置。
+		daemonTmp := dockerDaemonConfig + ".lumeterm-tmp"
+		writeDaemon := "LUMETERM_DAEMON=$(printf '%s' " + shellQuotePath(encoded) + " | base64 -d)"
+		if daemonExists {
+			// 写入前确认文件仍是读取时的内容，避免覆盖管理员在此期间做的其他修改。
+			writeDaemon = "current=$(" + prefix + "sha256sum " + dockerDaemonConfig + " 2>/dev/null | cut -d' ' -f1) && [ \"$current\" = \"" + sha256Hex(daemonOutput) + "\" ] || { echo 'daemon.json 已被其他程序修改，请刷新后重试'; exit 1; }; " + writeDaemon
+		}
+		writeDaemon += " && printf '%s\\n' \"$LUMETERM_DAEMON\" | " + prefix + "tee " + daemonTmp + " >/dev/null && " + prefix + "mv " + daemonTmp + " " + dockerDaemonConfig
+		command += " && { " + writeDaemon + "; }"
 	}
 	if hasProxy {
 		proxyContent := buildDockerProxyDropIn(httpProxy, httpsProxy, noProxy)
@@ -346,9 +361,12 @@ func (m *SSHManager) dockerRegistrySave(sessionID string, params map[string]inte
 			command += " && " + prefix + "rm -f " + dockerProxyDropIn
 		} else {
 			encoded := base64.StdEncoding.EncodeToString([]byte(proxyContent))
+			proxyTmp := dockerProxyDropIn + ".lumeterm-tmp"
 			command += " && " + prefix + "mkdir -p " + dockerProxyDropInDir
 			command += " && if [ -f " + dockerProxyDropIn + " ]; then " + prefix + "cp -a " + dockerProxyDropIn + " " + dockerProxyDropIn + ".bak.$(date +%Y%m%d%H%M%S); fi"
-			command += " && printf '%s' " + shellQuotePath(encoded) + " | base64 -d | " + prefix + "tee " + dockerProxyDropIn + " >/dev/null"
+			writeProxy := "LUMETERM_PROXY=$(printf '%s' " + shellQuotePath(encoded) + " | base64 -d)"
+			writeProxy += " && printf '%s\\n' \"$LUMETERM_PROXY\" | " + prefix + "tee " + proxyTmp + " >/dev/null && " + prefix + "mv " + proxyTmp + " " + dockerProxyDropIn
+			command += " && { " + writeProxy + "; }"
 		}
 	}
 	if restart {

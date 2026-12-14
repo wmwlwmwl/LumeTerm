@@ -71,6 +71,8 @@ export default function DockerImagesTab({ sessionId }: { sessionId: string }) {
     // 中途断开时也展示已完成的部分结果。
     if (Object.keys(next).length > 0) setUpdates(next);
     if (!payload.success) {
+      // 本轮没有拿到任何结果时清空上一轮标记，避免旧状态被当成本次检查结果。
+      if (Object.keys(next).length === 0) setUpdates({});
       await alertDockerError(dockerPayloadMessage(payload));
       return;
     }

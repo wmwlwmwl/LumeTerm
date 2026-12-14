@@ -39,6 +39,7 @@ var (
 	dockerRefPattern       = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
 	dockerImagePattern     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/:@-]{0,255}$`)
 	dockerComposeNamePat   = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
+	dockerComposeFilePat   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}\.(ya?ml)$`)
 	dockerHostnamePattern  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$`)
 	dockerHostValuePattern = regexp.MustCompile(`^[A-Za-z0-9_.:\[\]-]+$`)
 	dockerExtraHostPattern = regexp.MustCompile(`^[A-Za-z0-9_.:-]+$`)
@@ -1380,18 +1381,33 @@ func (m *SSHManager) dockerComposeSave(sessionID string, params map[string]inter
 	if len(content) > dockerMaxComposeSize {
 		return dockerFailure(fmt.Errorf("compose 文件过大"))
 	}
-	var envBuilder strings.Builder
-	for _, item := range dockerParamKeyValues(params, "envs") {
-		envBuilder.WriteString(item.Key)
-		envBuilder.WriteString("=")
-		envBuilder.WriteString(item.Value)
-		envBuilder.WriteString("\n")
+	// envContent 为原始 .env 文本（保留多行引号等写法）；envs 仅作为旧调用方的兼容回退。
+	var envB64 string
+	if raw, ok := params["envContent"]; ok {
+		envB64 = base64.StdEncoding.EncodeToString([]byte(toDockerString(raw)))
+	} else {
+		var envBuilder strings.Builder
+		for _, item := range dockerParamKeyValues(params, "envs") {
+			envBuilder.WriteString(item.Key)
+			envBuilder.WriteString("=")
+			envBuilder.WriteString(item.Value)
+			envBuilder.WriteString("\n")
+		}
+		envB64 = base64.StdEncoding.EncodeToString([]byte(envBuilder.String()))
 	}
 	dirExpr, err := composeDirExpr(params, name)
 	if err != nil {
 		return dockerFailure(err)
 	}
-	targetExpr := dirExpr + "/docker-compose.yml"
+	// 保存到编辑器实际读取的文件，避免托管目录里用 custom.yml 时改动写到默认文件。
+	targetName := "docker-compose.yml"
+	if fileName := strings.TrimSpace(dockerParamString(params, "fileName")); fileName != "" {
+		if !dockerComposeFilePat.MatchString(fileName) {
+			return dockerFailure(fmt.Errorf("compose 文件名非法"))
+		}
+		targetName = fileName
+	}
+	targetExpr := dirExpr + "/" + targetName
 	if dockerParamBool(params, "createOnly") {
 		existsOutput, existsErr := m.runDockerShell(sessionID, composeFileExistsProbe(dirExpr), dockerListTimeout)
 		if existsErr != nil {
@@ -1428,7 +1444,6 @@ func (m *SSHManager) dockerComposeSave(sessionID string, params map[string]inter
 		_, _ = m.runDockerShell(sessionID, "rm -f "+tmpExpr, dockerListTimeout)
 		return dockerResult(false, dockerErrorCode(output, mvErr), dockerErrorMessage(output, mvErr), isChannelOpenUnavailableError(mvErr))
 	}
-	envB64 := base64.StdEncoding.EncodeToString([]byte(envBuilder.String()))
 	// 仅在显式要求时写入 .env，避免新建项目时覆盖目录里已有的 .env。
 	if dockerParamBool(params, "writeEnv") {
 		output, envErr := m.runDockerShell(sessionID, "printf '%s' "+shellQuotePath(envB64)+" | base64 -d > "+dirExpr+"/.env", dockerActionTimeout)
