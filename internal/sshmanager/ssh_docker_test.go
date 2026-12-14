@@ -104,6 +104,7 @@ func TestBuildDockerRunArgs(t *testing.T) {
 			{Host: 8080, Container: 80, Protocol: "tcp", HostIP: "127.0.0.1"},
 			{Container: 53, Protocol: "udp"},
 			{Host: 8443, Container: 443, Protocol: "tcp", HostIP: "::1"},
+			{Container: 8081, Protocol: "tcp", HostIP: "127.0.0.1"},
 		},
 		Volumes: []DockerVolumeMountSpec{
 			{Host: "/data", Container: "/usr/share/nginx/html", Mode: "ro"},
@@ -122,7 +123,7 @@ func TestBuildDockerRunArgs(t *testing.T) {
 		"-t", "-i", "--rm", "--privileged", "--init", "--read-only",
 		"--hostname", "web1", "--network", "appnet", "--ip", "172.18.0.5",
 		"--network-alias", "web", "--dns", "8.8.8.8", "--add-host", "db:10.0.0.5",
-		"-p", "127.0.0.1:8080:80/tcp", "-p", "53/udp", "-p", "[::1]:8443:443/tcp",
+		"-p", "127.0.0.1:8080:80/tcp", "-p", "53/udp", "-p", "[::1]:8443:443/tcp", "-p", "127.0.0.1::8081/tcp",
 		"-v", "/data:/usr/share/nginx/html:ro",
 		"-e", "A=1", "--label", "role=web", "--device", "/dev/fuse",
 		"--ulimit", "nofile=1024:2048", "nginx:1.25", "sh", "-c", "echo hi",
@@ -369,6 +370,16 @@ func TestComposeFileFlags(t *testing.T) {
 	}
 	if _, err := composeFileFlags(map[string]interface{}{"configFiles": "relative.yml"}); err == nil {
 		t.Fatal("composeFileFlags expected error for relative path")
+	}
+}
+
+func TestLastDockerContainerID(t *testing.T) {
+	id := "9f2c4d6e8a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d"
+	if got := lastDockerContainerID("Unable to find image\n" + id + "\n"); got != id {
+		t.Fatalf("lastDockerContainerID = %q, want %q", got, id)
+	}
+	if got := lastDockerContainerID(""); got != "" {
+		t.Fatalf("lastDockerContainerID empty = %q", got)
 	}
 }
 

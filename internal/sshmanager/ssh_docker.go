@@ -326,22 +326,27 @@ func buildDockerRunArgs(spec DockerContainerSpec) ([]string, error) {
 		if protocol != "tcp" && protocol != "udp" && protocol != "sctp" {
 			return nil, fmt.Errorf("端口协议非法")
 		}
+		hostIP := strings.TrimSpace(port.HostIP)
+		if hostIP != "" {
+			if net.ParseIP(hostIP) == nil {
+				return nil, fmt.Errorf("宿主 IP 非法")
+			}
+			if strings.Contains(hostIP, ":") {
+				hostIP = "[" + hostIP + "]"
+			}
+		}
 		publish := fmt.Sprintf("%d/%s", port.Container, protocol)
 		if port.Host > 0 {
 			if port.Host > 65535 {
 				return nil, fmt.Errorf("宿主端口非法")
 			}
 			publish = fmt.Sprintf("%d:%d/%s", port.Host, port.Container, protocol)
-			// 编辑回填的绑定地址必须保留，否则 127.0.0.1 的服务会被重建到 0.0.0.0。
-			if hostIP := strings.TrimSpace(port.HostIP); hostIP != "" {
-				if net.ParseIP(hostIP) == nil {
-					return nil, fmt.Errorf("宿主 IP 非法")
-				}
-				if strings.Contains(hostIP, ":") {
-					hostIP = "[" + hostIP + "]"
-				}
-				publish = hostIP + ":" + publish
-			}
+		} else if hostIP != "" {
+			// 随机宿主端口也要保留绑定地址：-p 127.0.0.1::80/tcp。
+			publish = ":" + publish
+		}
+		if hostIP != "" {
+			publish = hostIP + ":" + publish
 		}
 		args = append(args, "-p", publish)
 	}
@@ -1088,23 +1093,47 @@ func (m *SSHManager) dockerContainerUpdate(sessionID string, params map[string]i
 	if output, renameErr := m.runDocker(sessionID, []string{"rename", ref, backupName}, dockerActionTimeout); renameErr != nil {
 		return dockerResult(false, dockerErrorCode(output, renameErr), "备份旧容器失败，已取消更新\n"+dockerErrorMessage(output, renameErr), isChannelOpenUnavailableError(renameErr))
 	}
-	output, runErr := m.runDocker(sessionID, args, dockerTransferTimeout)
-	if runErr == nil {
-		_, _ = m.runDocker(sessionID, []string{"rm", "-f", backupName}, dockerActionTimeout)
-		result := dockerResult(true, "", "", false)
-		result["output"] = strings.TrimSpace(output)
-		return result
+	// 先 create 拿到本次容器的 ID，再 start；失败清理只按这个 ID，绝不碰同名容器。
+	createArgs := append([]string{"create"}, args[2:]...)
+	createOutput, createErr := m.runDocker(sessionID, createArgs, dockerTransferTimeout)
+	if createErr != nil {
+		return dockerResult(false, dockerErrorCode(createOutput, createErr), dockerErrorMessage(createOutput, createErr)+m.restoreContainer(sessionID, backupName, oldName, wasRunning), isChannelOpenUnavailableError(createErr))
 	}
-	if spec.Name != "" {
-		_, _ = m.runDocker(sessionID, []string{"rm", "-f", spec.Name}, dockerActionTimeout)
+	newID := lastDockerContainerID(createOutput)
+	if newID == "" {
+		return dockerFailure(fmt.Errorf("无法确认新容器 ID，已取消更新%s", m.restoreContainer(sessionID, backupName, oldName, wasRunning)))
 	}
-	rollback := "\n已恢复原容器"
+	if startOutput, startErr := m.runDocker(sessionID, []string{"start", newID}, dockerActionTimeout); startErr != nil {
+		_, _ = m.runDocker(sessionID, []string{"rm", "-f", newID}, dockerActionTimeout)
+		return dockerResult(false, dockerErrorCode(startOutput, startErr), "新容器启动失败"+dockerErrorMessage(startOutput, startErr)+m.restoreContainer(sessionID, backupName, oldName, wasRunning), isChannelOpenUnavailableError(startErr))
+	}
+	_, _ = m.runDocker(sessionID, []string{"rm", "-f", backupName}, dockerActionTimeout)
+	result := dockerResult(true, "", "", false)
+	result["output"] = newID
+	return result
+}
+
+// restoreContainer 把备份容器改回原名并按原状态启动；返回给用户看的恢复结果。
+func (m *SSHManager) restoreContainer(sessionID string, backupName string, oldName string, wasRunning bool) string {
 	if _, restoreErr := m.runDocker(sessionID, []string{"rename", backupName, oldName}, dockerActionTimeout); restoreErr != nil {
-		rollback = "\n原容器恢复失败，请手动执行 docker rename " + backupName + " " + oldName
-	} else if wasRunning {
+		return "\n原容器恢复失败，请手动执行 docker rename " + backupName + " " + oldName
+	}
+	if wasRunning {
 		_, _ = m.runDocker(sessionID, []string{"start", oldName}, dockerActionTimeout)
 	}
-	return dockerResult(false, dockerErrorCode(output, runErr), dockerErrorMessage(output, runErr)+rollback, isChannelOpenUnavailableError(runErr))
+	return "\n已恢复原容器"
+}
+
+// lastDockerContainerID 取 docker create 输出的最后一行容器 ID。
+func lastDockerContainerID(output string) string {
+	fields := strings.Fields(output)
+	for index := len(fields) - 1; index >= 0; index-- {
+		value := fields[index]
+		if len(value) >= 12 && len(value) <= 64 && dockerRefPattern.MatchString(value) {
+			return value
+		}
+	}
+	return ""
 }
 
 func (m *SSHManager) dockerContainerLogs(sessionID string, params map[string]interface{}) map[string]interface{} {
@@ -1369,10 +1398,16 @@ func (m *SSHManager) dockerComposeSave(sessionID string, params map[string]inter
 		}
 	}
 	// 先写临时文件再改名：分块上传保证大文件不触发参数长度上限，失败也不会留下半个 compose 文件。
-	tmpExpr := dirExpr + "/.docker-compose.yml.lumeterm-tmp"
-	if output, mkdirErr := m.runDockerShell(sessionID, "mkdir -p "+dirExpr+" && : > "+tmpExpr, dockerListTimeout); mkdirErr != nil {
-		return dockerResult(false, dockerErrorCode(output, mkdirErr), dockerErrorMessage(output, mkdirErr), isChannelOpenUnavailableError(mkdirErr))
+	// 每次保存用 mktemp 独占临时路径，避免并发保存互相截断或误删。
+	tmpOutput, tmpErr := m.runDockerShell(sessionID, "mkdir -p "+dirExpr+" && mktemp "+dirExpr+"/.lumeterm-compose.XXXXXX", dockerListTimeout)
+	if tmpErr != nil {
+		return dockerResult(false, dockerErrorCode(tmpOutput, tmpErr), dockerErrorMessage(tmpOutput, tmpErr), isChannelOpenUnavailableError(tmpErr))
 	}
+	tmpPath := strings.TrimSpace(tmpOutput)
+	if !strings.HasPrefix(tmpPath, "/") {
+		return dockerFailure(fmt.Errorf("创建临时文件失败，请重试"))
+	}
+	tmpExpr := shellQuotePath(tmpPath)
 	contentB64 := base64.StdEncoding.EncodeToString([]byte(content))
 	for offset := 0; offset < len(contentB64); offset += dockerComposeChunkSize {
 		end := offset + dockerComposeChunkSize
