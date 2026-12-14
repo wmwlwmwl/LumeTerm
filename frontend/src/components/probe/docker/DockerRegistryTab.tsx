@@ -1,11 +1,10 @@
-import { ChevronLeft, ChevronRight, Cloud, Download, RefreshCw, Search, Settings, Star } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Cloud, Download, RefreshCw, Search, Star } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { t } from '../../../i18n.ts';
 import { Button, Modal } from '../../ui';
 import { alertDockerError } from './dockerDialog.ts';
 import { listPopularDockerHub, runDockerOperation, searchDockerHub } from './dockerApi.ts';
 import DockerLogo from './DockerLogo.tsx';
-import DockerRegistrySettingsModal from './DockerRegistrySettingsModal.tsx';
 import { dockerPayloadMessage, type DockerPayload } from './dockerTypes.ts';
 
 interface RegistryItem {
@@ -55,7 +54,6 @@ export default function DockerRegistryTab({
   const [items, setItems] = useState<RegistryItem[]>(() => registryCache?.items ?? []);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(() => registryCache?.error ?? '');
-  const [settingsOpen, setSettingsOpen] = useState(false);
   const [pullRef, setPullRef] = useState('');
   const [pulling, setPulling] = useState(false);
   const [restored] = useState(() => Boolean(registryCache));
@@ -207,9 +205,6 @@ export default function DockerRegistryTab({
         <Button size="sm" variant="ghost" onClick={() => void load(submitted, page)} disabled={loading}>
           <RefreshCw size={13} className={loading ? 'spin' : undefined} /> {t('刷新')}
         </Button>
-        <Button size="sm" variant="ghost" title={t('设置')} aria-label={t('设置')} onClick={() => setSettingsOpen(true)}>
-          <Settings size={13} /> {t('设置')}
-        </Button>
       </div>
       {listContent}
       <div className="docker-container-footer">
@@ -246,12 +241,6 @@ export default function DockerRegistryTab({
         </label>
         <p className="docker-hint">{t('拉取在服务器端执行，会使用服务器已配置的代理与加速源。')}</p>
       </Modal>
-      <DockerRegistrySettingsModal
-        sessionId={sessionId}
-        open={settingsOpen}
-        onClose={() => setSettingsOpen(false)}
-        addToast={addToast}
-      />
     </div>
   );
 }
