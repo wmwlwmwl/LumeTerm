@@ -1,0 +1,164 @@
+import { RefreshCw, Save, ShieldAlert } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import { t, tLoose } from '../../../i18n.ts';
+import { Button, Modal } from '../../ui';
+import { alertDockerError, confirmDockerAction } from './dockerDialog.ts';
+import { runDockerOperation } from './dockerApi.ts';
+import { dockerPayloadMessage, type DockerPayload } from './dockerTypes.ts';
+
+type SettingsTab = 'mirrors' | 'proxy';
+
+export default function DockerRegistrySettingsModal({
+  sessionId,
+  open,
+  onClose,
+  addToast,
+}: {
+  sessionId: string;
+  open: boolean;
+  onClose: () => void;
+  addToast: (message: string | Error, type?: string, duration?: number) => number;
+}) {
+  const [tab, setTab] = useState<SettingsTab>('mirrors');
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [mirrorsText, setMirrorsText] = useState('');
+  const [httpProxy, setHttpProxy] = useState('');
+  const [httpsProxy, setHttpsProxy] = useState('');
+  const [noProxy, setNoProxy] = useState('');
+  const [proxyConfigFiles, setProxyConfigFiles] = useState<string[]>([]);
+  const [isRoot, setIsRoot] = useState(true);
+  const [loaded, setLoaded] = useState(false);
+
+  const load = useCallback(async () => {
+    if (!sessionId) return;
+    setLoading(true);
+    setError('');
+    setLoaded(false);
+    const payload: DockerPayload = await runDockerOperation(sessionId, 'registry.info', {});
+    setLoading(false);
+    if (!payload.success) {
+      setError(dockerPayloadMessage(payload));
+      return;
+    }
+    setMirrorsText((payload.mirrors || []).join('\n'));
+    setHttpProxy(String(payload.proxy?.HTTP_PROXY || ''));
+    setHttpsProxy(String(payload.proxy?.HTTPS_PROXY || ''));
+    setNoProxy(String(payload.proxy?.NO_PROXY || ''));
+    setProxyConfigFiles(payload.proxyConfigFiles || []);
+    setIsRoot(payload.isRoot !== false);
+    setLoaded(true);
+  }, [sessionId]);
+
+  useEffect(() => {
+    if (open) void load();
+  }, [open, load]);
+
+  const handleSave = async () => {
+    const mirrorList = mirrorsText.split('\n').map((item) => item.trim()).filter(Boolean);
+    const confirmed = await confirmDockerAction(tLoose('保存后会重启 Docker 服务，正在运行的容器可能被重启或停止，继续吗？'));
+    if (!confirmed) return;
+    setSaving(true);
+    const payload: DockerPayload = await runDockerOperation(sessionId, 'registry.save', {
+      mirrors: mirrorList,
+      httpProxy: httpProxy.trim(),
+      httpsProxy: httpsProxy.trim(),
+      noProxy: noProxy.trim(),
+      restart: true,
+    });
+    setSaving(false);
+    if (!payload.success) {
+      await alertDockerError(dockerPayloadMessage(payload));
+      return;
+    }
+    addToast(tLoose('Docker 配置已保存并重启'), 'success');
+    await load();
+    onClose();
+  };
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title={tLoose('Docker 设置')}
+      size="lg"
+      footer={(
+        <>
+          <Button size="sm" onClick={onClose} disabled={saving}>{t('取消')}</Button>
+          <Button size="sm" variant="primary" onClick={() => void handleSave()} disabled={saving || loading || !loaded}>
+            <Save size={13} /> {tLoose('保存并重启 Docker')}
+          </Button>
+        </>
+      )}
+    >
+      <div className="docker-form-tabs" role="tablist" aria-label={tLoose('Docker 设置')}>
+        <button type="button" role="tab" aria-selected={tab === 'mirrors'} className={`docker-form-tab${tab === 'mirrors' ? ' active' : ''}`} onClick={() => setTab('mirrors')}>
+          {tLoose('加速源设置')}
+        </button>
+        <button type="button" role="tab" aria-selected={tab === 'proxy'} className={`docker-form-tab${tab === 'proxy' ? ' active' : ''}`} onClick={() => setTab('proxy')}>
+          {tLoose('代理设置')}
+        </button>
+        <Button size="sm" variant="ghost" className="ml-auto" onClick={() => void load()} disabled={loading}>
+          <RefreshCw size={13} className={loading ? 'spin' : undefined} /> {t('刷新')}
+        </Button>
+      </div>
+      {error ? <div className="docker-state docker-state-error"><div className="docker-error-text">{error}</div></div> : null}
+      {!isRoot ? (
+        <div className="docker-permission-hint">
+          <ShieldAlert size={14} />
+          {tLoose('当前不是 root，保存需要免密 sudo 权限')}
+        </div>
+      ) : null}
+      {tab === 'mirrors' ? (
+        <>
+          <label className="docker-field">
+            <span>{tLoose('加速源（每行一个，已读取服务器当前配置）')}</span>
+            <textarea
+              id="docker-registry-mirrors"
+              className="docker-input docker-textarea docker-env-editor"
+              spellCheck={false}
+              value={mirrorsText}
+              placeholder="https://mirror.example.com"
+              onChange={(event) => setMirrorsText(event.target.value)}
+            />
+          </label>
+          <p className="docker-hint">
+            {tLoose('加速源写入 /etc/docker/daemon.json 的 registry-mirrors，保存后重启 Docker 生效。')}
+          </p>
+        </>
+      ) : (
+        <>
+          <label className="docker-field">
+            <span>HTTP_PROXY</span>
+            <input id="docker-proxy-http" className="docker-input" value={httpProxy} placeholder="http://192.168.1.10:7890" onChange={(event) => setHttpProxy(event.target.value)} />
+          </label>
+          <label className="docker-field">
+            <span>HTTPS_PROXY</span>
+            <input id="docker-proxy-https" className="docker-input" value={httpsProxy} placeholder="http://192.168.1.10:7890" onChange={(event) => setHttpsProxy(event.target.value)} />
+          </label>
+          <label className="docker-field">
+            <span>NO_PROXY</span>
+            <input id="docker-proxy-no" className="docker-input" value={noProxy} placeholder="localhost,127.0.0.1,192.168.0.0/16" onChange={(event) => setNoProxy(event.target.value)} />
+          </label>
+          <p className="docker-hint">
+            {tLoose('以上为服务器上正在运行的 Docker 实际生效的代理环境变量（自动读取，不需要重新配置）。')}
+          </p>
+          <p className="docker-hint">
+            {tLoose('代理写入 docker.service 的专用 drop-in：{path}。它按 systemd 合并规则覆盖同名环境变量，与你原有配置文件的位置和文件名无关。', {
+              path: '/etc/systemd/system/docker.service.d/zz-lumeterm-proxy.conf',
+            })}
+          </p>
+          {proxyConfigFiles.length > 0 ? (
+            <p className="docker-hint">
+              {tLoose('检测到其他配置文件也设置了代理：{files}', { files: proxyConfigFiles.join(', ') })}
+            </p>
+          ) : null}
+          <p className="docker-hint">
+            {tLoose('清空并保存只会移除本应用写入的 drop-in，其他文件里的旧配置会重新生效。')}
+          </p>
+        </>
+      )}
+    </Modal>
+  );
+}

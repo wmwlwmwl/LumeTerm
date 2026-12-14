@@ -1,7 +1,6 @@
 import {
   CirclePause,
   CirclePlay,
-  Container,
   Copy,
   Ellipsis,
   Info,
@@ -17,6 +16,7 @@ import {
 import { useState } from 'react';
 import { t, tLoose } from '../../../i18n.ts';
 import { ContextMenu, type MenuItem } from '../../ui';
+import DockerLogo from './DockerLogo.tsx';
 import {
   dockerContainerName,
   dockerContainerProject,
@@ -92,7 +92,7 @@ export default function DockerContainerCard({
   return (
     <div className={`docker-container-card docker-container-card-${state || 'unknown'}`}>
       <div className="docker-container-avatar" aria-hidden="true">
-        <Container size={18} />
+        <DockerLogo size={22} />
         <span className={`docker-container-dot docker-container-dot-${running ? 'running' : paused ? 'paused' : state === 'exited' || state === 'dead' ? 'danger' : 'idle'}`} />
       </div>
       <div className="docker-container-body">

@@ -29,6 +29,14 @@ export function browseDockerPath(sessionId: string, path: string): Promise<Docke
   return invoke(AppGo.DockerOperation(sessionId, 'compose.browse', { path }));
 }
 
+export function searchDockerHub(query: string, page: number): Promise<DockerPayload> {
+  return invoke(AppGo.SearchDockerHub(query, page));
+}
+
+export function listPopularDockerHub(page: number): Promise<DockerPayload> {
+  return invoke(AppGo.ListPopularDockerHub(page));
+}
+
 export function fetchDockerStats(sessionId: string): Promise<DockerPayload> {
   return invoke(AppGo.DockerOperation(sessionId, 'container.stats', {}));
 }

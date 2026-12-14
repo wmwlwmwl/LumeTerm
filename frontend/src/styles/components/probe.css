@@ -1855,6 +1855,66 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.docker-permission-hint {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border: 1px solid color-mix(in srgb, var(--warning) 35%, var(--border));
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--warning) 10%, transparent);
+  color: var(--warning);
+  font-size: 11px;
+}
+.docker-registry-desc {
+  max-width: 560px;
+  overflow: hidden;
+  color: var(--text-tertiary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.docker-pagination {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.docker-registry-suggestions {
+  display: flex;
+  max-width: 520px;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+}
+.docker-update-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.docker-update-dot {
+  width: 6px;
+  height: 6px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.docker-update-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--text-tertiary);
+  font-size: 11px;
+}
+button.docker-chip {
+  cursor: pointer;
+}
+button.docker-chip:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
 
 /* ── Docker 网络列表 ── */
 .docker-network-head,

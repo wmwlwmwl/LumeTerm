@@ -231,6 +231,71 @@ func TestIsManagedComposeDir(t *testing.T) {
 	}
 }
 
+func TestMergeDockerDaemonMirrors(t *testing.T) {
+	updated, err := mergeDockerDaemonMirrors(`{"log-driver":"json-file","registry-mirrors":["https://old"]}`, []string{"https://new"})
+	if err != nil {
+		t.Fatalf("mergeDockerDaemonMirrors error: %v", err)
+	}
+	if !strings.Contains(updated, `"log-driver": "json-file"`) || !strings.Contains(updated, `"https://new"`) || strings.Contains(updated, `"https://old"`) {
+		t.Fatalf("unexpected merged daemon.json: %s", updated)
+	}
+	cleared, err := mergeDockerDaemonMirrors(updated, nil)
+	if err != nil || strings.Contains(cleared, "registry-mirrors") {
+		t.Fatalf("clear mirrors = %q, %v", cleared, err)
+	}
+	fresh, err := mergeDockerDaemonMirrors("", []string{"https://mirror"})
+	if err != nil || !strings.Contains(fresh, "registry-mirrors") {
+		t.Fatalf("fresh daemon.json = %q, %v", fresh, err)
+	}
+	if _, err := mergeDockerDaemonMirrors("{broken", nil); err == nil {
+		t.Fatal("mergeDockerDaemonMirrors expected error for invalid JSON")
+	}
+}
+
+func TestBuildDockerProxyDropIn(t *testing.T) {
+	got := buildDockerProxyDropIn("http://10.0.0.2:7890", "http://10.0.0.2:7891", "localhost,127.0.0.1")
+	want := "[Service]\nEnvironment=\"HTTP_PROXY=http://10.0.0.2:7890\"\nEnvironment=\"HTTPS_PROXY=http://10.0.0.2:7891\"\nEnvironment=\"NO_PROXY=localhost,127.0.0.1\"\n"
+	if got != want {
+		t.Fatalf("buildDockerProxyDropIn = %q, want %q", got, want)
+	}
+	if got := buildDockerProxyDropIn("", "", ""); got != "" {
+		t.Fatalf("buildDockerProxyDropIn empty = %q", got)
+	}
+}
+
+func TestParseDockerProxyLines(t *testing.T) {
+	parsed := parseDockerProxyLines("HTTP_PROXY=http://a:1\nno_proxy=localhost,10.0.0.0/8\nPATH=/bin\n", nil)
+	if parsed["HTTP_PROXY"] != "http://a:1" || parsed["NO_PROXY"] != "localhost,10.0.0.0/8" {
+		t.Fatalf("parseDockerProxyLines = %#v", parsed)
+	}
+	if _, ok := parsed["PATH"]; ok {
+		t.Fatalf("parseDockerProxyLines should ignore PATH: %#v", parsed)
+	}
+}
+
+func TestParseSystemdEnvironment(t *testing.T) {
+	got := parseSystemdEnvironment(`HTTP_PROXY=http://a:1 "HTTPS_PROXY=http://b:2" NO_PROXY=localhost PATH=/bin`)
+	if got["HTTP_PROXY"] != "http://a:1" || got["HTTPS_PROXY"] != "http://b:2" || got["NO_PROXY"] != "localhost" {
+		t.Fatalf("parseSystemdEnvironment = %#v", got)
+	}
+	if _, ok := got["PATH"]; ok {
+		t.Fatalf("parseSystemdEnvironment should ignore PATH: %#v", got)
+	}
+}
+
+func TestParseDockerUnitInfo(t *testing.T) {
+	fragment, dropIns, environment := parseDockerUnitInfo("FragmentPath=/lib/systemd/system/docker.service\nDropInPaths=/etc/systemd/system/docker.service.d/proxy.conf /etc/systemd/system/docker.service.d/99-lumeterm-proxy.conf\nEnvironment=HTTP_PROXY=http://a:1\n")
+	if fragment != "/lib/systemd/system/docker.service" {
+		t.Fatalf("fragment = %q", fragment)
+	}
+	if len(dropIns) != 2 || dropIns[1] != "/etc/systemd/system/docker.service.d/99-lumeterm-proxy.conf" {
+		t.Fatalf("dropIns = %#v", dropIns)
+	}
+	if environment != "HTTP_PROXY=http://a:1" {
+		t.Fatalf("environment = %q", environment)
+	}
+}
+
 func TestComposePathExpr(t *testing.T) {
 	valid := map[string]string{
 		"/srv/app":      "'/srv/app'",

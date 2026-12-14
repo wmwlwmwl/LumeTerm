@@ -1,4 +1,4 @@
-import { Download, Ellipsis, Image as ImageIcon, Play, RefreshCw, Search, Trash2, Upload } from 'lucide-react';
+import { CloudDownload, Download, Ellipsis, Image as ImageIcon, LoaderCircle, Play, RefreshCw, Search, Trash2, Upload } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { t, tLoose } from '../../../i18n.ts';
 import { Button, ContextMenu, Modal, type MenuItem } from '../../ui';
@@ -18,6 +18,9 @@ export default function DockerImagesTab({ sessionId }: { sessionId: string }) {
   const { rows, loading, error, reload } = useDockerList<DockerImageRow>(sessionId, 'images', (items) => items as DockerImageRow[]);
   const [query, setQuery] = useState('');
   const [busy, setBusy] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const [updates, setUpdates] = useState<Record<string, 'latest' | 'update' | 'unknown'>>({});
+  const [updateSummary, setUpdateSummary] = useState('');
   const [pullOpen, setPullOpen] = useState(false);
   const [pullRef, setPullRef] = useState('');
   const [pulling, setPulling] = useState(false);
@@ -36,6 +39,8 @@ export default function DockerImagesTab({ sessionId }: { sessionId: string }) {
       .some((value) => String(value || '').toLowerCase().includes(keyword)));
   }, [rows, query]);
 
+  const outdatedCount = Object.values(updates).filter((status) => status === 'update').length;
+
   const run = async (action: string, params: Record<string, unknown>, confirmMessage?: string): Promise<boolean> => {
     if (confirmMessage && !(await confirmDockerAction(confirmMessage))) {
       return false;
@@ -49,6 +54,34 @@ export default function DockerImagesTab({ sessionId }: { sessionId: string }) {
     }
     await reload();
     return true;
+  };
+
+  const checkUpdates = async () => {
+    setChecking(true);
+    setUpdateSummary('');
+    const payload: DockerPayload = await runDockerOperation(sessionId, 'image.updates', {});
+    setChecking(false);
+    const next: Record<string, 'latest' | 'update' | 'unknown'> = {};
+    (payload.items || []).forEach((item) => {
+      const row = item as { ref?: string; status?: string };
+      if (row.ref && (row.status === 'latest' || row.status === 'update' || row.status === 'unknown')) {
+        next[row.ref] = row.status;
+      }
+    });
+    // 中途断开时也展示已完成的部分结果。
+    if (Object.keys(next).length > 0) setUpdates(next);
+    if (!payload.success) {
+      await alertDockerError(dockerPayloadMessage(payload));
+      return;
+    }
+    const values = Object.values(next);
+    const outdated = values.filter((status) => status === 'update').length;
+    const unknown = values.filter((status) => status === 'unknown').length;
+    setUpdateSummary(
+      outdated === 0 && unknown === 0
+        ? tLoose('检查完成：全部已是最新')
+        : tLoose('检查完成：{update} 个有新版本，{unknown} 个无法确认', { update: outdated, unknown }),
+    );
   };
 
   const handlePull = async () => {
@@ -132,6 +165,10 @@ export default function DockerImagesTab({ sessionId }: { sessionId: string }) {
               <div className="docker-container-body">
                 <div className="docker-container-head">
                   <strong className="docker-container-name" title={ref}>{ref}</strong>
+                  {updates[ref] === 'update' ? (
+                    <span className="docker-update-hint"><span className="docker-update-dot" />{tLoose('有新版本')}</span>
+                  ) : null}
+                  {updates[ref] === 'latest' ? <span className="docker-badge docker-badge-running">{tLoose('已是最新')}</span> : null}
                 </div>
                 <div className="docker-container-meta">
                   <span>{t('创建时间')}: {formatDockerTime(row.CreatedAt)}</span>
@@ -206,6 +243,17 @@ export default function DockerImagesTab({ sessionId }: { sessionId: string }) {
         >
           <Trash2 size={13} />
         </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          title={tLoose('检查更新')}
+          aria-label={tLoose('检查更新')}
+          disabled={busy || checking || rows.length === 0}
+          onClick={() => void checkUpdates()}
+        >
+          {checking ? <LoaderCircle size={13} className="spin" /> : <CloudDownload size={13} />}
+          {checking ? tLoose('检查中...') : tLoose('检查更新')}
+        </Button>
         <Button size="sm" variant="primary" onClick={() => setPullOpen(true)} disabled={busy}>
           <Download size={13} /> {tLoose('添加镜像')}
         </Button>
@@ -213,6 +261,15 @@ export default function DockerImagesTab({ sessionId }: { sessionId: string }) {
       {listContent}
       <div className="docker-container-footer">
         <span>{tLoose('共 {count} 个镜像', { count: filteredRows.length })}</span>
+        <span className="docker-update-summary">
+          {updateSummary ? <span>{updateSummary}</span> : null}
+          {outdatedCount > 0 ? (
+            <span className="docker-update-hint">
+              <span className="docker-update-dot" />
+              {tLoose('{count} 个镜像有新版本', { count: outdatedCount })}
+            </span>
+          ) : null}
+        </span>
       </div>
       {menu ? (
         <ContextMenu

@@ -12,6 +12,17 @@ export interface DockerPayload {
   content?: string;
   env?: string;
   path?: string;
+  mirrors?: string[];
+  proxy?: Record<string, string>;
+  proxyConfigFiles?: string[];
+  unitFile?: string;
+  dropInFiles?: string[];
+  daemonJson?: string;
+  systemdEnvironment?: string;
+  isRoot?: boolean;
+  count?: number;
+  page?: number;
+  pageSize?: number;
 }
 
 export interface DockerContainerRow {

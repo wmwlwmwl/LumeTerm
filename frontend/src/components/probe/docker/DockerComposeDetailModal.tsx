@@ -1,10 +1,11 @@
-import { Container, Layers, Play, RefreshCw, Save, Square } from 'lucide-react';
+import { Layers, Play, RefreshCw, Save, Square } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { t, tLoose } from '../../../i18n.ts';
 import { Button, Modal } from '../../ui';
 import { alertDockerError } from './dockerDialog.ts';
 import { fetchDockerStats, listDockerResources, readDockerCompose, runDockerOperation } from './dockerApi.ts';
 import { dockerComposeState, dockerComposeStateLabel, shortDockerPath } from './DockerComposeCard.tsx';
+import DockerLogo from './DockerLogo.tsx';
 import {
   dockerContainerName,
   dockerContainerProject,
@@ -205,7 +206,7 @@ export default function DockerComposeDetailModal({
               return (
                 <div key={id || dockerContainerName(row)} className="docker-project-container">
                   <div className="docker-container-avatar" aria-hidden="true">
-                    <Container size={15} />
+                    <DockerLogo size={18} />
                     <span className={`docker-container-dot docker-container-dot-${isRunning ? 'running' : stateName === 'exited' || stateName === 'dead' ? 'danger' : 'idle'}`} />
                   </div>
                   <div className="docker-container-body">

@@ -873,6 +873,8 @@ func (m *SSHManager) DockerOperation(sessionID string, action string, params map
 		return m.dockerImageExport(sessionID, params), nil
 	case "image.import":
 		return m.dockerImageImport(sessionID, params), nil
+	case "image.updates":
+		return m.dockerImageUpdates(sessionID), nil
 	case "network.create":
 		return m.dockerNetworkCreate(sessionID, params), nil
 	case "network.remove":
@@ -903,6 +905,10 @@ func (m *SSHManager) DockerOperation(sessionID string, action string, params map
 		return m.dockerComposeRemove(sessionID, params), nil
 	case "compose.browse":
 		return m.dockerComposeBrowse(sessionID, params), nil
+	case "registry.info":
+		return m.dockerRegistryInfo(sessionID), nil
+	case "registry.save":
+		return m.dockerRegistrySave(sessionID, params), nil
 	}
 	return dockerFailure(fmt.Errorf("不支持的操作: %s", action)), nil
 }
