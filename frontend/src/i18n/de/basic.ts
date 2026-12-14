@@ -1949,7 +1949,6 @@ export default {
   "输入远程 Git 仓库绝对路径": "Geben Sie den absoluten Pfad zum Remote-Git-Repository ein",
   "仓库列表为空": "Die Lagerliste ist leer",
   "加载 Git 状态失败": "Der Git-Status konnte nicht geladen werden",
-  "刷新 Git 仓库失败": "Das Aktualisieren des Git-Repositorys ist fehlgeschlagen",
   "没有可用的终端": "Kein Terminal verfügbar",
   "操作终端": "Bedienterminal",
   "移除仓库": "Repository entfernen",

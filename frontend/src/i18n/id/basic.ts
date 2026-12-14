@@ -1949,7 +1949,6 @@ export default {
   "输入远程 Git 仓库绝对路径": "Masukkan jalur absolut ke repositori Git jarak jauh",
   "仓库列表为空": "Daftar gudang kosong",
   "加载 Git 状态失败": "Gagal memuat status Git",
-  "刷新 Git 仓库失败": "Gagal menyegarkan repositori Git",
   "没有可用的终端": "Tidak ada terminal yang tersedia",
   "操作终端": "Terminal operasi",
   "移除仓库": "Hapus repositori",

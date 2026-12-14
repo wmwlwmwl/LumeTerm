@@ -1949,7 +1949,6 @@ export default {
   "输入远程 Git 仓库绝对路径": "Zadejte absolutní cestu ke vzdálenému úložišti Git",
   "仓库列表为空": "Seznam skladů je prázdný",
   "加载 Git 状态失败": "Stav Git se nepodařilo načíst",
-  "刷新 Git 仓库失败": "Obnovení úložiště Git se nezdařilo",
   "没有可用的终端": "Není k dispozici žádný terminál",
   "操作终端": "Provozní terminál",
   "移除仓库": "Odebrat úložiště",

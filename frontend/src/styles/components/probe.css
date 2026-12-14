@@ -428,7 +428,8 @@
 .git-repository-card {
   margin-top: 6px;
   margin-bottom: 0;
-  overflow: hidden;
+  /* 不裁切终端选择菜单，窄面板下折叠抽屉时菜单也能完整展开 */
+  overflow: visible;
 }
 .git-repository-uninitialized {
   display: flex;
@@ -534,8 +535,8 @@
 }
 .git-repository-icon-button:hover:not(:disabled),
 .git-repository-terminal-button:hover:not(:disabled),
-.git-repository-copy-button:hover,
-.git-repository-drawer-action:hover,
+.git-repository-copy-button:hover:not(:disabled),
+.git-repository-drawer-action:hover:not(:disabled),
 .git-repository-file-list button:hover:not(:disabled) {
   background: var(--surface-hover);
   color: var(--text-primary);
@@ -551,7 +552,8 @@
   box-shadow: inset 0 0 0 1px var(--accent-border);
   outline: none;
 }
-.git-repository-icon-button:disabled {
+.git-repository-icon-button:disabled,
+.git-repository-copy-button:disabled {
   cursor: not-allowed;
   opacity: 0.45;
 }
@@ -571,6 +573,7 @@
   font-weight: 600;
 }
 .git-repository-terminal-row {
+  position: relative;
   display: flex;
   min-width: 0;
   align-items: center;
@@ -616,9 +619,10 @@
 .git-repository-terminal-menu {
   position: absolute;
   top: calc(100% + 4px);
-  right: 0;
+  right: 8px;
   z-index: 20;
-  width: min(290px, calc(100vw - 32px));
+  /* 以整行宽度为锚点，窄面板下也不会超出左右边界被裁切 */
+  width: min(290px, calc(100% - 16px));
   max-height: 260px;
   overflow: auto;
   padding: 4px;
@@ -768,16 +772,30 @@
   align-items: center;
   gap: 5px;
   padding: 0 8px;
-  border: 0;
-  background: transparent;
   color: var(--text-primary);
   font-size: 11px;
+  font-weight: 700;
+}
+.git-repository-drawer-header:hover {
+  background: var(--surface-hover);
+}
+.git-repository-drawer-toggle {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: 5px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
   font-weight: 700;
   text-align: left;
   cursor: pointer;
 }
-.git-repository-drawer-header:hover {
-  background: var(--surface-hover);
+.git-repository-drawer-toggle:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
 }
 .git-repository-drawer-action {
   display: inline-flex;
@@ -785,13 +803,20 @@
   height: 24px;
   align-items: center;
   justify-content: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
   border-radius: var(--radius-xs);
   color: var(--text-tertiary);
   cursor: pointer;
 }
-.git-repository-drawer-action:hover {
+.git-repository-drawer-action:hover:not(:disabled) {
   background: var(--surface-hover);
   color: var(--text-primary);
+}
+.git-repository-drawer-action:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
 }
 .git-repository-file-list,
 .git-repository-log-list {
@@ -886,15 +911,29 @@
   align-items: center;
   gap: 7px;
   padding: 7px 8px 1px;
-  border: 0;
-  background: transparent;
   color: var(--text-primary);
   font-size: 11px;
-  text-align: left;
-  cursor: pointer;
 }
 .git-repository-log-main:hover {
   background: var(--surface-hover);
+}
+.git-repository-log-toggle {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: center;
+  gap: 7px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.git-repository-log-toggle:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
 }
 .git-repository-log-files {
   display: flex;
@@ -913,6 +952,7 @@
 .git-repository-copy-button {
   width: 22px;
   height: 22px;
+  padding: 0;
   border-radius: var(--radius-xs);
 }
 .probe-panel {

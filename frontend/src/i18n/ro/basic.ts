@@ -1949,7 +1949,6 @@ export default {
   "输入远程 Git 仓库绝对路径": "Introduceți calea absolută către depozitul Git de la distanță",
   "仓库列表为空": "Lista depozitului este goală",
   "加载 Git 状态失败": "Nu s-a încărcat starea Git",
-  "刷新 Git 仓库失败": "Reîmprospătarea depozitului Git a eșuat",
   "没有可用的终端": "Niciun terminal disponibil",
   "操作终端": "Terminal de operare",
   "移除仓库": "Eliminați depozitul",

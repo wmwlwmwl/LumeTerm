@@ -1949,7 +1949,6 @@ export default {
   "输入远程 Git 仓库绝对路径": "Nhập đường dẫn tuyệt đối đến kho Git từ xa",
   "仓库列表为空": "Danh sách kho trống",
   "加载 Git 状态失败": "Không tải được trạng thái Git",
-  "刷新 Git 仓库失败": "Làm mới kho lưu trữ Git không thành công",
   "没有可用的终端": "Không có thiết bị đầu cuối nào",
   "操作终端": "Thiết bị đầu cuối hoạt động",
   "移除仓库": "Xóa kho lưu trữ",

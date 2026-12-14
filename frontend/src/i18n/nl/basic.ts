@@ -1949,7 +1949,6 @@ export default {
   "输入远程 Git 仓库绝对路径": "Voer het absolute pad naar de externe Git-repository in",
   "仓库列表为空": "Magazijnlijst is leeg",
   "加载 Git 状态失败": "Kan Git-status niet laden",
-  "刷新 Git 仓库失败": "Het vernieuwen van de Git-opslagplaats is mislukt",
   "没有可用的终端": "Geen terminal beschikbaar",
   "操作终端": "Bedieningsterminal",
   "移除仓库": "Repository verwijderen",

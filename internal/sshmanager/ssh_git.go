@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -72,6 +73,171 @@ func buildGitCommand(repoPath string, args []string) (string, error) {
 		parts = append(parts, shellQuotePath(arg))
 	}
 	return strings.Join(parts, " "), nil
+}
+
+// gitSnapshotMarker 是快照脚本各段的输出分隔标记，正常情况下不会出现在 git 输出里。
+const gitSnapshotMarker = "__LUMETERM_GIT_SNAPSHOT_7F3C__"
+
+// buildGitSnapshotCommand 把仓库概览需要的信息合并成一次 SSH exec，
+// 避免前端为 status/branch/remote/upstream/head/log 逐个建立通道导致高延迟下刷新很慢。
+func buildGitSnapshotCommand(repoPath string, includeLogs bool) (string, error) {
+	normalizedRepoPath, err := normalizeGitRepositoryPath(repoPath)
+	if err != nil {
+		return "", err
+	}
+	git := "LC_ALL=C GIT_PAGER=cat git -C " + shellQuotePath(normalizedRepoPath) + " -c core.quotePath=false"
+	marker := func(name string) string {
+		return "printf '\\n" + gitSnapshotMarker + ":" + name + "\\n'"
+	}
+	// 先记录退出码再打印，保证 $? 来自 git 命令本身；printf 前置换行避免上一条命令
+	// 输出没有结尾换行时把标记拼进内容。
+	exitMarker := func(name string) string {
+		return "lt_ec=$?; printf '\\n" + gitSnapshotMarker + ":" + name + "_EXIT:%s\\n' \"$lt_ec\""
+	}
+	parts := []string{
+		marker("CHECK"),
+		git + " rev-parse --is-inside-work-tree 2>&1",
+		exitMarker("CHECK"),
+		`if [ "$lt_ec" -ne 0 ]; then exit 0; fi`,
+		marker("STATUS"),
+		git + " status --short --untracked-files=all 2>&1",
+		exitMarker("STATUS"),
+		marker("BRANCH"),
+		git + " branch --show-current",
+		exitMarker("BRANCH"),
+		marker("REMOTE"),
+		git + " remote",
+		exitMarker("REMOTE"),
+		marker("UPSTREAM"),
+		git + " rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null",
+		exitMarker("UPSTREAM"),
+		marker("HEAD"),
+		git + " rev-parse HEAD 2>/dev/null",
+		exitMarker("HEAD"),
+		marker("UPSTREAM_HEAD"),
+		git + " rev-parse '@{u}' 2>/dev/null",
+		exitMarker("UPSTREAM_HEAD"),
+		marker("CONFIG_LOCAL"),
+		git + " config --local --show-origin --path --get commit.template 2>/dev/null",
+		exitMarker("CONFIG_LOCAL"),
+		marker("CONFIG_GLOBAL"),
+		git + " config --global --show-origin --path --get commit.template 2>/dev/null",
+		exitMarker("CONFIG_GLOBAL"),
+	}
+	if includeLogs {
+		parts = append(parts,
+			marker("LOG"),
+			git+" log --name-status --pretty=format:%H%x1f%h%x1f%an%x1f%ad%x1f%s --date="+shellQuotePath("format:%Y-%m-%d %H:%M")+" -n 200 2>&1",
+			exitMarker("LOG"),
+		)
+	}
+	// 脚本依赖 POSIX 语法（$?、[ ]），显式交给 sh，避免登录 shell 是 fish/csh 时无法执行
+	return "sh -c " + quotePOSIX(strings.Join(parts, "; ")), nil
+}
+
+func parseGitSnapshotOutput(output string, includeLogs bool) map[string]interface{} {
+	sections := map[string][]string{}
+	exitCodes := map[string]int{}
+	current := ""
+	for _, rawLine := range strings.Split(output, "\n") {
+		line := strings.TrimSuffix(rawLine, "\r")
+		if strings.HasPrefix(line, gitSnapshotMarker+":") {
+			name := strings.TrimPrefix(line, gitSnapshotMarker+":")
+			if sectionName, code, ok := strings.Cut(name, "_EXIT:"); ok {
+				if parsed, parseErr := strconv.Atoi(strings.TrimSpace(code)); parseErr == nil {
+					exitCodes[sectionName] = parsed
+				}
+				current = ""
+				continue
+			}
+			current = name
+			sections[current] = nil
+			continue
+		}
+		if current != "" {
+			sections[current] = append(sections[current], line)
+		}
+	}
+	section := func(name string) string {
+		return strings.Trim(strings.Join(sections[name], "\n"), "\n")
+	}
+	checkOutput := ""
+	isRepository := false
+	if exitCodes["CHECK"] == 0 {
+		for _, line := range sections["CHECK"] {
+			if strings.TrimSpace(line) == "true" {
+				isRepository = true
+				break
+			}
+		}
+	} else {
+		checkOutput = strings.TrimSpace(section("CHECK"))
+	}
+	payload := map[string]interface{}{
+		"success":      true,
+		"isRepository": isRepository,
+		"checkOutput":  checkOutput,
+		"status":       section("STATUS"),
+		"statusFailed": exitCodes["STATUS"] != 0,
+		"branch":       strings.TrimSpace(section("BRANCH")),
+		"remotes":      strings.TrimSpace(section("REMOTE")),
+		"upstream":     strings.TrimSpace(section("UPSTREAM")),
+		"head":         strings.TrimSpace(section("HEAD")),
+		"upstreamHead": strings.TrimSpace(section("UPSTREAM_HEAD")),
+		"configLocal":  section("CONFIG_LOCAL"),
+		"configGlobal": section("CONFIG_GLOBAL"),
+	}
+	if includeLogs {
+		logsOutput := section("LOG")
+		logsFailed := exitCodes["LOG"] != 0
+		// 空仓库（还没有任何提交）不是加载失败，按“暂无历史”处理
+		if logsFailed && strings.Contains(logsOutput, "does not have any commits yet") {
+			logsFailed = false
+			logsOutput = ""
+		}
+		payload["logs"] = logsOutput
+		payload["logsFailed"] = logsFailed
+	}
+	return payload
+}
+
+func (m *SSHManager) GetGitRepositorySnapshot(sessionID string, repoPath string, includeLogs bool) (map[string]interface{}, error) {
+	normalizedRepoPath, err := normalizeGitRepositoryPath(repoPath)
+	if err != nil {
+		return nil, err
+	}
+	command, err := buildGitSnapshotCommand(normalizedRepoPath, includeLogs)
+	if err != nil {
+		return nil, err
+	}
+	client, _, clientErr := m.GetClientEntry(sessionID)
+	if clientErr != nil {
+		payload := map[string]interface{}{"success": false, "error": clientErr.Error()}
+		if isChannelOpenUnavailableError(clientErr) {
+			payload["channelBusy"] = true
+		}
+		return payload, nil
+	}
+	var output string
+	var commandErr error
+	for attempt := 0; attempt < 3; attempt++ {
+		output, commandErr = m.ExecuteCmdWithClientContextTimeout(context.Background(), client, command, 5*time.Minute)
+		if commandErr == nil || !isRetryableGitChannelOpenError(commandErr) {
+			break
+		}
+		time.Sleep(time.Duration(attempt+1) * 180 * time.Millisecond)
+	}
+	payload := parseGitSnapshotOutput(output, includeLogs)
+	payload["sessionId"] = sessionID
+	payload["repoPath"] = normalizedRepoPath
+	if commandErr != nil {
+		payload["success"] = false
+		payload["error"] = commandErr.Error()
+		if isChannelOpenUnavailableError(commandErr) {
+			payload["channelBusy"] = true
+		}
+	}
+	return payload, nil
 }
 
 func normalizeGitBranchName(value string) (string, error) {

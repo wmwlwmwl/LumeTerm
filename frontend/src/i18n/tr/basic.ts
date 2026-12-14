@@ -1949,7 +1949,6 @@ export default {
   "输入远程 Git 仓库绝对路径": "Uzak Git deposunun mutlak yolunu girin",
   "仓库列表为空": "Depo listesi boş",
   "加载 Git 状态失败": "Git durumu yüklenemedi",
-  "刷新 Git 仓库失败": "Git deposunun yenilenmesi başarısız oldu",
   "没有可用的终端": "Terminal mevcut değil",
   "操作终端": "Operasyon terminali",
   "移除仓库": "Depoyu kaldır",
