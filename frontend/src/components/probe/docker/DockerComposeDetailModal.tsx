@@ -1,5 +1,5 @@
 import { Layers, Play, RefreshCw, Save, Square } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { t } from '../../../i18n.ts';
 import { Button, Modal } from '../../ui';
 import { alertDockerError } from './dockerDialog.ts';
@@ -56,9 +56,12 @@ export default function DockerComposeDetailModal({
   const [saving, setSaving] = useState(false);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
+  // 弹窗实例跨项目复用，旧项目的加载结果不能写回、更不能授予保存资格。
+  const loadSeqRef = useRef(0);
 
   const loadProject = useCallback(async () => {
     if (!projectName) return;
+    const seq = ++loadSeqRef.current;
     setLoading(true);
     setError('');
     // 切换项目时先清空旧内容，读取失败时不能把上一个项目的 YAML 存进新目录。
@@ -70,6 +73,7 @@ export default function DockerComposeDetailModal({
       listDockerResources(sessionId, 'containers'),
       fetchDockerStats(sessionId),
     ]);
+    if (seq !== loadSeqRef.current) return;
     if (!composePayload.success) {
       setError(dockerPayloadMessage(composePayload));
     } else {
@@ -86,7 +90,10 @@ export default function DockerComposeDetailModal({
   }, [configFile, path, projectName, sessionId]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      loadSeqRef.current += 1;
+      return;
+    }
     setTab(initialTab);
     void loadProject();
   }, [open, initialTab, loadProject]);

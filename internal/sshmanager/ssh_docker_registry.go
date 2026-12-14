@@ -194,12 +194,18 @@ func (m *SSHManager) dockerRegistryInfo(sessionID string) map[string]interface{}
 	result["mirrorsKnown"] = loaded
 
 	proxyEnv := map[string]string{}
+	proxyKnown := true
 	procScript := `pid=$(pgrep -x dockerd | head -n1); if [ -n "$pid" ] && [ -r "/proc/$pid/environ" ]; then tr '\0' '\n' < "/proc/$pid/environ" | grep -iE '^(http_proxy|https_proxy|no_proxy)='; fi`
 	if output, err := m.runDockerShell(sessionID, procScript, dockerListTimeout); err == nil {
 		proxyEnv = parseDockerProxyLines(output, proxyEnv)
+	} else {
+		proxyKnown = false
 	}
 
-	unitOutput, _ := m.runDockerShell(sessionID, "systemctl show "+dockerServiceUnit+" -p FragmentPath -p DropInPaths -p Environment 2>/dev/null", dockerListTimeout)
+	unitOutput, unitErr := m.runDockerShell(sessionID, "systemctl show "+dockerServiceUnit+" -p FragmentPath -p DropInPaths -p Environment 2>/dev/null", dockerListTimeout)
+	if unitErr != nil {
+		proxyKnown = false
+	}
 	fragment, dropIns, systemdEnv := parseDockerUnitInfo(unitOutput)
 	result["unitFile"] = fragment
 	result["dropInFiles"] = dropIns
@@ -208,6 +214,8 @@ func (m *SSHManager) dockerRegistryInfo(sessionID string) map[string]interface{}
 		proxyEnv = parseSystemdEnvironment(systemdEnv)
 	}
 	result["proxy"] = proxyEnv
+	// 读取失败不等于代理为空：前端据此避免把空代理写回并删掉现有 drop-in。
+	result["proxyKnown"] = proxyKnown
 
 	rootOutput, _ := m.runDockerShell(sessionID, "id -u", dockerListTimeout)
 	result["isRoot"] = strings.TrimSpace(rootOutput) == "0"

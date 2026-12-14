@@ -14,6 +14,7 @@ export interface DockerPayload {
   path?: string;
   mirrors?: string[];
   mirrorsKnown?: boolean;
+  proxyKnown?: boolean;
   proxy?: Record<string, string>;
   proxyConfigFiles?: string[];
   unitFile?: string;
