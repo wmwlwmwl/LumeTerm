@@ -30,6 +30,8 @@ export default function DockerRegistrySettingsModal({
   const [httpsProxy, setHttpsProxy] = useState('');
   const [noProxy, setNoProxy] = useState('');
   const [proxyConfigFiles, setProxyConfigFiles] = useState<string[]>([]);
+  // 逐项记录用户是否编辑过代理字段：读取失败时未编辑的空字段不能覆盖服务器配置。
+  const [proxyDirty, setProxyDirty] = useState({ http: false, https: false, no: false });
   const [isRoot, setIsRoot] = useState(true);
   const [loaded, setLoaded] = useState(false);
   // 关闭/重开时旧读取请求晚到会覆盖用户正在编辑的字段，只允许最新一次写入。
@@ -54,6 +56,7 @@ export default function DockerRegistrySettingsModal({
     setHttpProxy(String(payload.proxy?.HTTP_PROXY || ''));
     setHttpsProxy(String(payload.proxy?.HTTPS_PROXY || ''));
     setNoProxy(String(payload.proxy?.NO_PROXY || ''));
+    setProxyDirty({ http: false, https: false, no: false });
     setProxyConfigFiles(payload.proxyConfigFiles || []);
     setIsRoot(payload.isRoot !== false);
     setLoaded(true);
@@ -77,8 +80,10 @@ export default function DockerRegistrySettingsModal({
     if (mirrorsKnown || mirrorList.length > 0) {
       params.mirrors = mirrorList;
     }
-    // 代理同理：读不到且用户没填任何值时不提交，避免删掉服务器上已有的 drop-in。
-    if (proxyKnown || httpProxy.trim() || httpsProxy.trim() || noProxy.trim()) {
+    // 代理同理：读取失败且用户没编辑过任何字段时不提交，避免删掉服务器上已有的 drop-in；
+    // 主动编辑（包括清空）则提交完整三项。
+    const proxyTouched = proxyDirty.http || proxyDirty.https || proxyDirty.no;
+    if (proxyKnown || proxyTouched) {
       params.httpProxy = httpProxy.trim();
       params.httpsProxy = httpsProxy.trim();
       params.noProxy = noProxy.trim();
@@ -148,15 +153,15 @@ export default function DockerRegistrySettingsModal({
         <>
           <label className="docker-field">
             <span>HTTP_PROXY</span>
-            <input id="docker-proxy-http" className="docker-input" value={httpProxy} placeholder="http://192.168.1.10:7890" onChange={(event) => setHttpProxy(event.target.value)} />
+            <input id="docker-proxy-http" className="docker-input" value={httpProxy} placeholder="http://192.168.1.10:7890" onChange={(event) => { setHttpProxy(event.target.value); setProxyDirty((value) => ({ ...value, http: true })); }} />
           </label>
           <label className="docker-field">
             <span>HTTPS_PROXY</span>
-            <input id="docker-proxy-https" className="docker-input" value={httpsProxy} placeholder="http://192.168.1.10:7890" onChange={(event) => setHttpsProxy(event.target.value)} />
+            <input id="docker-proxy-https" className="docker-input" value={httpsProxy} placeholder="http://192.168.1.10:7890" onChange={(event) => { setHttpsProxy(event.target.value); setProxyDirty((value) => ({ ...value, https: true })); }} />
           </label>
           <label className="docker-field">
             <span>NO_PROXY</span>
-            <input id="docker-proxy-no" className="docker-input" value={noProxy} placeholder="localhost,127.0.0.1,192.168.0.0/16" onChange={(event) => setNoProxy(event.target.value)} />
+            <input id="docker-proxy-no" className="docker-input" value={noProxy} placeholder="localhost,127.0.0.1,192.168.0.0/16" onChange={(event) => { setNoProxy(event.target.value); setProxyDirty((value) => ({ ...value, no: true })); }} />
           </label>
           <p className="docker-hint">
             {t('以上为服务器上正在运行的 Docker 实际生效的代理环境变量（自动读取，不需要重新配置）。')}

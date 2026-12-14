@@ -39,6 +39,25 @@ func sha256Hex(value string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// dockerAtomicReplaceCommand 生成原子替换脚本：本次调用独占的临时文件、创建即 600、
+// 写入后保留原文件权限与属主、替换前再确认目标未被并发修改。
+// shortcut: 校验与 mv 之间仍有极小的外部并发修改窗口，POSIX 没有按内容条件替换的原语。
+func dockerAtomicReplaceCommand(prefix, dir, target, tmpPrefix, encoded, expectedHash string, expectMissing bool) string {
+	content := "LUMETERM_CONTENT=$(printf '%s' " + shellQuotePath(encoded) + " | base64 -d)"
+	create := "LUMETERM_TMP=$(" + prefix + "mktemp " + dir + "/" + tmpPrefix + ".XXXXXX)"
+	write := "printf '%s\\n' \"$LUMETERM_CONTENT\" | " + prefix + "sh -c 'umask 077; exec tee \"$1\"' _ \"$LUMETERM_TMP\" >/dev/null"
+	guard := ""
+	switch {
+	case expectMissing:
+		guard = " && { [ ! -e " + target + " ] || { rm -f \"$LUMETERM_TMP\"; echo '目标文件已被其他程序创建，请刷新后重试'; exit 1; }; }"
+	case expectedHash != "":
+		guard = " && { current=$(" + prefix + "sha256sum " + target + " 2>/dev/null | cut -d' ' -f1); [ \"$current\" = \"" + expectedHash + "\" ] || { rm -f \"$LUMETERM_TMP\"; echo 'daemon.json 已被其他程序修改，请刷新后重试'; exit 1; }; }"
+	}
+	preserve := " && if [ -f " + target + " ]; then mode=$(" + prefix + "stat -c %a " + target + " 2>/dev/null || " + prefix + "stat -f %Lp " + target + " 2>/dev/null); [ -z \"$mode\" ] || " + prefix + "chmod \"$mode\" \"$LUMETERM_TMP\"; owner=$(" + prefix + "stat -c %u:%g " + target + " 2>/dev/null || " + prefix + "stat -f %u:%g " + target + " 2>/dev/null); [ -z \"$owner\" ] || " + prefix + "chown \"$owner\" \"$LUMETERM_TMP\"; fi"
+	mv := " && " + prefix + "mv \"$LUMETERM_TMP\" " + target
+	return "{ " + content + " && " + create + " && " + write + guard + preserve + mv + "; }"
+}
+
 func isDockerProxyName(name string) bool {
 	switch normalizeDockerProxyName(name) {
 	case "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY":
@@ -345,15 +364,7 @@ func (m *SSHManager) dockerRegistrySave(sessionID string, params map[string]inte
 		if daemonExists {
 			command += " && " + prefix + "cp -a " + dockerDaemonConfig + " " + dockerDaemonConfig + ".bak.$(date +%Y%m%d%H%M%S)"
 		}
-		// 先解码到变量再写临时文件、最后原子替换：解码失败或文件被并发修改都不会破坏原配置。
-		daemonTmp := dockerDaemonConfig + ".lumeterm-tmp"
-		writeDaemon := "LUMETERM_DAEMON=$(printf '%s' " + shellQuotePath(encoded) + " | base64 -d)"
-		if daemonExists {
-			// 写入前确认文件仍是读取时的内容，避免覆盖管理员在此期间做的其他修改。
-			writeDaemon = "current=$(" + prefix + "sha256sum " + dockerDaemonConfig + " 2>/dev/null | cut -d' ' -f1) && [ \"$current\" = \"" + sha256Hex(daemonOutput) + "\" ] || { echo 'daemon.json 已被其他程序修改，请刷新后重试'; exit 1; }; " + writeDaemon
-		}
-		writeDaemon += " && printf '%s\\n' \"$LUMETERM_DAEMON\" | " + prefix + "tee " + daemonTmp + " >/dev/null && " + prefix + "mv " + daemonTmp + " " + dockerDaemonConfig
-		command += " && { " + writeDaemon + "; }"
+		command += " && " + dockerAtomicReplaceCommand(prefix, "/etc/docker", dockerDaemonConfig, ".lumeterm-daemon", encoded, sha256Hex(daemonOutput), !daemonExists)
 	}
 	if hasProxy {
 		proxyContent := buildDockerProxyDropIn(httpProxy, httpsProxy, noProxy)
@@ -361,12 +372,9 @@ func (m *SSHManager) dockerRegistrySave(sessionID string, params map[string]inte
 			command += " && " + prefix + "rm -f " + dockerProxyDropIn
 		} else {
 			encoded := base64.StdEncoding.EncodeToString([]byte(proxyContent))
-			proxyTmp := dockerProxyDropIn + ".lumeterm-tmp"
 			command += " && " + prefix + "mkdir -p " + dockerProxyDropInDir
 			command += " && if [ -f " + dockerProxyDropIn + " ]; then " + prefix + "cp -a " + dockerProxyDropIn + " " + dockerProxyDropIn + ".bak.$(date +%Y%m%d%H%M%S); fi"
-			writeProxy := "LUMETERM_PROXY=$(printf '%s' " + shellQuotePath(encoded) + " | base64 -d)"
-			writeProxy += " && printf '%s\\n' \"$LUMETERM_PROXY\" | " + prefix + "tee " + proxyTmp + " >/dev/null && " + prefix + "mv " + proxyTmp + " " + dockerProxyDropIn
-			command += " && { " + writeProxy + "; }"
+			command += " && " + dockerAtomicReplaceCommand(prefix, dockerProxyDropInDir, dockerProxyDropIn, ".lumeterm-proxy", encoded, "", false)
 		}
 	}
 	if restart {

@@ -76,6 +76,8 @@ export default function DockerImagesTab({ sessionId }: { sessionId: string }) {
       await alertDockerError(dockerPayloadMessage(payload));
       return;
     }
+    // 成功时即使结果为空也要清掉上一轮标记，避免残留计数。
+    setUpdates(next);
     const values = Object.values(next);
     const outdated = values.filter((status) => status === 'update').length;
     const unknown = values.filter((status) => status === 'unknown').length;

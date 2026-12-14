@@ -39,7 +39,7 @@ var (
 	dockerRefPattern       = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
 	dockerImagePattern     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/:@-]{0,255}$`)
 	dockerComposeNamePat   = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
-	dockerComposeFilePat   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}\.(ya?ml)$`)
+	dockerComposeFilePat   = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}\.(ya?ml)$`)
 	dockerHostnamePattern  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$`)
 	dockerHostValuePattern = regexp.MustCompile(`^[A-Za-z0-9_.:\[\]-]+$`)
 	dockerExtraHostPattern = regexp.MustCompile(`^[A-Za-z0-9_.:-]+$`)

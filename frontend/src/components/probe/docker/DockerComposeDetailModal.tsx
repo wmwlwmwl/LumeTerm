@@ -68,6 +68,7 @@ export default function DockerComposeDetailModal({
     setContentLoaded(false);
     setContent('');
     setEnvText('');
+    setContainers([]);
     const [composePayload, containersPayload, statsPayload] = await Promise.all([
       readDockerCompose(sessionId, configFile || `${path || ''}/docker-compose.yml`),
       listDockerResources(sessionId, 'containers'),
@@ -191,7 +192,7 @@ export default function DockerComposeDetailModal({
             className={`docker-icon-btn${running ? ' docker-icon-btn-danger' : ' docker-icon-btn-success'}`}
             title={running ? t('停止') : t('启动')}
             aria-label={running ? t('停止') : t('启动')}
-            disabled={Boolean(busy)}
+            disabled={Boolean(busy) || loading}
             onClick={() => void runProjectAction(running ? 'compose.down' : 'compose.up', {
               name: projectName,
               dir: path || '',
