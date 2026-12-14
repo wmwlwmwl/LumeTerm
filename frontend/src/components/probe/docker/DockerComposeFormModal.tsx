@@ -78,9 +78,12 @@ export default function DockerComposeFormModal({
     if (startAfter) {
       const upPayload = await runDockerOperation(sessionId, 'compose.up', { name: name.trim(), dir: dir.trim(), forcePull: false });
       if (!upPayload.success) {
+        // 项目文件已保存，关闭表单让用户从卡片重试启动，避免被“项目已存在”拦住。
         setBusy(false);
-        await alertDockerError(dockerPayloadMessage(upPayload));
+        reset();
         onCreated();
+        onClose();
+        await alertDockerError(dockerPayloadMessage(upPayload));
         return;
       }
     }
@@ -117,6 +120,7 @@ export default function DockerComposeFormModal({
           <input
             id="docker-compose-dir"
             className="docker-input"
+            aria-label={t('目录')}
             value={dir}
             placeholder={defaultDir}
             onChange={(event) => setDir(event.target.value)}
@@ -160,6 +164,7 @@ export default function DockerComposeFormModal({
         <textarea
           id="docker-compose-content"
           className="docker-input docker-textarea docker-compose-editor"
+          aria-label="docker-compose.yml"
           spellCheck={false}
           value={content}
           onChange={(event) => setContent(event.target.value)}

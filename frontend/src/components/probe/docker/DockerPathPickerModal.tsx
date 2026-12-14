@@ -1,5 +1,5 @@
 import { ChevronUp, Folder, RefreshCw } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { t } from '../../../i18n.ts';
 import { Button, EmptyState, Modal } from '../../ui';
 import { browseDockerPath } from './dockerApi.ts';
@@ -39,11 +39,15 @@ export default function DockerPathPickerModal({
   const [entries, setEntries] = useState<DockerPathEntry[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  // 连续点击目录/刷新时只允许最后一次请求写回，避免旧目录覆盖新目录。
+  const requestSeqRef = useRef(0);
 
   const load = useCallback(async (target: string) => {
+    const seq = ++requestSeqRef.current;
     setLoading(true);
     setError('');
     const payload = await browseDockerPath(sessionId, target);
+    if (seq !== requestSeqRef.current) return;
     setLoading(false);
     if (!payload.success) {
       setError(dockerPayloadMessage(payload));
@@ -56,7 +60,10 @@ export default function DockerPathPickerModal({
   }, [sessionId]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      requestSeqRef.current += 1;
+      return;
+    }
     void load(initialPath || '~');
   }, [open, initialPath, load]);
 

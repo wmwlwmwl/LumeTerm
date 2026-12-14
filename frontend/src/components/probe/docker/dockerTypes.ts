@@ -236,10 +236,11 @@ export function dockerStatsForContainer(
 export function dockerImageRef(row: DockerImageRow): string {
   const repository = String(row.Repository || '');
   const tag = String(row.Tag || '');
-  if (!repository || repository === '<none>') {
-    return String(row.ID || '').slice(7, 19);
+  // 只有仓库名和标签都有效时才拼引用；否则不带标签的仓库名会被 docker 解析成 :latest。
+  if (repository && repository !== '<none>' && tag && tag !== '<none>') {
+    return `${repository}:${tag}`;
   }
-  return tag && tag !== '<none>' ? `${repository}:${tag}` : repository;
+  return String(row.ID || '');
 }
 
 export function dockerNetworkSubnet(row: DockerNetworkRow): string {

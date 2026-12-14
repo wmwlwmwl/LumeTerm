@@ -52,6 +52,7 @@ export default function DockerComposeDetailModal({
   const [containers, setContainers] = useState<DockerContainerRow[]>([]);
   const [statsIndex, setStatsIndex] = useState<Map<string, DockerContainerStats>>(() => new Map());
   const [loading, setLoading] = useState(false);
+  const [contentLoaded, setContentLoaded] = useState(false);
   const [saving, setSaving] = useState(false);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
@@ -60,6 +61,10 @@ export default function DockerComposeDetailModal({
     if (!projectName) return;
     setLoading(true);
     setError('');
+    // 切换项目时先清空旧内容，读取失败时不能把上一个项目的 YAML 存进新目录。
+    setContentLoaded(false);
+    setContent('');
+    setEnvText('');
     const [composePayload, containersPayload, statsPayload] = await Promise.all([
       readDockerCompose(sessionId, configFile || `${path || ''}/docker-compose.yml`),
       listDockerResources(sessionId, 'containers'),
@@ -70,6 +75,7 @@ export default function DockerComposeDetailModal({
     } else {
       setContent(String(composePayload.content || ''));
       setEnvText(String(composePayload.env || ''));
+      setContentLoaded(true);
     }
     const rows = Array.isArray(containersPayload.items) ? containersPayload.items as DockerContainerRow[] : [];
     setContainers(rows.filter((row) => dockerContainerProject(row) === projectName));
@@ -116,6 +122,10 @@ export default function DockerComposeDetailModal({
   const handleSave = async () => {
     if (!managed) {
       await alertDockerError(t('外部项目的配置文件为只读'));
+      return;
+    }
+    if (!contentLoaded) {
+      await alertDockerError(t('加载中...'));
       return;
     }
     if (!content.trim()) {
@@ -276,7 +286,7 @@ export default function DockerComposeDetailModal({
           <div className="docker-yaml-actions">
             {!managed ? <span className="docker-hint">{t('外部项目：只读，可在项目目录直接修改')}</span> : null}
             {managed ? (
-              <Button size="sm" variant="primary" onClick={() => void handleSave()} disabled={saving || loading}>
+              <Button size="sm" variant="primary" onClick={() => void handleSave()} disabled={saving || loading || !contentLoaded}>
                 <Save size={13} /> {t('保存')}
               </Button>
             ) : null}

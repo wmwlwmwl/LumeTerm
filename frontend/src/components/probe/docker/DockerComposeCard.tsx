@@ -90,18 +90,21 @@ export default function DockerComposeCard({
   ];
 
   return (
-    <div
-      className="docker-container-card docker-compose-card"
-      role="button"
-      tabIndex={0}
-      onClick={onOpen}
-      onKeyDown={(event) => {
-        if (event.key === 'Enter' || event.key === ' ') {
-          event.preventDefault();
-          onOpen();
-        }
-      }}
-    >
+    <>
+      <div
+        className="docker-container-card docker-compose-card"
+        role="button"
+        tabIndex={0}
+        onClick={onOpen}
+        onKeyDown={(event) => {
+          // 只处理卡片自身获得焦点时的按键，子按钮的 Enter/Space 不再冒泡触发详情。
+          if (event.target !== event.currentTarget) return;
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault();
+            onOpen();
+          }
+        }}
+      >
       <div className="docker-container-avatar" aria-hidden="true">
         <Layers size={18} />
         <span className={`docker-container-dot docker-container-dot-${dotClass}`} />
@@ -144,7 +147,8 @@ export default function DockerComposeCard({
           <Ellipsis size={15} />
         </button>
       </div>
+      </div>
       {menu ? <ContextMenu x={menu.x} y={menu.y} minWidth={180} onClose={() => setMenu(null)} items={menuItems} /> : null}
-    </div>
+    </>
   );
 }

@@ -243,6 +243,8 @@ func TestIsManagedComposeDir(t *testing.T) {
 		"$HOME/.lumeterm/docker/compose-evil",
 		"/opt/stack",
 		"~/other",
+		"$HOME/.lumeterm/docker/compose/../victim",
+		"~/.lumeterm/docker/compose/a/../../victim",
 	}
 	for _, dir := range notManaged {
 		if isManagedComposeDir(dir) {

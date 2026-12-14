@@ -55,13 +55,16 @@ export default function DockerRegistryTab({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(() => registryCache?.error ?? '');
   const [pullRef, setPullRef] = useState('');
+  const [pullOpen, setPullOpen] = useState(false);
   const [pulling, setPulling] = useState(false);
   const [restored] = useState(() => Boolean(registryCache));
   const requestIdRef = useRef(0);
 
   useEffect(() => {
+    // 只缓存已完成的查询，避免把新关键词和上一轮结果一起存成"可直接恢复"的缓存。
+    if (loading) return;
     registryCache = { query, submitted, page, pageSize, count, items, error };
-  }, [query, submitted, page, pageSize, count, items, error]);
+  }, [query, submitted, page, pageSize, count, items, error, loading]);
 
   const load = useCallback(async (rawQuery: string, targetPage: number) => {
     const keyword = rawQuery.trim();
@@ -109,6 +112,7 @@ export default function DockerRegistryTab({
     }
     addToast(t('镜像已拉取：{ref}', { ref }), 'success');
     setPullRef('');
+    setPullOpen(false);
   };
 
   let listContent;
@@ -166,7 +170,7 @@ export default function DockerRegistryTab({
                 className="docker-icon-btn docker-icon-btn-success"
                 title={t('拉取镜像')}
                 aria-label={t('拉取镜像')}
-                onClick={() => setPullRef(`${item.name}:latest`)}
+                onClick={() => { setPullRef(`${item.name}:latest`); setPullOpen(true); }}
               >
                 <Download size={14} />
               </button>
@@ -222,14 +226,14 @@ export default function DockerRegistryTab({
         ) : null}
       </div>
       <Modal
-        open={Boolean(pullRef)}
-        onClose={() => (pulling ? undefined : setPullRef(''))}
+        open={pullOpen}
+        onClose={() => (pulling ? undefined : setPullOpen(false))}
         title={t('拉取镜像')}
         size="sm"
         footer={(
           <>
-            <Button size="sm" onClick={() => setPullRef('')} disabled={pulling}>{t('取消')}</Button>
-            <Button size="sm" variant="primary" onClick={() => void handlePull()} disabled={pulling}>
+            <Button size="sm" onClick={() => setPullOpen(false)} disabled={pulling}>{t('取消')}</Button>
+            <Button size="sm" variant="primary" onClick={() => void handlePull()} disabled={pulling || !pullRef.trim()}>
               {pulling ? t('正在拉取...') : t('拉取')}
             </Button>
           </>

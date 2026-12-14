@@ -153,7 +153,12 @@ func buildDockerProxyDropIn(httpProxy string, httpsProxy string, noProxy string)
 func (m *SSHManager) dockerRegistryInfo(sessionID string) map[string]interface{} {
 	result := dockerResult(true, "", "", false)
 
-	daemonOutput, daemonErr := m.runDockerShell(sessionID, "cat "+dockerDaemonConfig+" 2>/dev/null", dockerListTimeout)
+	daemonProbe := "sh -c 'if [ -f " + dockerDaemonConfig + " ]; then cat " + dockerDaemonConfig + "; else printf __LUMETERM_NO_DAEMON_JSON__; fi'"
+	daemonOutput, daemonErr := m.runDockerShell(sessionID, daemonProbe, dockerListTimeout)
+	if strings.TrimSpace(daemonOutput) == "__LUMETERM_NO_DAEMON_JSON__" {
+		daemonOutput = ""
+		daemonErr = nil
+	}
 	result["daemonJson"] = daemonOutput
 
 	// 优先用 docker info 的有效值；守护进程不可用时回落到 daemon.json。
@@ -176,6 +181,10 @@ func (m *SSHManager) dockerRegistryInfo(sessionID string) map[string]interface{}
 				}
 			}
 		}
+	}
+	// 两条读取路径都失败（典型是连接断开）时不能返回成功空配置，否则恢复连接后保存会把空值写回。
+	if !loaded && daemonErr != nil {
+		return dockerResult(false, dockerErrorCode(daemonOutput, daemonErr), dockerErrorMessage(daemonOutput, daemonErr), isChannelOpenUnavailableError(daemonErr))
 	}
 	if mirrors == nil {
 		mirrors = []string{}

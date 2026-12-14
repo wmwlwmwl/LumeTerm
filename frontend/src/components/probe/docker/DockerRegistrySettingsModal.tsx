@@ -1,5 +1,5 @@
 import { RefreshCw, Save, ShieldAlert } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { t } from '../../../i18n.ts';
 import { Button, Modal } from '../../ui';
 import { alertDockerError, confirmDockerAction } from './dockerDialog.ts';
@@ -31,13 +31,17 @@ export default function DockerRegistrySettingsModal({
   const [proxyConfigFiles, setProxyConfigFiles] = useState<string[]>([]);
   const [isRoot, setIsRoot] = useState(true);
   const [loaded, setLoaded] = useState(false);
+  // 关闭/重开时旧读取请求晚到会覆盖用户正在编辑的字段，只允许最新一次写入。
+  const loadSeqRef = useRef(0);
 
   const load = useCallback(async () => {
     if (!sessionId) return;
+    const seq = ++loadSeqRef.current;
     setLoading(true);
     setError('');
     setLoaded(false);
     const payload: DockerPayload = await runDockerOperation(sessionId, 'registry.info', {});
+    if (seq !== loadSeqRef.current) return;
     setLoading(false);
     if (!payload.success) {
       setError(dockerPayloadMessage(payload));
@@ -54,7 +58,11 @@ export default function DockerRegistrySettingsModal({
   }, [sessionId]);
 
   useEffect(() => {
-    if (open) void load();
+    if (open) {
+      void load();
+    } else {
+      loadSeqRef.current += 1;
+    }
   }, [open, load]);
 
   const handleSave = async () => {

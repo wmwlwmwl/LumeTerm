@@ -816,6 +816,10 @@ func isManagedComposeDir(dir string) bool {
 	}
 	for _, root := range []string{"$HOME/.lumeterm/docker/compose", "~/.lumeterm/docker/compose"} {
 		if strings.HasPrefix(trimmed, root+"/") {
+			// 托管根之后出现 .. 会逃逸到根外，不能按托管目录删除。
+			if strings.Contains("/"+strings.TrimPrefix(trimmed, root+"/")+"/", "/../") {
+				return false
+			}
 			return true
 		}
 	}
