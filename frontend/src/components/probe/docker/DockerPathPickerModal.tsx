@@ -1,7 +1,7 @@
 import { ChevronUp, Folder, RefreshCw } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { t } from '../../../i18n.ts';
-import { Button, Modal } from '../../ui';
+import { Button, EmptyState, Modal } from '../../ui';
 import { browseDockerPath } from './dockerApi.ts';
 import { dockerPayloadMessage } from './dockerTypes.ts';
 
@@ -12,7 +12,7 @@ interface DockerPathEntry {
 
 function parentDockerPath(value: string): string {
   const trimmed = value.replace(/\/+$/, '');
-  if (!trimmed || trimmed === '~' || trimmed === '$HOME') return '~';
+  if (!trimmed || trimmed === '~' || trimmed === '$HOME') return '/';
   if (trimmed === '/') return '/';
   const index = trimmed.lastIndexOf('/');
   if (index < 0) return '~';
@@ -86,7 +86,7 @@ export default function DockerPathPickerModal({
       )}
     >
       <div className="docker-path-toolbar">
-        <Button size="sm" variant="ghost" title={t('上一级')} aria-label={t('上一级')} onClick={() => void load(parentDockerPath(current))}>
+        <Button size="sm" variant="ghost" title={t('上一级')} aria-label={t('上一级')} disabled={current === '/'} onClick={() => void load(parentDockerPath(current))}>
           <ChevronUp size={13} />
         </Button>
         <input
@@ -113,8 +113,9 @@ export default function DockerPathPickerModal({
         <div className="docker-state">{t('加载中...')}</div>
       ) : (
         <div className="docker-path-list">
-          {entries.length === 0 ? <div className="docker-hint">{t('没有子目录')}</div> : null}
-          {entries.map((entry) => (
+          {entries.length === 0 ? (
+            <EmptyState className="flex-1 justify-center" icon={<Folder size={22} />} text={t('没有子目录')} />
+          ) : entries.map((entry) => (
             <button
               key={entry.Name}
               type="button"
