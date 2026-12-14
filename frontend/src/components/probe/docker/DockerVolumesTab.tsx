@@ -1,6 +1,6 @@
 import { Database, Ellipsis, Plus, RefreshCw, Search, Trash2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { t, tLoose } from '../../../i18n.ts';
+import { t } from '../../../i18n.ts';
 import { ContextMenu, Modal, Button, type MenuItem } from '../../ui';
 import { writeClipboardText } from '../../../utils/terminalHelpers.ts';
 import { alertDockerError, confirmDockerAction } from './dockerDialog.ts';
@@ -69,7 +69,7 @@ export default function DockerVolumesTab({ sessionId }: { sessionId: string }) {
 
   const menuItems = (row: DockerVolumeRow): MenuItem[] => [
     {
-      label: tLoose('复制挂载点'),
+      label: t('复制挂载点'),
       onSelect: () => { void writeClipboardText(String(row.Mountpoint || '')); },
     },
     'separator',
@@ -127,8 +127,8 @@ export default function DockerVolumesTab({ sessionId }: { sessionId: string }) {
                 <button
                   type="button"
                   className={`docker-icon-btn${menu ? ' active' : ''}`}
-                  title={tLoose('更多操作')}
-                  aria-label={tLoose('更多操作')}
+                  title={t('更多操作')}
+                  aria-label={t('更多操作')}
                   aria-haspopup="menu"
                   aria-expanded={Boolean(menu)}
                   onClick={(event) => {
@@ -167,12 +167,12 @@ export default function DockerVolumesTab({ sessionId }: { sessionId: string }) {
           <Trash2 size={13} />
         </Button>
         <Button size="sm" variant="primary" onClick={() => setCreateOpen(true)} disabled={busy}>
-          <Plus size={13} /> {tLoose('新建卷')}
+          <Plus size={13} /> {t('新建卷')}
         </Button>
       </div>
       {listContent}
       <div className="docker-container-footer">
-        <span>{tLoose('共 {count} 个卷', { count: filteredRows.length })}</span>
+        <span>{t('共 {count} 个卷', { count: filteredRows.length })}</span>
       </div>
       {menu ? (
         <ContextMenu x={menu.x} y={menu.y} minWidth={160} onClose={() => setMenu(null)} items={menuItems(menu.row)} />

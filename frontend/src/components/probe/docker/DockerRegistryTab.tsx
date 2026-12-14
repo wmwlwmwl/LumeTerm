@@ -1,6 +1,6 @@
 import { ChevronLeft, ChevronRight, Cloud, Download, RefreshCw, Search, Settings, Star } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { t, tLoose } from '../../../i18n.ts';
+import { t } from '../../../i18n.ts';
 import { Button, Modal } from '../../ui';
 import { alertDockerError } from './dockerDialog.ts';
 import { listPopularDockerHub, runDockerOperation, searchDockerHub } from './dockerApi.ts';
@@ -109,7 +109,7 @@ export default function DockerRegistryTab({
       await alertDockerError(dockerPayloadMessage(payload));
       return;
     }
-    addToast(tLoose('镜像已拉取：{ref}', { ref }), 'success');
+    addToast(t('镜像已拉取：{ref}', { ref }), 'success');
     setPullRef('');
   };
 
@@ -129,8 +129,8 @@ export default function DockerRegistryTab({
         <Cloud size={24} />
         <div>
           {submitted
-            ? tLoose('没有找到镜像')
-            : tLoose('搜索 Docker Hub 镜像，或点击下面的关键词')}
+            ? t('没有找到镜像')
+            : t('搜索 Docker Hub 镜像，或点击下面的关键词')}
         </div>
         {!submitted ? (
           <div className="docker-registry-suggestions">
@@ -154,7 +154,7 @@ export default function DockerRegistryTab({
             <div className="docker-container-body">
               <div className="docker-container-head">
                 <strong className="docker-container-name" title={item.fullName}>{item.name}</strong>
-                {item.official ? <span className="docker-badge docker-badge-running">{tLoose('官方')}</span> : null}
+                {item.official ? <span className="docker-badge docker-badge-running">{t('官方')}</span> : null}
               </div>
               <div className="docker-container-meta">
                 <span>↓ {formatCount(item.pulls)}</span>
@@ -166,8 +166,8 @@ export default function DockerRegistryTab({
               <button
                 type="button"
                 className="docker-icon-btn docker-icon-btn-success"
-                title={tLoose('拉取镜像')}
-                aria-label={tLoose('拉取镜像')}
+                title={t('拉取镜像')}
+                aria-label={t('拉取镜像')}
                 onClick={() => setPullRef(`${item.name}:latest`)}
               >
                 <Download size={14} />
@@ -187,7 +187,7 @@ export default function DockerRegistryTab({
           <input
             className="docker-search-input"
             value={query}
-            placeholder={tLoose('搜索 Docker Hub 镜像')}
+            placeholder={t('搜索 Docker Hub 镜像')}
             onChange={(event) => {
               const value = event.target.value;
               setQuery(value);
@@ -207,20 +207,20 @@ export default function DockerRegistryTab({
         <Button size="sm" variant="ghost" onClick={() => void load(submitted, page)} disabled={loading}>
           <RefreshCw size={13} className={loading ? 'spin' : undefined} /> {t('刷新')}
         </Button>
-        <Button size="sm" variant="ghost" title={tLoose('设置')} aria-label={tLoose('设置')} onClick={() => setSettingsOpen(true)}>
-          <Settings size={13} /> {tLoose('设置')}
+        <Button size="sm" variant="ghost" title={t('设置')} aria-label={t('设置')} onClick={() => setSettingsOpen(true)}>
+          <Settings size={13} /> {t('设置')}
         </Button>
       </div>
       {listContent}
       <div className="docker-container-footer">
-        <span>{tLoose('共 {count} 项', { count })}</span>
+        <span>{t('共 {count} 项', { count })}</span>
         {pageSize > 0 ? (
           <div className="docker-pagination">
-            <Button size="sm" variant="ghost" disabled={loading || page <= 1} onClick={() => void load(submitted, page - 1)} aria-label={tLoose('上一页')}>
+            <Button size="sm" variant="ghost" disabled={loading || page <= 1} onClick={() => void load(submitted, page - 1)} aria-label={t('上一页')}>
               <ChevronLeft size={13} />
             </Button>
-            <span>{tLoose('第 {page} / {total} 页', { page, total: totalPages })}</span>
-            <Button size="sm" variant="ghost" disabled={loading || page >= totalPages} onClick={() => void load(submitted, page + 1)} aria-label={tLoose('下一页')}>
+            <span>{t('第 {page} / {total} 页', { page, total: totalPages })}</span>
+            <Button size="sm" variant="ghost" disabled={loading || page >= totalPages} onClick={() => void load(submitted, page + 1)} aria-label={t('下一页')}>
               <ChevronRight size={13} />
             </Button>
           </div>
@@ -229,22 +229,22 @@ export default function DockerRegistryTab({
       <Modal
         open={Boolean(pullRef)}
         onClose={() => (pulling ? undefined : setPullRef(''))}
-        title={tLoose('拉取镜像')}
+        title={t('拉取镜像')}
         size="sm"
         footer={(
           <>
             <Button size="sm" onClick={() => setPullRef('')} disabled={pulling}>{t('取消')}</Button>
             <Button size="sm" variant="primary" onClick={() => void handlePull()} disabled={pulling}>
-              {pulling ? tLoose('正在拉取...') : tLoose('拉取')}
+              {pulling ? t('正在拉取...') : t('拉取')}
             </Button>
           </>
         )}
       >
         <label className="docker-field">
-          <span>{tLoose('镜像名称')}</span>
+          <span>{t('镜像名称')}</span>
           <input id="docker-registry-pull-ref" className="docker-input" value={pullRef} placeholder="nginx:latest" onChange={(event) => setPullRef(event.target.value)} />
         </label>
-        <p className="docker-hint">{tLoose('拉取在服务器端执行，会使用服务器已配置的代理与加速源。')}</p>
+        <p className="docker-hint">{t('拉取在服务器端执行，会使用服务器已配置的代理与加速源。')}</p>
       </Modal>
       <DockerRegistrySettingsModal
         sessionId={sessionId}

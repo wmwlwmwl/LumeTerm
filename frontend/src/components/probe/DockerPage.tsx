@@ -1,6 +1,6 @@
 import { Container, Database, Globe, Image as ImageIcon, Network, ScrollText } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { t, tLoose } from '../../i18n.ts';
+import { t } from '../../i18n.ts';
 import DockerComposeTab from './docker/DockerComposeTab.tsx';
 import DockerContainersTab from './docker/DockerContainersTab.tsx';
 import DockerImagesTab from './docker/DockerImagesTab.tsx';
@@ -61,7 +61,7 @@ export default function DockerPage({
             onClick={() => setActiveTab(item.id)}
           >
             {item.icon}
-            {tLoose(item.label)}
+            {t(item.label)}
           </button>
         ))}
       </div>

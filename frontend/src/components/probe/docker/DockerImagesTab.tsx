@@ -1,6 +1,6 @@
 import { CloudDownload, Download, Ellipsis, Image as ImageIcon, LoaderCircle, Play, RefreshCw, Search, Trash2, Upload } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { t, tLoose } from '../../../i18n.ts';
+import { t } from '../../../i18n.ts';
 import { Button, ContextMenu, Modal, type MenuItem } from '../../ui';
 import { alertDockerError, confirmDockerAction } from './dockerDialog.ts';
 import { runDockerOperation } from './dockerApi.ts';
@@ -79,8 +79,8 @@ export default function DockerImagesTab({ sessionId }: { sessionId: string }) {
     const unknown = values.filter((status) => status === 'unknown').length;
     setUpdateSummary(
       outdated === 0 && unknown === 0
-        ? tLoose('检查完成：全部已是最新')
-        : tLoose('检查完成：{update} 个有新版本，{unknown} 个无法确认', { update: outdated, unknown }),
+        ? t('检查完成：全部已是最新')
+        : t('检查完成：{update} 个有新版本，{unknown} 个无法确认', { update: outdated, unknown }),
     );
   };
 
@@ -132,10 +132,10 @@ export default function DockerImagesTab({ sessionId }: { sessionId: string }) {
   const menuItems = (row: DockerImageRow): MenuItem[] => {
     const ref = dockerImageRef(row);
     return [
-      { label: tLoose('运行容器'), onSelect: () => setRunImage(ref) },
+      { label: t('运行容器'), onSelect: () => setRunImage(ref) },
       { label: t('导出镜像'), onSelect: () => { setExportRef(ref); setExportDir(''); setExportOpen(true); } },
       'separator',
-      { label: tLoose('删除镜像'), danger: true, onSelect: () => { void run('image.remove', { ref }, t('确定删除镜像 {name} 吗？', { name: ref })); } },
+      { label: t('删除镜像'), danger: true, onSelect: () => { void run('image.remove', { ref }, t('确定删除镜像 {name} 吗？', { name: ref })); } },
     ];
   };
 
@@ -166,9 +166,9 @@ export default function DockerImagesTab({ sessionId }: { sessionId: string }) {
                 <div className="docker-container-head">
                   <strong className="docker-container-name" title={ref}>{ref}</strong>
                   {updates[ref] === 'update' ? (
-                    <span className="docker-update-hint"><span className="docker-update-dot" />{tLoose('有新版本')}</span>
+                    <span className="docker-update-hint"><span className="docker-update-dot" />{t('有新版本')}</span>
                   ) : null}
-                  {updates[ref] === 'latest' ? <span className="docker-badge docker-badge-running">{tLoose('已是最新')}</span> : null}
+                  {updates[ref] === 'latest' ? <span className="docker-badge docker-badge-running">{t('已是最新')}</span> : null}
                 </div>
                 <div className="docker-container-meta">
                   <span>{t('创建时间')}: {formatDockerTime(row.CreatedAt)}</span>
@@ -191,8 +191,8 @@ export default function DockerImagesTab({ sessionId }: { sessionId: string }) {
                 <button
                   type="button"
                   className="docker-icon-btn docker-icon-btn-success"
-                  title={tLoose('运行容器')}
-                  aria-label={tLoose('运行容器')}
+                  title={t('运行容器')}
+                  aria-label={t('运行容器')}
                   disabled={busy}
                   onClick={() => setRunImage(ref)}
                 >
@@ -201,8 +201,8 @@ export default function DockerImagesTab({ sessionId }: { sessionId: string }) {
                 <button
                   type="button"
                   className={`docker-icon-btn${menu ? ' active' : ''}`}
-                  title={tLoose('更多操作')}
-                  aria-label={tLoose('更多操作')}
+                  title={t('更多操作')}
+                  aria-label={t('更多操作')}
                   aria-haspopup="menu"
                   aria-expanded={Boolean(menu)}
                   onClick={(event) => {
@@ -246,27 +246,27 @@ export default function DockerImagesTab({ sessionId }: { sessionId: string }) {
         <Button
           size="sm"
           variant="ghost"
-          title={tLoose('检查更新')}
-          aria-label={tLoose('检查更新')}
+          title={t('检查更新')}
+          aria-label={t('检查更新')}
           disabled={busy || checking || rows.length === 0}
           onClick={() => void checkUpdates()}
         >
           {checking ? <LoaderCircle size={13} className="spin" /> : <CloudDownload size={13} />}
-          {checking ? tLoose('检查中...') : tLoose('检查更新')}
+          {checking ? t('检查中...') : t('检查更新')}
         </Button>
         <Button size="sm" variant="primary" onClick={() => setPullOpen(true)} disabled={busy}>
-          <Download size={13} /> {tLoose('添加镜像')}
+          <Download size={13} /> {t('添加镜像')}
         </Button>
       </div>
       {listContent}
       <div className="docker-container-footer">
-        <span>{tLoose('共 {count} 个镜像', { count: filteredRows.length })}</span>
+        <span>{t('共 {count} 个镜像', { count: filteredRows.length })}</span>
         <span className="docker-update-summary">
           {updateSummary ? <span>{updateSummary}</span> : null}
           {outdatedCount > 0 ? (
             <span className="docker-update-hint">
               <span className="docker-update-dot" />
-              {tLoose('{count} 个镜像有新版本', { count: outdatedCount })}
+              {t('{count} 个镜像有新版本', { count: outdatedCount })}
             </span>
           ) : null}
         </span>

@@ -1,6 +1,6 @@
 import { ChevronRight, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { useState } from 'react';
-import { t, tLoose } from '../../../i18n.ts';
+import { t } from '../../../i18n.ts';
 import { Button, Modal, Select, Switch } from '../../ui';
 import { alertDockerError, confirmDockerAction } from './dockerDialog.ts';
 import { runDockerOperation } from './dockerApi.ts';
@@ -119,13 +119,13 @@ export default function DockerNetworksTab({ sessionId }: { sessionId: string }) 
           <RefreshCw size={13} /> {t('刷新')}
         </Button>
         <Button size="sm" variant="primary" onClick={() => setCreateOpen(true)} disabled={busy}>
-          <Plus size={13} /> {tLoose('新增网络')}
+          <Plus size={13} /> {t('新增网络')}
         </Button>
         <Button
           size="sm"
           variant="ghost"
-          title={tLoose('清理未使用的网络')}
-          aria-label={tLoose('清理未使用的网络')}
+          title={t('清理未使用的网络')}
+          aria-label={t('清理未使用的网络')}
           disabled={busy || rows.length === 0}
           onClick={() => void run('network.prune', {}, t('确定清理未使用的网络吗？'))}
         >
@@ -136,8 +136,8 @@ export default function DockerNetworksTab({ sessionId }: { sessionId: string }) 
         <div className="docker-network-head" aria-hidden="true">
           <span />
           <span>{t('网络名称')}</span>
-          <span>{tLoose('驱动程序')}</span>
-          <span>{tLoose('关联容器数量')}</span>
+          <span>{t('驱动程序')}</span>
+          <span>{t('关联容器数量')}</span>
           <span />
         </div>
       ) : null}
@@ -181,8 +181,8 @@ export default function DockerNetworksTab({ sessionId }: { sessionId: string }) 
                       <button
                         type="button"
                         className="docker-icon-btn docker-icon-btn-danger"
-                        title={tLoose('删除网络')}
-                        aria-label={tLoose('删除网络')}
+                        title={t('删除网络')}
+                        aria-label={t('删除网络')}
                         disabled={busy}
                         onClick={() => void run('network.remove', { id: row.Id }, t('确定删除网络 {name} 吗？', { name: row.Name || '' }))}
                       >
@@ -196,7 +196,7 @@ export default function DockerNetworksTab({ sessionId }: { sessionId: string }) 
                     <div className="docker-network-detail-row">
                       <span className="docker-network-detail-label">{t('容器')}</span>
                       <div className="docker-network-chips">
-                        {names.length === 0 ? <span className="docker-hint">{tLoose('无关联容器')}</span> : names.map((name) => <span className="docker-chip" key={name}>{name}</span>)}
+                        {names.length === 0 ? <span className="docker-hint">{t('无关联容器')}</span> : names.map((name) => <span className="docker-chip" key={name}>{name}</span>)}
                       </div>
                     </div>
                     <div className="docker-network-detail-meta">
@@ -215,7 +215,7 @@ export default function DockerNetworksTab({ sessionId }: { sessionId: string }) 
         </div>
       )}
       <div className="docker-container-footer">
-        <span>{tLoose('共 {count} 项', { count: rows.length })}</span>
+        <span>{t('共 {count} 项', { count: rows.length })}</span>
       </div>
       <Modal
         open={createOpen}

@@ -1,6 +1,6 @@
 import { Layers, Play, RefreshCw, Save, Square } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
-import { t, tLoose } from '../../../i18n.ts';
+import { t } from '../../../i18n.ts';
 import { Button, Modal } from '../../ui';
 import { alertDockerError } from './dockerDialog.ts';
 import { fetchDockerStats, listDockerResources, readDockerCompose, runDockerOperation } from './dockerApi.ts';
@@ -113,11 +113,11 @@ export default function DockerComposeDetailModal({
 
   const handleSave = async () => {
     if (!managed) {
-      await alertDockerError(tLoose('外部项目的配置文件为只读'));
+      await alertDockerError(t('外部项目的配置文件为只读'));
       return;
     }
     if (!content.trim()) {
-      await alertDockerError(tLoose('compose 文件内容不能为空'));
+      await alertDockerError(t('compose 文件内容不能为空'));
       return;
     }
     const envs = envText
@@ -142,7 +142,7 @@ export default function DockerComposeDetailModal({
     <Modal
       open={open}
       onClose={onClose}
-      title={tLoose('项目详情')}
+      title={t('项目详情')}
       size="lg"
       bodyClassName="docker-form-body"
     >
@@ -180,12 +180,12 @@ export default function DockerComposeDetailModal({
         </div>
       </div>
 
-      <div className="docker-form-tabs" role="tablist" aria-label={tLoose('项目详情')}>
+      <div className="docker-form-tabs" role="tablist" aria-label={t('项目详情')}>
         <button type="button" role="tab" aria-selected={tab === 'containers'} className={`docker-form-tab${tab === 'containers' ? ' active' : ''}`} onClick={() => setTab('containers')}>
           {t('容器')}
         </button>
         <button type="button" role="tab" aria-selected={tab === 'yaml'} className={`docker-form-tab${tab === 'yaml' ? ' active' : ''}`} onClick={() => setTab('yaml')}>
-          {tLoose('YAML 配置')}
+          {t('YAML 配置')}
         </button>
       </div>
 
@@ -195,7 +195,7 @@ export default function DockerComposeDetailModal({
         loading && containers.length === 0 ? (
           <div className="docker-state">{t('加载中...')}</div>
         ) : containers.length === 0 ? (
-          <div className="docker-state">{tLoose('该项目没有容器')}</div>
+          <div className="docker-state">{t('该项目没有容器')}</div>
         ) : (
           <div className="docker-project-containers">
             {containers.map((row) => {
@@ -267,7 +267,7 @@ export default function DockerComposeDetailModal({
             />
           </label>
           <div className="docker-yaml-actions">
-            {!managed ? <span className="docker-hint">{tLoose('外部项目：只读，可在项目目录直接修改')}</span> : null}
+            {!managed ? <span className="docker-hint">{t('外部项目：只读，可在项目目录直接修改')}</span> : null}
             {managed ? (
               <Button size="sm" variant="primary" onClick={() => void handleSave()} disabled={saving || loading}>
                 <Save size={13} /> {t('保存')}

@@ -1,6 +1,6 @@
 import { Plus, RefreshCw, Search, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { t, tLoose } from '../../../i18n.ts';
+import { t } from '../../../i18n.ts';
 import { Button, Modal } from '../../ui';
 import { alertDockerError, confirmDockerAction } from './dockerDialog.ts';
 import { fetchDockerStats, runDockerOperation } from './dockerApi.ts';
@@ -172,8 +172,8 @@ export default function DockerContainersTab({
       </div>
       {listContent}
       <div className="docker-container-footer">
-        <span>{tLoose('共 {count} 个容器', { count: filteredRows.length })}</span>
-        {statsError ? <span className="docker-stats-error" title={statsError}>{tLoose('资源占用读取失败')}</span> : null}
+        <span>{t('共 {count} 个容器', { count: filteredRows.length })}</span>
+        {statsError ? <span className="docker-stats-error" title={statsError}>{t('资源占用读取失败')}</span> : null}
       </div>
       <Modal
         open={Boolean(renameId)}

@@ -1,6 +1,6 @@
 import { Ellipsis, Layers, Play, Square } from 'lucide-react';
 import { useState } from 'react';
-import { t, tLoose } from '../../../i18n.ts';
+import { t } from '../../../i18n.ts';
 import { ContextMenu, type MenuItem } from '../../ui';
 import { formatDockerTime, isManagedDockerCompose, type DockerComposeRow, type DockerContainerRow } from './dockerTypes.ts';
 
@@ -21,13 +21,13 @@ export function dockerComposeState(containers: DockerContainerRow[], rawStatus?:
 export function dockerComposeStateLabel(state: DockerComposeState): string {
   switch (state) {
     case 'running':
-      return tLoose('正在运行');
+      return t('正在运行');
     case 'partial':
-      return tLoose('部分运行');
+      return t('部分运行');
     case 'stopped':
       return t('已停止');
     default:
-      return tLoose('未构建');
+      return t('未构建');
   }
 }
 
@@ -82,8 +82,8 @@ export default function DockerComposeCard({
 
   const menuItems: MenuItem[] = [
     { label: t('详情'), onSelect: onOpen },
-    { label: tLoose('编辑 YAML'), onSelect: onEdit },
-    { label: tLoose('强制拉取并启动'), onSelect: onForcePull, disabled: !canOperate },
+    { label: t('编辑 YAML'), onSelect: onEdit },
+    { label: t('强制拉取并启动'), onSelect: onForcePull, disabled: !canOperate },
     'separator',
     ...(running ? [{ label: t('停止'), danger: true, onSelect: onStop, disabled: !canOperate }] : []),
     { label: t('删除'), danger: true, onSelect: onDelete, disabled: !canOperate },
@@ -110,7 +110,7 @@ export default function DockerComposeCard({
         <div className="docker-container-head">
           <strong className="docker-container-name" title={name}>{name}</strong>
           <span className={composeBadgeClass(state)}>{dockerComposeStateLabel(state)}</span>
-          {!managed ? <span className="docker-badge">{tLoose('外部项目')}</span> : null}
+          {!managed ? <span className="docker-badge">{t('外部项目')}</span> : null}
         </div>
         <div className="docker-container-meta">
           <span>{t('容器')}: {containers.length}</span>
@@ -132,8 +132,8 @@ export default function DockerComposeCard({
         <button
           type="button"
           className={`docker-icon-btn${menu ? ' active' : ''}`}
-          title={tLoose('更多操作')}
-          aria-label={tLoose('更多操作')}
+          title={t('更多操作')}
+          aria-label={t('更多操作')}
           aria-haspopup="menu"
           aria-expanded={Boolean(menu)}
           onClick={(event) => {

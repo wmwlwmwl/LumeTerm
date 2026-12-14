@@ -1,6 +1,6 @@
 import { ChevronUp, Folder, RefreshCw } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
-import { t, tLoose } from '../../../i18n.ts';
+import { t } from '../../../i18n.ts';
 import { Button, Modal } from '../../ui';
 import { browseDockerPath } from './dockerApi.ts';
 import { dockerPayloadMessage } from './dockerTypes.ts';
@@ -67,7 +67,7 @@ export default function DockerPathPickerModal({
     <Modal
       open={open}
       onClose={onClose}
-      title={tLoose('选择目录')}
+      title={t('选择目录')}
       size="md"
       footer={(
         <>
@@ -80,13 +80,13 @@ export default function DockerPathPickerModal({
               onClose();
             }}
           >
-            {tLoose('选择此目录')}
+            {t('选择此目录')}
           </Button>
         </>
       )}
     >
       <div className="docker-path-toolbar">
-        <Button size="sm" variant="ghost" title={tLoose('上一级')} aria-label={tLoose('上一级')} onClick={() => void load(parentDockerPath(current))}>
+        <Button size="sm" variant="ghost" title={t('上一级')} aria-label={t('上一级')} onClick={() => void load(parentDockerPath(current))}>
           <ChevronUp size={13} />
         </Button>
         <input
@@ -113,7 +113,7 @@ export default function DockerPathPickerModal({
         <div className="docker-state">{t('加载中...')}</div>
       ) : (
         <div className="docker-path-list">
-          {entries.length === 0 ? <div className="docker-hint">{tLoose('没有子目录')}</div> : null}
+          {entries.length === 0 ? <div className="docker-hint">{t('没有子目录')}</div> : null}
           {entries.map((entry) => (
             <button
               key={entry.Name}

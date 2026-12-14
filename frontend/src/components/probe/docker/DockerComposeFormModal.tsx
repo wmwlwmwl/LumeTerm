@@ -1,6 +1,6 @@
 import { FileUp, FolderOpen } from 'lucide-react';
 import { useRef, useState } from 'react';
-import { t, tLoose } from '../../../i18n.ts';
+import { t } from '../../../i18n.ts';
 import { Button, Modal } from '../../ui';
 import { alertDockerError } from './dockerDialog.ts';
 import DockerPathPickerModal from './DockerPathPickerModal.tsx';
@@ -49,7 +49,7 @@ export default function DockerComposeFormModal({
     if (!file) return;
     const text = await file.text();
     if (!text.trim()) {
-      await alertDockerError(tLoose('文件内容为空'));
+      await alertDockerError(t('文件内容为空'));
       return;
     }
     setContent(text);
@@ -57,15 +57,15 @@ export default function DockerComposeFormModal({
 
   const handleSave = async () => {
     if (!name.trim()) {
-      await alertDockerError(tLoose('项目名称不能为空'));
+      await alertDockerError(t('项目名称不能为空'));
       return;
     }
     if (existingNames.includes(name.trim())) {
-      await alertDockerError(tLoose('项目已存在，请换一个名称'));
+      await alertDockerError(t('项目已存在，请换一个名称'));
       return;
     }
     if (!content.trim()) {
-      await alertDockerError(tLoose('compose 文件内容不能为空'));
+      await alertDockerError(t('compose 文件内容不能为空'));
       return;
     }
     setBusy(true);
@@ -98,7 +98,7 @@ export default function DockerComposeFormModal({
       <Modal
       open={open}
       onClose={handleClose}
-      title={tLoose('新建项目')}
+      title={t('新建项目')}
       size="lg"
       footer={(
         <>
@@ -108,8 +108,8 @@ export default function DockerComposeFormModal({
       )}
     >
       <label className="docker-field">
-        <span>{tLoose('项目名称')} *</span>
-        <input id="docker-compose-name" className="docker-input" value={name} placeholder={tLoose('请输入项目名称')} onChange={(event) => setName(event.target.value)} />
+        <span>{t('项目名称')} *</span>
+        <input id="docker-compose-name" className="docker-input" value={name} placeholder={t('请输入项目名称')} onChange={(event) => setName(event.target.value)} />
       </label>
       <div className="docker-field">
         <span>{t('目录')}</span>
@@ -131,15 +131,15 @@ export default function DockerComposeFormModal({
         </div>
       </div>
       <div className="docker-field">
-        <span>{tLoose('来源')}</span>
+        <span>{t('来源')}</span>
         <div className="docker-source-options">
           <label className="docker-radio">
             <input type="radio" name="docker-compose-source" checked={source === 'create'} onChange={() => setSource('create')} />
-            {tLoose('创建 docker-compose.yml')}
+            {t('创建 docker-compose.yml')}
           </label>
           <label className="docker-radio">
             <input type="radio" name="docker-compose-source" checked={source === 'upload'} onChange={() => { setSource('upload'); fileRef.current?.click(); }} />
-            {tLoose('上传 docker-compose.yml')}
+            {t('上传 docker-compose.yml')}
           </label>
         </div>
         <input
@@ -151,12 +151,12 @@ export default function DockerComposeFormModal({
         />
         {source === 'upload' ? (
           <Button size="sm" variant="ghost" onClick={() => fileRef.current?.click()}>
-            <FileUp size={13} /> {tLoose('选择文件')}
+            <FileUp size={13} /> {t('选择文件')}
           </Button>
         ) : null}
       </div>
       <div className="docker-field">
-        <span>{tLoose('docker-compose.yml')}</span>
+        <span>{t('docker-compose.yml')}</span>
         <textarea
           id="docker-compose-content"
           className="docker-input docker-textarea docker-compose-editor"
@@ -167,7 +167,7 @@ export default function DockerComposeFormModal({
       </div>
       <label className="docker-checkbox">
         <input type="checkbox" checked={startAfter} onChange={(event) => setStartAfter(event.target.checked)} />
-        {tLoose('创建项目后立即启动')}
+        {t('创建项目后立即启动')}
       </label>
     </Modal>
     <DockerPathPickerModal

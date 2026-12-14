@@ -1,6 +1,6 @@
 import { Plus, RefreshCw, Search } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { t, tLoose } from '../../../i18n.ts';
+import { t } from '../../../i18n.ts';
 import { Button } from '../../ui';
 import { alertDockerError, confirmDockerAction } from './dockerDialog.ts';
 import { listDockerResources, runDockerOperation } from './dockerApi.ts';
@@ -89,7 +89,7 @@ export default function DockerComposeTab({ sessionId }: { sessionId: string }) {
       </div>
     );
   } else if (filteredRows.length === 0) {
-    listContent = <div className="docker-state">{tLoose('项目列表为空')}</div>;
+    listContent = <div className="docker-state">{t('项目列表为空')}</div>;
   } else {
     listContent = (
       <div className="docker-container-list">
@@ -114,12 +114,12 @@ export default function DockerComposeTab({ sessionId }: { sessionId: string }) {
               onOpen={() => openDetail('containers')}
               onEdit={() => openDetail('yaml')}
               onStart={() => { void run('compose.up', { name, dir, forcePull: false }); }}
-              onStop={() => { void run('compose.down', { name, dir }, tLoose('停止项目 {name}？', { name })); }}
-              onForcePull={() => { void run('compose.up', { name, dir, forcePull: true }, tLoose('强制拉取镜像并启动项目 {name}？', { name })); }}
+              onStop={() => { void run('compose.down', { name, dir }, t('停止项目 {name}？', { name })); }}
+              onForcePull={() => { void run('compose.up', { name, dir, forcePull: true }, t('强制拉取镜像并启动项目 {name}？', { name })); }}
               onDelete={() => {
                 const confirmMessage = managed
-                  ? tLoose('确定删除项目 {name} 吗？', { name })
-                  : tLoose('确定停止外部项目 {name} 吗？不会删除文件', { name });
+                  ? t('确定删除项目 {name} 吗？', { name })
+                  : t('确定停止外部项目 {name} 吗？不会删除文件', { name });
                 void run('compose.remove', { name, dir }, confirmMessage).then((ok) => {
                   if (ok && detail?.name === name) setDetail(null);
                 });
@@ -142,12 +142,12 @@ export default function DockerComposeTab({ sessionId }: { sessionId: string }) {
           <RefreshCw size={13} /> {t('刷新')}
         </Button>
         <Button size="sm" variant="primary" onClick={() => setFormOpen(true)} disabled={Boolean(busy)}>
-          <Plus size={13} /> {tLoose('新建项目')}
+          <Plus size={13} /> {t('新建项目')}
         </Button>
       </div>
       {listContent}
       <div className="docker-container-footer">
-        <span>{tLoose('共 {count} 个项目', { count: filteredRows.length })}</span>
+        <span>{t('共 {count} 个项目', { count: filteredRows.length })}</span>
       </div>
       <DockerComposeFormModal
         sessionId={sessionId}
