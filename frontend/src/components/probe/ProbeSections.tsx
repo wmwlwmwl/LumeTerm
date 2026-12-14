@@ -149,8 +149,10 @@ export function MemorySection({
 
   const total = Math.max(info.memTotal || 0, 1);
   const used = Math.min(Math.max(info.memUsed || 0, 0), total);
-  const cache = Math.min(Math.max(info.memCache || 0, 0), Math.max(total - used, 0));
-  const free = Math.max(total - used - cache, 0);
+  // 空闲/缓存与概览同源（后端 MemFree、Buffers+Cached+SReclaimable）。
+  // used 按 MemAvailable 计算，与 cache/free 相加会略超 total，差额由「其他」吸收。
+  const cache = Math.min(Math.max(info.memCache || 0, 0), total);
+  const free = Math.min(Math.max(info.memFree || 0, 0), total);
   const pct = (value: number) => `${((value / total) * 100).toFixed(1)}%`;
 
   // 探针快照内的内存 Top6 与 CPU Top6 同一份 /proc 双采样，无需额外请求。
@@ -188,11 +190,13 @@ export function MemorySection({
       hint: `${pct(value)}${process.pid ? ` · PID ${process.pid} · CPU ${process.cpu.toFixed(1)}%` : ''}`,
     });
   });
+  const processUsed = used - remainingUsed;
+  const othersValue = Math.max(total - processUsed - cache - free, 0);
   const detailItems: MemoryBreakdownItem[] = mode === 'detail'
     ? (topProcesses.length > 0
       ? [
         ...processItems,
-        { id: 'others', label: t('其他'), value: remainingUsed, color: 'var(--text-tertiary)', hint: pct(remainingUsed) },
+        { id: 'others', label: t('其他'), value: othersValue, color: 'var(--text-tertiary)', hint: pct(othersValue) },
         { id: 'cache', label: t('缓存'), value: cache, color: 'var(--warning)', hint: pct(cache) },
         { id: 'free', label: t('空闲'), value: free, color: 'var(--success)', hint: pct(free) },
       ]
