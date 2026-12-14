@@ -9,6 +9,7 @@ import (
 	"net"
 	"path"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -637,8 +638,10 @@ func indexComposeStatus(items []map[string]interface{}) map[string]map[string]in
 }
 
 // buildDockerComposeItems 合并目录列表与 docker compose ls 状态。
+// compose ls 里不在托管目录下的项目也会列出（从 ConfigFiles 推导目录）。
 func buildDockerComposeItems(dirOutput string, statusByName map[string]map[string]interface{}) []map[string]interface{} {
 	items := make([]map[string]interface{}, 0)
+	seen := make(map[string]bool)
 	for _, line := range strings.Split(dirOutput, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" {
@@ -661,31 +664,111 @@ func buildDockerComposeItems(dirOutput string, statusByName map[string]map[strin
 			status = toDockerString(matched["Status"])
 			configFiles = toDockerString(matched["ConfigFiles"])
 		}
+		seen[name] = true
 		items = append(items, map[string]interface{}{
 			"Name":        name,
 			"Path":        dockerComposeRoot + "/" + name,
 			"Status":      status,
 			"ConfigFiles": configFiles,
 			"CreatedAt":   createdAt,
+			"Managed":     true,
+		})
+	}
+	externalNames := make([]string, 0)
+	for name := range statusByName {
+		if !seen[name] && name != "" {
+			externalNames = append(externalNames, name)
+		}
+	}
+	sort.Strings(externalNames)
+	for _, name := range externalNames {
+		matched := statusByName[name]
+		configFiles := toDockerString(matched["ConfigFiles"])
+		items = append(items, map[string]interface{}{
+			"Name":        name,
+			"Path":        composeDirOfConfigFiles(configFiles),
+			"Status":      toDockerString(matched["Status"]),
+			"ConfigFiles": configFiles,
+			"CreatedAt":   int64(0),
+			"Managed":     false,
 		})
 	}
 	return items
+}
+
+// composeDirOfConfigFiles 从 compose ls 的 ConfigFiles（可能逗号分隔多个）取第一个文件所在目录。
+func composeDirOfConfigFiles(configFiles string) string {
+	for _, part := range strings.Split(configFiles, ",") {
+		part = strings.TrimSpace(part)
+		if part != "" {
+			return path.Dir(part)
+		}
+	}
+	return ""
 }
 
 func composeListDirectoriesCommand() string {
 	return "for d in " + dockerComposeRoot + "/*/; do [ -d \"$d\" ] || continue; n=${d%/}; n=${n##*/}; t=$(stat -c %Y \"$d\" 2>/dev/null || echo 0); printf '%s\\t%s\\n' \"$n\" \"$t\"; done"
 }
 
-func composeProjectFile(name string) string {
-	return `"$HOME/.lumeterm/docker/compose/` + name + `/docker-compose.yml"`
-}
-
-func composeProjectEnvFile(name string) string {
-	return `"$HOME/.lumeterm/docker/compose/` + name + `/.env"`
-}
-
 func composeProjectDir(name string) string {
 	return `"$HOME/.lumeterm/docker/compose/` + name + `"`
+}
+
+// escapeDoubleQuoted 转义双引号内的 shell 特殊字符，避免路径注入。
+func escapeDoubleQuoted(value string) string {
+	replacer := strings.NewReplacer("\\", "\\\\", "\"", "\\\"", "$", "\\$", "`", "\\`")
+	return replacer.Replace(value)
+}
+
+// composePathExpr 把目录转成安全的 shell 表达式：支持绝对路径、~/ 与 $HOME/。
+func composePathExpr(value string) (string, error) {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" {
+		return "", fmt.Errorf("目录为空")
+	}
+	if len(trimmed) > 4096 {
+		return "", fmt.Errorf("目录过长")
+	}
+	if strings.ContainsAny(trimmed, "\x00\n\r") {
+		return "", fmt.Errorf("目录包含非法字符")
+	}
+	switch {
+	case trimmed == "~" || trimmed == "$HOME":
+		return `"$HOME"`, nil
+	case strings.HasPrefix(trimmed, "~/"):
+		return `"$HOME/` + escapeDoubleQuoted(trimmed[2:]) + `"`, nil
+	case strings.HasPrefix(trimmed, "$HOME/"):
+		return `"$HOME/` + escapeDoubleQuoted(trimmed[len("$HOME/"):]) + `"`, nil
+	case strings.HasPrefix(trimmed, "/"):
+		return shellQuotePath(path.Clean(trimmed)), nil
+	default:
+		return "", fmt.Errorf("目录必须是绝对路径或以 ~ 开头")
+	}
+}
+
+// composeDirExpr 取参数里的项目目录；缺省回落到托管目录。
+func composeDirExpr(params map[string]interface{}, name string) (string, error) {
+	dir := dockerParamString(params, "dir")
+	if dir == "" {
+		return composeProjectDir(name), nil
+	}
+	return composePathExpr(dir)
+}
+
+// isManagedComposeDir 判断项目目录是否由本应用托管（可安全删除）。
+// 必须是托管根目录的子目录，根目录本身或同前缀的其他目录都不算。
+func isManagedComposeDir(dir string) bool {
+	trimmed := strings.TrimRight(strings.TrimSpace(dir), "/")
+	if trimmed == "" {
+		return true
+	}
+	for _, root := range []string{"$HOME/.lumeterm/docker/compose", "~/.lumeterm/docker/compose"} {
+		if strings.HasPrefix(trimmed, root+"/") {
+			return true
+		}
+	}
+	return false
 }
 
 // InspectDockerResource 返回原始 JSON 与第一项解析结果。
@@ -719,15 +802,21 @@ func (m *SSHManager) InspectDockerResource(sessionID string, kind string, ref st
 	return result, nil
 }
 
-// ReadDockerCompose 读取编排文件与 .env。
-func (m *SSHManager) ReadDockerCompose(sessionID string, name string) (map[string]interface{}, error) {
-	normalizedName, err := validateDockerComposeName(name)
+// ReadDockerCompose 读取指定 compose 文件与同目录下的 .env。
+func (m *SSHManager) ReadDockerCompose(sessionID string, filePath string) (map[string]interface{}, error) {
+	cleaned := strings.TrimSpace(filePath)
+	if cleaned == "" {
+		return dockerFailure(fmt.Errorf("路径为空")), nil
+	}
+	fileExpr, err := composePathExpr(cleaned)
 	if err != nil {
 		return dockerFailure(err), nil
 	}
-	file := composeProjectFile(normalizedName)
-	envFile := composeProjectEnvFile(normalizedName)
-	command := "if [ -f " + file + " ]; then cat " + file + "; fi; printf '\\n---LUMETERM-ENV---\\n'; if [ -f " + envFile + " ]; then cat " + envFile + "; fi"
+	envExpr, err := composePathExpr(path.Dir(cleaned) + "/.env")
+	if err != nil {
+		return dockerFailure(err), nil
+	}
+	command := "if [ -f " + fileExpr + " ]; then cat " + fileExpr + "; fi; printf '\\n---LUMETERM-ENV---\\n'; if [ -f " + envExpr + " ]; then cat " + envExpr + "; fi"
 	output, commandErr := m.runDockerShell(sessionID, command, dockerListTimeout)
 	if commandErr != nil {
 		return dockerResult(false, dockerErrorCode(output, commandErr), dockerErrorMessage(output, commandErr), isChannelOpenUnavailableError(commandErr)), nil
@@ -764,6 +853,8 @@ func (m *SSHManager) DockerOperation(sessionID string, action string, params map
 		return m.dockerContainerUpdate(sessionID, params), nil
 	case "container.logs":
 		return m.dockerContainerLogs(sessionID, params), nil
+	case "container.stats":
+		return m.dockerContainerStats(sessionID), nil
 	case "image.pull":
 		ref, err := dockerParamImage(params, "ref")
 		if err != nil {
@@ -782,6 +873,8 @@ func (m *SSHManager) DockerOperation(sessionID string, action string, params map
 		return m.dockerImageExport(sessionID, params), nil
 	case "image.import":
 		return m.dockerImageImport(sessionID, params), nil
+	case "image.updates":
+		return m.dockerImageUpdates(sessionID), nil
 	case "network.create":
 		return m.dockerNetworkCreate(sessionID, params), nil
 	case "network.remove":
@@ -810,6 +903,12 @@ func (m *SSHManager) DockerOperation(sessionID string, action string, params map
 		return m.dockerComposeDown(sessionID, params), nil
 	case "compose.remove":
 		return m.dockerComposeRemove(sessionID, params), nil
+	case "compose.browse":
+		return m.dockerComposeBrowse(sessionID, params), nil
+	case "registry.info":
+		return m.dockerRegistryInfo(sessionID), nil
+	case "registry.save":
+		return m.dockerRegistrySave(sessionID, params), nil
 	}
 	return dockerFailure(fmt.Errorf("不支持的操作: %s", action)), nil
 }
@@ -821,6 +920,25 @@ func (m *SSHManager) runDockerAction(sessionID string, args []string, timeout ti
 	}
 	result := dockerResult(true, "", "", false)
 	result["output"] = strings.TrimSpace(output)
+	return result
+}
+
+// dockerContainerStats 返回一次性的 docker stats 快照（--no-stream，不常驻）。
+func (m *SSHManager) dockerContainerStats(sessionID string) map[string]interface{} {
+	output, err := m.runDocker(sessionID, []string{"stats", "--no-stream", "--format", "{{json .}}"}, dockerListTimeout)
+	if err != nil {
+		result := dockerResult(false, dockerErrorCode(output, err), dockerErrorMessage(output, err), isChannelOpenUnavailableError(err))
+		result["items"] = []interface{}{}
+		return result
+	}
+	items, parseErr := parseDockerJSONLines(output)
+	if parseErr != nil {
+		result := dockerResult(false, "", strings.TrimSpace(parseErr.Error()), false)
+		result["items"] = []interface{}{}
+		return result
+	}
+	result := dockerResult(true, "", "", false)
+	result["items"] = dockerItemsToInterface(items)
 	return result
 }
 
@@ -1150,11 +1268,18 @@ func (m *SSHManager) dockerComposeSave(sessionID string, params map[string]inter
 		envBuilder.WriteString(item.Value)
 		envBuilder.WriteString("\n")
 	}
+	dirExpr, err := composeDirExpr(params, name)
+	if err != nil {
+		return dockerFailure(err)
+	}
 	contentB64 := base64.StdEncoding.EncodeToString([]byte(content))
 	envB64 := base64.StdEncoding.EncodeToString([]byte(envBuilder.String()))
-	command := "mkdir -p " + composeProjectDir(name) +
-		" && printf '%s' " + shellQuotePath(contentB64) + " | base64 -d > " + composeProjectFile(name) +
-		" && printf '%s' " + shellQuotePath(envB64) + " | base64 -d > " + composeProjectEnvFile(name)
+	command := "mkdir -p " + dirExpr +
+		" && printf '%s' " + shellQuotePath(contentB64) + " | base64 -d > " + dirExpr + "/docker-compose.yml"
+	// 仅在显式要求时写入 .env，避免新建项目时覆盖目录里已有的 .env。
+	if dockerParamBool(params, "writeEnv") {
+		command += " && printf '%s' " + shellQuotePath(envB64) + " | base64 -d > " + dirExpr + "/.env"
+	}
 	output, commandErr := m.runDockerShell(sessionID, command, dockerActionTimeout)
 	if commandErr != nil {
 		return dockerResult(false, dockerErrorCode(output, commandErr), dockerErrorMessage(output, commandErr), isChannelOpenUnavailableError(commandErr))
@@ -1162,8 +1287,8 @@ func (m *SSHManager) dockerComposeSave(sessionID string, params map[string]inter
 	return dockerResult(true, "", "", false)
 }
 
-func composeShellCommand(name string, action string, extra string) string {
-	return "LC_ALL=C docker compose -p " + shellQuotePath(name) + " -f " + composeProjectFile(name) + " " + action + extra
+func composeShellCommand(dirExpr string, name string, action string, extra string) string {
+	return "cd " + dirExpr + " && LC_ALL=C docker compose -p " + shellQuotePath(name) + " " + action + extra
 }
 
 func (m *SSHManager) dockerComposeUp(sessionID string, params map[string]interface{}) map[string]interface{} {
@@ -1171,11 +1296,15 @@ func (m *SSHManager) dockerComposeUp(sessionID string, params map[string]interfa
 	if err != nil {
 		return dockerFailure(err)
 	}
+	dirExpr, err := composeDirExpr(params, name)
+	if err != nil {
+		return dockerFailure(err)
+	}
 	extra := ""
 	if dockerParamBool(params, "forcePull") {
 		extra = " --pull always"
 	}
-	command := composeShellCommand(name, "up", " -d"+extra)
+	command := composeShellCommand(dirExpr, name, "up", " -d"+extra)
 	output, commandErr := m.runDockerShell(sessionID, command, dockerComposeTimeout)
 	if commandErr != nil {
 		return dockerResult(false, dockerErrorCode(output, commandErr), dockerErrorMessage(output, commandErr), isChannelOpenUnavailableError(commandErr))
@@ -1190,7 +1319,11 @@ func (m *SSHManager) dockerComposeDown(sessionID string, params map[string]inter
 	if err != nil {
 		return dockerFailure(err)
 	}
-	output, commandErr := m.runDockerShell(sessionID, composeShellCommand(name, "down", ""), dockerComposeTimeout)
+	dirExpr, err := composeDirExpr(params, name)
+	if err != nil {
+		return dockerFailure(err)
+	}
+	output, commandErr := m.runDockerShell(sessionID, composeShellCommand(dirExpr, name, "down", ""), dockerComposeTimeout)
 	if commandErr != nil {
 		return dockerResult(false, dockerErrorCode(output, commandErr), dockerErrorMessage(output, commandErr), isChannelOpenUnavailableError(commandErr))
 	}
@@ -1204,13 +1337,58 @@ func (m *SSHManager) dockerComposeRemove(sessionID string, params map[string]int
 	if err != nil {
 		return dockerFailure(err)
 	}
-	// down 失败（例如从未启动）不阻塞目录清理。
-	_, _ = m.runDockerShell(sessionID, composeShellCommand(name, "down", ""), dockerComposeTimeout)
-	output, commandErr := m.runDockerShell(sessionID, "rm -rf "+composeProjectDir(name), dockerActionTimeout)
+	dir := dockerParamString(params, "dir")
+	dirExpr, err := composeDirExpr(params, name)
+	if err != nil {
+		return dockerFailure(err)
+	}
+	// down 失败（例如从未启动）不阻塞托管目录清理；外部项目要如实返回 down 结果。
+	downOutput, downErr := m.runDockerShell(sessionID, composeShellCommand(dirExpr, name, "down", ""), dockerComposeTimeout)
+	if !isManagedComposeDir(dir) {
+		if downErr != nil {
+			return dockerResult(false, dockerErrorCode(downOutput, downErr), dockerErrorMessage(downOutput, downErr), isChannelOpenUnavailableError(downErr))
+		}
+		result := dockerResult(true, "", "", false)
+		result["output"] = "外部项目仅执行 docker compose down，未删除文件"
+		return result
+	}
+	output, commandErr := m.runDockerShell(sessionID, "rm -rf "+dirExpr, dockerActionTimeout)
 	if commandErr != nil {
 		return dockerResult(false, dockerErrorCode(output, commandErr), dockerErrorMessage(output, commandErr), isChannelOpenUnavailableError(commandErr))
 	}
 	return dockerResult(true, "", "", false)
+}
+
+// dockerComposeBrowse 列出远程目录下的子目录，供目录选择器使用。
+func (m *SSHManager) dockerComposeBrowse(sessionID string, params map[string]interface{}) map[string]interface{} {
+	dirValue := dockerParamString(params, "path")
+	if dirValue == "" {
+		dirValue = "~"
+	}
+	dirExpr, err := composePathExpr(dirValue)
+	if err != nil {
+		return dockerFailure(err)
+	}
+	output, commandErr := m.runDockerShell(sessionID, "LC_ALL=C ls -1Ap "+dirExpr, dockerListTimeout)
+	if commandErr != nil {
+		return dockerResult(false, dockerErrorCode(output, commandErr), dockerErrorMessage(output, commandErr), isChannelOpenUnavailableError(commandErr))
+	}
+	items := make([]interface{}, 0)
+	for _, line := range strings.Split(output, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || !strings.HasSuffix(line, "/") {
+			continue
+		}
+		name := strings.TrimSuffix(line, "/")
+		if name == "" || name == "." || name == ".." {
+			continue
+		}
+		items = append(items, map[string]interface{}{"Name": name, "IsDir": true})
+	}
+	result := dockerResult(true, "", "", false)
+	result["items"] = items
+	result["path"] = dirValue
+	return result
 }
 
 func dockerSpecFromParams(raw interface{}) (DockerContainerSpec, error) {

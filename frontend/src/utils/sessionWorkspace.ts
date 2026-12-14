@@ -253,10 +253,10 @@ export function getTerminalTabDoubleClickAction(): string {
 }
 
 
-export type WorkspaceContentTab = 'terminal' | 'files' | 'process' | 'network' | 'history';
+export type WorkspaceContentTab = 'terminal' | 'files' | 'process' | 'network' | 'history' | 'docker';
 
 export function normalizeWorkspaceContentTab(value: unknown): WorkspaceContentTab {
-  return value === 'files' || value === 'process' || value === 'network' || value === 'history'
+  return value === 'files' || value === 'process' || value === 'network' || value === 'history' || value === 'docker'
     ? value
     : 'terminal';
 }

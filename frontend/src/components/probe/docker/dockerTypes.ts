@@ -12,6 +12,17 @@ export interface DockerPayload {
   content?: string;
   env?: string;
   path?: string;
+  mirrors?: string[];
+  proxy?: Record<string, string>;
+  proxyConfigFiles?: string[];
+  unitFile?: string;
+  dropInFiles?: string[];
+  daemonJson?: string;
+  systemdEnvironment?: string;
+  isRoot?: boolean;
+  count?: number;
+  page?: number;
+  pageSize?: number;
 }
 
 export interface DockerContainerRow {
@@ -22,6 +33,19 @@ export interface DockerContainerRow {
   Status?: string;
   Ports?: string;
   CreatedAt?: string;
+  Labels?: string;
+}
+
+export interface DockerContainerStats {
+  ID?: string;
+  Container?: string;
+  Name?: string;
+  CPUPerc?: string;
+  MemUsage?: string;
+  MemPerc?: string;
+  NetIO?: string;
+  BlockIO?: string;
+  PIDs?: string;
 }
 
 export interface DockerImageRow {
@@ -30,6 +54,13 @@ export interface DockerImageRow {
   Tag?: string;
   Size?: string;
   CreatedAt?: string;
+}
+
+export interface DockerNetworkAttachment {
+  Name?: string;
+  IPv4Address?: string;
+  IPv6Address?: string;
+  MacAddress?: string;
 }
 
 export interface DockerNetworkRow {
@@ -44,6 +75,7 @@ export interface DockerNetworkRow {
   IPAM?: { Config?: Array<{ Subnet?: string; Gateway?: string; IPRange?: string }> };
   Labels?: Record<string, string>;
   Options?: Record<string, string>;
+  Containers?: Record<string, DockerNetworkAttachment>;
 }
 
 export interface DockerVolumeRow {
@@ -62,6 +94,7 @@ export interface DockerComposeRow {
   Status?: string;
   ConfigFiles?: string;
   CreatedAt?: number;
+  Managed?: boolean;
 }
 
 export interface DockerKeyValueRow {
@@ -166,6 +199,37 @@ export function dockerContainerName(row: DockerContainerRow): string {
   return String(row.Names || '').replace(/^\//, '') || String(row.ID || '').slice(0, 12);
 }
 
+// compose 项目名来自 docker ps 的 Labels（逗号分隔的 key=value）。
+export function dockerContainerProject(row: DockerContainerRow): string {
+  const labels = String(row.Labels || '');
+  const match = labels.match(/(?:^|,)com\.docker\.compose\.project=([^,]+)/);
+  return match ? match[1] : '';
+}
+
+// docker stats 的 NetIO 形如 "1.2kB / 3.4kB"（接收 / 发送）。
+export function dockerStatsNetIO(value?: string): { rx: string; tx: string } {
+  const [rx = '', tx = ''] = String(value || '').split('/').map((part) => part.trim());
+  return { rx, tx };
+}
+
+export function indexDockerStats(items: DockerContainerStats[]): Map<string, DockerContainerStats> {
+  const index = new Map<string, DockerContainerStats>();
+  items.forEach((item) => {
+    const shortId = String(item.ID || item.Container || '').slice(0, 12);
+    if (shortId) index.set(shortId, item);
+    const name = String(item.Name || '').trim();
+    if (name) index.set(name, item);
+  });
+  return index;
+}
+
+export function dockerStatsForContainer(
+  row: DockerContainerRow,
+  index: Map<string, DockerContainerStats>,
+): DockerContainerStats | undefined {
+  return index.get(String(row.ID || '').slice(0, 12)) || index.get(dockerContainerName(row));
+}
+
 export function dockerImageRef(row: DockerImageRow): string {
   const repository = String(row.Repository || '');
   const tag = String(row.Tag || '');
@@ -183,6 +247,25 @@ export function dockerNetworkSubnet(row: DockerNetworkRow): string {
 export function dockerNetworkGateway(row: DockerNetworkRow): string {
   const list = row.IPAM?.Config || [];
   return list.map((item) => String(item.Gateway || '')).filter(Boolean).join(', ') || '-';
+}
+
+export function dockerComposeDir(row: DockerComposeRow): string {
+  return String(row.Path || '').replace(/\/+$/, '');
+}
+
+// 项目真正的 compose 文件：优先使用 docker compose ls 报告的 ConfigFiles。
+export function dockerComposeConfigFile(row: DockerComposeRow): string {
+  const first = String(row.ConfigFiles || '').split(',').map((item) => item.trim()).find(Boolean);
+  if (first) return first;
+  const dir = dockerComposeDir(row);
+  return dir ? `${dir}/docker-compose.yml` : '';
+}
+
+// 托管项目由本应用创建，可安全删除目录；外部项目只停止不删文件。
+export function isManagedDockerCompose(row: DockerComposeRow): boolean {
+  if (typeof row.Managed === 'boolean') return row.Managed;
+  const dir = dockerComposeDir(row);
+  return !dir || dir.startsWith('$HOME/.lumeterm/docker/compose') || dir.startsWith('~/.lumeterm/docker/compose');
 }
 
 export function formatDockerTime(value: string | number | undefined): string {

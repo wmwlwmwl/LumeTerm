@@ -1,10 +1,9 @@
-import { Plus, RefreshCw, Trash2 } from 'lucide-react';
+import { ChevronRight, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { useState } from 'react';
-import { t } from '../../../i18n.ts';
+import { t, tLoose } from '../../../i18n.ts';
 import { Button, Modal, Select, Switch } from '../../ui';
 import { alertDockerError, confirmDockerAction } from './dockerDialog.ts';
 import { runDockerOperation } from './dockerApi.ts';
-import { DockerTable } from './DockerTable.tsx';
 import DockerKeyValueEditor from './DockerKeyValueEditor.tsx';
 import { useDockerList } from './useDockerList.ts';
 import {
@@ -37,6 +36,24 @@ export default function DockerNetworksTab({ sessionId }: { sessionId: string }) 
   const [attachable, setAttachable] = useState(false);
   const [labels, setLabels] = useState<DockerKeyValueRow[]>([]);
   const [options, setOptions] = useState<DockerKeyValueRow[]>([]);
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
+
+  const toggleExpanded = (key: string) => {
+    setExpanded((current) => {
+      const next = new Set(current);
+      if (next.has(key)) {
+        next.delete(key);
+      } else {
+        next.add(key);
+      }
+      return next;
+    });
+  };
+
+  const networkContainerNames = (row: DockerNetworkRow): string[] => Object.values(row.Containers || {})
+    .map((item) => String(item?.Name || ''))
+    .filter(Boolean)
+    .sort();
 
   const run = async (action: string, params: Record<string, unknown>, confirmMessage?: string): Promise<boolean> => {
     if (confirmMessage && !(await confirmDockerAction(confirmMessage))) {
@@ -102,43 +119,104 @@ export default function DockerNetworksTab({ sessionId }: { sessionId: string }) 
           <RefreshCw size={13} /> {t('刷新')}
         </Button>
         <Button size="sm" variant="primary" onClick={() => setCreateOpen(true)} disabled={busy}>
-          <Plus size={13} /> {t('创建网络')}
+          <Plus size={13} /> {tLoose('新增网络')}
         </Button>
         <Button
           size="sm"
-          variant="danger"
+          variant="ghost"
+          title={tLoose('清理未使用的网络')}
+          aria-label={tLoose('清理未使用的网络')}
           disabled={busy || rows.length === 0}
           onClick={() => void run('network.prune', {}, t('确定清理未使用的网络吗？'))}
         >
-          <Trash2 size={13} /> {t('清理网络')}
+          <Trash2 size={13} />
         </Button>
       </div>
-      <DockerTable
-        columns={[
-          { key: 'name', title: t('名称'), render: (row) => row.Name || '-' },
-          { key: 'driver', title: t('驱动'), render: (row) => row.Driver || '-' },
-          { key: 'scope', title: t('作用域'), render: (row) => row.Scope || '-' },
-          { key: 'subnet', title: t('子网'), render: (row) => dockerNetworkSubnet(row) },
-          { key: 'gateway', title: t('网关'), render: (row) => dockerNetworkGateway(row) },
-          { key: 'created', title: t('创建时间'), render: (row) => formatDockerTime(row.Created) },
-        ]}
-        rows={rows}
-        rowKey={(row) => String(row.Id || row.Name || '')}
-        loading={loading}
-        error={error}
-        emptyText={t('网络列表为空')}
-        onRetry={() => void reload()}
-        actions={(row) => (
-          <Button
-            size="sm"
-            variant="danger"
-            disabled={busy || BUILTIN_NETWORKS.has(String(row.Name || ''))}
-            onClick={() => void run('network.remove', { id: row.Id }, t('确定删除网络 {name} 吗？', { name: row.Name || '' }))}
-          >
-            {t('删除')}
-          </Button>
-        )}
-      />
+      {!loading && !error && rows.length > 0 ? (
+        <div className="docker-network-head" aria-hidden="true">
+          <span />
+          <span>{t('网络名称')}</span>
+          <span>{tLoose('驱动程序')}</span>
+          <span>{tLoose('关联容器数量')}</span>
+          <span />
+        </div>
+      ) : null}
+      {loading ? (
+        <div className="docker-state">{t('加载中...')}</div>
+      ) : error ? (
+        <div className="docker-state docker-state-error">
+          <div className="docker-error-text">{error}</div>
+          <Button size="sm" onClick={() => void reload()}>{t('刷新')}</Button>
+        </div>
+      ) : rows.length === 0 ? (
+        <div className="docker-state">{t('网络列表为空')}</div>
+      ) : (
+        <div className="docker-network-list">
+          {rows.map((row) => {
+            const key = String(row.Id || row.Name || '');
+            const isOpen = expanded.has(key);
+            const names = networkContainerNames(row);
+            const canDelete = !BUILTIN_NETWORKS.has(String(row.Name || ''));
+            return (
+              <div className={`docker-network-row${isOpen ? ' open' : ''}`} key={key}>
+                <div
+                  className="docker-network-summary"
+                  role="button"
+                  tabIndex={0}
+                  aria-expanded={isOpen}
+                  onClick={() => toggleExpanded(key)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter' || event.key === ' ') {
+                      event.preventDefault();
+                      toggleExpanded(key);
+                    }
+                  }}
+                >
+                  <ChevronRight size={14} className={`docker-network-chevron${isOpen ? ' open' : ''}`} />
+                  <span className="docker-network-name" title={String(row.Name || '')}>{row.Name || '-'}</span>
+                  <span className="docker-network-driver">{row.Driver || '-'}</span>
+                  <span className="docker-network-count">{names.length}</span>
+                  <span className="docker-network-actions" onClick={(event) => event.stopPropagation()}>
+                    {canDelete ? (
+                      <button
+                        type="button"
+                        className="docker-icon-btn docker-icon-btn-danger"
+                        title={tLoose('删除网络')}
+                        aria-label={tLoose('删除网络')}
+                        disabled={busy}
+                        onClick={() => void run('network.remove', { id: row.Id }, t('确定删除网络 {name} 吗？', { name: row.Name || '' }))}
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    ) : null}
+                  </span>
+                </div>
+                {isOpen ? (
+                  <div className="docker-network-detail">
+                    <div className="docker-network-detail-row">
+                      <span className="docker-network-detail-label">{t('容器')}</span>
+                      <div className="docker-network-chips">
+                        {names.length === 0 ? <span className="docker-hint">{tLoose('无关联容器')}</span> : names.map((name) => <span className="docker-chip" key={name}>{name}</span>)}
+                      </div>
+                    </div>
+                    <div className="docker-network-detail-meta">
+                      <span>{t('子网')}: {dockerNetworkSubnet(row)}</span>
+                      <span>{t('网关')}: {dockerNetworkGateway(row)}</span>
+                      <span>{t('作用域')}: {row.Scope || '-'}</span>
+                      <span>{t('创建时间')}: {formatDockerTime(row.Created)}</span>
+                      {row.Internal ? <span>{t('内部网络')}</span> : null}
+                      {row.Attachable ? <span>{t('可连接')}</span> : null}
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+            );
+          })}
+        </div>
+      )}
+      <div className="docker-container-footer">
+        <span>{tLoose('共 {count} 项', { count: rows.length })}</span>
+      </div>
       <Modal
         open={createOpen}
         onClose={() => setCreateOpen(false)}

@@ -21,6 +21,22 @@ export function runDockerOperation(sessionId: string, action: string, params: Re
   return invoke(AppGo.DockerOperation(sessionId, action, params));
 }
 
-export function readDockerCompose(sessionId: string, name: string): Promise<DockerPayload> {
-  return invoke(AppGo.ReadDockerCompose(sessionId, name));
+export function readDockerCompose(sessionId: string, filePath: string): Promise<DockerPayload> {
+  return invoke(AppGo.ReadDockerCompose(sessionId, filePath));
+}
+
+export function browseDockerPath(sessionId: string, path: string): Promise<DockerPayload> {
+  return invoke(AppGo.DockerOperation(sessionId, 'compose.browse', { path }));
+}
+
+export function searchDockerHub(query: string, page: number): Promise<DockerPayload> {
+  return invoke(AppGo.SearchDockerHub(query, page));
+}
+
+export function listPopularDockerHub(page: number): Promise<DockerPayload> {
+  return invoke(AppGo.ListPopularDockerHub(page));
+}
+
+export function fetchDockerStats(sessionId: string): Promise<DockerPayload> {
+  return invoke(AppGo.DockerOperation(sessionId, 'container.stats', {}));
 }

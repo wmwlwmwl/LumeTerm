@@ -1,18 +1,20 @@
-import { Container, Database, Image as ImageIcon, Network, ScrollText } from 'lucide-react';
+import { Container, Database, Globe, Image as ImageIcon, Network, ScrollText } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { t } from '../../i18n.ts';
+import { t, tLoose } from '../../i18n.ts';
 import DockerComposeTab from './docker/DockerComposeTab.tsx';
 import DockerContainersTab from './docker/DockerContainersTab.tsx';
 import DockerImagesTab from './docker/DockerImagesTab.tsx';
 import DockerNetworksTab from './docker/DockerNetworksTab.tsx';
+import DockerRegistryTab from './docker/DockerRegistryTab.tsx';
 import DockerVolumesTab from './docker/DockerVolumesTab.tsx';
 
-type DockerTab = 'containers' | 'compose' | 'images' | 'networks' | 'volumes';
+type DockerTab = 'containers' | 'compose' | 'images' | 'registry' | 'networks' | 'volumes';
 
 const DOCKER_TABS = [
   { id: 'containers', label: '容器', icon: <Container size={13} /> },
-  { id: 'compose', label: '编排', icon: <ScrollText size={13} /> },
-  { id: 'images', label: '镜像', icon: <ImageIcon size={13} /> },
+  { id: 'compose', label: 'Compose', icon: <ScrollText size={13} /> },
+  { id: 'images', label: '本地镜像', icon: <ImageIcon size={13} /> },
+  { id: 'registry', label: '镜像仓库', icon: <Globe size={13} /> },
   { id: 'networks', label: '网络', icon: <Network size={13} /> },
   { id: 'volumes', label: '卷', icon: <Database size={13} /> },
 ] as const;
@@ -37,7 +39,7 @@ export default function DockerPage({
   }, [sessionId]);
 
   return (
-    <div className="probe-docker-panel">
+    <div className="docker-page">
       <div
         className="probe-extension-subtabs"
         role="tablist"
@@ -59,7 +61,7 @@ export default function DockerPage({
             onClick={() => setActiveTab(item.id)}
           >
             {item.icon}
-            {t(item.label)}
+            {tLoose(item.label)}
           </button>
         ))}
       </div>
@@ -71,6 +73,7 @@ export default function DockerPage({
             {activeTab === 'containers' ? <DockerContainersTab key={sessionId} sessionId={sessionId} onOpenContainerTerminal={onOpenContainerTerminal} addToast={addToast} /> : null}
             {activeTab === 'compose' ? <DockerComposeTab key={sessionId} sessionId={sessionId} /> : null}
             {activeTab === 'images' ? <DockerImagesTab key={sessionId} sessionId={sessionId} /> : null}
+            {activeTab === 'registry' ? <DockerRegistryTab key={sessionId} sessionId={sessionId} addToast={addToast} /> : null}
             {activeTab === 'networks' ? <DockerNetworksTab key={sessionId} sessionId={sessionId} /> : null}
             {activeTab === 'volumes' ? <DockerVolumesTab key={sessionId} sessionId={sessionId} /> : null}
           </>

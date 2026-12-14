@@ -188,6 +188,141 @@ func TestBuildDockerComposeItems(t *testing.T) {
 	}
 }
 
+func TestBuildDockerComposeItemsExternal(t *testing.T) {
+	status := indexComposeStatus([]map[string]interface{}{
+		{"Name": "blog", "Status": "running(2)", "ConfigFiles": "/x/blog/docker-compose.yml"},
+		{"Name": "ext", "Status": "exited(1)", "ConfigFiles": "/opt/stack/compose.yaml"},
+	})
+	items := buildDockerComposeItems("blog\t1700000000\n", status)
+	if len(items) != 2 {
+		t.Fatalf("buildDockerComposeItems len = %d", len(items))
+	}
+	if items[0]["Managed"] != true {
+		t.Fatalf("managed item flag missing: %#v", items[0])
+	}
+	if items[1]["Name"] != "ext" || items[1]["Path"] != "/opt/stack" || items[1]["Managed"] != false {
+		t.Fatalf("unexpected external item: %#v", items[1])
+	}
+}
+
+func TestIsManagedComposeDir(t *testing.T) {
+	managed := []string{
+		"",
+		"$HOME/.lumeterm/docker/compose/blog",
+		"~/.lumeterm/docker/compose/blog/",
+		"$HOME/.lumeterm/docker/compose/a/b",
+	}
+	for _, dir := range managed {
+		if !isManagedComposeDir(dir) {
+			t.Fatalf("isManagedComposeDir(%q) = false, want true", dir)
+		}
+	}
+	notManaged := []string{
+		"$HOME/.lumeterm/docker/compose",
+		"~/.lumeterm/docker/compose",
+		"$HOME/.lumeterm/docker/compose-evil",
+		"/opt/stack",
+		"~/other",
+	}
+	for _, dir := range notManaged {
+		if isManagedComposeDir(dir) {
+			t.Fatalf("isManagedComposeDir(%q) = true, want false", dir)
+		}
+	}
+}
+
+func TestMergeDockerDaemonMirrors(t *testing.T) {
+	updated, err := mergeDockerDaemonMirrors(`{"log-driver":"json-file","registry-mirrors":["https://old"]}`, []string{"https://new"})
+	if err != nil {
+		t.Fatalf("mergeDockerDaemonMirrors error: %v", err)
+	}
+	if !strings.Contains(updated, `"log-driver": "json-file"`) || !strings.Contains(updated, `"https://new"`) || strings.Contains(updated, `"https://old"`) {
+		t.Fatalf("unexpected merged daemon.json: %s", updated)
+	}
+	cleared, err := mergeDockerDaemonMirrors(updated, nil)
+	if err != nil || strings.Contains(cleared, "registry-mirrors") {
+		t.Fatalf("clear mirrors = %q, %v", cleared, err)
+	}
+	fresh, err := mergeDockerDaemonMirrors("", []string{"https://mirror"})
+	if err != nil || !strings.Contains(fresh, "registry-mirrors") {
+		t.Fatalf("fresh daemon.json = %q, %v", fresh, err)
+	}
+	if _, err := mergeDockerDaemonMirrors("{broken", nil); err == nil {
+		t.Fatal("mergeDockerDaemonMirrors expected error for invalid JSON")
+	}
+}
+
+func TestBuildDockerProxyDropIn(t *testing.T) {
+	got := buildDockerProxyDropIn("http://10.0.0.2:7890", "http://10.0.0.2:7891", "localhost,127.0.0.1")
+	want := "[Service]\nEnvironment=\"HTTP_PROXY=http://10.0.0.2:7890\"\nEnvironment=\"HTTPS_PROXY=http://10.0.0.2:7891\"\nEnvironment=\"NO_PROXY=localhost,127.0.0.1\"\n"
+	if got != want {
+		t.Fatalf("buildDockerProxyDropIn = %q, want %q", got, want)
+	}
+	if got := buildDockerProxyDropIn("", "", ""); got != "" {
+		t.Fatalf("buildDockerProxyDropIn empty = %q", got)
+	}
+}
+
+func TestParseDockerProxyLines(t *testing.T) {
+	parsed := parseDockerProxyLines("HTTP_PROXY=http://a:1\nno_proxy=localhost,10.0.0.0/8\nPATH=/bin\n", nil)
+	if parsed["HTTP_PROXY"] != "http://a:1" || parsed["NO_PROXY"] != "localhost,10.0.0.0/8" {
+		t.Fatalf("parseDockerProxyLines = %#v", parsed)
+	}
+	if _, ok := parsed["PATH"]; ok {
+		t.Fatalf("parseDockerProxyLines should ignore PATH: %#v", parsed)
+	}
+}
+
+func TestParseSystemdEnvironment(t *testing.T) {
+	got := parseSystemdEnvironment(`HTTP_PROXY=http://a:1 "HTTPS_PROXY=http://b:2" NO_PROXY=localhost PATH=/bin`)
+	if got["HTTP_PROXY"] != "http://a:1" || got["HTTPS_PROXY"] != "http://b:2" || got["NO_PROXY"] != "localhost" {
+		t.Fatalf("parseSystemdEnvironment = %#v", got)
+	}
+	if _, ok := got["PATH"]; ok {
+		t.Fatalf("parseSystemdEnvironment should ignore PATH: %#v", got)
+	}
+}
+
+func TestParseDockerUnitInfo(t *testing.T) {
+	fragment, dropIns, environment := parseDockerUnitInfo("FragmentPath=/lib/systemd/system/docker.service\nDropInPaths=/etc/systemd/system/docker.service.d/proxy.conf /etc/systemd/system/docker.service.d/99-lumeterm-proxy.conf\nEnvironment=HTTP_PROXY=http://a:1\n")
+	if fragment != "/lib/systemd/system/docker.service" {
+		t.Fatalf("fragment = %q", fragment)
+	}
+	if len(dropIns) != 2 || dropIns[1] != "/etc/systemd/system/docker.service.d/99-lumeterm-proxy.conf" {
+		t.Fatalf("dropIns = %#v", dropIns)
+	}
+	if environment != "HTTP_PROXY=http://a:1" {
+		t.Fatalf("environment = %q", environment)
+	}
+}
+
+func TestComposePathExpr(t *testing.T) {
+	valid := map[string]string{
+		"/srv/app":      "'/srv/app'",
+		"/srv/app/../x": "'/srv/x'",
+		"~/docker":      `"$HOME/docker"`,
+		"$HOME/docker":  `"$HOME/docker"`,
+		"~":             `"$HOME"`,
+	}
+	for input, want := range valid {
+		got, err := composePathExpr(input)
+		if err != nil || got != want {
+			t.Fatalf("composePathExpr(%q) = %q, %v; want %q", input, got, err, want)
+		}
+	}
+	for _, input := range []string{"", "relative/path", "~/x\nrm -rf", "/x\x00y"} {
+		if _, err := composePathExpr(input); err == nil {
+			t.Fatalf("composePathExpr(%q) expected error", input)
+		}
+	}
+	// 路径里的 $ 与反引号必须被转义，不能发生命令替换。
+	got, err := composePathExpr("~/a$(id)`id`")
+	want := "\"$HOME/a\\$(id)\\`id\\`\""
+	if err != nil || got != want {
+		t.Fatalf("composePathExpr injection = %q, %v; want %q", got, err, want)
+	}
+}
+
 func TestDockerListArgs(t *testing.T) {
 	cases := map[string][]string{
 		"containers": {"ps", "-a", "--format", "{{json .}}"},

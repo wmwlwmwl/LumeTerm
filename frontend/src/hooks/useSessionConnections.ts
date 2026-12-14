@@ -388,11 +388,11 @@ export default function useSessionConnections(deps: UseSessionConnectionsDeps): 
     const tab = normalizeWorkspaceContentTab(lastContentTabRef.current[sessionId] || 'terminal');
     // 文件管理器已停靠时，files 页签不可用，回落终端
     if (tab === 'files' && fileManagerPosition !== 'tab') return 'terminal';
-    // 串口会话不支持文件管理/进程/网络（无 SFTP/probe），回落终端
+    // 串口会话不支持文件管理/进程/网络/Docker（无 SFTP/probe），回落终端
     const sess = sessionsRef.current.find((s) => s.id === sessionId);
-    if (sess?.isSerial && (tab === 'files' || tab === 'process' || tab === 'network')) return 'terminal';
-    // PowerShell/CMD 无 probe 后端，进程/网络监控不可用（文件管理仍可用），回落终端
-    if (isUnsupportedMonitorSession(sess) && (tab === 'process' || tab === 'network')) return 'terminal';
+    if (sess?.isSerial && (tab === 'files' || tab === 'process' || tab === 'network' || tab === 'docker')) return 'terminal';
+    // PowerShell/CMD 无 probe 后端，进程/网络监控/Docker 不可用（文件管理仍可用），回落终端
+    if (isUnsupportedMonitorSession(sess) && (tab === 'process' || tab === 'network' || tab === 'docker')) return 'terminal';
     return tab;
   }, [fileManagerPosition]);
 
