@@ -24,6 +24,7 @@ export default function DockerRegistrySettingsModal({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [mirrorsText, setMirrorsText] = useState('');
+  const [mirrorsKnown, setMirrorsKnown] = useState(true);
   const [httpProxy, setHttpProxy] = useState('');
   const [httpsProxy, setHttpsProxy] = useState('');
   const [noProxy, setNoProxy] = useState('');
@@ -43,6 +44,7 @@ export default function DockerRegistrySettingsModal({
       return;
     }
     setMirrorsText((payload.mirrors || []).join('\n'));
+    setMirrorsKnown(payload.mirrorsKnown !== false);
     setHttpProxy(String(payload.proxy?.HTTP_PROXY || ''));
     setHttpsProxy(String(payload.proxy?.HTTPS_PROXY || ''));
     setNoProxy(String(payload.proxy?.NO_PROXY || ''));
@@ -60,13 +62,17 @@ export default function DockerRegistrySettingsModal({
     const confirmed = await confirmDockerAction(t('保存后会重启 Docker 服务，正在运行的容器可能被重启或停止，继续吗？'));
     if (!confirmed) return;
     setSaving(true);
-    const payload: DockerPayload = await runDockerOperation(sessionId, 'registry.save', {
-      mirrors: mirrorList,
+    const params: Record<string, unknown> = {
       httpProxy: httpProxy.trim(),
       httpsProxy: httpsProxy.trim(),
       noProxy: noProxy.trim(),
       restart: true,
-    });
+    };
+    // 镜像源读不到时它是“未知”而非空列表：只改代理就不要把未知值当空值写回。
+    if (mirrorsKnown || mirrorList.length > 0) {
+      params.mirrors = mirrorList;
+    }
+    const payload: DockerPayload = await runDockerOperation(sessionId, 'registry.save', params);
     setSaving(false);
     if (!payload.success) {
       await alertDockerError(dockerPayloadMessage(payload));

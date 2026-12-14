@@ -25,7 +25,7 @@ export default function DockerComposeTab({ sessionId }: { sessionId: string }) {
   const [query, setQuery] = useState('');
   const [busy, setBusy] = useState('');
   const [formOpen, setFormOpen] = useState(false);
-  const [detail, setDetail] = useState<{ name: string; path: string; configFile: string; managed: boolean; status: string; tab: 'containers' | 'yaml' } | null>(null);
+  const [detail, setDetail] = useState<{ name: string; path: string; configFile: string; configFiles: string; managed: boolean; status: string; tab: 'containers' | 'yaml' } | null>(null);
 
   const loadContainers = useCallback(async () => {
     if (!sessionId) return;
@@ -96,31 +96,33 @@ export default function DockerComposeTab({ sessionId }: { sessionId: string }) {
         {filteredRows.map((row) => {
           const name = String(row.Name || '');
           const dir = dockerComposeDir(row);
+          const configFiles = String(row.ConfigFiles || '');
           const managed = isManagedDockerCompose(row);
           const openDetail = (tab: 'containers' | 'yaml') => setDetail({
             name,
             path: dir,
             configFile: dockerComposeConfigFile(row),
+            configFiles,
             managed,
             status: String(row.Status || ''),
             tab,
           });
           return (
             <DockerComposeCard
-              key={name}
+              key={`${name}|${dir}`}
               row={row}
               containers={containersByProject.get(name) || []}
               busy={Boolean(busy) && busy.endsWith(`:${name}`)}
               onOpen={() => openDetail('containers')}
               onEdit={() => openDetail('yaml')}
-              onStart={() => { void run('compose.up', { name, dir, forcePull: false }); }}
-              onStop={() => { void run('compose.down', { name, dir }, t('停止项目 {name}？', { name })); }}
-              onForcePull={() => { void run('compose.up', { name, dir, forcePull: true }, t('强制拉取镜像并启动项目 {name}？', { name })); }}
+              onStart={() => { void run('compose.up', { name, dir, configFiles, forcePull: false }); }}
+              onStop={() => { void run('compose.down', { name, dir, configFiles }, t('停止项目 {name}？', { name })); }}
+              onForcePull={() => { void run('compose.up', { name, dir, configFiles, forcePull: true }, t('强制拉取镜像并启动项目 {name}？', { name })); }}
               onDelete={() => {
                 const confirmMessage = managed
                   ? t('确定删除项目 {name} 吗？', { name })
                   : t('确定停止外部项目 {name} 吗？不会删除文件', { name });
-                void run('compose.remove', { name, dir }, confirmMessage).then((ok) => {
+                void run('compose.remove', { name, dir, configFiles }, confirmMessage).then((ok) => {
                   if (ok && detail?.name === name) setDetail(null);
                 });
               }}
@@ -161,6 +163,7 @@ export default function DockerComposeTab({ sessionId }: { sessionId: string }) {
         projectName={detail?.name || ''}
         path={detail?.path}
         configFile={detail?.configFile}
+        configFiles={detail?.configFiles}
         managed={detail?.managed}
         status={detail?.status}
         open={Boolean(detail)}

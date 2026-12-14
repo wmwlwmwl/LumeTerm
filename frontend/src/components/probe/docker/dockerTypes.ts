@@ -13,6 +13,7 @@ export interface DockerPayload {
   env?: string;
   path?: string;
   mirrors?: string[];
+  mirrorsKnown?: boolean;
   proxy?: Record<string, string>;
   proxyConfigFiles?: string[];
   unitFile?: string;
@@ -106,6 +107,8 @@ export interface DockerPortRow {
   Host: string;
   Container: string;
   Protocol: string;
+  // 编辑回填时保留绑定地址，避免 127.0.0.1 的端口被重建到 0.0.0.0。
+  HostIP: string;
 }
 
 export interface DockerMountRow {

@@ -61,7 +61,8 @@ export default function DockerContainerCard({
   const project = dockerContainerProject(row);
   const net = dockerStatsNetIO(stats?.NetIO);
   const exitMatch = String(row.Status || '').match(/Exited\s*\((\d+)\)/i);
-  const exitCode = exitMatch ? exitMatch[1] : '';
+  // Exited (0) 是正常退出，字符串 '0' 也是真值，必须显式排除。
+  const exitCode = exitMatch && exitMatch[1] !== '0' ? exitMatch[1] : '';
 
   const primary = running
     ? { label: t('停止'), icon: <Square size={13} />, action: 'container.stop', danger: true }
@@ -108,8 +109,8 @@ export default function DockerContainerCard({
             <>
               <span>{t('内存')}: {stats.MemUsage || '-'}</span>
               <span>CPU: {stats.CPUPerc || '-'}</span>
-              <span className="docker-net-rx">↑ {net.rx || '-'}</span>
-              <span className="docker-net-tx">↓ {net.tx || '-'}</span>
+              <span className="docker-net-rx">↓ {net.rx || '-'}</span>
+              <span className="docker-net-tx">↑ {net.tx || '-'}</span>
             </>
           ) : null}
           {!running && exitCode ? (

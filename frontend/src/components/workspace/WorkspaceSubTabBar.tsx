@@ -301,10 +301,11 @@ export default function WorkspaceSubTabBar({
               </button>
             </Tiptop>
           )}
-          {activeSession?.isSerial || isUnsupportedMonitorSession(activeSession) ? null : (
+          {activeSession?.isSerial || activeSession?.isLocal || isUnsupportedMonitorSession(activeSession) ? null : (
             <Tiptop text={terminalToolbarIconOnly ? t('Docker') : null} placement="bottom">
               <button
                 className={`${TERMINAL_TAB_TOOL_BTN} terminal-tool-btn ${contentTab === 'docker' ? 'active' : ''}`}
+                aria-label={t('Docker')}
                 onClick={() => setContentTab(contentTab === 'docker' ? 'terminal' : 'docker')}
               >
                 <DockerLogo size={15} />

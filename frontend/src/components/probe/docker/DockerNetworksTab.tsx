@@ -98,9 +98,10 @@ export default function DockerNetworksTab({ sessionId }: { sessionId: string }) 
       ipv4Gateway,
       ipv4Range,
       ipv6,
-      ipv6Subnet,
-      ipv6Gateway,
-      ipv6Range,
+      // 关闭 IPv6 后隐藏的输入框不应继续提交。
+      ipv6Subnet: ipv6 ? ipv6Subnet : '',
+      ipv6Gateway: ipv6 ? ipv6Gateway : '',
+      ipv6Range: ipv6 ? ipv6Range : '',
       internal,
       attachable,
       labels,

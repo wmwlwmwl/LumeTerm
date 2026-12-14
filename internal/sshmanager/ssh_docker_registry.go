@@ -18,8 +18,8 @@ const (
 	dockerDaemonConfig    = "/etc/docker/daemon.json"
 	dockerProxyDropInDir  = "/etc/systemd/system/docker.service.d"
 	// zz- 前缀保证在 systemd drop-in 里排最后，覆盖用户已有的 proxy.conf 等同名变量。
-	dockerProxyDropIn     = "/etc/systemd/system/docker.service.d/zz-lumeterm-proxy.conf"
-	dockerServiceUnit     = "docker.service"
+	dockerProxyDropIn = "/etc/systemd/system/docker.service.d/zz-lumeterm-proxy.conf"
+	dockerServiceUnit = "docker.service"
 )
 
 var (
@@ -114,6 +114,10 @@ func mergeDockerDaemonMirrors(current string, mirrors []string) (string, error) 
 		if err := json.Unmarshal([]byte(trimmed), &config); err != nil {
 			return "", fmt.Errorf("daemon.json 不是合法 JSON，请先在服务器上修正")
 		}
+		if config == nil {
+			// JSON null 会解码成 nil map，直接赋值会 panic。
+			return "", fmt.Errorf("daemon.json 顶层必须是 JSON 对象，请先在服务器上修正")
+		}
 	}
 	if len(mirrors) == 0 {
 		delete(config, "registry-mirrors")
@@ -149,7 +153,7 @@ func buildDockerProxyDropIn(httpProxy string, httpsProxy string, noProxy string)
 func (m *SSHManager) dockerRegistryInfo(sessionID string) map[string]interface{} {
 	result := dockerResult(true, "", "", false)
 
-	daemonOutput, _ := m.runDockerShell(sessionID, "cat "+dockerDaemonConfig+" 2>/dev/null", dockerListTimeout)
+	daemonOutput, daemonErr := m.runDockerShell(sessionID, "cat "+dockerDaemonConfig+" 2>/dev/null", dockerListTimeout)
 	result["daemonJson"] = daemonOutput
 
 	// 优先用 docker info 的有效值；守护进程不可用时回落到 daemon.json。
@@ -160,9 +164,10 @@ func (m *SSHManager) dockerRegistryInfo(sessionID string) map[string]interface{}
 			loaded = true
 		}
 	}
-	if !loaded {
+	if !loaded && daemonErr == nil {
 		var daemonConfig map[string]interface{}
 		if json.Unmarshal([]byte(daemonOutput), &daemonConfig) == nil {
+			loaded = true
 			if list, ok := daemonConfig["registry-mirrors"].([]interface{}); ok {
 				for _, item := range list {
 					if value := strings.TrimSpace(toDockerString(item)); value != "" {
@@ -176,6 +181,8 @@ func (m *SSHManager) dockerRegistryInfo(sessionID string) map[string]interface{}
 		mirrors = []string{}
 	}
 	result["mirrors"] = mirrors
+	// 读不到并不等于没有：前端据此避免把“未知”当空列表保存。
+	result["mirrorsKnown"] = loaded
 
 	proxyEnv := map[string]string{}
 	procScript := `pid=$(pgrep -x dockerd | head -n1); if [ -n "$pid" ] && [ -r "/proc/$pid/environ" ]; then tr '\0' '\n' < "/proc/$pid/environ" | grep -iE '^(http_proxy|https_proxy|no_proxy)='; fi`
@@ -208,27 +215,18 @@ func (m *SSHManager) dockerRegistryInfo(sessionID string) map[string]interface{}
 }
 
 // dockerImageUpdates 逐个比对本地镜像与仓库最新 manifest，判断是否有新版本。
-// 优先用 buildx imagetools（直接给出 Digest），否则对 manifest 原始输出取 sha256。
+// 远端摘要只信 buildx imagetools；拿不到就标记 unknown，不能拿 CLI 输出哈希冒充注册表摘要。
 func (m *SSHManager) dockerImageUpdates(sessionID string) map[string]interface{} {
-	script := `hash_file() {
-  if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1
-  elif command -v shasum >/dev/null 2>&1; then shasum -a 256 "$1" | cut -d' ' -f1
-  elif command -v openssl >/dev/null 2>&1; then openssl dgst -sha256 "$1" | sed 's/.*= //'
-  fi
-}
-run_limit() {
+	script := `run_limit() {
   if command -v timeout >/dev/null 2>&1; then timeout 10 "$@"; else "$@"; fi
 }
-docker image ls --format '{{.Repository}}:{{.Tag}}' | while IFS= read -r ref; do
+images=$(docker image ls --format '{{.Repository}}:{{.Tag}}') || exit 1
+printf '%s\n' "$images" | while IFS= read -r ref; do
+  [ -n "$ref" ] || continue
   case "$ref" in *"<none>"*) continue ;; esac
   local_digests=$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$ref" 2>/dev/null)
   if [ -z "$local_digests" ]; then printf '%s\tunknown\n' "$ref"; continue; fi
   remote_digest=$(run_limit docker buildx imagetools inspect "$ref" 2>/dev/null | sed -n 's/^Digest: *//p' | head -n1)
-  if [ -z "$remote_digest" ]; then
-    tmp=$(mktemp)
-    if run_limit docker manifest inspect "$ref" > "$tmp" 2>/dev/null && [ -s "$tmp" ]; then remote_digest="sha256:$(hash_file "$tmp")"; fi
-    rm -f "$tmp"
-  fi
   if [ -z "$remote_digest" ]; then printf '%s\tunknown\n' "$ref"
   elif printf '%s\n' "$local_digests" | grep -Fq "@$remote_digest"; then printf '%s\tlatest\n' "$ref"
   else printf '%s\tupdate\n' "$ref"; fi
@@ -243,8 +241,12 @@ done`
 		items = append(items, map[string]interface{}{"ref": parts[0], "status": parts[1]})
 	}
 	if err != nil {
-		// 通道中断/超时时保留已完成的部分结果，并给出可读的原因。
-		message := dockerErrorMessage(output, err) + "\n检查可能因连接中断或超时提前结束，已完成的结果仍会显示。"
+		message := dockerErrorMessage(output, err)
+		if len(items) > 0 {
+			message += "\n检查因连接中断或超时提前结束，已完成的结果仍会显示。"
+		} else {
+			message += "\n检查因连接中断或超时提前结束，未取得任何结果。"
+		}
 		result := dockerResult(false, dockerErrorCode(output, err), message, isChannelOpenUnavailableError(err))
 		result["items"] = items
 		return result
@@ -298,15 +300,25 @@ func (m *SSHManager) dockerRegistrySave(sessionID string, params map[string]inte
 
 	command := "true"
 	if hasMirrors {
-		// 保存时用同权限读取，避免文件不可读时把原有配置覆盖成只剩加速源。
-		daemonOutput, _ := m.runDockerShell(sessionID, prefix+"cat "+dockerDaemonConfig+" 2>/dev/null", dockerListTimeout)
+		// 保存时用同权限读取，避免文件不可读时把原有配置覆盖成只剩加速源；
+		// 读取失败必须中止保存，不能把“未知”当成空配置。
+		// 整个探测都走同一权限，避免非 root 时 [ -f ] 判定不到只有 root 可读的配置。
+		daemonProbe := "sh -c 'if [ -f " + dockerDaemonConfig + " ]; then cat " + dockerDaemonConfig + "; else printf __LUMETERM_NO_DAEMON_JSON__; fi'"
+		daemonOutput, daemonErr := m.runDockerShell(sessionID, prefix+daemonProbe, dockerListTimeout)
+		if daemonErr != nil {
+			return dockerFailure(fmt.Errorf("读取 %s 失败，已取消保存: %v", dockerDaemonConfig, daemonErr))
+		}
+		daemonExists := strings.TrimSpace(daemonOutput) != "__LUMETERM_NO_DAEMON_JSON__"
+		if !daemonExists {
+			daemonOutput = ""
+		}
 		updated, err := mergeDockerDaemonMirrors(daemonOutput, mirrors)
 		if err != nil {
 			return dockerFailure(err)
 		}
 		encoded := base64.StdEncoding.EncodeToString([]byte(updated))
 		command += " && " + prefix + "mkdir -p /etc/docker"
-		if strings.TrimSpace(daemonOutput) != "" {
+		if daemonExists {
 			command += " && " + prefix + "cp -a " + dockerDaemonConfig + " " + dockerDaemonConfig + ".bak.$(date +%Y%m%d%H%M%S)"
 		}
 		command += " && printf '%s' " + shellQuotePath(encoded) + " | base64 -d | " + prefix + "tee " + dockerDaemonConfig + " >/dev/null"

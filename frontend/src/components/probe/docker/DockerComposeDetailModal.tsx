@@ -26,6 +26,7 @@ export default function DockerComposeDetailModal({
   projectName,
   path,
   configFile,
+  configFiles,
   managed = true,
   status,
   open,
@@ -37,6 +38,7 @@ export default function DockerComposeDetailModal({
   projectName: string;
   path?: string;
   configFile?: string;
+  configFiles?: string;
   managed?: boolean;
   status?: string;
   open: boolean;
@@ -173,7 +175,12 @@ export default function DockerComposeDetailModal({
             title={running ? t('停止') : t('启动')}
             aria-label={running ? t('停止') : t('启动')}
             disabled={Boolean(busy)}
-            onClick={() => void runProjectAction(running ? 'compose.down' : 'compose.up', { name: projectName, dir: path || '', forcePull: false })}
+            onClick={() => void runProjectAction(running ? 'compose.down' : 'compose.up', {
+              name: projectName,
+              dir: path || '',
+              configFiles: configFiles || configFile || '',
+              forcePull: false,
+            })}
           >
             {running ? <Square size={13} /> : <Play size={13} />}
           </button>

@@ -1,5 +1,5 @@
 import { RefreshCw } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { t } from '../../../i18n.ts';
 import { Button, Modal } from '../../ui';
 import { runDockerOperation } from './dockerApi.ts';
@@ -21,11 +21,15 @@ export default function DockerContainerLogsModal({
 }) {
   const [loading, setLoading] = useState(false);
   const [output, setOutput] = useState('');
+  // 弹窗常驻挂载，只切容器时旧请求晚到会覆盖新容器的日志。
+  const requestSeqRef = useRef(0);
 
   const load = useCallback(async () => {
     if (!containerId) return;
+    const seq = ++requestSeqRef.current;
     setLoading(true);
     const payload = await runDockerOperation(sessionId, 'container.logs', { id: containerId, tail: 500 });
+    if (seq !== requestSeqRef.current) return;
     setLoading(false);
     if (!payload.success) {
       await alertDockerError(dockerPayloadMessage(payload));
@@ -35,7 +39,10 @@ export default function DockerContainerLogsModal({
   }, [containerId, sessionId]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      requestSeqRef.current += 1;
+      return;
+    }
     setOutput('');
     void load();
   }, [open, load]);

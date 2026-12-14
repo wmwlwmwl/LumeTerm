@@ -381,7 +381,7 @@ export default function WorkspaceSessionContent({
             />
           </div>
         )}
-        {s.status === 'connected' && mountedSessions.has(s.id || '') && !s.isSerial && !isUnsupportedMonitorSession(s) && (
+        {s.status === 'connected' && mountedSessions.has(s.id || '') && !s.isSerial && !s.isLocal && !isUnsupportedMonitorSession(s) && (
           <div className="h-full flex-1 min-w-0 min-h-0" style={{ display: contentTab === 'docker' ? 'flex' : 'none' }}>
             <DockerPage
               sessionId={liveTerminalId}

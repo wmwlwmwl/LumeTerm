@@ -69,7 +69,7 @@ export default function DockerComposeFormModal({
       return;
     }
     setBusy(true);
-    const payload: DockerPayload = await runDockerOperation(sessionId, 'compose.save', { name: name.trim(), dir: dir.trim(), content, envs: [] });
+    const payload: DockerPayload = await runDockerOperation(sessionId, 'compose.save', { name: name.trim(), dir: dir.trim(), content, envs: [], createOnly: true });
     if (!payload.success) {
       setBusy(false);
       await alertDockerError(dockerPayloadMessage(payload));

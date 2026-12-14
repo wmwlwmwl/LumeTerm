@@ -391,6 +391,8 @@ export default function useSessionConnections(deps: UseSessionConnectionsDeps): 
     // 串口会话不支持文件管理/进程/网络/Docker（无 SFTP/probe），回落终端
     const sess = sessionsRef.current.find((s) => s.id === sessionId);
     if (sess?.isSerial && (tab === 'files' || tab === 'process' || tab === 'network' || tab === 'docker')) return 'terminal';
+    // 本地会话的内置 SSH 只提供 SFTP，Docker 走 exec 无法使用，回落终端。
+    if (sess?.isLocal && tab === 'docker') return 'terminal';
     // PowerShell/CMD 无 probe 后端，进程/网络监控/Docker 不可用（文件管理仍可用），回落终端
     if (isUnsupportedMonitorSession(sess) && (tab === 'process' || tab === 'network' || tab === 'docker')) return 'terminal';
     return tab;
@@ -1961,8 +1963,8 @@ export default function useSessionConnections(deps: UseSessionConnectionsDeps): 
     try {
       const terminalId = await AppGo.OpenTerminal(baseTermId);
       if (mountedRef.current) {
-        const fallbackLabel = terminalLabel || t('终端');
-        setSessions((prev) => appendSessionTerminal(prev, sessionId, terminalId, fallbackLabel, { activate: true }));
+        // 自定义标签必须走 title，fallbackLabel 会被服务器名编号算法覆盖。
+        setSessions((prev) => appendSessionTerminal(prev, sessionId, terminalId, t('终端'), { activate: true, title: terminalLabel }));
         setPendingTerminal({ sessionId, terminalId, sourceWorkspace, sourceCwdPromise, initialCommand });
         return;
       }

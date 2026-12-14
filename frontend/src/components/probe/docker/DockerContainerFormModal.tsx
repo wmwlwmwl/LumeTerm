@@ -31,6 +31,8 @@ const MODE_OPTIONS = [
 ];
 
 function quoteCommandArg(value: string): string {
+  // 空参数必须显式写成 ""，否则回填再拆分时会被丢掉。
+  if (value === '') return '""';
   return /[\s"'\\$`]/.test(value) ? `"${value.replace(/["\\$`]/g, '\\$&')}"` : value;
 }
 
@@ -50,7 +52,12 @@ function specFromInspect(info: Record<string, unknown>): DockerContainerSpec {
   Object.entries(bindings).forEach(([containerPort, list]) => {
     const [port, protocol] = containerPort.split('/');
     (Array.isArray(list) ? list : []).forEach((binding) => {
-      ports.push({ Host: String(binding.HostPort || ''), Container: String(port || ''), Protocol: protocol || 'tcp' });
+      ports.push({
+        Host: String(binding.HostPort || ''),
+        Container: String(port || ''),
+        Protocol: protocol || 'tcp',
+        HostIP: String(binding.HostIp || ''),
+      });
     });
   });
   const volumes: DockerMountRow[] = (Array.isArray(info.Mounts) ? info.Mounts : []).map((mount) => {
@@ -77,6 +84,8 @@ function specFromInspect(info: Record<string, unknown>): DockerContainerSpec {
     return { Name: String(item.Name || ''), Soft: String(item.Soft ?? ''), Hard: String(item.Hard ?? '') };
   });
   const restart = host.RestartPolicy as Record<string, unknown> | undefined;
+  // IPAMConfig 只在用户显式指定静态 IP 时存在；NetworkSettings 里的 IPAddress 是运行时地址。
+  const ipam = (network.IPAMConfig || {}) as Record<string, unknown>;
   return {
     name: containerName,
     image: String(config.Image || ''),
@@ -90,7 +99,7 @@ function specFromInspect(info: Record<string, unknown>): DockerContainerSpec {
     readOnlyRootfs: Boolean(host.ReadonlyRootfs),
     hostname: String(config.Hostname || ''),
     network: networkName,
-    staticIP: String(network.IPAddress || ''),
+    staticIP: String(ipam.IPv4Address || ''),
     networkAliases: aliases,
     dns: (Array.isArray(host.Dns) ? host.Dns : []).map(String),
     extraHosts: (Array.isArray(host.ExtraHosts) ? host.ExtraHosts : []).map(String),
@@ -284,7 +293,7 @@ export default function DockerContainerFormModal({
               <Button size="icon" variant="ghost" aria-label={t('删除')} onClick={() => update({ ports: spec.ports.filter((_, itemIndex) => itemIndex !== index) })}><Trash2 size={13} /></Button>
             </div>
           ))}
-          <Button size="sm" variant="ghost" onClick={() => update({ ports: [...spec.ports, { Host: '', Container: '', Protocol: 'tcp' }] })}><Plus size={13} /> {t('添加')}</Button>
+          <Button size="sm" variant="ghost" onClick={() => update({ ports: [...spec.ports, { Host: '', Container: '', Protocol: 'tcp', HostIP: '' }] })}><Plus size={13} /> {t('添加')}</Button>
         </div>
       ) : null}
       {!loading && tab === 'mounts' ? (

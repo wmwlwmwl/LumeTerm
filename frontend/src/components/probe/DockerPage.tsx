@@ -39,7 +39,13 @@ export default function DockerPage({
 
   useEffect(() => {
     setActiveTab('containers');
+    setSettingsOpen(false);
   }, [sessionId]);
+
+  // 页面失活（切页签或切会话）时弹窗 portal 在 body 上，会继续覆盖并操作旧会话。
+  useEffect(() => {
+    if (!active) setSettingsOpen(false);
+  }, [active]);
 
   return (
     <div className="docker-page">

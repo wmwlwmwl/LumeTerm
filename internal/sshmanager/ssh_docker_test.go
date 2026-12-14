@@ -101,8 +101,9 @@ func TestBuildDockerRunArgs(t *testing.T) {
 		DNS:            []string{"8.8.8.8"},
 		ExtraHosts:     []string{"db:10.0.0.5"},
 		Ports: []DockerPortSpec{
-			{Host: 8080, Container: 80, Protocol: "tcp"},
+			{Host: 8080, Container: 80, Protocol: "tcp", HostIP: "127.0.0.1"},
 			{Container: 53, Protocol: "udp"},
+			{Host: 8443, Container: 443, Protocol: "tcp", HostIP: "::1"},
 		},
 		Volumes: []DockerVolumeMountSpec{
 			{Host: "/data", Container: "/usr/share/nginx/html", Mode: "ro"},
@@ -121,7 +122,7 @@ func TestBuildDockerRunArgs(t *testing.T) {
 		"-t", "-i", "--rm", "--privileged", "--init", "--read-only",
 		"--hostname", "web1", "--network", "appnet", "--ip", "172.18.0.5",
 		"--network-alias", "web", "--dns", "8.8.8.8", "--add-host", "db:10.0.0.5",
-		"-p", "8080:80/tcp", "-p", "53/udp",
+		"-p", "127.0.0.1:8080:80/tcp", "-p", "53/udp", "-p", "[::1]:8443:443/tcp",
 		"-v", "/data:/usr/share/nginx/html:ro",
 		"-e", "A=1", "--label", "role=web", "--device", "/dev/fuse",
 		"--ulimit", "nofile=1024:2048", "nginx:1.25", "sh", "-c", "echo hi",
@@ -135,6 +136,7 @@ func TestBuildDockerRunArgs(t *testing.T) {
 		{Image: "nginx", RestartPolicy: "sometimes"},
 		{Image: "nginx", Ports: []DockerPortSpec{{Container: 70000}}},
 		{Image: "nginx", Ports: []DockerPortSpec{{Container: 80, Protocol: "http"}}},
+		{Image: "nginx", Ports: []DockerPortSpec{{Host: 8080, Container: 80, HostIP: "not-an-ip"}}},
 		{Image: "nginx", Volumes: []DockerVolumeMountSpec{{Host: "/data", Container: "relative"}}},
 		{Image: "nginx", StaticIP: "not-an-ip"},
 		{Image: "nginx", Command: `"unclosed`},
@@ -176,7 +178,7 @@ func TestBuildDockerComposeItems(t *testing.T) {
 	status := indexComposeStatus([]map[string]interface{}{
 		{"Name": "blog", "Status": "running(2)", "ConfigFiles": "/x/blog/docker-compose.yml"},
 	})
-	items := buildDockerComposeItems("blog\t1700000000\nfresh\t0\n", status)
+	items := buildDockerComposeItems("blog\t1700000000\t/x/blog\nfresh\t0\t/x/fresh\n", status)
 	if len(items) != 2 {
 		t.Fatalf("buildDockerComposeItems len = %d", len(items))
 	}
@@ -193,7 +195,7 @@ func TestBuildDockerComposeItemsExternal(t *testing.T) {
 		{"Name": "blog", "Status": "running(2)", "ConfigFiles": "/x/blog/docker-compose.yml"},
 		{"Name": "ext", "Status": "exited(1)", "ConfigFiles": "/opt/stack/compose.yaml"},
 	})
-	items := buildDockerComposeItems("blog\t1700000000\n", status)
+	items := buildDockerComposeItems("blog\t1700000000\t/x/blog\n", status)
 	if len(items) != 2 {
 		t.Fatalf("buildDockerComposeItems len = %d", len(items))
 	}
@@ -202,6 +204,23 @@ func TestBuildDockerComposeItemsExternal(t *testing.T) {
 	}
 	if items[1]["Name"] != "ext" || items[1]["Path"] != "/opt/stack" || items[1]["Managed"] != false {
 		t.Fatalf("unexpected external item: %#v", items[1])
+	}
+}
+
+func TestBuildDockerComposeItemsSameNameExternal(t *testing.T) {
+	// 同名外部项目不能合并到托管目录，否则编辑会写到另一个目录。
+	status := indexComposeStatus([]map[string]interface{}{
+		{"Name": "blog", "Status": "running(2)", "ConfigFiles": "/opt/stack/compose.yaml"},
+	})
+	items := buildDockerComposeItems("blog\t1700000000\t/x/blog\n", status)
+	if len(items) != 2 {
+		t.Fatalf("buildDockerComposeItems len = %d", len(items))
+	}
+	if items[0]["Managed"] != true || items[0]["Status"] != "unknown" || items[0]["ConfigFiles"] != "" {
+		t.Fatalf("managed item must not borrow external status: %#v", items[0])
+	}
+	if items[1]["Managed"] != false || items[1]["Path"] != "/opt/stack" || items[1]["Status"] != "running(2)" {
+		t.Fatalf("external item must keep its identity: %#v", items[1])
 	}
 }
 
@@ -249,6 +268,23 @@ func TestMergeDockerDaemonMirrors(t *testing.T) {
 	}
 	if _, err := mergeDockerDaemonMirrors("{broken", nil); err == nil {
 		t.Fatal("mergeDockerDaemonMirrors expected error for invalid JSON")
+	}
+	if _, err := mergeDockerDaemonMirrors("null", []string{"https://mirror"}); err == nil {
+		t.Fatal("mergeDockerDaemonMirrors expected error for JSON null")
+	}
+}
+
+func TestDockerImageTarName(t *testing.T) {
+	first := dockerImageTarName("team/app:1")
+	second := dockerImageTarName("team_app:1")
+	if first == second {
+		t.Fatalf("导出文件名冲突: %q", first)
+	}
+	if strings.ContainsAny(strings.TrimSuffix(first, ".tar"), "/:@ ") {
+		t.Fatalf("导出文件名未清理非法字符: %q", first)
+	}
+	if first != dockerImageTarName("team/app:1") {
+		t.Fatal("导出文件名必须稳定")
 	}
 }
 
@@ -320,6 +356,31 @@ func TestComposePathExpr(t *testing.T) {
 	want := "\"$HOME/a\\$(id)\\`id\\`\""
 	if err != nil || got != want {
 		t.Fatalf("composePathExpr injection = %q, %v; want %q", got, err, want)
+	}
+}
+
+func TestComposeFileFlags(t *testing.T) {
+	flags, err := composeFileFlags(map[string]interface{}{"configFiles": "/srv/app/custom.yml, /srv/app/extra.yml"})
+	if err != nil || flags != " -f '/srv/app/custom.yml' -f '/srv/app/extra.yml'" {
+		t.Fatalf("composeFileFlags = %q, %v", flags, err)
+	}
+	if flags, err := composeFileFlags(nil); err != nil || flags != "" {
+		t.Fatalf("composeFileFlags empty = %q, %v", flags, err)
+	}
+	if _, err := composeFileFlags(map[string]interface{}{"configFiles": "relative.yml"}); err == nil {
+		t.Fatal("composeFileFlags expected error for relative path")
+	}
+}
+
+func TestComposeFileExistsProbe(t *testing.T) {
+	probe := composeFileExistsProbe(`"$HOME/app"`)
+	for _, name := range []string{
+		"docker-compose.yml", "docker-compose.yaml", "docker-compose.override.yml", "docker-compose.override.yaml",
+		"compose.yaml", "compose.yml", "compose.override.yaml", "compose.override.yml",
+	} {
+		if !strings.Contains(probe, `"$HOME/app"/`+name) {
+			t.Fatalf("composeFileExistsProbe 缺少 %s: %s", name, probe)
+		}
 	}
 }
 

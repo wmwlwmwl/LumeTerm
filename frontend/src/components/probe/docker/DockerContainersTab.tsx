@@ -1,5 +1,5 @@
 import { Plus, RefreshCw, Search, Trash2 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { t } from '../../../i18n.ts';
 import { Button, Modal } from '../../ui';
 import { alertDockerError, confirmDockerAction } from './dockerDialog.ts';
@@ -55,13 +55,24 @@ export default function DockerContainersTab({
   }, [rows, query]);
 
   const statsIndex = useMemo(() => indexDockerStats(statsItems), [statsItems]);
+  // docker stats 超时 20s 比轮询间隔长，必须防止慢请求叠加和旧响应覆盖。
+  const statsRequestSeqRef = useRef(0);
+  const statsInFlightSessionRef = useRef('');
 
   const loadStats = useCallback(async () => {
     if (!sessionId) {
+      statsRequestSeqRef.current += 1;
       setStatsItems([]);
       return;
     }
+    if (statsInFlightSessionRef.current === sessionId) return;
+    statsInFlightSessionRef.current = sessionId;
+    const seq = ++statsRequestSeqRef.current;
     const payload = await fetchDockerStats(sessionId);
+    if (statsInFlightSessionRef.current === sessionId) {
+      statsInFlightSessionRef.current = '';
+    }
+    if (seq !== statsRequestSeqRef.current) return;
     if (!payload.success) {
       setStatsError(dockerPayloadMessage(payload));
       return;
