@@ -31,3 +31,27 @@ func TestUploadChannelGateReservesHeadroom(t *testing.T) {
 		t.Fatal("没有上传占用时应允许新建终端")
 	}
 }
+
+// 连接彻底断开后必须清掉 MaxSessions 探测缓存，重连才会重新读取服务器配置。
+func TestDisconnectForgetsChannelLimitProbe(t *testing.T) {
+	const connKey = "conn-forget"
+	manager := NewSSHManager()
+	manager.sessions["s1"] = &SessionData{ConnKey: connKey}
+	manager.connTerminals[connKey] = []string{"s1"}
+	globalSSHChannelUsage.setMaxSessions(connKey, 15)
+	t.Cleanup(func() { globalSSHChannelUsage.forget(connKey) })
+
+	if !globalSSHChannelUsage.markLimitProbed(connKey) {
+		t.Fatal("首次探测标记应返回 true")
+	}
+	if globalSSHChannelUsage.markLimitProbed(connKey) {
+		t.Fatal("已探测过应返回 false")
+	}
+	manager.disconnect("s1", nil)
+	if !globalSSHChannelUsage.markLimitProbed(connKey) {
+		t.Fatal("断开连接后应允许重新探测 MaxSessions")
+	}
+	if got := globalSSHChannelUsage.getMaxSessions(connKey); got != defaultSSHMaxSessions {
+		t.Fatalf("断开后缓存的 MaxSessions 应被清除，实际 %d", got)
+	}
+}

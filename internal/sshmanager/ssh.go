@@ -1427,6 +1427,7 @@ func (m *SSHManager) disconnect(sessionId string, expected *SessionData) bool {
 	var sftpToClose *sftp.Client
 	var clientToClose *ssh.Client
 	stopForwardsConnKey := ""
+	forgetChannelUsage := false
 
 	if len(m.connTerminals[connKey]) == 0 {
 		if entry, ok := m.clients[connKey]; ok {
@@ -1443,11 +1444,17 @@ func (m *SSHManager) disconnect(sessionId string, expected *SessionData) bool {
 		delete(m.probeFailed, connKey)
 		delete(m.probeRunFailed, connKey)
 		delete(m.remoteFeatures, connKey)
+		forgetChannelUsage = true
 		// 即使 transport 清理已先删掉 client，也要回收连接索引和转发。
 		// stopPortForwardsForConnKey 幂等，和 cleanupClientTransport 重复调用无害。
 		stopForwardsConnKey = connKey
 	}
 	m.mu.Unlock() // 尽早释放锁，避免 Close 阻塞影响其他操作
+	if forgetChannelUsage {
+		// 连接已销毁：清掉通道占用与 MaxSessions 探测缓存，
+		// 下次重连按服务器最新 sshd_config 重新探测（否则改了配置重连仍用旧值）。
+		globalSSHChannelUsage.forget(connKey)
+	}
 	// 只有成功摘除目标 session 后才取消其传输；旧 Wait 不能误取消重连后的任务。
 	m.transferService.DisconnectSession(sessionId)
 	// 最后一个终端先关闭底层 transport，解除半死连接上的 SFTP、远程转发
