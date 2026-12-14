@@ -1,6 +1,6 @@
 import { Container, Database, Image as ImageIcon, Network, ScrollText } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { t } from '../../i18n.ts';
+import { t, tLoose } from '../../i18n.ts';
 import DockerComposeTab from './docker/DockerComposeTab.tsx';
 import DockerContainersTab from './docker/DockerContainersTab.tsx';
 import DockerImagesTab from './docker/DockerImagesTab.tsx';
@@ -11,7 +11,7 @@ type DockerTab = 'containers' | 'compose' | 'images' | 'networks' | 'volumes';
 
 const DOCKER_TABS = [
   { id: 'containers', label: '容器', icon: <Container size={13} /> },
-  { id: 'compose', label: '编排', icon: <ScrollText size={13} /> },
+  { id: 'compose', label: 'Compose', icon: <ScrollText size={13} /> },
   { id: 'images', label: '镜像', icon: <ImageIcon size={13} /> },
   { id: 'networks', label: '网络', icon: <Network size={13} /> },
   { id: 'volumes', label: '卷', icon: <Database size={13} /> },
@@ -59,7 +59,7 @@ export default function DockerPage({
             onClick={() => setActiveTab(item.id)}
           >
             {item.icon}
-            {t(item.label)}
+            {tLoose(item.label)}
           </button>
         ))}
       </div>

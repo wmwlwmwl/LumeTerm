@@ -15,7 +15,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { useState } from 'react';
-import { t } from '../../../i18n.ts';
+import { t, tLoose } from '../../../i18n.ts';
 import { ContextMenu, type MenuItem } from '../../ui';
 import {
   dockerContainerName,
@@ -102,7 +102,7 @@ export default function DockerContainerCard({
           <span className="docker-container-uptime">{row.Status || ''}</span>
         </div>
         <div className="docker-container-meta">
-          {project ? <span className="docker-container-project">{t('项目')}: {project}</span> : null}
+          {project ? <span className="docker-container-project">{tLoose('项目')}: {project}</span> : null}
           <span className="docker-container-image" title={String(row.Image || '')}>{row.Image || '-'}</span>
           {running && stats ? (
             <>
@@ -114,8 +114,8 @@ export default function DockerContainerCard({
           ) : null}
           {!running && exitCode ? (
             <span className="docker-container-error">
-              {t('容器错误退出')}({exitCode})
-              <button type="button" className="docker-link" onClick={onLogs}>{t('查看日志')}</button>
+              {tLoose('容器错误退出')}({exitCode})
+              <button type="button" className="docker-link" onClick={onLogs}>{tLoose('查看日志')}</button>
             </span>
           ) : null}
         </div>
@@ -140,8 +140,8 @@ export default function DockerContainerCard({
         <button
           type="button"
           className={`docker-icon-btn${menu ? ' active' : ''}`}
-          title={t('更多操作')}
-          aria-label={t('更多操作')}
+          title={tLoose('更多操作')}
+          aria-label={tLoose('更多操作')}
           aria-haspopup="menu"
           aria-expanded={Boolean(menu)}
           onClick={(event) => {

@@ -107,12 +107,14 @@ export default function DockerContainerFormModal({
   sessionId,
   open,
   editId,
+  initialImage = '',
   onClose,
   onSaved,
 }: {
   sessionId: string;
   open: boolean;
   editId: string;
+  initialImage?: string;
   onClose: () => void;
   onSaved: () => void;
 }) {
@@ -126,7 +128,7 @@ export default function DockerContainerFormModal({
     if (!open) return;
     let cancelled = false;
     setTab('basic');
-    setSpec(EMPTY_CONTAINER_SPEC);
+    setSpec(editId || !initialImage ? EMPTY_CONTAINER_SPEC : { ...EMPTY_CONTAINER_SPEC, image: initialImage });
     setNetworks([]);
     const load = async () => {
       setLoading(true);
@@ -150,7 +152,7 @@ export default function DockerContainerFormModal({
     return () => {
       cancelled = true;
     };
-  }, [open, editId, sessionId]);
+  }, [open, editId, initialImage, sessionId]);
 
   const update = (patch: Partial<DockerContainerSpec>) => setSpec((current) => ({ ...current, ...patch }));
 
@@ -193,6 +195,7 @@ export default function DockerContainerFormModal({
       onClose={onClose}
       title={editId ? t('编辑容器') : t('创建容器')}
       size="lg"
+      bodyClassName="docker-form-body"
       footer={(
         <>
           <Button size="sm" onClick={onClose} disabled={saving}>{t('取消')}</Button>

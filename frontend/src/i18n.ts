@@ -176,6 +176,17 @@ export function t(key: I18nKey, params?: Record<string, unknown>): string {
   return interpolateText(translatedText, params);
 }
 
+/**
+ * 宽松翻译：key 允许任意字符串，用于尚未收录进 zh-CN 词表的新文案。
+ * 运行期与 t() 共用同一张翻译表：已收录的键照常翻译，未收录的原样返回。
+ */
+export function tLoose(key: string, params?: Record<string, unknown>): string {
+  const table = getActiveTable() as Record<string, string>;
+  const rawText = table[key] !== undefined ? table[key] : key;
+  const translatedText = table[key] !== undefined ? rawText : translateDynamicText(rawText, table as I18nDict);
+  return interpolateText(translatedText, params);
+}
+
 export function useTranslation(): { t: typeof t; lang: LanguageCode } {
   const [lang, setLang] = useState<LanguageCode>(activeLang);
   useEffect(() => {

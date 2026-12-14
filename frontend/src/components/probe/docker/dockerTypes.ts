@@ -45,6 +45,13 @@ export interface DockerImageRow {
   CreatedAt?: string;
 }
 
+export interface DockerNetworkAttachment {
+  Name?: string;
+  IPv4Address?: string;
+  IPv6Address?: string;
+  MacAddress?: string;
+}
+
 export interface DockerNetworkRow {
   Id?: string;
   Name?: string;
@@ -57,6 +64,7 @@ export interface DockerNetworkRow {
   IPAM?: { Config?: Array<{ Subnet?: string; Gateway?: string; IPRange?: string }> };
   Labels?: Record<string, string>;
   Options?: Record<string, string>;
+  Containers?: Record<string, DockerNetworkAttachment>;
 }
 
 export interface DockerVolumeRow {
@@ -75,6 +83,7 @@ export interface DockerComposeRow {
   Status?: string;
   ConfigFiles?: string;
   CreatedAt?: number;
+  Managed?: boolean;
 }
 
 export interface DockerKeyValueRow {
@@ -227,6 +236,25 @@ export function dockerNetworkSubnet(row: DockerNetworkRow): string {
 export function dockerNetworkGateway(row: DockerNetworkRow): string {
   const list = row.IPAM?.Config || [];
   return list.map((item) => String(item.Gateway || '')).filter(Boolean).join(', ') || '-';
+}
+
+export function dockerComposeDir(row: DockerComposeRow): string {
+  return String(row.Path || '').replace(/\/+$/, '');
+}
+
+// 项目真正的 compose 文件：优先使用 docker compose ls 报告的 ConfigFiles。
+export function dockerComposeConfigFile(row: DockerComposeRow): string {
+  const first = String(row.ConfigFiles || '').split(',').map((item) => item.trim()).find(Boolean);
+  if (first) return first;
+  const dir = dockerComposeDir(row);
+  return dir ? `${dir}/docker-compose.yml` : '';
+}
+
+// 托管项目由本应用创建，可安全删除目录；外部项目只停止不删文件。
+export function isManagedDockerCompose(row: DockerComposeRow): boolean {
+  if (typeof row.Managed === 'boolean') return row.Managed;
+  const dir = dockerComposeDir(row);
+  return !dir || dir.startsWith('$HOME/.lumeterm/docker/compose') || dir.startsWith('~/.lumeterm/docker/compose');
 }
 
 export function formatDockerTime(value: string | number | undefined): string {

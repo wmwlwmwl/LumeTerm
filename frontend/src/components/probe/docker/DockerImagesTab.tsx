@@ -1,10 +1,10 @@
-import { Download, RefreshCw, Trash2, Upload } from 'lucide-react';
-import { useState } from 'react';
-import { t } from '../../../i18n.ts';
-import { Button, Modal } from '../../ui';
+import { Download, Ellipsis, Image as ImageIcon, Play, RefreshCw, Search, Trash2, Upload } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { t, tLoose } from '../../../i18n.ts';
+import { Button, ContextMenu, Modal, type MenuItem } from '../../ui';
 import { alertDockerError, confirmDockerAction } from './dockerDialog.ts';
 import { runDockerOperation } from './dockerApi.ts';
-import { DockerTable } from './DockerTable.tsx';
+import DockerContainerFormModal from './DockerContainerFormModal.tsx';
 import { useDockerList } from './useDockerList.ts';
 import {
   dockerImageRef,
@@ -16,6 +16,7 @@ import {
 
 export default function DockerImagesTab({ sessionId }: { sessionId: string }) {
   const { rows, loading, error, reload } = useDockerList<DockerImageRow>(sessionId, 'images', (items) => items as DockerImageRow[]);
+  const [query, setQuery] = useState('');
   const [busy, setBusy] = useState(false);
   const [pullOpen, setPullOpen] = useState(false);
   const [pullRef, setPullRef] = useState('');
@@ -25,6 +26,15 @@ export default function DockerImagesTab({ sessionId }: { sessionId: string }) {
   const [exportDir, setExportDir] = useState('');
   const [importOpen, setImportOpen] = useState(false);
   const [importPath, setImportPath] = useState('');
+  const [runImage, setRunImage] = useState('');
+  const [menu, setMenu] = useState<{ x: number; y: number; row: DockerImageRow } | null>(null);
+
+  const filteredRows = useMemo(() => {
+    const keyword = query.trim().toLowerCase();
+    if (!keyword) return rows;
+    return rows.filter((row) => [dockerImageRef(row), row.ID, row.Tag, row.Size]
+      .some((value) => String(value || '').toLowerCase().includes(keyword)));
+  }, [rows, query]);
 
   const run = async (action: string, params: Record<string, unknown>, confirmMessage?: string): Promise<boolean> => {
     if (confirmMessage && !(await confirmDockerAction(confirmMessage))) {
@@ -86,54 +96,133 @@ export default function DockerImagesTab({ sessionId }: { sessionId: string }) {
     }
   };
 
+  const menuItems = (row: DockerImageRow): MenuItem[] => {
+    const ref = dockerImageRef(row);
+    return [
+      { label: tLoose('运行容器'), onSelect: () => setRunImage(ref) },
+      { label: t('导出镜像'), onSelect: () => { setExportRef(ref); setExportDir(''); setExportOpen(true); } },
+      'separator',
+      { label: tLoose('删除镜像'), danger: true, onSelect: () => { void run('image.remove', { ref }, t('确定删除镜像 {name} 吗？', { name: ref })); } },
+    ];
+  };
+
+  let listContent;
+  if (loading) {
+    listContent = <div className="docker-state">{t('加载中...')}</div>;
+  } else if (error) {
+    listContent = (
+      <div className="docker-state docker-state-error">
+        <div className="docker-error-text">{error}</div>
+        <Button size="sm" onClick={() => void reload()}>{t('刷新')}</Button>
+      </div>
+    );
+  } else if (filteredRows.length === 0) {
+    listContent = <div className="docker-state">{t('镜像列表为空')}</div>;
+  } else {
+    listContent = (
+      <div className="docker-container-list">
+        {filteredRows.map((row, index) => {
+          const ref = dockerImageRef(row);
+          const shortId = String(row.ID || '').replace(/^sha256:/, '').slice(0, 12);
+          return (
+            <div className="docker-container-card" key={`${row.ID || ''}-${index}`}>
+              <div className="docker-container-avatar" aria-hidden="true">
+                <ImageIcon size={18} />
+              </div>
+              <div className="docker-container-body">
+                <div className="docker-container-head">
+                  <strong className="docker-container-name" title={ref}>{ref}</strong>
+                </div>
+                <div className="docker-container-meta">
+                  <span>{t('创建时间')}: {formatDockerTime(row.CreatedAt)}</span>
+                  <span>{t('标签')}: {row.Tag || '-'}</span>
+                  <span>{t('大小')}: {row.Size || '-'}</span>
+                  <span title={String(row.ID || '')}>{shortId}</span>
+                </div>
+              </div>
+              <div className="docker-container-actions">
+                <button
+                  type="button"
+                  className="docker-icon-btn"
+                  title={t('导出镜像')}
+                  aria-label={t('导出镜像')}
+                  disabled={busy}
+                  onClick={() => { setExportRef(ref); setExportDir(''); setExportOpen(true); }}
+                >
+                  <Upload size={14} />
+                </button>
+                <button
+                  type="button"
+                  className="docker-icon-btn docker-icon-btn-success"
+                  title={tLoose('运行容器')}
+                  aria-label={tLoose('运行容器')}
+                  disabled={busy}
+                  onClick={() => setRunImage(ref)}
+                >
+                  <Play size={14} />
+                </button>
+                <button
+                  type="button"
+                  className={`docker-icon-btn${menu ? ' active' : ''}`}
+                  title={tLoose('更多操作')}
+                  aria-label={tLoose('更多操作')}
+                  aria-haspopup="menu"
+                  aria-expanded={Boolean(menu)}
+                  onClick={(event) => {
+                    const rect = event.currentTarget.getBoundingClientRect();
+                    setMenu({ x: rect.right - 8, y: rect.bottom + 4, row });
+                  }}
+                >
+                  <Ellipsis size={15} />
+                </button>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    );
+  }
+
   return (
     <div className="docker-tab">
       <div className="docker-toolbar">
+        <div className="docker-search">
+          <Search size={13} />
+          <input className="docker-search-input" value={query} placeholder={t('搜索')} onChange={(event) => setQuery(event.target.value)} />
+        </div>
         <Button size="sm" variant="ghost" onClick={() => void reload()} disabled={loading || busy}>
           <RefreshCw size={13} /> {t('刷新')}
         </Button>
-        <Button size="sm" variant="primary" onClick={() => setPullOpen(true)} disabled={busy}>
-          <Download size={13} /> {t('拉取镜像')}
-        </Button>
-        <Button size="sm" variant="secondary" onClick={() => setImportOpen(true)} disabled={busy}>
-          <Upload size={13} /> {t('导入镜像')}
+        <Button size="sm" variant="ghost" title={t('导入镜像')} aria-label={t('导入镜像')} onClick={() => setImportOpen(true)} disabled={busy}>
+          <Upload size={13} />
         </Button>
         <Button
           size="sm"
-          variant="danger"
+          variant="ghost"
+          title={t('清理悬空镜像')}
+          aria-label={t('清理悬空镜像')}
           disabled={busy || rows.length === 0}
           onClick={() => void run('image.prune', {}, t('确定清理悬空镜像吗？'))}
         >
-          <Trash2 size={13} /> {t('清理悬空镜像')}
+          <Trash2 size={13} />
+        </Button>
+        <Button size="sm" variant="primary" onClick={() => setPullOpen(true)} disabled={busy}>
+          <Download size={13} /> {tLoose('添加镜像')}
         </Button>
       </div>
-      <DockerTable
-        columns={[
-          { key: 'id', title: 'ID', render: (row) => String(row.ID || '').replace(/^sha256:/, '').slice(0, 12) || '-' },
-          { key: 'ref', title: t('镜像'), render: (row) => dockerImageRef(row) },
-          { key: 'size', title: t('大小'), render: (row) => row.Size || '-' },
-          { key: 'created', title: t('创建时间'), render: (row) => formatDockerTime(row.CreatedAt) },
-        ]}
-        rows={rows}
-        rowKey={(row, index) => `${row.ID || ''}-${index}`}
-        loading={loading}
-        error={error}
-        emptyText={t('镜像列表为空')}
-        onRetry={() => void reload()}
-        actions={(row) => {
-          const ref = dockerImageRef(row);
-          return (
-            <>
-              <Button size="sm" variant="secondary" disabled={busy} onClick={() => { setExportRef(ref); setExportDir(''); setExportOpen(true); }}>
-                {t('导出镜像')}
-              </Button>
-              <Button size="sm" variant="danger" disabled={busy} onClick={() => void run('image.remove', { ref }, t('确定删除镜像 {name} 吗？', { name: ref }))}>
-                {t('删除')}
-              </Button>
-            </>
-          );
-        }}
-      />
+      {listContent}
+      <div className="docker-container-footer">
+        <span>{tLoose('共 {count} 个镜像', { count: filteredRows.length })}</span>
+      </div>
+      {menu ? (
+        <ContextMenu
+          x={menu.x}
+          y={menu.y}
+          minWidth={170}
+          onClose={() => setMenu(null)}
+          items={menuItems(menu.row)}
+        />
+      ) : null}
       <Modal
         open={pullOpen}
         onClose={() => (pulling ? undefined : setPullOpen(false))}
@@ -194,6 +283,14 @@ export default function DockerImagesTab({ sessionId }: { sessionId: string }) {
         </label>
         <p className="docker-hint">{t('请先用文件管理器把镜像压缩包上传到服务器')}</p>
       </Modal>
+      <DockerContainerFormModal
+        sessionId={sessionId}
+        open={Boolean(runImage)}
+        editId=""
+        initialImage={runImage}
+        onClose={() => setRunImage('')}
+        onSaved={() => { void reload(); }}
+      />
     </div>
   );
 }

@@ -188,6 +188,76 @@ func TestBuildDockerComposeItems(t *testing.T) {
 	}
 }
 
+func TestBuildDockerComposeItemsExternal(t *testing.T) {
+	status := indexComposeStatus([]map[string]interface{}{
+		{"Name": "blog", "Status": "running(2)", "ConfigFiles": "/x/blog/docker-compose.yml"},
+		{"Name": "ext", "Status": "exited(1)", "ConfigFiles": "/opt/stack/compose.yaml"},
+	})
+	items := buildDockerComposeItems("blog\t1700000000\n", status)
+	if len(items) != 2 {
+		t.Fatalf("buildDockerComposeItems len = %d", len(items))
+	}
+	if items[0]["Managed"] != true {
+		t.Fatalf("managed item flag missing: %#v", items[0])
+	}
+	if items[1]["Name"] != "ext" || items[1]["Path"] != "/opt/stack" || items[1]["Managed"] != false {
+		t.Fatalf("unexpected external item: %#v", items[1])
+	}
+}
+
+func TestIsManagedComposeDir(t *testing.T) {
+	managed := []string{
+		"",
+		"$HOME/.lumeterm/docker/compose/blog",
+		"~/.lumeterm/docker/compose/blog/",
+		"$HOME/.lumeterm/docker/compose/a/b",
+	}
+	for _, dir := range managed {
+		if !isManagedComposeDir(dir) {
+			t.Fatalf("isManagedComposeDir(%q) = false, want true", dir)
+		}
+	}
+	notManaged := []string{
+		"$HOME/.lumeterm/docker/compose",
+		"~/.lumeterm/docker/compose",
+		"$HOME/.lumeterm/docker/compose-evil",
+		"/opt/stack",
+		"~/other",
+	}
+	for _, dir := range notManaged {
+		if isManagedComposeDir(dir) {
+			t.Fatalf("isManagedComposeDir(%q) = true, want false", dir)
+		}
+	}
+}
+
+func TestComposePathExpr(t *testing.T) {
+	valid := map[string]string{
+		"/srv/app":      "'/srv/app'",
+		"/srv/app/../x": "'/srv/x'",
+		"~/docker":      `"$HOME/docker"`,
+		"$HOME/docker":  `"$HOME/docker"`,
+		"~":             `"$HOME"`,
+	}
+	for input, want := range valid {
+		got, err := composePathExpr(input)
+		if err != nil || got != want {
+			t.Fatalf("composePathExpr(%q) = %q, %v; want %q", input, got, err, want)
+		}
+	}
+	for _, input := range []string{"", "relative/path", "~/x\nrm -rf", "/x\x00y"} {
+		if _, err := composePathExpr(input); err == nil {
+			t.Fatalf("composePathExpr(%q) expected error", input)
+		}
+	}
+	// 路径里的 $ 与反引号必须被转义，不能发生命令替换。
+	got, err := composePathExpr("~/a$(id)`id`")
+	want := "\"$HOME/a\\$(id)\\`id\\`\""
+	if err != nil || got != want {
+		t.Fatalf("composePathExpr injection = %q, %v; want %q", got, err, want)
+	}
+}
+
 func TestDockerListArgs(t *testing.T) {
 	cases := map[string][]string{
 		"containers": {"ps", "-a", "--format", "{{json .}}"},

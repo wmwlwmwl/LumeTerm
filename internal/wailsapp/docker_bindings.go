@@ -25,9 +25,9 @@ func (a *App) DockerOperation(sessionID string, action string, params map[string
 	return a.sshManager.DockerOperation(sessionID, action, params)
 }
 
-func (a *App) ReadDockerCompose(sessionID string, name string) (map[string]interface{}, error) {
+func (a *App) ReadDockerCompose(sessionID string, filePath string) (map[string]interface{}, error) {
 	if a == nil || a.sshManager == nil {
 		return nil, fmt.Errorf("ssh manager unavailable")
 	}
-	return a.sshManager.ReadDockerCompose(sessionID, name)
+	return a.sshManager.ReadDockerCompose(sessionID, filePath)
 }
