@@ -2129,7 +2129,7 @@ export default {
   "上一页": "Previous Page",
   "上传 docker-compose.yml": "Upload docker-compose.yml",
   "下一页": "Next Page",
-  "代理写入 docker.service 的专用 drop-in：{path}。它按 systemd 合并规则覆盖同名环境变量，与你原有配置文件的位置和文件名无关。": "The proxy is written to a dedicated docker.service drop-in: {path}. It overrides environment variables with the same name per systemd merge rules, regardless of the location or filename of your existing configuration files.",
+  "代理写入 docker.service 的专用 drop-in：{path}。systemd 按文件名顺序加载 drop-in，同名变量以靠后的文件为准；若你的配置文件排序在 zz- 之后，可能覆盖本应用的设置。": "The proxy is written to a dedicated docker.service drop-in: {path}. systemd loads drop-ins in filename order and later files win for same-named variables; a config file sorting after zz- can override this setting.",
   "代理设置": "Proxy Settings",
   "以上为服务器上正在运行的 Docker 实际生效的代理环境变量（自动读取，不需要重新配置）。": "The above are the proxy environment variables actually in effect for the Docker daemon running on the server (read automatically; no need to reconfigure).",
   "保存后会重启 Docker 服务，正在运行的容器可能被重启或停止，继续吗？": "Saving will restart the Docker service; running containers may be restarted or stopped. Continue?",
