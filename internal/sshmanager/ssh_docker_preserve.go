@@ -59,6 +59,168 @@ type dockerHealthcheck struct {
 	Retries       int      `json:"Retries"`
 }
 
+func dockerHealthcheckIsExecForm(health *dockerHealthcheck) bool {
+	return health != nil && len(health.Test) > 0 && strings.EqualFold(strings.TrimSpace(health.Test[0]), "CMD")
+}
+
+func dockerStringSlicesEqual(left []string, right []string) bool {
+	if len(left) != len(right) {
+		return false
+	}
+	for index := range left {
+		if left[index] != right[index] {
+			return false
+		}
+	}
+	return true
+}
+
+// dockerHealthcheckCanInheritExecTest 判断容器的 exec 健康检查 Test 是否与镜像
+// 一致、只有间隔/重试等字段被覆盖。Docker daemon 会把 nil Test 回填成镜像值，
+// 因此可以只传这些字段，保留 exec 形式而不依赖容器内的 /bin/sh。
+func dockerHealthcheckCanInheritExecTest(containerHealth *dockerHealthcheck, imageHealth *dockerHealthcheck) bool {
+	if !dockerHealthcheckIsExecForm(containerHealth) || imageHealth == nil ||
+		!dockerStringSlicesEqual(containerHealth.Test, imageHealth.Test) {
+		return false
+	}
+	// CLI 不传的时间字段会被 daemon 从镜像回填，无法表达“容器显式设为 0”。
+	// 若容器为 0 而镜像非 0，就只能拒绝，不能假装可以部分继承。
+	for _, pair := range [][2]int64{
+		{containerHealth.Interval, imageHealth.Interval},
+		{containerHealth.Timeout, imageHealth.Timeout},
+		{containerHealth.StartPeriod, imageHealth.StartPeriod},
+		{containerHealth.StartInterval, imageHealth.StartInterval},
+	} {
+		if pair[0] < 0 || (pair[0] == 0 && pair[1] != 0) {
+			return false
+		}
+	}
+	return containerHealth.Retries >= 0 && (containerHealth.Retries != 0 || imageHealth.Retries == 0)
+}
+
+func (m *SSHManager) dockerImageHealthcheck(sessionID string, imageRef string) (*dockerHealthcheck, error) {
+	normalized, err := validateDockerImage(imageRef)
+	if err != nil {
+		return nil, err
+	}
+	output, err := m.runDocker(sessionID, []string{"image", "inspect", "--format", "{{json .Config.Healthcheck}}", normalized}, dockerActionTimeout)
+	if err != nil {
+		return nil, fmt.Errorf("%s", dockerErrorMessage(output, err))
+	}
+	trimmed := strings.TrimSpace(output)
+	if trimmed == "" {
+		return nil, fmt.Errorf("镜像健康检查输出为空")
+	}
+	var health *dockerHealthcheck
+	if err := json.Unmarshal([]byte(trimmed), &health); err != nil {
+		return nil, fmt.Errorf("解析镜像健康检查失败: %w", err)
+	}
+	return health, nil
+}
+
+// dockerDefaultMaskedPaths / dockerDefaultReadonlyPaths 覆盖 Docker 20.10+
+// 到当前版本的内置默认值。docker CLI 没有设置 MaskedPaths/ReadonlyPaths 的
+// 参数；只有认出是 daemon 默认值时才能安全地省略。
+var dockerDefaultMaskedPaths = map[string]bool{
+	// true 表示从 Docker 19.03 起所有 daemon 都会屏蔽的基础路径。
+	"/proc/acpi":          true,
+	"/proc/asound":        true,
+	"/proc/kcore":         true,
+	"/proc/keys":          true,
+	"/proc/latency_stats": true,
+	"/proc/sched_debug":   true,
+	"/proc/scsi":          true,
+	"/proc/timer_list":    true,
+	"/proc/timer_stats":   true,
+	"/sys/firmware":       true,
+	// false 表示后续版本新增的默认项；允许出现，但只接受完整组合。
+	"/proc/interrupts":              false,
+	"/sys/devices/virtual/powercap": false,
+}
+
+var dockerDefaultReadonlyPaths = map[string]struct{}{
+	"/proc/bus":           {},
+	"/proc/fs":            {},
+	"/proc/irq":           {},
+	"/proc/sys":           {},
+	"/proc/sysrq-trigger": {},
+}
+
+func dockerDefaultThermalPath(path string) bool {
+	// 新版 daemon 会按宿主 CPU 数量追加 thermal_throttle 屏蔽路径。
+	const prefix = "/sys/devices/system/cpu/cpu"
+	const suffix = "/thermal_throttle"
+	if !strings.HasPrefix(path, prefix) || !strings.HasSuffix(path, suffix) {
+		return false
+	}
+	cpu := strings.TrimSuffix(strings.TrimPrefix(path, prefix), suffix)
+	if cpu == "" {
+		return false
+	}
+	for _, r := range cpu {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func dockerSystemPathsAreDefault(masked []string, readonly []string) bool {
+	if len(masked) == 0 || len(readonly) == 0 {
+		return false
+	}
+	present := make(map[string]struct{}, len(masked))
+	hasThermal := false
+	for _, item := range masked {
+		if _, ok := dockerDefaultMaskedPaths[item]; !ok {
+			if !dockerDefaultThermalPath(item) {
+				return false
+			}
+			hasThermal = true
+		}
+		present[item] = struct{}{}
+	}
+	for required, base := range dockerDefaultMaskedPaths {
+		if !base {
+			continue
+		}
+		if _, ok := present[required]; !ok {
+			return false
+		}
+	}
+	_, hasPowercap := present["/sys/devices/virtual/powercap"]
+	_, hasInterrupts := present["/proc/interrupts"]
+	// 已知的完整组合：基础 10 项；基础 10 项 + powercap；基础 10 项 + powercap
+	// + interrupts（+ 任意 thermal_throttle）。基础项之外的子集不是任何版本的默认值。
+	if hasThermal && !hasInterrupts {
+		return false
+	}
+	if hasInterrupts && !hasPowercap {
+		return false
+	}
+	for _, item := range readonly {
+		if _, ok := dockerDefaultReadonlyPaths[item]; !ok {
+			return false
+		}
+	}
+	if len(readonly) < len(dockerDefaultReadonlyPaths) {
+		return false
+	}
+	for required := range dockerDefaultReadonlyPaths {
+		found := false
+		for _, item := range readonly {
+			if item == required {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
+}
+
 type dockerInspectHostConfig struct {
 	Binds         []string                              `json:"Binds"`
 	NetworkMode   string                                `json:"NetworkMode"`
@@ -467,6 +629,23 @@ func dockerPreservedCreateArgs(inspect dockerInspectContainer, spec *DockerConta
 		len(host.BlkioDeviceReadIOps) > 0 || len(host.BlkioDeviceWriteIOps) > 0 || len(host.BlkioWeightDevice) > 0 {
 		return nil, fmt.Errorf("容器使用块设备限速配置，当前编辑流程无法无损保留，请使用 docker 命令重建")
 	}
+	if !host.Privileged && !spec.Privileged {
+		// JSON null 表示沿用 daemon 默认值，[] 表示显式关闭默认屏蔽
+		// （即 --security-opt systempaths=unconfined），其余情况必须是可识别
+		// 的 daemon 默认列表，否则 docker CLI 无法无损复刻。
+		// 任一旧配置或新配置为 privileged 时这些字段都不生效，无需保留/限制。
+		switch {
+		case host.MaskedPaths == nil && host.ReadonlyPaths == nil:
+		case host.MaskedPaths != nil && host.ReadonlyPaths != nil &&
+			len(host.MaskedPaths) == 0 && len(host.ReadonlyPaths) == 0:
+		case dockerSystemPathsAreDefault(host.MaskedPaths, host.ReadonlyPaths):
+		default:
+			return nil, fmt.Errorf("容器自定义了 MaskedPaths/ReadonlyPaths，docker CLI 无法无损保留，请使用 docker 命令重建")
+		}
+	}
+	if dockerHealthcheckIsExecForm(config.Healthcheck) {
+		return nil, fmt.Errorf("容器使用 exec 形式的健康检查（CMD），docker CLI 无法无损保留，请使用 docker 命令重建")
+	}
 
 	args := make([]string, 0, 64)
 	appendFlag := func(name string, value string) {
@@ -493,23 +672,17 @@ func dockerPreservedCreateArgs(inspect dockerInspectContainer, spec *DockerConta
 	if config.StopSignal != "" {
 		appendFlag("--stop-signal", config.StopSignal)
 	}
-	if config.StopTimeout != nil && *config.StopTimeout > 0 {
+	if config.StopTimeout != nil {
 		args = append(args, "--stop-timeout", strconv.Itoa(*config.StopTimeout))
 	}
-	if config.Healthcheck != nil && len(config.Healthcheck.Test) > 0 {
+	if config.Healthcheck != nil {
 		health := config.Healthcheck
-		switch strings.ToUpper(health.Test[0]) {
-		case "NONE":
+		if len(health.Test) > 0 && strings.EqualFold(strings.TrimSpace(health.Test[0]), "NONE") {
 			args = append(args, "--no-healthcheck")
-		default:
+		} else {
+			// Test 为空表示 Test 从镜像继承，只覆盖间隔/重试等字段。
 			command := ""
-			if strings.ToUpper(health.Test[0]) == "CMD" {
-				quoted := make([]string, 0, len(health.Test)-1)
-				for _, token := range health.Test[1:] {
-					quoted = append(quoted, shellQuotePath(token))
-				}
-				command = strings.Join(quoted, " ")
-			} else if len(health.Test) > 1 {
+			if len(health.Test) > 1 {
 				command = strings.Join(health.Test[1:], " ")
 			}
 			if command != "" {
@@ -552,7 +725,18 @@ func dockerPreservedCreateArgs(inspect dockerInspectContainer, spec *DockerConta
 		appendFlag("--cap-drop", capability)
 	}
 	for _, option := range host.SecurityOpt {
+		// 该选项只由 docker CLI 解析：CLI 会把它剥掉并清空 MaskedPaths/ReadonlyPaths。
+		// inspect 里若还留着它，说明是通过 API 写入且未生效；直接透传会在重建时
+		// 被 CLI 重新解释，反而把原本受默认屏蔽的容器改成 unconfined。
+		if option == "systempaths=unconfined" {
+			continue
+		}
 		appendFlag("--security-opt", option)
+	}
+	if !host.Privileged && !spec.Privileged && host.MaskedPaths != nil && host.ReadonlyPaths != nil &&
+		len(host.MaskedPaths) == 0 && len(host.ReadonlyPaths) == 0 {
+		// docker CLI 只能通过该选项表达“清空 daemon 默认屏蔽路径”。
+		args = append(args, "--security-opt", "systempaths=unconfined")
 	}
 	if host.Memory > 0 {
 		args = append(args, "--memory", strconv.FormatInt(host.Memory, 10))
@@ -651,13 +835,6 @@ func dockerPreservedCreateArgs(inspect dockerInspectContainer, spec *DockerConta
 	if host.Isolation != "" && host.Isolation != "default" {
 		args = append(args, "--isolation", host.Isolation)
 	}
-	for _, path := range host.MaskedPaths {
-		appendFlag("--masked-path", path)
-	}
-	for _, path := range host.ReadonlyPaths {
-		appendFlag("--readonly-path", path)
-	}
-
 	// HostConfig.Binds 保留 :z/:Z、传播模式等 -v 选项；只有用户未改动该行时
 	// 才复用原始字符串，改动过的挂载仍按表单值重新生成。
 	remaining := make([]DockerVolumeMountSpec, 0, len(spec.Volumes))

@@ -35,7 +35,8 @@ export default function DockerContainersTab({
 }) {
   const { rows, loading, error, reload } = useDockerList<DockerContainerRow>(sessionId, 'containers', (items) => items as DockerContainerRow[]);
   const [query, setQuery] = useState('');
-  const [busy, setBusy] = useState('');
+  const [busyKeys, setBusyKeys] = useState<Set<string>>(new Set());
+  const busyKeysRef = useRef<Set<string>>(new Set());
   const [statsItems, setStatsItems] = useState<DockerContainerStats[]>([]);
   const [statsError, setStatsError] = useState('');
   const [renameId, setRenameId] = useState('');
@@ -91,13 +92,33 @@ export default function DockerContainersTab({
     return () => window.clearInterval(timer);
   }, [loadStats]);
 
+  const releaseBusy = (key: string) => {
+    busyKeysRef.current.delete(key);
+    setBusyKeys(new Set(busyKeysRef.current));
+  };
+
   const run = async (action: string, params: Record<string, unknown>, confirmMessage?: string): Promise<boolean> => {
-    if (confirmMessage && !(await confirmDockerAction(confirmMessage))) {
+    const key = action === 'container.prune' ? '*' : String(params.id || params.name || '');
+    const blocked = () => key === '*'
+      ? busyKeysRef.current.size > 0
+      : busyKeysRef.current.has('*') || busyKeysRef.current.has(key);
+    if (blocked()) return false;
+    // 先占位再弹确认框，避免确认期间同一行再排队第二个操作。
+    busyKeysRef.current.add(key);
+    setBusyKeys(new Set(busyKeysRef.current));
+    let payload: DockerPayload;
+    try {
+      if (confirmMessage && !(await confirmDockerAction(confirmMessage))) {
+        releaseBusy(key);
+        return false;
+      }
+      payload = await runDockerOperation(sessionId, action, params);
+    } catch (error) {
+      releaseBusy(key);
+      await alertDockerError(error instanceof Error ? error.message : String(error));
       return false;
     }
-    setBusy(action + String(params.id || params.name || ''));
-    const payload: DockerPayload = await runDockerOperation(sessionId, action, params);
-    setBusy('');
+    releaseBusy(key);
     if (!payload.success) {
       await alertDockerError(dockerPayloadMessage(payload));
       return false;
@@ -117,11 +138,12 @@ export default function DockerContainersTab({
       await alertDockerError(t('名称不能为空'));
       return;
     }
-    const ok = await run('container.rename', { id: renameId, name: renameName.trim() });
-    if (ok) setRenameId('');
+    const targetId = renameId;
+    const ok = await run('container.rename', { id: targetId, name: renameName.trim() });
+    if (ok) setRenameId((current) => (current === targetId ? '' : current));
   };
 
-  const isBusy = (action: string, id: string) => busy === action + id;
+  const isBusy = (id: string) => busyKeys.has('*') || busyKeys.has(id);
 
   let listContent;
   if (loading) {
@@ -145,7 +167,7 @@ export default function DockerContainersTab({
               key={id || dockerContainerName(row)}
               row={row}
               stats={dockerStatsForContainer(row, statsIndex)}
-              busy={Boolean(busy)}
+              busy={!id || isBusy(id)}
               onAction={run}
               onInfo={() => setInfoId(id)}
               onLogs={() => setLogsTarget({ id, name: dockerContainerName(row) })}
@@ -167,16 +189,16 @@ export default function DockerContainersTab({
           <Search size={13} />
           <input className="docker-search-input" value={query} placeholder={t('搜索')} onChange={(event) => setQuery(event.target.value)} />
         </div>
-        <Button size="sm" variant="ghost" onClick={() => { void reload(); void loadStats(); }} disabled={loading || Boolean(busy)}>
+        <Button size="sm" variant="ghost" onClick={() => { void reload(); void loadStats(); }} disabled={loading || busyKeys.size > 0}>
           <RefreshCw size={13} /> {t('刷新')}
         </Button>
-        <Button size="sm" variant="primary" onClick={() => { setEditId(''); setFormOpen(true); }} disabled={Boolean(busy)}>
+        <Button size="sm" variant="primary" onClick={() => { setEditId(''); setFormOpen(true); }} disabled={busyKeys.size > 0}>
           <Plus size={13} /> {t('创建容器')}
         </Button>
         <Button
           size="sm"
           variant="danger"
-          disabled={Boolean(busy) || rows.length === 0}
+          disabled={busyKeys.size > 0 || rows.length === 0}
           onClick={() => void run('container.prune', {}, t('确定清理已停止的容器吗？'))}
         >
           <Trash2 size={13} /> {t('已停止容器清理')}
@@ -195,7 +217,7 @@ export default function DockerContainersTab({
         footer={(
           <>
             <Button size="sm" onClick={() => setRenameId('')}>{t('取消')}</Button>
-            <Button size="sm" variant="primary" onClick={() => void handleRename()} disabled={isBusy('container.rename', renameId)}>{t('确认')}</Button>
+            <Button size="sm" variant="primary" onClick={() => void handleRename()} disabled={isBusy(renameId)}>{t('确认')}</Button>
           </>
         )}
       >

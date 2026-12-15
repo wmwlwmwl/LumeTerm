@@ -1175,6 +1175,19 @@ func (m *SSHManager) dockerContainerUpdate(sessionID string, params map[string]i
 	if imageChanged {
 		preservedInspect.Config.Healthcheck = nil
 		preservedInspect.Config.ExposedPorts = nil
+	} else if dockerHealthcheckIsExecForm(inspect.Config.Healthcheck) {
+		// Docker CLI 的 --health-cmd 只能写 CMD-SHELL，exec 形式只能省略 Test、
+		// 让 daemon 从镜像回填。Test 与镜像一致时置空 Test，时间/重试字段仍按
+		// 原值传递；其余自定义 exec 健康检查会被 dockerPreservedCreateArgs 明确拒绝。
+		imageHealth, healthErr := m.dockerImageHealthcheck(sessionID, spec.Image)
+		if healthErr != nil {
+			return dockerResult(false, "", "读取镜像健康检查失败，已取消更新: "+healthErr.Error(), isChannelOpenUnavailableError(healthErr))
+		}
+		if dockerHealthcheckCanInheritExecTest(inspect.Config.Healthcheck, imageHealth) {
+			health := *preservedInspect.Config.Healthcheck
+			health.Test = nil
+			preservedInspect.Config.Healthcheck = &health
+		}
 	}
 	extraArgs, preserveErr := dockerPreservedCreateArgs(preservedInspect, &spec)
 	if preserveErr != nil {
@@ -1184,11 +1197,11 @@ func (m *SSHManager) dockerContainerUpdate(sessionID string, params map[string]i
 	if err != nil {
 		return dockerFailure(err)
 	}
-	if wasRunning {
-		if output, stopErr := m.runDocker(sessionID, []string{"stop", ref}, dockerActionTimeout); stopErr != nil {
-			if !strings.Contains(strings.ToLower(output+stopErr.Error()), "is not running") {
-				return dockerResult(false, dockerErrorCode(output, stopErr), dockerErrorMessage(output, stopErr), isChannelOpenUnavailableError(stopErr))
-			}
+	// 无论快照时是否在运行都必须 stop：inspect 之后旧容器可能被外部启动，
+	// 直接 rename/create 会让新容器保持停止，并把运行中的旧容器备份强删。
+	if output, stopErr := m.runDocker(sessionID, []string{"stop", ref}, dockerActionTimeout); stopErr != nil {
+		if !dockerStopAlreadyStopped(output, stopErr) {
+			return dockerResult(false, dockerErrorCode(output, stopErr), dockerErrorMessage(output, stopErr), isChannelOpenUnavailableError(stopErr))
 		}
 	}
 	backupName := oldName + ".lumeterm-old-" + strconv.FormatInt(time.Now().Unix(), 10)
@@ -1242,6 +1255,17 @@ func (m *SSHManager) dockerContainerUpdate(sessionID string, params map[string]i
 		result["message"] = cleanupMessage
 	}
 	return result
+}
+
+// dockerStopAlreadyStopped 判断 docker stop 是否只是因为容器原本已停止而失败。
+// 新版 daemon 返回 304 "container is already stopped"，旧版/其他路径可能返回
+// "is not running"；两者都表示目标状态已经满足，可以继续更新。
+func dockerStopAlreadyStopped(output string, err error) bool {
+	if err == nil {
+		return false
+	}
+	message := strings.ToLower(output + " " + err.Error())
+	return strings.Contains(message, "is not running") || strings.Contains(message, "already stopped")
 }
 
 // restoreContainer 把备份容器改回原名并按原状态启动；返回给用户看的恢复结果。
@@ -1567,13 +1591,23 @@ done`
 // writeDockerRemoteFileAtomic 把内容分块写入远端临时文件，保留原文件权限/属主后
 // 原子替换目标，避免 shell 重定向先截断旧文件。
 func (m *SSHManager) writeDockerRemoteFileAtomic(sessionID string, dirExpr string, targetExpr string, tmpPrefix string, content string, timeout time.Duration) (string, error) {
+	return m.writeDockerRemoteFile(sessionID, dirExpr, targetExpr, tmpPrefix, content, timeout, false)
+}
+
+// createDockerRemoteFileExclusive 与 writeDockerRemoteFileAtomic 类似，但只在
+// 目标不存在时原子创建；用于 createOnly，避免并发请求互相覆盖。
+func (m *SSHManager) createDockerRemoteFileExclusive(sessionID string, dirExpr string, targetExpr string, tmpPrefix string, content string, timeout time.Duration) (string, error) {
+	return m.writeDockerRemoteFile(sessionID, dirExpr, targetExpr, tmpPrefix, content, timeout, true)
+}
+
+func (m *SSHManager) writeDockerRemoteTempFile(sessionID string, dirExpr string, tmpPrefix string, content string) (string, string, error) {
 	tmpOutput, tmpErr := m.runDockerShell(sessionID, "mkdir -p "+dirExpr+" && mktemp "+dirExpr+"/"+tmpPrefix+".XXXXXX", dockerListTimeout)
 	if tmpErr != nil {
-		return tmpOutput, tmpErr
+		return "", tmpOutput, tmpErr
 	}
 	tmpPath := strings.TrimSpace(tmpOutput)
 	if !strings.HasPrefix(tmpPath, "/") {
-		return "", fmt.Errorf("创建临时文件失败，请重试")
+		return "", "", fmt.Errorf("创建临时文件失败，请重试")
 	}
 	tmpExpr := shellQuotePath(tmpPath)
 	encoded := base64.StdEncoding.EncodeToString([]byte(content))
@@ -1585,10 +1619,40 @@ func (m *SSHManager) writeDockerRemoteFileAtomic(sessionID string, dirExpr strin
 		output, chunkErr := m.runDockerShell(sessionID, "printf '%s' "+shellQuotePath(encoded[offset:end])+" | base64 -d >> "+tmpExpr, dockerActionTimeout)
 		if chunkErr != nil {
 			_, _ = m.runDockerShell(sessionID, "rm -f "+tmpExpr, dockerListTimeout)
-			return output, chunkErr
+			return "", output, chunkErr
 		}
 	}
-	preserve := "if [ -e " + targetExpr + " ]; then mode=$(stat -c %a " + targetExpr + " 2>/dev/null || stat -f %Lp " + targetExpr + " 2>/dev/null); [ -z \"$mode\" ] || chmod \"$mode\" " + tmpExpr + " 2>/dev/null || true; owner=$(stat -c %u:%g " + targetExpr + " 2>/dev/null || stat -f %u:%g " + targetExpr + " 2>/dev/null); [ -z \"$owner\" ] || chown \"$owner\" " + tmpExpr + " 2>/dev/null || true; fi"
+	return tmpPath, "", nil
+}
+
+// dockerRemoteFilePreserveCommand 把 target 的权限/属主复制到临时文件。
+func dockerRemoteFilePreserveCommand(targetExpr string, fileExpr string) string {
+	return "if [ -e " + targetExpr + " ]; then mode=$(stat -c %a " + targetExpr + " 2>/dev/null || stat -f %Lp " + targetExpr + " 2>/dev/null); [ -z \"$mode\" ] || chmod \"$mode\" " + fileExpr + " 2>/dev/null || true; owner=$(stat -c %u:%g " + targetExpr + " 2>/dev/null || stat -f %u:%g " + targetExpr + " 2>/dev/null); [ -z \"$owner\" ] || chown \"$owner\" " + fileExpr + " 2>/dev/null || true; fi"
+}
+
+func (m *SSHManager) writeDockerRemoteFile(sessionID string, dirExpr string, targetExpr string, tmpPrefix string, content string, timeout time.Duration, exclusive bool) (string, error) {
+	tmpPath, output, tmpErr := m.writeDockerRemoteTempFile(sessionID, dirExpr, tmpPrefix, content)
+	if tmpErr != nil {
+		return output, tmpErr
+	}
+	tmpExpr := shellQuotePath(tmpPath)
+	if exclusive {
+		// ln 在目标已存在为文件时失败；但目标是目录时 GNU ln 会把链接建到目录
+		// 里面并返回成功，因此必须再确认目标本身是普通文件，并清理误建的链接。
+		overflow := targetExpr + "/" + path.Base(tmpPath)
+		command := "if ln " + tmpExpr + " " + targetExpr + " 2>&1; then " +
+			"if [ -f " + targetExpr + " ]; then rm -f " + tmpExpr + " >/dev/null 2>&1 || true; exit 0; fi; " +
+			"rm -f " + overflow + " >/dev/null 2>&1 || true; " +
+			"rm -f " + tmpExpr + " >/dev/null 2>&1 || true; " +
+			"echo '目标路径已被目录占用，创建 compose 文件失败' >&2; exit 1; " +
+			"else rc=$?; rm -f " + tmpExpr + " >/dev/null 2>&1 || true; exit $rc; fi"
+		output, linkErr := m.runDockerShell(sessionID, command, timeout)
+		if linkErr != nil {
+			return output, linkErr
+		}
+		return "", nil
+	}
+	preserve := dockerRemoteFilePreserveCommand(targetExpr, tmpExpr)
 	if output, mvErr := m.runDockerShell(sessionID, preserve+" && mv -f "+tmpExpr+" "+targetExpr, timeout); mvErr != nil {
 		_, _ = m.runDockerShell(sessionID, "rm -f "+tmpExpr, dockerListTimeout)
 		return output, mvErr
@@ -1616,6 +1680,44 @@ func (m *SSHManager) readDockerRemoteFileExpr(sessionID string, fileExpr string)
 		return false, "", fmt.Errorf("读取远端文件失败: %w", decodeErr)
 	}
 	return true, string(decoded), nil
+}
+
+// rollbackDockerComposeFile 在 .env 写入失败后恢复 compose 文件。恢复内容先
+// 上传到临时文件，再在同一次远端 shell 中比较当前内容哈希并立即 mv/rm，
+// 避免“先读取确认、再上传/删除”之间较长的并发修改窗口。
+// 返回空字符串表示回滚成功；否则返回给用户看的说明。
+func (m *SSHManager) rollbackDockerComposeFile(sessionID string, dirExpr string, targetExpr string, originalContent string, writtenContent string, originalExists bool) string {
+	const changedMarker = "__LUMETERM_COMPOSE_CHANGED__"
+	expectedHash := sha256Hex(writtenContent)
+	hashScript := `hash_file() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" 2>/dev/null | cut -d' ' -f1; elif command -v shasum >/dev/null 2>&1; then shasum -a 256 "$1" 2>/dev/null | cut -d' ' -f1; fi; }; `
+	if originalExists {
+		tmpPath, tmpOutput, tmpErr := m.writeDockerRemoteTempFile(sessionID, dirExpr, ".lumeterm-compose-restore", originalContent)
+		if tmpErr != nil {
+			return "回滚 compose 文件失败: " + dockerErrorMessage(tmpOutput, tmpErr)
+		}
+		tmpExpr := shellQuotePath(tmpPath)
+		preserve := dockerRemoteFilePreserveCommand(targetExpr, tmpExpr)
+		command := hashScript + "current=$(hash_file " + targetExpr + "); if [ \"$current\" = \"" + expectedHash + "\" ]; then " +
+			preserve + " && mv -f " + tmpExpr + " " + targetExpr + "; else rm -f " + tmpExpr + " >/dev/null 2>&1 || true; echo " + changedMarker + " >&2; exit 1; fi"
+		output, rollbackErr := m.runDockerShell(sessionID, command, dockerListTimeout)
+		if rollbackErr == nil {
+			return ""
+		}
+		if strings.Contains(output+" "+rollbackErr.Error(), changedMarker) {
+			return "compose 文件已被其他程序修改或删除，跳过自动回滚"
+		}
+		_, _ = m.runDockerShell(sessionID, "rm -f "+tmpExpr, dockerListTimeout)
+		return "回滚 compose 文件失败: " + dockerErrorMessage(output, rollbackErr)
+	}
+	command := hashScript + "current=$(hash_file " + targetExpr + "); if [ \"$current\" = \"" + expectedHash + "\" ]; then rm -f " + targetExpr + "; else echo " + changedMarker + " >&2; exit 1; fi"
+	output, rollbackErr := m.runDockerShell(sessionID, command, dockerListTimeout)
+	if rollbackErr == nil {
+		return ""
+	}
+	if strings.Contains(output+" "+rollbackErr.Error(), changedMarker) {
+		return "compose 文件已被其他程序修改或删除，跳过自动回滚"
+	}
+	return "回滚新 compose 文件失败: " + dockerErrorMessage(output, rollbackErr)
 }
 
 func composeTargetExistsProbe(dirExpr string, targetName string) string {
@@ -1677,7 +1779,8 @@ func (m *SSHManager) dockerComposeSave(sessionID string, params map[string]inter
 		targetName = fileName
 	}
 	targetExpr := dirExpr + "/" + targetName
-	if dockerParamBool(params, "createOnly") {
+	createOnly := dockerParamBool(params, "createOnly")
+	if createOnly {
 		statusOutput, statusErr := m.runDocker(sessionID, []string{"compose", "ls", "-a", "--format", "json"}, dockerListTimeout)
 		if statusErr != nil {
 			if code := dockerErrorCode(statusOutput, statusErr); code != "DOCKER_COMPOSE_UNAVAILABLE" {
@@ -1731,20 +1834,22 @@ func (m *SSHManager) dockerComposeSave(sessionID string, params map[string]inter
 			return dockerFailure(fmt.Errorf("读取原 compose 文件失败，已取消保存: %w", originalErr))
 		}
 	}
-	output, fileErr := m.writeDockerRemoteFileAtomic(sessionID, dirExpr, targetExpr, ".lumeterm-compose", content, dockerActionTimeout)
+	var output string
+	var fileErr error
+	if createOnly {
+		output, fileErr = m.createDockerRemoteFileExclusive(sessionID, dirExpr, targetExpr, ".lumeterm-compose", content, dockerActionTimeout)
+	} else {
+		output, fileErr = m.writeDockerRemoteFileAtomic(sessionID, dirExpr, targetExpr, ".lumeterm-compose", content, dockerActionTimeout)
+	}
 	if fileErr != nil {
 		return dockerResult(false, dockerErrorCode(output, fileErr), "写入 compose 文件失败\n"+dockerErrorMessage(output, fileErr), isChannelOpenUnavailableError(fileErr))
 	}
 	if shouldWriteEnv {
 		output, envErr := m.writeDockerRemoteFileAtomic(sessionID, dirExpr, dirExpr+"/.env", ".lumeterm-env", envContent, dockerActionTimeout)
 		if envErr != nil {
-			rollbackStatus := "已回滚 compose 文件"
-			if originalExists {
-				if rollbackOut, rollbackErr := m.writeDockerRemoteFileAtomic(sessionID, dirExpr, targetExpr, ".lumeterm-compose-restore", originalContent, dockerActionTimeout); rollbackErr != nil {
-					rollbackStatus = "回滚 compose 文件失败: " + dockerErrorMessage(rollbackOut, rollbackErr)
-				}
-			} else if rollbackOut, rollbackErr := m.runDockerShell(sessionID, "rm -f "+targetExpr, dockerListTimeout); rollbackErr != nil {
-				rollbackStatus = "回滚新 compose 文件失败: " + dockerErrorMessage(rollbackOut, rollbackErr)
+			rollbackStatus := m.rollbackDockerComposeFile(sessionID, dirExpr, targetExpr, originalContent, content, originalExists)
+			if rollbackStatus == "" {
+				rollbackStatus = "已回滚 compose 文件"
 			}
 			return dockerResult(false, dockerErrorCode(output, envErr), "写入 .env 失败\n"+dockerErrorMessage(output, envErr)+"\n"+rollbackStatus, isChannelOpenUnavailableError(envErr))
 		}

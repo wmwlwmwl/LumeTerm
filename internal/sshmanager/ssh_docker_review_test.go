@@ -2,6 +2,7 @@ package sshmanager
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 )
@@ -13,6 +14,28 @@ func dockerArgValueIndex(args []string, flag string, value string) bool {
 		}
 	}
 	return false
+}
+
+func testDockerDefaultMaskedPaths() []string {
+	return []string{
+		"/proc/asound",
+		"/proc/acpi",
+		"/proc/kcore",
+		"/proc/keys",
+		"/proc/latency_stats",
+		"/proc/timer_list",
+		"/proc/timer_stats",
+		"/proc/sched_debug",
+		"/proc/scsi",
+		"/sys/firmware",
+		"/proc/interrupts",
+		"/sys/devices/virtual/powercap",
+		"/sys/devices/system/cpu/cpu7/thermal_throttle",
+	}
+}
+
+func testDockerDefaultReadonlyPaths() []string {
+	return []string{"/proc/bus", "/proc/fs", "/proc/irq", "/proc/sys", "/proc/sysrq-trigger"}
 }
 
 func TestDockerSpecStrictIntegerFields(t *testing.T) {
@@ -100,6 +123,7 @@ func TestDockerPreservedCreateArgs(t *testing.T) {
 		Config: dockerInspectConfig{
 			User:         "1000:1000",
 			WorkingDir:   "/app",
+			Image:        "nginx:1",
 			Entrypoint:   []string{"/bin/sh", "-c"},
 			StopSignal:   "SIGTERM",
 			StopTimeout:  func() *int { v := 15; return &v }(),
@@ -116,10 +140,11 @@ func TestDockerPreservedCreateArgs(t *testing.T) {
 				Type   string            `json:"Type"`
 				Config map[string]string `json:"Config"`
 			}{Type: "json-file", Config: map[string]string{"max-size": "10m"}},
-			Tmpfs:       map[string]string{"/run": "rw,size=64m"},
-			Sysctls:     map[string]string{"net.ipv4.ip_forward": "1"},
-			Binds:       []string{"/data:/data:ro,z"},
-			MaskedPaths: []string{"/proc/kcore"},
+			Tmpfs:         map[string]string{"/run": "rw,size=64m"},
+			Sysctls:       map[string]string{"net.ipv4.ip_forward": "1"},
+			Binds:         []string{"/data:/data:ro,z"},
+			MaskedPaths:   testDockerDefaultMaskedPaths(),
+			ReadonlyPaths: testDockerDefaultReadonlyPaths(),
 			RestartPolicy: struct {
 				Name              string `json:"Name"`
 				MaximumRetryCount int    `json:"MaximumRetryCount"`
@@ -144,9 +169,14 @@ func TestDockerPreservedCreateArgs(t *testing.T) {
 		t.Fatalf("build args: %v", err)
 	}
 	joined := strings.Join(args, "\x00")
-	for _, fragment := range []string{"--user\x001000:1000", "--workdir\x00/app", "--cap-add\x00NET_ADMIN", "--security-opt\x00no-new-privileges:true", "--memory\x00536870912", "--cpus\x001.5", "--pids-limit\x00256", "--log-driver\x00json-file", "--log-opt\x00max-size=10m", "--tmpfs\x00/run:rw,size=64m", "--sysctl\x00net.ipv4.ip_forward=1", "-v\x00/data:/data:ro,z", "--expose\x009000/tcp", "--stop-signal\x00SIGTERM", "--stop-timeout\x0015", "--health-cmd\x00curl -f localhost", "--masked-path\x00/proc/kcore"} {
+	for _, fragment := range []string{"--user\x001000:1000", "--workdir\x00/app", "--cap-add\x00NET_ADMIN", "--security-opt\x00no-new-privileges:true", "--memory\x00536870912", "--cpus\x001.5", "--pids-limit\x00256", "--log-driver\x00json-file", "--log-opt\x00max-size=10m", "--tmpfs\x00/run:rw,size=64m", "--sysctl\x00net.ipv4.ip_forward=1", "-v\x00/data:/data:ro,z", "--expose\x009000/tcp", "--stop-signal\x00SIGTERM", "--stop-timeout\x0015", "--health-cmd\x00curl -f localhost"} {
 		if !strings.Contains(joined, fragment) {
 			t.Fatalf("preserved args missing %q: %#v", fragment, args)
+		}
+	}
+	for _, invalidFlag := range []string{"--masked-path", "--readonly-path"} {
+		if strings.Contains(joined, invalidFlag) {
+			t.Fatalf("preserved args contain unsupported docker flag %q: %#v", invalidFlag, args)
 		}
 	}
 	if strings.Count(joined, "/data:/data") != 1 {
@@ -228,12 +258,13 @@ func TestPlanDockerUpdateNetwork(t *testing.T) {
 func TestParseRealisticDockerInspectJSON(t *testing.T) {
 	raw := `[{
 	  "Id":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+	  "Image":"sha256:1111111111111111111111111111111111111111111111111111111111111111",
 	  "Name":"/web",
 	  "State":{"Running":true},
 	  "Config":{
 	    "Hostname":"0123456789ab","Domainname":"","User":"1000",
 	    "ExposedPorts":{"9000/tcp":{}},"Env":["A=1"],"Cmd":["nginx"],
-	    "Healthcheck":{"Test":["CMD","curl","-f","http://localhost"],"Interval":30000000000,"Timeout":5000000000,"Retries":3},
+	    "Healthcheck":{"Test":["CMD-SHELL","curl -f http://localhost"],"Interval":30000000000,"Timeout":5000000000,"Retries":3},
 	    "Image":"nginx:1","WorkingDir":"/app","Entrypoint":["/bin/sh","-c"],
 	    "Labels":{},"StopSignal":"SIGTERM","StopTimeout":10
 	  },
@@ -243,7 +274,9 @@ func TestParseRealisticDockerInspectJSON(t *testing.T) {
 	    "CapAdd":["NET_ADMIN"],"SecurityOpt":["no-new-privileges:true"],
 	    "Memory":536870912,"CpuShares":512,"NanoCpus":0,"PidsLimit":null,
 	    "LogConfig":{"Type":"json-file","Config":{"max-size":"10m"}},
-	    "Tmpfs":{"/run":"rw"},"Dns":["8.8.8.8"],"MaskedPaths":["/proc/kcore"]
+	    "Tmpfs":{"/run":"rw"},"Dns":["8.8.8.8"],
+	    "MaskedPaths":["/proc/asound","/proc/acpi","/proc/kcore","/proc/keys","/proc/latency_stats","/proc/timer_list","/proc/timer_stats","/proc/sched_debug","/proc/scsi","/sys/firmware","/proc/interrupts","/sys/devices/virtual/powercap","/sys/devices/system/cpu/cpu0/thermal_throttle"],
+	    "ReadonlyPaths":["/proc/bus","/proc/fs","/proc/irq","/proc/sys","/proc/sysrq-trigger"]
 	  },
 	  "NetworkSettings":{"Networks":{
 	    "front":{"Aliases":["web"],"IPAMConfig":{"IPv4Address":"172.18.0.8","IPv6Address":"fd00::8"}},
@@ -277,7 +310,7 @@ func TestParseRealisticDockerInspectJSON(t *testing.T) {
 		t.Fatalf("build args from JSON: %v", err)
 	}
 	joined := strings.Join(args, "\x00")
-	for _, expected := range []string{"--user\x001000", "--workdir\x00/app", "--cap-add\x00NET_ADMIN", "--memory\x00536870912", "--cpu-shares\x00512", "-v\x00/data:/data:ro,z", "--health-cmd\x00'curl' '-f' 'http://localhost'"} {
+	for _, expected := range []string{"--user\x001000", "--workdir\x00/app", "--cap-add\x00NET_ADMIN", "--memory\x00536870912", "--cpu-shares\x00512", "-v\x00/data:/data:ro,z", "--health-cmd\x00curl -f http://localhost"} {
 		if !strings.Contains(joined, expected) {
 			t.Fatalf("expected %q in %#v", expected, args)
 		}
@@ -401,5 +434,321 @@ func TestComposeDeletionUsesTrashOrSafeFileDelete(t *testing.T) {
 	probe := composeTargetExistsProbe(`"$HOME/app"`, "custom.yml")
 	if !strings.Contains(probe, "custom.yml") {
 		t.Fatalf("createOnly probe must include custom fileName: %s", probe)
+	}
+}
+
+func TestDockerSystemPathsPreservation(t *testing.T) {
+	defaultMasked := testDockerDefaultMaskedPaths()
+	defaultReadonly := testDockerDefaultReadonlyPaths()
+
+	inspect := dockerInspectContainer{}
+	inspect.Config.Image = "nginx:1"
+	inspect.HostConfig.MaskedPaths = defaultMasked
+	inspect.HostConfig.ReadonlyPaths = defaultReadonly
+	spec := DockerContainerSpec{Image: "nginx:1"}
+	args, err := dockerPreservedCreateArgs(inspect, &spec)
+	if err != nil {
+		t.Fatalf("default paths should be omitted: %v", err)
+	}
+	joined := strings.Join(args, "\x00")
+	if strings.Contains(joined, "--masked-path") || strings.Contains(joined, "--readonly-path") || strings.Contains(joined, "systempaths=unconfined") {
+		t.Fatalf("default paths must rely on daemon defaults: %#v", args)
+	}
+
+	// API 写入的 systempaths=unconfined 并未被 daemon 解析；旧容器实际仍使用
+	// 默认屏蔽路径。重建时不能把它重新透传给 CLI，否则会被解释成真的 unconfined。
+	inspect.HostConfig.SecurityOpt = []string{"systempaths=unconfined", "no-new-privileges:true"}
+	args, err = dockerPreservedCreateArgs(inspect, &spec)
+	if err != nil {
+		t.Fatalf("default paths with inert security opt: %v", err)
+	}
+	if strings.Contains(strings.Join(args, "\x00"), "systempaths=unconfined") {
+		t.Fatalf("inert systempaths security opt must not be forwarded: %#v", args)
+	}
+	if !dockerArgValueIndex(args, "--security-opt", "no-new-privileges:true") {
+		t.Fatalf("other security options must remain: %#v", args)
+	}
+
+	// --security-opt systempaths=unconfined 在 inspect 中是两个空数组；必须用
+	// docker CLI 真正支持的 security-opt 表达，否则重建后会重新启用屏蔽路径。
+	inspect.HostConfig.MaskedPaths = []string{}
+	inspect.HostConfig.ReadonlyPaths = []string{}
+	args, err = dockerPreservedCreateArgs(inspect, &spec)
+	if err != nil {
+		t.Fatalf("explicit empty system paths should be supported: %v", err)
+	}
+	if !dockerArgValueIndex(args, "--security-opt", "systempaths=unconfined") {
+		t.Fatalf("unconfined system paths missing from args: %#v", args)
+	}
+	count := 0
+	for _, arg := range args {
+		if arg == "systempaths=unconfined" {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Fatalf("unconfined security option must be emitted exactly once: %#v", args)
+	}
+
+	inspect.HostConfig.SecurityOpt = nil
+	inspect.HostConfig.MaskedPaths = append(append([]string{}, defaultMasked...), "/etc/secret")
+	inspect.HostConfig.ReadonlyPaths = defaultReadonly
+	if _, err := dockerPreservedCreateArgs(inspect, &spec); err == nil {
+		t.Fatal("custom masked paths must be rejected instead of silently dropped")
+	}
+	// 从默认集合中删掉一项也是自定义配置，不能因为剩余项合法就重新加回默认值。
+	inspect.HostConfig.MaskedPaths = defaultMasked[1:]
+	inspect.HostConfig.ReadonlyPaths = defaultReadonly
+	if _, err := dockerPreservedCreateArgs(inspect, &spec); err == nil {
+		t.Fatal("customized subset of masked paths must be rejected")
+	}
+	// 旧版 daemon 的完整基础默认集仍然合法。
+	legacyBase := defaultMasked[:10]
+	inspect.HostConfig.MaskedPaths = legacyBase
+	if _, err := dockerPreservedCreateArgs(inspect, &spec); err != nil {
+		t.Fatalf("legacy default masked paths should be accepted: %v", err)
+	}
+	// 新版默认集只删一个 interrupts（保留 powercap/thermal）不是任何版本的
+	// 完整默认集，应按自定义配置处理。
+	withoutInterrupts := make([]string, 0, len(defaultMasked)-1)
+	for _, item := range defaultMasked {
+		if item != "/proc/interrupts" {
+			withoutInterrupts = append(withoutInterrupts, item)
+		}
+	}
+	inspect.HostConfig.MaskedPaths = withoutInterrupts
+	if _, err := dockerPreservedCreateArgs(inspect, &spec); err == nil {
+		t.Fatal("partial subset of the current default masked paths must be rejected")
+	}
+
+	// privileged 容器本来就不受 MaskedPaths/ReadonlyPaths 约束，重建时无需保留。
+	privileged := dockerInspectContainer{}
+	privileged.Config.Image = "nginx:1"
+	privileged.HostConfig.Privileged = true
+	privileged.HostConfig.MaskedPaths = []string{"/etc/secret"}
+	privileged.HostConfig.ReadonlyPaths = []string{"/etc/readonly"}
+	privilegedSpec := DockerContainerSpec{Image: "nginx:1", Privileged: true}
+	if _, err := dockerPreservedCreateArgs(privileged, &privilegedSpec); err != nil {
+		t.Fatalf("privileged container system paths are ignored and should be accepted: %v", err)
+	}
+	// 非特权容器自定义了路径，但用户这次改成 privileged：新配置忽略路径，应放行。
+	inspect.HostConfig.MaskedPaths = []string{"/etc/secret"}
+	inspect.HostConfig.ReadonlyPaths = []string{"/etc/readonly"}
+	if _, err := dockerPreservedCreateArgs(inspect, &privilegedSpec); err != nil {
+		t.Fatalf("switching to privileged should not be blocked by old custom paths: %v", err)
+	}
+	// 旧容器是 privileged，新配置取消特权：新容器走 daemon 默认屏蔽即可。
+	if _, err := dockerPreservedCreateArgs(privileged, &spec); err != nil {
+		t.Fatalf("leaving privileged mode should fall back to daemon defaults: %v", err)
+	}
+}
+
+func TestDockerExecHealthcheckHandling(t *testing.T) {
+	imageHealth := &dockerHealthcheck{Test: []string{"CMD", "curl", "-f", "http://localhost"}, Interval: 30e9}
+	containerHealth := &dockerHealthcheck{Test: []string{"CMD", "curl", "-f", "http://localhost"}, Interval: 30e9}
+	if !dockerHealthcheckCanInheritExecTest(containerHealth, imageHealth) {
+		t.Fatal("image-inherited exec healthcheck should be omitted and inherited again")
+	}
+	changed := &dockerHealthcheck{Test: []string{"CMD", "curl", "-f", "http://localhost"}, Interval: 60e9}
+	if !dockerHealthcheckCanInheritExecTest(changed, imageHealth) {
+		t.Fatal("customized timing with an image-identical exec Test can still be preserved")
+	}
+	explicitZero := &dockerHealthcheck{Test: []string{"CMD", "curl", "-f", "http://localhost"}, Interval: 0}
+	if dockerHealthcheckCanInheritExecTest(explicitZero, imageHealth) {
+		t.Fatal("explicit zero timing cannot be expressed when the image has a non-zero interval")
+	}
+	differentTest := &dockerHealthcheck{Test: []string{"CMD", "wget", "-qO-", "http://localhost"}}
+	if dockerHealthcheckCanInheritExecTest(differentTest, imageHealth) {
+		t.Fatal("a different exec Test must not be inherited from the image")
+	}
+
+	// Test 置空（交给 daemon 从镜像回填）后，应只输出被覆盖的时间参数，不能输出
+	// --health-cmd 把它改写成 CMD-SHELL。
+	inspect := dockerInspectContainer{}
+	inspect.Config.Image = "nginx:1"
+	inspect.Config.Healthcheck = &dockerHealthcheck{Interval: 60e9}
+	spec := DockerContainerSpec{Image: "nginx:1"}
+	args, err := dockerPreservedCreateArgs(inspect, &spec)
+	if err != nil {
+		t.Fatalf("preserve partial exec healthcheck: %v", err)
+	}
+	if !dockerArgValueIndex(args, "--health-interval", "1m0s") {
+		t.Fatalf("custom health interval missing: %#v", args)
+	}
+	if dockerArgValueIndex(args, "--health-cmd", "curl -f http://localhost") || strings.Contains(strings.Join(args, "\x00"), "--health-cmd") {
+		t.Fatalf("partial exec healthcheck must not emit --health-cmd: %#v", args)
+	}
+
+	inspect.Config.Healthcheck = containerHealth
+	if _, err := dockerPreservedCreateArgs(inspect, &spec); err == nil {
+		t.Fatal("exec healthcheck that cannot be inherited must be rejected")
+	}
+}
+
+func TestDockerStopTimeoutZeroPreserved(t *testing.T) {
+	zero := 0
+	inspect := dockerInspectContainer{}
+	inspect.Config.Image = "nginx:1"
+	inspect.Config.StopTimeout = &zero
+	spec := DockerContainerSpec{Image: "nginx:1"}
+	args, err := dockerPreservedCreateArgs(inspect, &spec)
+	if err != nil {
+		t.Fatalf("preserve args: %v", err)
+	}
+	if !dockerArgValueIndex(args, "--stop-timeout", "0") {
+		t.Fatalf("explicit stop timeout 0 was dropped: %#v", args)
+	}
+	negative := -1
+	inspect.Config.StopTimeout = &negative
+	args, err = dockerPreservedCreateArgs(inspect, &spec)
+	if err != nil {
+		t.Fatalf("preserve negative stop timeout: %v", err)
+	}
+	if !dockerArgValueIndex(args, "--stop-timeout", "-1") {
+		t.Fatalf("negative stop timeout means no timeout and must be preserved: %#v", args)
+	}
+}
+
+func assertDockerCreateFlagsAreKnown(t *testing.T, args []string) {
+	t.Helper()
+	valueFlags := map[string]struct{}{
+		"--platform": {}, "--entrypoint": {}, "--name": {}, "--restart": {}, "--hostname": {},
+		"--network": {}, "--ip": {}, "--ip6": {}, "--network-alias": {}, "--dns": {}, "--add-host": {},
+		"-p": {}, "-v": {}, "-e": {}, "--label": {}, "--device": {}, "--ulimit": {},
+		"--user": {}, "--workdir": {}, "--domainname": {}, "--mac-address": {}, "--stop-signal": {},
+		"--stop-timeout": {}, "--health-cmd": {}, "--health-interval": {}, "--health-timeout": {},
+		"--health-start-period": {}, "--health-start-interval": {}, "--health-retries": {},
+		"--expose": {}, "--cap-add": {}, "--cap-drop": {}, "--security-opt": {}, "--memory": {},
+		"--memory-swap": {}, "--memory-reservation": {}, "--memory-swappiness": {}, "--cpus": {},
+		"--cpu-quota": {}, "--cpu-period": {}, "--cpu-shares": {}, "--cpuset-cpus": {},
+		"--cpuset-mems": {}, "--blkio-weight": {}, "--oom-score-adj": {}, "--pids-limit": {},
+		"--shm-size": {}, "--device-cgroup-rule": {}, "--storage-opt": {}, "--tmpfs": {},
+		"--sysctl": {}, "--log-driver": {}, "--log-opt": {}, "--volume-driver": {}, "--link": {},
+		"--dns-option": {}, "--dns-search": {}, "--group-add": {}, "--ipc": {}, "--cgroupns": {},
+		"--pid": {}, "--uts": {}, "--userns": {}, "--cgroup-parent": {}, "--runtime": {},
+		"--isolation": {},
+	}
+	boolFlags := map[string]struct{}{
+		"run": {}, "create": {}, "-d": {}, "-t": {}, "-i": {}, "--rm": {}, "--privileged": {},
+		"--init": {}, "--read-only": {}, "--no-healthcheck": {}, "--oom-kill-disable": {},
+	}
+	for index := 0; index < len(args); index++ {
+		arg := args[index]
+		if _, ok := boolFlags[arg]; ok {
+			continue
+		}
+		if _, ok := valueFlags[arg]; ok {
+			index++
+			if index >= len(args) {
+				t.Fatalf("docker flag %q is missing its value: %#v", arg, args)
+			}
+			continue
+		}
+		if strings.HasPrefix(arg, "-") {
+			t.Fatalf("generated args use unknown docker CLI flag %q: %#v", arg, args)
+		}
+		// 第一个非选项参数是镜像，之后都是镜像内命令，不再按 docker 参数解析。
+		return
+	}
+}
+
+func TestAllDockerCreateFlagsAreKnownCLIOptions(t *testing.T) {
+	zero, swappiness, oomDisabled, pids := 0, int64(10), true, int64(128)
+	inspect := dockerInspectContainer{
+		ID:       "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+		Name:     "/web",
+		Platform: "linux/amd64",
+	}
+	inspect.Config.User = "1000:1000"
+	inspect.Config.WorkingDir = "/app"
+	inspect.Config.Domainname = "example.test"
+	inspect.Config.MacAddress = "02:42:ac:11:00:02"
+	inspect.Config.StopSignal = "SIGTERM"
+	inspect.Config.StopTimeout = &zero
+	inspect.Config.Healthcheck = &dockerHealthcheck{
+		Test:          []string{"CMD-SHELL", "curl -f localhost"},
+		Interval:      30e9,
+		Timeout:       5e9,
+		StartPeriod:   10e9,
+		StartInterval: 2e9,
+		Retries:       3,
+	}
+	inspect.Config.ExposedPorts = map[string]struct{}{"9000/tcp": {}}
+	inspect.HostConfig.CapAdd = []string{"NET_ADMIN"}
+	inspect.HostConfig.CapDrop = []string{"MKNOD"}
+	inspect.HostConfig.SecurityOpt = []string{"no-new-privileges:true"}
+	inspect.HostConfig.Memory = 512 * 1024 * 1024
+	inspect.HostConfig.MemorySwap = 1024 * 1024 * 1024
+	inspect.HostConfig.MemoryReservation = 256 * 1024 * 1024
+	inspect.HostConfig.MemorySwappiness = &swappiness
+	inspect.HostConfig.NanoCpus = 1500000000
+	inspect.HostConfig.CPUShares = 512
+	inspect.HostConfig.CpusetCpus = "0-1"
+	inspect.HostConfig.CpusetMems = "0"
+	inspect.HostConfig.BlkioWeight = 500
+	inspect.HostConfig.OomScoreAdj = 100
+	inspect.HostConfig.OomKillDisable = &oomDisabled
+	inspect.HostConfig.PidsLimit = &pids
+	inspect.HostConfig.ShmSize = 64 * 1024 * 1024
+	inspect.HostConfig.DeviceCgroupRules = []string{"c 1:3 rwm"}
+	inspect.HostConfig.StorageOpt = map[string]string{"size": "10G"}
+	inspect.HostConfig.Tmpfs = map[string]string{"/run": "rw,size=64m"}
+	inspect.HostConfig.Sysctls = map[string]string{"net.ipv4.ip_forward": "1"}
+	inspect.HostConfig.LogConfig.Type = "json-file"
+	inspect.HostConfig.LogConfig.Config = map[string]string{"max-size": "10m"}
+	inspect.HostConfig.VolumeDriver = "local"
+	inspect.HostConfig.Links = []string{"redis:redis"}
+	inspect.HostConfig.DNSOptions = []string{"ndots:1"}
+	inspect.HostConfig.DNSSearch = []string{"example.test"}
+	inspect.HostConfig.GroupAdd = []string{"1000"}
+	inspect.HostConfig.IpcMode = "shareable"
+	inspect.HostConfig.CgroupnsMode = "host"
+	inspect.HostConfig.PidMode = "host"
+	inspect.HostConfig.UTSMode = "host"
+	inspect.HostConfig.UsernsMode = "host"
+	inspect.HostConfig.CgroupParent = "/docker"
+	inspect.HostConfig.Runtime = "runc"
+	inspect.HostConfig.Isolation = "default"
+	inspect.HostConfig.MaskedPaths = testDockerDefaultMaskedPaths()
+	inspect.HostConfig.ReadonlyPaths = testDockerDefaultReadonlyPaths()
+	inspect.HostConfig.Binds = []string{"/data:/data:ro,z"}
+
+	spec := DockerContainerSpec{
+		Name: "web", Image: "nginx:1", Command: "nginx -g 'daemon off;'",
+		Entrypoint: []string{"/bin/sh", "-c"}, RestartPolicy: "on-failure:3",
+		TTY: true, OpenStdin: true, AutoRemove: true, Privileged: true, Init: true,
+		ReadOnlyRootfs: true, Hostname: "web", Network: "front", StaticIP: "172.18.0.8",
+		StaticIPv6: "fd00::8", NetworkAliases: []string{"web-alias"}, DNS: []string{"8.8.8.8"},
+		ExtraHosts: []string{"db:10.0.0.2"},
+		Ports:      []DockerPortSpec{{Host: 8080, Container: 80, Protocol: "tcp", HostIP: "127.0.0.1"}},
+		Volumes:    []DockerVolumeMountSpec{{Host: "/data", Container: "/data", Mode: "ro"}, {Host: "cache", Container: "/cache", Mode: "rw"}},
+		Env:        []DockerKeyValue{{Key: "A", Value: "1"}},
+		Labels:     []DockerKeyValue{{Key: "app", Value: "web"}},
+		Devices:    []string{"/dev/fuse:/dev/fuse:rwm"},
+		Ulimits:    []DockerUlimitSpec{{Name: "nofile", Soft: 1024, Hard: 2048}},
+	}
+	extra, err := dockerPreservedCreateArgs(inspect, &spec)
+	if err != nil {
+		t.Fatalf("preserve args: %v", err)
+	}
+	args, err := buildDockerRunArgsWithExtra(spec, extra)
+	if err != nil {
+		t.Fatalf("build args: %v", err)
+	}
+	assertDockerCreateFlagsAreKnown(t, args)
+}
+
+func TestDockerStopAlreadyStopped(t *testing.T) {
+	if !dockerStopAlreadyStopped("", errors.New("Error response from daemon: container is already stopped")) {
+		t.Fatal("Docker 304 already-stopped response must be accepted")
+	}
+	if !dockerStopAlreadyStopped("", errors.New("container is not running")) {
+		t.Fatal("legacy not-running response must be accepted")
+	}
+	if dockerStopAlreadyStopped("", errors.New("permission denied")) {
+		t.Fatal("real stop errors must not be ignored")
+	}
+	if dockerStopAlreadyStopped("", nil) {
+		t.Fatal("successful stop must not be treated as already stopped")
 	}
 }

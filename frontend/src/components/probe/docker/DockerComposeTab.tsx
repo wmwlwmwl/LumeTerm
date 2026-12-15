@@ -25,7 +25,8 @@ export default function DockerComposeTab({ sessionId }: { sessionId: string }) {
   const [containersKnown, setContainersKnown] = useState(false);
   const [containersError, setContainersError] = useState('');
   const [query, setQuery] = useState('');
-  const [busy, setBusy] = useState('');
+  const [busyNames, setBusyNames] = useState<Set<string>>(new Set());
+  const busyNamesRef = useRef<Set<string>>(new Set());
   const [formOpen, setFormOpen] = useState(false);
   const [detail, setDetail] = useState<{ name: string; path: string; configFile: string; configFiles: string; managed: boolean; status: string; tab: 'containers' | 'yaml' } | null>(null);
   const containersSeqRef = useRef(0);
@@ -76,13 +77,30 @@ export default function DockerComposeTab({ sessionId }: { sessionId: string }) {
     await Promise.all([reload(), loadContainers()]);
   };
 
+  const releaseBusy = (name: string) => {
+    busyNamesRef.current.delete(name);
+    setBusyNames(new Set(busyNamesRef.current));
+  };
+
   const run = async (action: string, params: Record<string, unknown>, confirmMessage?: string): Promise<boolean> => {
-    if (confirmMessage && !(await confirmDockerAction(confirmMessage))) {
+    const name = String(params.name || '');
+    if (busyNamesRef.current.has(name)) return false;
+    // 先占位再弹确认框，避免确认期间同一个项目再排队第二个操作。
+    busyNamesRef.current.add(name);
+    setBusyNames(new Set(busyNamesRef.current));
+    let payload: DockerPayload;
+    try {
+      if (confirmMessage && !(await confirmDockerAction(confirmMessage))) {
+        releaseBusy(name);
+        return false;
+      }
+      payload = await runDockerOperation(sessionId, action, params);
+    } catch (error) {
+      releaseBusy(name);
+      await alertDockerError(error instanceof Error ? error.message : String(error));
       return false;
     }
-    setBusy(`${action}:${String(params.name || '')}`);
-    const payload: DockerPayload = await runDockerOperation(sessionId, action, params);
-    setBusy('');
+    releaseBusy(name);
     if (!payload.success) {
       await alertDockerError(dockerPayloadMessage(payload));
       return false;
@@ -126,7 +144,7 @@ export default function DockerComposeTab({ sessionId }: { sessionId: string }) {
               row={row}
               containers={containersByProject.get(name) || []}
               containersKnown={containersKnown}
-              busy={Boolean(busy)}
+              busy={busyNames.has(name)}
               onOpen={() => openDetail('containers')}
               onEdit={() => openDetail('yaml')}
               onStart={() => { void run('compose.up', { name, dir, configFiles, forcePull: false }); }}
@@ -137,7 +155,7 @@ export default function DockerComposeTab({ sessionId }: { sessionId: string }) {
                   ? t('确定删除项目 {name} 吗？', { name })
                   : t('确定停止外部项目 {name} 吗？不会删除文件', { name });
                 void run('compose.remove', { name, dir, configFiles }, confirmMessage).then((ok) => {
-                  if (ok && detail?.name === name) setDetail(null);
+                  if (ok) setDetail((current) => (current?.name === name ? null : current));
                 });
               }}
             />
@@ -154,10 +172,10 @@ export default function DockerComposeTab({ sessionId }: { sessionId: string }) {
           <Search size={13} />
           <input className="docker-search-input" value={query} placeholder={t('搜索')} onChange={(event) => setQuery(event.target.value)} />
         </div>
-        <Button size="sm" variant="ghost" onClick={() => void refreshAll()} disabled={loading || Boolean(busy)}>
+        <Button size="sm" variant="ghost" onClick={() => void refreshAll()} disabled={loading || busyNames.size > 0}>
           <RefreshCw size={13} /> {t('刷新')}
         </Button>
-        <Button size="sm" variant="primary" onClick={() => setFormOpen(true)} disabled={Boolean(busy)}>
+        <Button size="sm" variant="primary" onClick={() => setFormOpen(true)} disabled={busyNames.size > 0}>
           <Plus size={13} /> {t('新建项目')}
         </Button>
       </div>
