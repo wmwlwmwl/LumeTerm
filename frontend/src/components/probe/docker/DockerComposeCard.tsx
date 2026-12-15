@@ -47,6 +47,7 @@ export interface DockerComposeCardProps {
   row: DockerComposeRow;
   containers: DockerContainerRow[];
   containersKnown?: boolean;
+  containersLoading?: boolean;
   busy: boolean;
   onOpen: () => void;
   onStart: () => void;
@@ -60,6 +61,7 @@ export default function DockerComposeCard({
   row,
   containers,
   containersKnown = true,
+  containersLoading = false,
   busy,
   onOpen,
   onStart,
@@ -71,6 +73,7 @@ export default function DockerComposeCard({
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const name = String(row.Name || '');
   const state = dockerComposeState(containers, row.Status, containersKnown);
+  const loadingContainers = containersLoading && !containersKnown;
   const running = state === 'running' || state === 'partial';
   const managed = isManagedDockerCompose(row);
   const canOperate = managed || Boolean(row.Path);
@@ -108,7 +111,9 @@ export default function DockerComposeCard({
       <div className="docker-container-body">
         <div className="docker-container-head">
           <strong className="docker-container-name" title={name}>{name}</strong>
-          <span className={composeBadgeClass(state)}>{dockerComposeStateLabel(state)}</span>
+          <span className={loadingContainers ? 'docker-badge' : composeBadgeClass(state)}>
+            {loadingContainers ? t('加载中...') : dockerComposeStateLabel(state)}
+          </span>
           {!managed ? <span className="docker-badge">{t('外部项目')}</span> : null}
         </div>
         <div className="docker-container-meta">

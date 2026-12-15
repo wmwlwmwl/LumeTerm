@@ -356,8 +356,8 @@ func TestDockerRegistryURLValidation(t *testing.T) {
 		}
 	}
 	systemdEnv := parseSystemdEnvironment("HTTP_PROXY=http://user:p%%40ss@proxy:1")
-	if systemdEnv["HTTP_PROXY"] != "http://user:p%40ss@proxy:1" {
-		t.Fatalf("systemd escaped percent not decoded: %#v", systemdEnv)
+	if systemdEnv["HTTP_PROXY"] != "http://user:p%%40ss@proxy:1" {
+		t.Fatalf("systemctl show runtime value must not be decoded again: %#v", systemdEnv)
 	}
 }
 
@@ -609,7 +609,7 @@ func TestDockerStopTimeoutZeroPreserved(t *testing.T) {
 	}
 }
 
-func assertDockerCreateFlagsAreKnown(t *testing.T, args []string) {
+func assertDockerCreateFlagsAreKnown(t *testing.T, args []string, wantImage string) {
 	t.Helper()
 	valueFlags := map[string]struct{}{
 		"--platform": {}, "--entrypoint": {}, "--name": {}, "--restart": {}, "--hostname": {},
@@ -647,9 +647,13 @@ func assertDockerCreateFlagsAreKnown(t *testing.T, args []string) {
 		if strings.HasPrefix(arg, "-") {
 			t.Fatalf("generated args use unknown docker CLI flag %q: %#v", arg, args)
 		}
-		// 第一个非选项参数是镜像，之后都是镜像内命令，不再按 docker 参数解析。
+		// 第一个非选项参数必须是镜像，之后才是镜像内命令。
+		if arg != wantImage {
+			t.Fatalf("first positional arg = %q, want image %q: %#v", arg, wantImage, args)
+		}
 		return
 	}
+	t.Fatalf("generated args are missing image %q: %#v", wantImage, args)
 }
 
 func TestAllDockerCreateFlagsAreKnownCLIOptions(t *testing.T) {
@@ -735,7 +739,7 @@ func TestAllDockerCreateFlagsAreKnownCLIOptions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("build args: %v", err)
 	}
-	assertDockerCreateFlagsAreKnown(t, args)
+	assertDockerCreateFlagsAreKnown(t, args, "nginx:1")
 }
 
 func TestDockerStopAlreadyStopped(t *testing.T) {
@@ -750,5 +754,181 @@ func TestDockerStopAlreadyStopped(t *testing.T) {
 	}
 	if dockerStopAlreadyStopped("", nil) {
 		t.Fatal("successful stop must not be treated as already stopped")
+	}
+}
+
+func TestDockerPlanPreservesGatewayPriority(t *testing.T) {
+	inspect := dockerInspectContainer{}
+	inspect.HostConfig.NetworkMode = "front"
+	inspect.Networks.Networks = map[string]dockerInspectNetworkEndpoint{
+		"front": {GwPriority: 5, Aliases: []string{"web"}},
+		"back":  {GwPriority: 9, Aliases: []string{"api"}},
+	}
+	plan, err := planDockerUpdateNetwork(inspect, DockerContainerSpec{Network: "front"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.PrimaryGwPriority != 5 {
+		t.Fatalf("primary gw priority lost: %#v", plan)
+	}
+	if len(plan.ExtraNetworks) != 1 || plan.ExtraNetworks[0].GwPriority != 9 {
+		t.Fatalf("extra network gw priority lost: %#v", plan.ExtraNetworks)
+	}
+
+	args, err := buildDockerRunArgsWithExtra(DockerContainerSpec{
+		Image:             "nginx:1",
+		Network:           "front",
+		NetworkGwPriority: 5,
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !dockerArgValueIndex(args, "--network", "name=front,gw-priority=5") {
+		t.Fatalf("primary gw priority missing from create args: %#v", args)
+	}
+	args, err = buildDockerRunArgsWithExtra(DockerContainerSpec{
+		Image:   "nginx:1",
+		Network: "front",
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !dockerArgValueIndex(args, "--network", "front") || strings.Contains(strings.Join(args, " "), "gw-priority") {
+		t.Fatalf("zero gw priority must keep the plain --network argument: %#v", args)
+	}
+}
+
+func TestDockerUpdateNetworkNamesExcludesSpecialModes(t *testing.T) {
+	plan := dockerUpdatePlan{
+		PrimaryNetwork: "front",
+		ExtraNetworks: []dockerNetworkAttachment{
+			{Network: "back"},
+			{Network: "host"},
+			{Network: "container:abc"},
+			{Network: "front"},
+		},
+	}
+	got := dockerUpdateNetworkNames(plan)
+	if strings.Join(got, ",") != "back,front" {
+		t.Fatalf("unexpected network names: %#v", got)
+	}
+}
+
+func TestResolveDockerUpdateHostname(t *testing.T) {
+	inspect := dockerInspectContainer{}
+	inspect.HostConfig.NetworkMode = "container:target"
+	inspect.Config.Hostname = "target-host"
+
+	spec := DockerContainerSpec{Hostname: "target-host"}
+	if err := resolveDockerUpdateHostname(inspect, &spec, "container:target"); err != nil {
+		t.Fatalf("inherited hostname should be accepted: %v", err)
+	}
+	if spec.Hostname != "" {
+		t.Fatalf("inherited hostname must be omitted on rebuild: %q", spec.Hostname)
+	}
+
+	spec = DockerContainerSpec{Hostname: "custom"}
+	if err := resolveDockerUpdateHostname(inspect, &spec, "container:target"); err == nil {
+		t.Fatal("explicit hostname with shared network namespace must be rejected")
+	}
+
+	spec = DockerContainerSpec{Hostname: "custom"}
+	if err := resolveDockerUpdateHostname(inspect, &spec, "front"); err != nil || spec.Hostname != "custom" {
+		t.Fatalf("normal network must keep its hostname: %q, %v", spec.Hostname, err)
+	}
+
+	regular := dockerInspectContainer{}
+	regular.HostConfig.NetworkMode = "front"
+	regular.Config.Hostname = "custom"
+	spec = DockerContainerSpec{Hostname: "custom"}
+	if err := resolveDockerUpdateHostname(regular, &spec, "container:target"); err == nil {
+		t.Fatal("switching to a shared network with a hostname must be rejected")
+	}
+}
+
+func TestDockerReplacementStartedSuccessfully(t *testing.T) {
+	if !dockerReplacementStartedSuccessfully("running|0", nil) ||
+		!dockerReplacementStartedSuccessfully("restarting|0", nil) ||
+		!dockerReplacementStartedSuccessfully("exited|0", nil) {
+		t.Fatal("running and cleanly exited replacements should be accepted")
+	}
+	for _, value := range []string{"exited|1", "dead|0", "created|0", "", "running"} {
+		if dockerReplacementStartedSuccessfully(value, nil) {
+			t.Fatalf("unexpected success for state output %q", value)
+		}
+	}
+	if dockerReplacementStartedSuccessfully("running|0", errors.New("inspect failed")) {
+		t.Fatal("inspect failure must not be treated as success")
+	}
+}
+
+func TestParseDockerImageHealthcheckOutput(t *testing.T) {
+	imageID, health, err := parseDockerImageHealthcheckOutput(`sha256:123|{"Test":["CMD","curl","-f","http://localhost"],"Interval":30000000000,"Retries":3}`)
+	if err != nil || imageID != "sha256:123" || health == nil || len(health.Test) != 4 || health.Retries != 3 {
+		t.Fatalf("unexpected parsed healthcheck: %q %#v %v", imageID, health, err)
+	}
+	imageID, health, err = parseDockerImageHealthcheckOutput("sha256:123|null")
+	if err != nil || imageID != "sha256:123" || health != nil {
+		t.Fatalf("null healthcheck should keep image id: %q %#v %v", imageID, health, err)
+	}
+	for _, invalid := range []string{"", "sha256:123", "sha256:123|", "|null", "sha256:123|{bad"} {
+		if _, _, err := parseDockerImageHealthcheckOutput(invalid); err == nil {
+			t.Fatalf("invalid healthcheck output %q must be rejected", invalid)
+		}
+	}
+}
+
+func TestDockerMajorVersionAtLeast(t *testing.T) {
+	if !dockerMajorVersionAtLeast("23.0.0", 23) || !dockerMajorVersionAtLeast("24.0.7+dfsg1", 23) ||
+		!dockerMajorVersionAtLeast("v23.0.1", 23) || !dockerMajorVersionAtLeast("23", 23) {
+		t.Fatal("supported Docker versions were rejected")
+	}
+	for _, version := range []string{"22.06.1", "", "dev", "v", "docker"} {
+		if dockerMajorVersionAtLeast(version, 23) {
+			t.Fatalf("unsupported version %q was accepted", version)
+		}
+	}
+}
+
+func TestRewriteDockerComposeConfigDirs(t *testing.T) {
+	got := rewriteDockerComposeConfigDirs("/link/compose.yaml,/link/override.yaml", func(dir string) string {
+		if dir == "/link" {
+			return "/srv/app"
+		}
+		return ""
+	})
+	if got != "/srv/app/compose.yaml,/srv/app/override.yaml" {
+		t.Fatalf("symlink config dirs not rewritten: %q", got)
+	}
+	original := "/opt/app/compose.yaml"
+	if got := rewriteDockerComposeConfigDirs(original, func(string) string { return "" }); got != original {
+		t.Fatalf("unchanged path must be preserved: %q", got)
+	}
+}
+
+func TestDockerRemoteFileGuardsAndNameLockScripts(t *testing.T) {
+	guard := dockerFileGuardCommand(`"/srv/app/.env"`, &dockerFileGuard{expectedHash: "abc123"})
+	for _, want := range []string{"hash_file", `"/srv/app/.env"`, "abc123", "目标文件已被其他程序修改"} {
+		if !strings.Contains(guard, want) {
+			t.Fatalf("hash guard missing %q: %s", want, guard)
+		}
+	}
+	missingGuard := dockerFileGuardCommand(`"/srv/app/.env"`, &dockerFileGuard{expectMissing: true})
+	if !strings.Contains(missingGuard, `[ ! -e "/srv/app/.env" ]`) {
+		t.Fatalf("missing guard does not check target: %s", missingGuard)
+	}
+	replace := dockerReplaceTempFileCommand(`"/srv/app/.env"`, `"/srv/app/tmp"`, "/srv/app/tmp.abc", "true")
+	for _, want := range []string{`[ -d "/srv/app/.env" ]`, `[ ! -f "/srv/app/.env" ]`, "mv -f"} {
+		if !strings.Contains(replace, want) {
+			t.Fatalf("replace command missing directory guard %q: %s", want, replace)
+		}
+	}
+	lock := dockerComposeNameLockScript("demo", "token-123")
+	if !strings.Contains(lock, "mkdir \"$lock\"") || !strings.Contains(lock, "3600") || !strings.Contains(lock, "token-123") {
+		t.Fatalf("name lock script missing atomic reservation or token: %s", lock)
+	}
+	release := dockerComposeNameLockReleaseScript("demo", "token-123")
+	if !strings.Contains(release, ".locks/demo") || !strings.Contains(release, "$lock/token") || !strings.Contains(release, "token-123") {
+		t.Fatalf("name lock release script missing token guard: %s", release)
 	}
 }

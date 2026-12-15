@@ -130,17 +130,22 @@ export default function DockerComposeDetailModal({
   }, [viewKey]);
 
   const state = dockerComposeState(containers, status, containersKnown);
+  const loadingContainers = loading && !containersKnown;
   const running = state === 'running' || state === 'partial';
   const dotClass = state === 'running' ? 'running' : state === 'partial' ? 'danger' : state === 'stopped' ? 'paused' : 'idle';
 
   const runContainerAction = async (action: string, id: string) => {
-    if (saving) return;
+    if (saving || busy) return;
     const actionViewKey = viewToken;
+    setBusy(action + id);
     if (dirty) {
       const confirmed = await confirmDockerAction(`${t('未保存的修改')} - ${t('放弃更改')}？`);
-      if (!confirmed) return;
+      if (!confirmed) {
+        if (actionViewKey === currentViewKeyRef.current) setBusy('');
+        return;
+      }
     }
-    setBusy(action + id);
+    if (actionViewKey !== currentViewKeyRef.current) return;
     const payload: DockerPayload = await runDockerOperation(sessionId, action, { id });
     if (actionViewKey !== currentViewKeyRef.current) {
       onChanged();
@@ -157,12 +162,17 @@ export default function DockerComposeDetailModal({
   };
 
   const runProjectAction = async (action: string, params: Record<string, unknown>) => {
+    if (saving || busy) return;
     const actionViewKey = viewToken;
+    setBusy(action);
     if (dirty) {
       const confirmed = await confirmDockerAction(`${t('未保存的修改')} - ${t('放弃更改')}？`);
-      if (!confirmed) return;
+      if (!confirmed) {
+        if (actionViewKey === currentViewKeyRef.current) setBusy('');
+        return;
+      }
     }
-    setBusy(action);
+    if (actionViewKey !== currentViewKeyRef.current) return;
     const payload: DockerPayload = await runDockerOperation(sessionId, action, params);
     if (actionViewKey !== currentViewKeyRef.current) {
       onChanged();
@@ -179,6 +189,7 @@ export default function DockerComposeDetailModal({
   };
 
   const handleRefresh = async () => {
+    if (saving || busy) return;
     if (dirty) {
       const confirmed = await confirmDockerAction(`${t('未保存的修改')} - ${t('放弃更改')}？`);
       if (!confirmed) return;
@@ -187,6 +198,7 @@ export default function DockerComposeDetailModal({
   };
 
   const handleSave = async () => {
+    if (saving || busy) return;
     if (!managed) {
       await alertDockerError(t('外部项目的配置文件为只读'));
       return;
@@ -225,7 +237,7 @@ export default function DockerComposeDetailModal({
   };
 
   const handleClose = () => {
-    if (saving) return;
+    if (saving || busy) return;
     if (!dirty) {
       onClose();
       return;
@@ -251,8 +263,8 @@ export default function DockerComposeDetailModal({
         <div className="docker-container-body">
           <div className="docker-container-head">
             <strong className="docker-container-name">{projectName}</strong>
-            <span className={`docker-badge${state === 'running' ? ' docker-badge-running' : state === 'partial' ? ' docker-badge-danger' : state === 'stopped' ? ' docker-badge-warning' : ''}`}>
-              {dockerComposeStateLabel(state)}
+            <span className={`docker-badge${loadingContainers ? '' : state === 'running' ? ' docker-badge-running' : state === 'partial' ? ' docker-badge-danger' : state === 'stopped' ? ' docker-badge-warning' : ''}`}>
+              {loadingContainers ? t('加载中...') : dockerComposeStateLabel(state)}
             </span>
           </div>
           <div className="docker-container-meta">

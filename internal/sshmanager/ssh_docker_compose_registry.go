@@ -1,7 +1,9 @@
 package sshmanager
 
 import (
+	"crypto/rand"
 	"encoding/base64"
+	"encoding/hex"
 	"fmt"
 	"path"
 	"sort"
@@ -11,6 +13,7 @@ import (
 const (
 	dockerComposeProjectsRoot = "$HOME/.lumeterm/docker/projects"
 	dockerComposeTrashRoot    = "$HOME/.lumeterm/docker/compose-trash"
+	dockerComposeNameLockRoot = "$HOME/.lumeterm/docker/projects/.locks"
 )
 
 type dockerComposeProjectRecord struct {
@@ -21,6 +24,51 @@ type dockerComposeProjectRecord struct {
 
 func dockerComposeRecordPathExpr(name string) string {
 	return `"` + dockerComposeProjectsRoot + "/" + name + `"`
+}
+
+func dockerComposeNameLockExpr(name string) string {
+	return `"` + dockerComposeNameLockRoot + "/" + name + `"`
+}
+
+func dockerComposeNameLockScript(name string, token string) string {
+	lockExpr := dockerComposeNameLockExpr(name)
+	tokenExpr := shellQuotePath(token)
+	return `mkdir -p "` + dockerComposeNameLockRoot + `" || { echo '创建项目锁目录失败' >&2; exit 1; }
+lock=` + lockExpr + `
+if mkdir "$lock" 2>/dev/null; then printf '%s' ` + tokenExpr + ` > "$lock/token" || { rm -rf "$lock"; exit 1; }; exit 0; fi
+now=$(date +%s)
+age=$(stat -c %Y "$lock" 2>/dev/null || stat -f %m "$lock" 2>/dev/null || echo 0)
+if [ -n "$age" ] && [ "$age" -gt 0 ] && [ $((now - age)) -gt 3600 ]; then rm -rf "$lock"; fi
+if mkdir "$lock" 2>/dev/null; then printf '%s' ` + tokenExpr + ` > "$lock/token" || { rm -rf "$lock"; exit 1; }; exit 0; fi
+echo '__LUMETERM_NAME_LOCKED__' >&2
+exit 1`
+}
+
+func dockerComposeNameLockReleaseScript(name string, token string) string {
+	return `lock=` + dockerComposeNameLockExpr(name) + `; if [ "$(cat "$lock/token" 2>/dev/null)" = ` + shellQuotePath(token) + ` ]; then rm -rf "$lock"; fi`
+}
+
+// acquireDockerComposeNameLock 先在远端原子占用项目名，避免两个不同目录的
+// createOnly 请求同时通过名称检查、随后互相覆盖项目记录。锁目录内含本次
+// 请求的随机令牌，超时只用于清理异常中断留下的陈旧锁。
+func (m *SSHManager) acquireDockerComposeNameLock(sessionID string, name string) (func(), error) {
+	tokenBytes := make([]byte, 16)
+	if _, err := rand.Read(tokenBytes); err != nil {
+		return nil, fmt.Errorf("生成项目锁令牌失败: %w", err)
+	}
+	token := hex.EncodeToString(tokenBytes)
+	script := dockerComposeNameLockScript(name, token)
+	output, err := m.runDockerShell(sessionID, script, dockerListTimeout)
+	if err != nil {
+		if strings.Contains(output, "__LUMETERM_NAME_LOCKED__") {
+			return nil, fmt.Errorf("同名项目正在创建中，请稍后重试")
+		}
+		return nil, fmt.Errorf("占用项目名称失败: %s", dockerErrorMessage(output, err))
+	}
+	release := func() {
+		_, _ = m.runDockerShell(sessionID, dockerComposeNameLockReleaseScript(name, token), dockerListTimeout)
+	}
+	return release, nil
 }
 
 // saveDockerComposeProjectRecord 记录由本应用创建、但不在默认托管目录下的项目。
@@ -103,6 +151,83 @@ done`
 	}
 	sort.Slice(records, func(left, right int) bool { return records[left].Name < records[right].Name })
 	return records, nil
+}
+
+// rewriteDockerComposeConfigDirs 对每个 Compose 配置文件目录应用 resolve；
+// resolve 返回空或原目录时保持原字符串，便于列表比较逻辑统一到物理路径。
+func rewriteDockerComposeConfigDirs(configFiles string, resolve func(string) string) string {
+	parts := strings.Split(configFiles, ",")
+	changed := false
+	for index, part := range parts {
+		item := strings.TrimSpace(part)
+		if item == "" {
+			continue
+		}
+		dir := path.Dir(item)
+		resolved := strings.TrimSpace(resolve(dir))
+		if resolved == "" || resolved == dir {
+			parts[index] = item
+			continue
+		}
+		parts[index] = path.Join(resolved, path.Base(item))
+		changed = true
+	}
+	if !changed {
+		return configFiles
+	}
+	return strings.Join(parts, ",")
+}
+
+func (m *SSHManager) canonicalDockerComposeDir(sessionID string, dir string) (string, bool) {
+	expr, err := composePathExpr(dir)
+	if err != nil {
+		return "", false
+	}
+	output, err := m.runDockerShell(sessionID, "cd "+expr+" && pwd -P", dockerListTimeout)
+	if err != nil {
+		return "", false
+	}
+	resolved := strings.TrimSpace(output)
+	if !strings.HasPrefix(resolved, "/") || strings.ContainsAny(resolved, "\t\n\r\x00") {
+		return "", false
+	}
+	return resolved, true
+}
+
+// reconcileDockerComposeRecordPaths 把 Compose 报告的逻辑配置路径解析成物理目录，
+// 避免符号链接目录创建的项目与项目记录被当成两个不同项目。
+func (m *SSHManager) reconcileDockerComposeRecordPaths(sessionID string, statusByName map[string]map[string]interface{}, records []dockerComposeProjectRecord) {
+	if len(records) == 0 {
+		return
+	}
+	resolvedDirs := map[string]string{}
+	for _, record := range records {
+		status, ok := statusByName[record.Name]
+		if !ok {
+			continue
+		}
+		configFiles := toDockerString(status["ConfigFiles"])
+		if configFiles == "" {
+			continue
+		}
+		rewritten := rewriteDockerComposeConfigDirs(configFiles, func(dir string) string {
+			if strings.TrimRight(dir, "/") == strings.TrimRight(record.Dir, "/") {
+				return ""
+			}
+			if value, ok := resolvedDirs[dir]; ok {
+				return value
+			}
+			value := ""
+			if physical, ok := m.canonicalDockerComposeDir(sessionID, dir); ok {
+				value = physical
+			}
+			resolvedDirs[dir] = value
+			return value
+		})
+		if rewritten != configFiles {
+			status["ConfigFiles"] = rewritten
+		}
+	}
 }
 
 // applyDockerComposeProjectRecords 合并本应用记录的项目：

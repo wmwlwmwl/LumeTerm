@@ -161,9 +161,9 @@ func parseSystemdEnvironment(value string) map[string]string {
 		}
 		name := normalizeDockerProxyName(item[:index])
 		if isDockerProxyName(name) {
-			// systemd 源码文件中的 %% 在 systemctl show 输出里可能是原样或已展开，
-			// 这里统一解回字面 %，避免界面显示双百分号。
-			result[name] = strings.ReplaceAll(strings.TrimSpace(item[index+1:]), "%%", "%")
+			// systemctl show 输出的是展开后的运行时值（%% 已由 systemd 还原为 %），
+			// 不能再解一次，否则字面量连续 %% 会被破坏。
+			result[name] = strings.TrimSpace(item[index+1:])
 		}
 	}
 	for _, r := range value {
@@ -343,7 +343,8 @@ func (m *SSHManager) dockerRegistryInfo(sessionID string) map[string]interface{}
 	const proxyReadFailedMarker = "__LUMETERM_PROXY_READ_FAILED__"
 	procScript := `pid=$(pgrep -x dockerd 2>/dev/null | head -n1)
 if [ -z "$pid" ] || [ ! -r "/proc/$pid/environ" ]; then printf '` + proxyReadFailedMarker + `'; exit 0; fi
-tr '\0' '\n' < "/proc/$pid/environ" | grep -iE '^(http_proxy|https_proxy|no_proxy)=' || true
+if ! content=$(tr '\0' '\n' < "/proc/$pid/environ" 2>/dev/null); then printf '` + proxyReadFailedMarker + `'; exit 0; fi
+printf '%s\n' "$content" | grep -iE '^(http_proxy|https_proxy|no_proxy)=' || true
 printf '` + proxyReadOKMarker + `'`
 	if output, err := m.runDockerShell(sessionID, procScript, dockerListTimeout); err == nil {
 		proxyReadOK = strings.Contains(output, proxyReadOKMarker)
@@ -443,16 +444,22 @@ func (m *SSHManager) readDockerConfigState(sessionID string, prefix string, path
 	return true, string(decoded), nil
 }
 
-func (m *SSHManager) restoreDockerConfigFile(sessionID string, prefix string, path string, dir string, tmpPrefix string, existed bool, content string) error {
+func (m *SSHManager) restoreDockerConfigFile(sessionID string, prefix string, path string, dir string, tmpPrefix string, existed bool, content string, expectedHash string, expectMissing bool) error {
 	if !existed {
-		output, err := m.runDockerShell(sessionID, prefix+"rm -f "+path, dockerListTimeout)
+		command := ""
+		if expectMissing {
+			command = "{ [ ! -e " + path + " ] || { echo '目标文件已被其他程序创建，跳过自动回滚' >&2; exit 1; }; }"
+		} else {
+			command = "if [ -e " + path + " ]; then current=$(" + prefix + "sha256sum " + path + " 2>/dev/null | cut -d' ' -f1); [ \"$current\" = \"" + expectedHash + "\" ] || { echo '目标文件已被其他程序修改，跳过自动回滚' >&2; exit 1; }; fi; " + prefix + "rm -f " + path
+		}
+		output, err := m.runDockerShell(sessionID, command, dockerListTimeout)
 		if err != nil {
 			return fmt.Errorf("%w: %s", err, dockerErrorMessage(output, nil))
 		}
 		return nil
 	}
 	encoded := base64.StdEncoding.EncodeToString([]byte(content))
-	command := dockerAtomicReplaceCommand(prefix, dir, path, tmpPrefix, encoded, "", false)
+	command := dockerAtomicReplaceCommand(prefix, dir, path, tmpPrefix, encoded, expectedHash, expectMissing)
 	output, err := m.runDockerShell(sessionID, command, dockerListTimeout)
 	if err != nil {
 		return fmt.Errorf("%w: %s", err, dockerErrorMessage(output, nil))
@@ -486,7 +493,11 @@ func (m *SSHManager) restoreDockerConfigFileIfChanged(
 		}
 		return path + " 已被其他程序修改，跳过自动回滚", nil
 	}
-	if err := m.restoreDockerConfigFile(sessionID, prefix, path, dir, tmpPrefix, originalExisted, originalContent); err != nil {
+	expectedHash := ""
+	if intendedExisted {
+		expectedHash = sha256Hex(intendedContent)
+	}
+	if err := m.restoreDockerConfigFile(sessionID, prefix, path, dir, tmpPrefix, originalExisted, originalContent, expectedHash, !intendedExisted); err != nil {
 		return "", err
 	}
 	return "", nil

@@ -98,24 +98,41 @@ func dockerHealthcheckCanInheritExecTest(containerHealth *dockerHealthcheck, ima
 	return containerHealth.Retries >= 0 && (containerHealth.Retries != 0 || imageHealth.Retries == 0)
 }
 
-func (m *SSHManager) dockerImageHealthcheck(sessionID string, imageRef string) (*dockerHealthcheck, error) {
-	normalized, err := validateDockerImage(imageRef)
-	if err != nil {
-		return nil, err
-	}
-	output, err := m.runDocker(sessionID, []string{"image", "inspect", "--format", "{{json .Config.Healthcheck}}", normalized}, dockerActionTimeout)
-	if err != nil {
-		return nil, fmt.Errorf("%s", dockerErrorMessage(output, err))
-	}
+// parseDockerImageHealthcheckOutput 解析 image inspect 的 "<Id>|<Healthcheck JSON>" 输出。
+func parseDockerImageHealthcheckOutput(output string) (string, *dockerHealthcheck, error) {
 	trimmed := strings.TrimSpace(output)
 	if trimmed == "" {
-		return nil, fmt.Errorf("镜像健康检查输出为空")
+		return "", nil, fmt.Errorf("镜像健康检查输出为空")
+	}
+	separator := strings.IndexByte(trimmed, '|')
+	if separator <= 0 {
+		return "", nil, fmt.Errorf("解析镜像健康检查失败: 缺少镜像 ID")
+	}
+	imageID := strings.TrimSpace(trimmed[:separator])
+	if imageID == "" || strings.ContainsAny(imageID, " \t\r\n") {
+		return "", nil, fmt.Errorf("解析镜像健康检查失败: 镜像 ID 非法")
+	}
+	payload := strings.TrimSpace(trimmed[separator+1:])
+	if payload == "" {
+		return "", nil, fmt.Errorf("镜像健康检查输出为空")
 	}
 	var health *dockerHealthcheck
-	if err := json.Unmarshal([]byte(trimmed), &health); err != nil {
-		return nil, fmt.Errorf("解析镜像健康检查失败: %w", err)
+	if err := json.Unmarshal([]byte(payload), &health); err != nil {
+		return "", nil, fmt.Errorf("解析镜像健康检查失败: %w", err)
 	}
-	return health, nil
+	return imageID, health, nil
+}
+
+func (m *SSHManager) dockerImageHealthcheck(sessionID string, imageRef string) (string, *dockerHealthcheck, error) {
+	normalized, err := validateDockerImage(imageRef)
+	if err != nil {
+		return "", nil, err
+	}
+	output, err := m.runDocker(sessionID, []string{"image", "inspect", "--format", "{{.Id}}|{{json .Config.Healthcheck}}", normalized}, dockerActionTimeout)
+	if err != nil {
+		return "", nil, fmt.Errorf("%s", dockerErrorMessage(output, err))
+	}
+	return parseDockerImageHealthcheckOutput(output)
 }
 
 // dockerDefaultMaskedPaths / dockerDefaultReadonlyPaths 覆盖 Docker 20.10+
@@ -321,6 +338,7 @@ type dockerInspectNetworkEndpoint struct {
 	IPAddress   string   `json:"IPAddress"`
 	IPv6Address string   `json:"IPv6Address"`
 	Links       []string `json:"Links"`
+	GwPriority  int      `json:"GwPriority"`
 	IPAMConfig  *struct {
 		IPv4Address string `json:"IPv4Address"`
 		IPv6Address string `json:"IPv6Address"`
@@ -357,6 +375,26 @@ func dockerNetworkModeIsSpecial(mode string) bool {
 	return mode == "host" || mode == "none" || strings.HasPrefix(mode, "container:")
 }
 
+// resolveDockerUpdateHostname 处理共享网络命名空间容器的主机名：
+// Docker 会把目标容器的主机名写进 Config.Hostname，重建时只能省略这个继承值；
+// 用户显式改写的值必须在停止/改名旧容器之前拒绝。
+func resolveDockerUpdateHostname(inspect dockerInspectContainer, spec *DockerContainerSpec, primaryNetwork string) error {
+	if spec == nil || !strings.HasPrefix(strings.TrimSpace(primaryNetwork), "container:") {
+		return nil
+	}
+	hostname := strings.TrimSpace(spec.Hostname)
+	if hostname == "" {
+		return nil
+	}
+	oldMode := strings.TrimSpace(inspect.HostConfig.NetworkMode)
+	inherited := strings.TrimSpace(inspect.Config.Hostname)
+	if oldMode != strings.TrimSpace(primaryNetwork) || hostname != inherited {
+		return fmt.Errorf("共享网络命名空间的容器不能自定义主机名，已取消更新")
+	}
+	spec.Hostname = ""
+	return nil
+}
+
 func dockerInspectNetworkNames(inspect dockerInspectContainer) []string {
 	names := make([]string, 0, len(inspect.Networks.Networks))
 	for name := range inspect.Networks.Networks {
@@ -369,16 +407,18 @@ func dockerInspectNetworkNames(inspect dockerInspectContainer) []string {
 }
 
 type dockerNetworkAttachment struct {
-	Network string
-	Aliases []string
-	IPv4    string
-	IPv6    string
-	Links   []string
+	Network    string
+	Aliases    []string
+	IPv4       string
+	IPv6       string
+	Links      []string
+	GwPriority int
 }
 
 type dockerUpdatePlan struct {
-	PrimaryNetwork string
-	ExtraNetworks  []dockerNetworkAttachment
+	PrimaryNetwork    string
+	PrimaryGwPriority int
+	ExtraNetworks     []dockerNetworkAttachment
 }
 
 func planDockerUpdateNetwork(inspect dockerInspectContainer, spec DockerContainerSpec) (dockerUpdatePlan, error) {
@@ -412,6 +452,11 @@ func planDockerUpdateNetwork(inspect dockerInspectContainer, spec DockerContaine
 		// 用户切换为普通网络时不能把其中的端点误当成 extra 网络重连。
 		return plan, nil
 	}
+	if plan.PrimaryNetwork != "" {
+		if endpoint, ok := inspect.Networks.Networks[plan.PrimaryNetwork]; ok {
+			plan.PrimaryGwPriority = endpoint.GwPriority
+		}
+	}
 	oldNames := dockerInspectNetworkNames(inspect)
 	for _, name := range oldNames {
 		if plan.PrimaryNetwork != "" && name == plan.PrimaryNetwork {
@@ -431,6 +476,7 @@ func planDockerUpdateNetwork(inspect dockerInspectContainer, spec DockerContaine
 			attachment.IPv4 = strings.TrimSpace(endpoint.IPAMConfig.IPv4Address)
 			attachment.IPv6 = strings.TrimSpace(endpoint.IPAMConfig.IPv6Address)
 		}
+		attachment.GwPriority = endpoint.GwPriority
 		plan.ExtraNetworks = append(plan.ExtraNetworks, attachment)
 	}
 	return plan, nil
@@ -444,7 +490,7 @@ func (m *SSHManager) connectDockerUpdateNetworks(sessionID string, containerID s
 		args := []string{"network", "connect"}
 		for _, alias := range attachment.Aliases {
 			alias = strings.TrimSpace(alias)
-			if alias == "" || alias == "container" {
+			if alias == "" {
 				continue
 			}
 			args = append(args, "--alias", alias)
@@ -461,6 +507,9 @@ func (m *SSHManager) connectDockerUpdateNetworks(sessionID string, containerID s
 		if attachment.IPv6 != "" {
 			args = append(args, "--ip6", attachment.IPv6)
 		}
+		if attachment.GwPriority != 0 {
+			args = append(args, "--gw-priority", strconv.Itoa(attachment.GwPriority))
+		}
 		args = append(args, attachment.Network, containerID)
 		output, err := m.runDocker(sessionID, args, dockerActionTimeout)
 		if err != nil {
@@ -468,6 +517,29 @@ func (m *SSHManager) connectDockerUpdateNetworks(sessionID string, containerID s
 		}
 	}
 	return nil
+}
+
+// dockerUpdateNetworkNames 返回更新后需要实际存在的普通网络名，特殊网络模式不查网络表。
+func dockerUpdateNetworkNames(plan dockerUpdatePlan) []string {
+	seen := map[string]struct{}{}
+	names := make([]string, 0, len(plan.ExtraNetworks)+1)
+	add := func(name string) {
+		name = strings.TrimSpace(name)
+		if name == "" || name == "default" || dockerNetworkModeIsSpecial(name) {
+			return
+		}
+		if _, ok := seen[name]; ok {
+			return
+		}
+		seen[name] = struct{}{}
+		names = append(names, name)
+	}
+	add(plan.PrimaryNetwork)
+	for _, attachment := range plan.ExtraNetworks {
+		add(attachment.Network)
+	}
+	sort.Strings(names)
+	return names
 }
 
 func dockerFormatDuration(value int64) string {

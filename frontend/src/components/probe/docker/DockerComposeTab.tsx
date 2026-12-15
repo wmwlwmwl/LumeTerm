@@ -23,6 +23,7 @@ export default function DockerComposeTab({ sessionId }: { sessionId: string }) {
   const { rows, loading, error, reload } = useDockerList<DockerComposeRow>(sessionId, 'compose', (items) => items as DockerComposeRow[]);
   const [containers, setContainers] = useState<DockerContainerRow[]>([]);
   const [containersKnown, setContainersKnown] = useState(false);
+  const [containersLoading, setContainersLoading] = useState(true);
   const [containersError, setContainersError] = useState('');
   const [query, setQuery] = useState('');
   const [busyNames, setBusyNames] = useState<Set<string>>(new Set());
@@ -32,10 +33,15 @@ export default function DockerComposeTab({ sessionId }: { sessionId: string }) {
   const containersSeqRef = useRef(0);
 
   const loadContainers = useCallback(async () => {
-    if (!sessionId) return;
+    if (!sessionId) {
+      setContainersLoading(false);
+      return;
+    }
     const seq = ++containersSeqRef.current;
+    setContainersLoading(true);
     const payload = await listDockerResources(sessionId, 'containers');
     if (seq !== containersSeqRef.current) return;
+    setContainersLoading(false);
     if (!payload.success) {
       // 保留上一轮容器列表，但标记状态未知，避免把运行中项目显示成未构建。
       setContainersKnown(false);
@@ -144,6 +150,7 @@ export default function DockerComposeTab({ sessionId }: { sessionId: string }) {
               row={row}
               containers={containersByProject.get(name) || []}
               containersKnown={containersKnown}
+              containersLoading={containersLoading}
               busy={busyNames.has(name)}
               onOpen={() => openDetail('containers')}
               onEdit={() => openDetail('yaml')}

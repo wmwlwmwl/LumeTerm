@@ -1,5 +1,5 @@
 import { CloudDownload, Download, Ellipsis, Image as ImageIcon, LoaderCircle, Play, RefreshCw, Search, Trash2, Upload } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { t } from '../../../i18n.ts';
 import { Button, ContextMenu, Modal, type MenuItem } from '../../ui';
 import { alertDockerError, confirmDockerAction } from './dockerDialog.ts';
@@ -40,6 +40,8 @@ export default function DockerImagesTab({ sessionId }: { sessionId: string }) {
   }, [rows, query]);
 
   const currentRefs = useMemo(() => new Set(rows.map((row) => dockerImageRef(row))), [rows]);
+  const currentRefsRef = useRef(currentRefs);
+  currentRefsRef.current = currentRefs;
   const checkableRefs = useMemo(
     () => rows
       .filter((row) => row.Repository && row.Repository !== '<none>' && row.Tag && row.Tag !== '<none>')
@@ -97,7 +99,7 @@ export default function DockerImagesTab({ sessionId }: { sessionId: string }) {
     // 成功时即使结果为空也要清掉上一轮标记，避免残留计数。
     setUpdates(next);
     const values = Object.entries(next)
-      .filter(([ref]) => currentRefs.has(ref))
+      .filter(([ref]) => currentRefsRef.current.has(ref))
       .map(([, status]) => status);
     const outdated = values.filter((status) => status === 'update').length;
     const unknown = values.filter((status) => status === 'unknown').length;
@@ -274,7 +276,7 @@ export default function DockerImagesTab({ sessionId }: { sessionId: string }) {
           variant="ghost"
           title={t('检查更新')}
           aria-label={t('检查更新')}
-          disabled={busy || checking || rows.length === 0}
+          disabled={busy || checking || loading || rows.length === 0}
           onClick={() => void checkUpdates()}
         >
           {checking ? <LoaderCircle size={13} className="spin" /> : <CloudDownload size={13} />}

@@ -190,11 +190,12 @@ export function dockerPayloadMessage(payload: DockerPayload | null | undefined):
   if (!payload) {
     return t('操作失败');
   }
+  const message = String(payload.message || '').trim();
   if (payload.channelBusy) {
-    return t('服务器连接通道已满，请稍后重试');
+    const busyMessage = t('服务器连接通道已满，请稍后重试');
+    return message ? `${busyMessage}\n${message.slice(0, 6000)}` : busyMessage;
   }
   const codeKey = payload.code ? ERROR_CODE_KEYS[payload.code] : '';
-  const message = String(payload.message || '').trim();
   if (codeKey) {
     const translated = t(codeKey);
     return message ? `${translated}\n${message.slice(0, 6000)}` : translated;
