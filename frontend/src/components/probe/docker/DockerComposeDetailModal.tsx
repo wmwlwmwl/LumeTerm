@@ -84,6 +84,7 @@ export default function DockerComposeDetailModal({
     setEnvText('');
     setContainers([]);
     setContainersKnown(false);
+    setStatsIndex(new Map());
     const [composePayload, containersPayload, statsPayload] = await Promise.all([
       readDockerCompose(sessionId, configFile || `${path || ''}/docker-compose.yml`),
       listDockerResources(sessionId, 'containers'),
@@ -133,6 +134,7 @@ export default function DockerComposeDetailModal({
   const dotClass = state === 'running' ? 'running' : state === 'partial' ? 'danger' : state === 'stopped' ? 'paused' : 'idle';
 
   const runContainerAction = async (action: string, id: string) => {
+    if (saving) return;
     const actionViewKey = viewToken;
     if (dirty) {
       const confirmed = await confirmDockerAction(`${t('未保存的修改')} - ${t('放弃更改')}？`);
@@ -140,7 +142,10 @@ export default function DockerComposeDetailModal({
     }
     setBusy(action + id);
     const payload: DockerPayload = await runDockerOperation(sessionId, action, { id });
-    if (actionViewKey !== currentViewKeyRef.current) return;
+    if (actionViewKey !== currentViewKeyRef.current) {
+      onChanged();
+      return;
+    }
     setBusy('');
     if (!payload.success) {
       await alertDockerError(dockerPayloadMessage(payload));
@@ -159,7 +164,10 @@ export default function DockerComposeDetailModal({
     }
     setBusy(action);
     const payload: DockerPayload = await runDockerOperation(sessionId, action, params);
-    if (actionViewKey !== currentViewKeyRef.current) return;
+    if (actionViewKey !== currentViewKeyRef.current) {
+      onChanged();
+      return;
+    }
     setBusy('');
     if (!payload.success) {
       await alertDockerError(dockerPayloadMessage(payload));
@@ -289,7 +297,7 @@ export default function DockerComposeDetailModal({
         loading && containers.length === 0 ? (
           <div className="docker-state">{t('加载中...')}</div>
         ) : containers.length === 0 ? (
-          <div className="docker-state">{t('该项目没有容器')}</div>
+          <div className="docker-state">{containersKnown ? t('该项目没有容器') : (loading ? t('加载中...') : t('加载失败'))}</div>
         ) : (
           <div className="docker-project-containers">
             {containers.map((row) => {
@@ -325,7 +333,7 @@ export default function DockerComposeDetailModal({
                       className={`docker-icon-btn${isRunning ? ' docker-icon-btn-danger' : ' docker-icon-btn-success'}`}
                       title={isRunning ? t('停止') : t('启动')}
                       aria-label={isRunning ? t('停止') : t('启动')}
-                      disabled={Boolean(busy)}
+                      disabled={Boolean(busy) || loading || saving}
                       onClick={() => void runContainerAction(isRunning ? 'container.stop' : 'container.start', id)}
                     >
                       {isRunning ? <Square size={13} /> : <Play size={13} />}

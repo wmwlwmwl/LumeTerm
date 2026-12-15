@@ -29,9 +29,12 @@ function specFromInspect(info: Record<string, unknown>): DockerContainerSpec {
   const host = (info.HostConfig || {}) as Record<string, unknown>;
   const networks = (info.NetworkSettings as Record<string, unknown> | undefined)?.Networks as Record<string, Record<string, unknown>> | undefined || {};
   const hostNetworkMode = String(host.NetworkMode || '');
-  const networkName = hostNetworkMode && Object.prototype.hasOwnProperty.call(networks, hostNetworkMode)
+  const specialHostNetworkMode = hostNetworkMode === 'host' || hostNetworkMode === 'none' || hostNetworkMode.startsWith('container:');
+  const networkName = specialHostNetworkMode
     ? hostNetworkMode
-    : Object.keys(networks)[0] || '';
+    : (hostNetworkMode && Object.prototype.hasOwnProperty.call(networks, hostNetworkMode)
+      ? hostNetworkMode
+      : Object.keys(networks)[0] || '');
   const network = networkName ? networks[networkName] : {};
   const containerName = String(info.Name || '').replace(/^\//, '');
   const containerId = String(info.Id || '');
@@ -239,7 +242,14 @@ export default function DockerContainerFormModal({
   const specialNetworkMode = spec.networkMode === 'host' || spec.networkMode === 'none' || spec.networkMode.startsWith('container:');
   const staticIpDisabled = !spec.network || specialNetworkMode || spec.network === 'bridge';
 
-  const networkOptions = [{ value: '', label: t('默认') }, ...networks.map((row) => ({ value: String(row.Name || ''), label: String(row.Name || '') }))];
+  const networkOptionValues = new Set(networks.map((row) => String(row.Name || '')).filter(Boolean));
+  const networkOptions = [
+    { value: '', label: t('默认') },
+    ...(spec.network && !networkOptionValues.has(spec.network)
+      ? [{ value: spec.network, label: spec.network }]
+      : []),
+    ...networks.map((row) => ({ value: String(row.Name || ''), label: String(row.Name || '') })),
+  ];
 
   return (
     <Modal

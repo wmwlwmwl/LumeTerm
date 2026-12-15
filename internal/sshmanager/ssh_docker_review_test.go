@@ -198,6 +198,10 @@ func TestPlanDockerUpdateNetwork(t *testing.T) {
 	if err != nil || primaryPlan.PrimaryNetwork != "front" {
 		t.Fatalf("HostConfig.NetworkMode should win for multi-network primary: %#v, %v", primaryPlan, err)
 	}
+	defaultMultiPlan, err := planDockerUpdateNetwork(inspect, DockerContainerSpec{Network: "", NetworkMode: "default"})
+	if err != nil || len(defaultMultiPlan.ExtraNetworks) != 2 {
+		t.Fatalf("selecting default network must not silently drop old custom networks: %#v, %v", defaultMultiPlan, err)
+	}
 	hostInspect := dockerInspectContainer{}
 	hostInspect.HostConfig.NetworkMode = "host"
 	hostPlan, err := planDockerUpdateNetwork(hostInspect, DockerContainerSpec{Network: ""})
@@ -211,6 +215,13 @@ func TestPlanDockerUpdateNetwork(t *testing.T) {
 	containerPlan, err := planDockerUpdateNetwork(hostInspect, DockerContainerSpec{Network: "bridge", NetworkMode: "container:abc123"})
 	if err != nil || containerPlan.PrimaryNetwork != "container:abc123" {
 		t.Fatalf("container network mode must win over mirrored network name: %#v, %v", containerPlan, err)
+	}
+	containerInspect := dockerInspectContainer{}
+	containerInspect.HostConfig.NetworkMode = "container:abc123"
+	containerInspect.Networks.Networks = map[string]dockerInspectNetworkEndpoint{"front": {}}
+	switchedPlan, err := planDockerUpdateNetwork(containerInspect, DockerContainerSpec{Network: "bridge", NetworkMode: "bridge"})
+	if err != nil || switchedPlan.PrimaryNetwork != "bridge" || len(switchedPlan.ExtraNetworks) != 0 {
+		t.Fatalf("switching away from container network mode must not reuse mirrored endpoints: %#v, %v", switchedPlan, err)
 	}
 }
 

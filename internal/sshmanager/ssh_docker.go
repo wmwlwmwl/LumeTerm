@@ -1137,7 +1137,7 @@ func (m *SSHManager) dockerContainerUpdate(sessionID string, params map[string]i
 	if oldName == "" {
 		return dockerFailure(fmt.Errorf("无法读取容器名称，已取消更新"))
 	}
-	wasRunning := inspect.State.Running
+	wasRunning := inspect.State.Running || inspect.State.Restarting
 	if inspect.HostConfig.AutoRemove {
 		// --rm 容器一停止就被 Docker 删除，无法保留旧容器做回滚。
 		return dockerFailure(fmt.Errorf("该容器启用了自动删除（--rm），不支持编辑更新，请手动重建"))
@@ -1752,7 +1752,7 @@ func (m *SSHManager) dockerComposeSave(sessionID string, params map[string]inter
 	result := dockerResult(true, "", "", false)
 	// 默认托管目录会由目录扫描发现；自定义目录必须记录位置，否则项目未启动
 	// 或 compose down 后会从列表里消失。
-	if explicitDir := strings.TrimSpace(dockerParamString(params, "dir")); explicitDir != "" {
+	if explicitDir := strings.TrimSpace(dockerParamString(params, "dir")); explicitDir != "" && !isManagedComposeDir(explicitDir) {
 		if recordErr := m.saveDockerComposeProjectRecord(sessionID, name, dirExpr, targetName); recordErr != nil {
 			result["message"] = "项目已保存，但记录项目位置失败: " + recordErr.Error()
 		}

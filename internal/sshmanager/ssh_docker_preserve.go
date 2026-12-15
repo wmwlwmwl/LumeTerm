@@ -21,7 +21,8 @@ type dockerInspectContainer struct {
 	HostConfig dockerInspectHostConfig
 	Mounts     []dockerInspectMount
 	State      struct {
-		Running bool `json:"Running"`
+		Running    bool `json:"Running"`
+		Restarting bool `json:"Restarting"`
 	} `json:"State"`
 	Networks struct {
 		Networks map[string]dockerInspectNetworkEndpoint `json:"Networks"`
@@ -238,18 +239,24 @@ func planDockerUpdateNetwork(inspect dockerInspectContainer, spec DockerContaine
 			plan.PrimaryNetwork = requestedMode
 		}
 	}
-	if plan.PrimaryNetwork == "" {
-		return plan, nil
-	}
 	if dockerNetworkModeIsSpecial(plan.PrimaryNetwork) {
 		if strings.TrimSpace(spec.StaticIP) != "" || strings.TrimSpace(spec.StaticIPv6) != "" {
 			return plan, fmt.Errorf("特殊网络模式不能指定静态 IP")
 		}
 		return plan, nil
 	}
+	if dockerNetworkModeIsSpecial(oldMode) {
+		// container:/host/none 的 NetworkSettings 可能是镜像/特殊布局，
+		// 用户切换为普通网络时不能把其中的端点误当成 extra 网络重连。
+		return plan, nil
+	}
 	oldNames := dockerInspectNetworkNames(inspect)
 	for _, name := range oldNames {
-		if name == plan.PrimaryNetwork {
+		if plan.PrimaryNetwork != "" && name == plan.PrimaryNetwork {
+			continue
+		}
+		if plan.PrimaryNetwork == "" && name == "bridge" {
+			// create 不带 --network 时本身就在默认 bridge 上，避免重复连接。
 			continue
 		}
 		endpoint := inspect.Networks.Networks[name]
@@ -358,6 +365,22 @@ func dockerParseBind(bind string) (host string, container string, mode string, o
 	return host, container, mode, true
 }
 
+func dockerBindExtraOptions(bind string) []string {
+	parts := strings.SplitN(bind, ":", 3)
+	if len(parts) < 3 {
+		return nil
+	}
+	options := make([]string, 0)
+	for _, option := range strings.Split(parts[2], ",") {
+		option = strings.TrimSpace(option)
+		if option == "" || option == "ro" || option == "rw" {
+			continue
+		}
+		options = append(options, option)
+	}
+	return options
+}
+
 // dockerMountsAreSimplyRebuildable 判断 --mount 长语法挂载是否等价于普通 -v：
 // 简单 bind/volume 无额外选项时，前端已经通过顶层 Mounts 生成 spec.Volumes，
 // 可以直接重建；带传播模式、nocopy、subpath、tmpfs 选项等情况则明确拒绝。
@@ -450,6 +473,9 @@ func dockerPreservedCreateArgs(inspect dockerInspectContainer, spec *DockerConta
 		if strings.TrimSpace(value) != "" {
 			args = append(args, name, value)
 		}
+	}
+	if platform := strings.TrimSpace(inspect.Platform); strings.Contains(platform, "/") {
+		args = append(args, "--platform", platform)
 	}
 
 	if config.User != "" {
@@ -639,17 +665,21 @@ func dockerPreservedCreateArgs(inspect dockerInspectContainer, spec *DockerConta
 		matched := false
 		for index, bind := range host.Binds {
 			hostPath, containerPath, mode, ok := dockerParseBind(bind)
-			if !ok || containerPath != mount.Container || hostPath != mount.Host {
+			if !ok || containerPath != mount.Container {
 				continue
 			}
 			expectedMode := strings.ToLower(strings.TrimSpace(mount.Mode))
 			if expectedMode == "" {
 				expectedMode = "rw"
 			}
-			if mode != expectedMode {
-				continue
+			rebuilt := bind
+			if hostPath != mount.Host || mode != expectedMode {
+				rebuilt = mount.Host + ":" + mount.Container + ":" + expectedMode
+				if options := dockerBindExtraOptions(bind); len(options) > 0 {
+					rebuilt += "," + strings.Join(options, ",")
+				}
 			}
-			args = append(args, "-v", bind)
+			args = append(args, "-v", rebuilt)
 			host.Binds = append(host.Binds[:index], host.Binds[index+1:]...)
 			matched = true
 			break

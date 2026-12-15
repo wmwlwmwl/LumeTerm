@@ -24,6 +24,7 @@ export default function DockerRegistrySettingsModal({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [mirrorsText, setMirrorsText] = useState('');
+  const [mirrorsDirty, setMirrorsDirty] = useState(false);
   const [mirrorsKnown, setMirrorsKnown] = useState(true);
   const [proxyKnown, setProxyKnown] = useState(true);
   const [httpProxy, setHttpProxy] = useState('');
@@ -51,6 +52,7 @@ export default function DockerRegistrySettingsModal({
       return;
     }
     setMirrorsText((payload.mirrors || []).join('\n'));
+    setMirrorsDirty(false);
     setMirrorsKnown(payload.mirrorsKnown !== false);
     setProxyKnown(payload.proxyKnown !== false);
     setHttpProxy(String(payload.proxy?.HTTP_PROXY || ''));
@@ -98,13 +100,33 @@ export default function DockerRegistrySettingsModal({
       return;
     }
     addToast(payload.message ? String(payload.message) : t('Docker 配置已保存并重启'), 'success', 6000);
+    setMirrorsDirty(false);
+    setProxyDirty({ http: false, https: false, no: false });
     await load();
     onClose();
   };
 
   const handleClose = () => {
     if (saving) return;
+    const dirty = mirrorsDirty || proxyDirty.http || proxyDirty.https || proxyDirty.no;
+    if (dirty) {
+      void confirmDockerAction(`${t('未保存的修改')} - ${t('放弃更改')}？`).then((confirmed) => {
+        if (confirmed) onClose();
+      });
+      return;
+    }
     onClose();
+  };
+
+  const handleRefresh = () => {
+    const dirty = mirrorsDirty || proxyDirty.http || proxyDirty.https || proxyDirty.no;
+    if (!dirty) {
+      void load();
+      return;
+    }
+    void confirmDockerAction(`${t('未保存的修改')} - ${t('放弃更改')}？`).then((confirmed) => {
+      if (confirmed) void load();
+    });
   };
 
   return (
@@ -129,7 +151,7 @@ export default function DockerRegistrySettingsModal({
         <button type="button" role="tab" aria-selected={tab === 'proxy'} className={`docker-form-tab${tab === 'proxy' ? ' active' : ''}`} onClick={() => setTab('proxy')}>
           {t('代理设置')}
         </button>
-          <Button size="sm" variant="ghost" className="ml-auto" onClick={() => void load()} disabled={loading || saving}>
+          <Button size="sm" variant="ghost" className="ml-auto" onClick={handleRefresh} disabled={loading || saving}>
           <RefreshCw size={13} className={loading ? 'spin' : undefined} /> {t('刷新')}
         </Button>
       </div>
@@ -151,7 +173,7 @@ export default function DockerRegistrySettingsModal({
               value={mirrorsText}
               disabled={saving || loading}
               placeholder="https://mirror.example.com"
-              onChange={(event) => setMirrorsText(event.target.value)}
+              onChange={(event) => { setMirrorsText(event.target.value); setMirrorsDirty(true); }}
             />
           </label>
           <p className="docker-hint">

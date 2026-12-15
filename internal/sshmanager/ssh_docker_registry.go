@@ -533,6 +533,9 @@ func (m *SSHManager) dockerRegistrySave(sessionID string, params map[string]inte
 		restart = dockerParamBool(params, "restart")
 	}
 	mergeMirrors := dockerParamBool(params, "mirrorsMerge")
+	if !hasMirrors && !hasProxy {
+		return dockerResult(true, "", "没有需要保存的配置", false)
+	}
 
 	for _, mirror := range mirrors {
 		if err := validateDockerMirror(mirror); err != nil {
