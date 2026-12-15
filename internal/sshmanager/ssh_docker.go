@@ -1834,7 +1834,7 @@ func composeTargetExistsProbe(dirExpr string, targetName string) string {
 	return probe + "if [ -e " + dirExpr + "/" + targetName + " ]; then printf yes; fi; "
 }
 
-func (m *SSHManager) dockerComposeSave(sessionID string, params map[string]interface{}) map[string]interface{} {
+func (m *SSHManager) dockerComposeSave(sessionID string, params map[string]interface{}) (result map[string]interface{}) {
 	name, err := validateDockerComposeName(dockerParamString(params, "name"))
 	if err != nil {
 		return dockerFailure(err)
@@ -1889,7 +1889,22 @@ func (m *SSHManager) dockerComposeSave(sessionID string, params map[string]inter
 		if lockErr != nil {
 			return dockerFailure(lockErr)
 		}
-		defer releaseNameLock()
+		defer func() {
+			releaseErr := releaseNameLock()
+			if releaseErr == nil {
+				return
+			}
+			lockMessage := "项目名称锁清理失败（已重试），同名创建可能暂时被占用: " + releaseErr.Error()
+			if result == nil {
+				result = dockerResult(false, "", lockMessage, false)
+				return
+			}
+			if existing, _ := result["message"].(string); strings.TrimSpace(existing) != "" {
+				result["message"] = existing + "\n" + lockMessage
+			} else {
+				result["message"] = lockMessage
+			}
+		}()
 		statusOutput, statusErr := m.runDocker(sessionID, []string{"compose", "ls", "-a", "--format", "json"}, dockerListTimeout)
 		if statusErr != nil {
 			if code := dockerErrorCode(statusOutput, statusErr); code != "DOCKER_COMPOSE_UNAVAILABLE" {
@@ -1978,7 +1993,7 @@ func (m *SSHManager) dockerComposeSave(sessionID string, params map[string]inter
 			return dockerResult(false, dockerErrorCode(output, envErr), "写入 .env 失败\n"+dockerErrorMessage(output, envErr)+"\n"+rollbackStatus, isChannelOpenUnavailableError(envErr))
 		}
 	}
-	result := dockerResult(true, "", "", false)
+	result = dockerResult(true, "", "", false)
 	// 默认托管目录会由目录扫描发现；自定义目录必须记录位置，否则项目未启动
 	// 或 compose down 后会从列表里消失。
 	if explicitDir := strings.TrimSpace(dockerParamString(params, "dir")); explicitDir != "" && !isManagedComposeDir(explicitDir) {

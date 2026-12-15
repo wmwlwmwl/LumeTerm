@@ -930,7 +930,9 @@ func TestDockerRemoteFileGuardsAndNameLockScripts(t *testing.T) {
 		}
 	}
 	release := dockerComposeNameLockReleaseScript("demo", "token-123")
-	if !strings.Contains(release, ".locks/demo") || !strings.Contains(release, "$lock/token") || !strings.Contains(release, "token-123") || !strings.Contains(release, "flock -w 10 9") {
+	if !strings.Contains(release, ".locks/demo") || !strings.Contains(release, "$lock/token") ||
+		!strings.Contains(release, "token-123") || !strings.Contains(release, "flock -w 10 9") ||
+		!strings.Contains(release, "__LUMETERM_LOCK_RELEASE_FAILED__") {
 		t.Fatalf("name lock release script missing token guard: %s", release)
 	}
 }

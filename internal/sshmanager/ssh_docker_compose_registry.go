@@ -59,18 +59,21 @@ exit 1`
 
 func dockerComposeNameLockReleaseScript(name string, token string) string {
 	return `lock=` + dockerComposeNameLockExpr(name) + `
+if [ ! -d "$lock" ]; then exit 0; fi
 guard="$lock.guard"
 if command -v flock >/dev/null 2>&1; then
-  exec 9>"$guard" 2>/dev/null || exit 0
-  flock -w 10 9 || exit 0
+  exec 9>"$guard" || { echo '__LUMETERM_LOCK_RELEASE_FAILED__' >&2; exit 1; }
+  flock -w 10 9 || { echo '__LUMETERM_LOCK_RELEASE_FAILED__' >&2; exit 1; }
 fi
-if [ "$(cat "$lock/token" 2>/dev/null)" = ` + shellQuotePath(token) + ` ]; then rm -rf "$lock"; fi`
+if [ "$(cat "$lock/token" 2>/dev/null)" = ` + shellQuotePath(token) + ` ]; then
+  rm -rf "$lock" || { echo '__LUMETERM_LOCK_RELEASE_FAILED__' >&2; exit 1; }
+fi`
 }
 
 // acquireDockerComposeNameLock 先在远端原子占用项目名，避免两个不同目录的
 // createOnly 请求同时通过名称检查、随后互相覆盖项目记录。锁目录内含本次
 // 请求的随机令牌；远端有 flock 时才会在互斥守卫内回收超时的陈旧锁。
-func (m *SSHManager) acquireDockerComposeNameLock(sessionID string, name string) (func(), error) {
+func (m *SSHManager) acquireDockerComposeNameLock(sessionID string, name string) (func() error, error) {
 	tokenBytes := make([]byte, 16)
 	if _, err := rand.Read(tokenBytes); err != nil {
 		return nil, fmt.Errorf("生成项目锁令牌失败: %w", err)
@@ -84,8 +87,18 @@ func (m *SSHManager) acquireDockerComposeNameLock(sessionID string, name string)
 		}
 		return nil, fmt.Errorf("占用项目名称失败: %s", dockerErrorMessage(output, err))
 	}
-	release := func() {
-		_, _ = m.runDockerShell(sessionID, dockerComposeNameLockReleaseScript(name, token), dockerListTimeout)
+	release := func() error {
+		var lastErr error
+		// 释放失败时重试同一个受 guard 保护的脚本；每次都在 guard 内
+		// 重新校验令牌，不能在守卫外直接删除锁目录。
+		for attempt := 0; attempt < 3; attempt++ {
+			output, err := m.runDockerShell(sessionID, dockerComposeNameLockReleaseScript(name, token), dockerListTimeout)
+			if err == nil {
+				return nil
+			}
+			lastErr = fmt.Errorf("释放项目名称锁失败: %s", dockerErrorMessage(output, err))
+		}
+		return lastErr
 	}
 	return release, nil
 }
