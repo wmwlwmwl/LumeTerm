@@ -924,15 +924,24 @@ func TestDockerRemoteFileGuardsAndNameLockScripts(t *testing.T) {
 		}
 	}
 	lock := dockerComposeNameLockScript("demo", "token-123")
-	for _, want := range []string{"flock -w 10 9", `guard="$lock.guard"`, "mkdir \"$lock\"", "3600", "token-123"} {
+	for _, want := range []string{"flock -w 10 9", `guard="$lock.guard"`, "use_flock=1", dockerComposeFlockGuardMarker, "mkdir \"$lock\"", "3600", "token-123"} {
 		if !strings.Contains(lock, want) {
 			t.Fatalf("name lock script missing %q: %s", want, lock)
 		}
 	}
 	release := dockerComposeNameLockReleaseScript("demo", "token-123")
-	if !strings.Contains(release, ".locks/demo") || !strings.Contains(release, "$lock/token") ||
-		!strings.Contains(release, "token-123") || !strings.Contains(release, "flock -w 10 9") ||
-		!strings.Contains(release, "__LUMETERM_LOCK_RELEASE_FAILED__") {
-		t.Fatalf("name lock release script missing token guard: %s", release)
+	for _, want := range []string{".locks/demo", `current=$(cat "$lock/token"`, `[ -z "$current" ]`, "token-123", "flock -w 10 9", "__LUMETERM_LOCK_RELEASE_FAILED__"} {
+		if !strings.Contains(release, want) {
+			t.Fatalf("name lock release script missing %q: %s", want, release)
+		}
+	}
+}
+
+func TestDockerComposeNameLockReleaseAttempts(t *testing.T) {
+	if got := dockerComposeNameLockReleaseAttempts("plain-output\n"); got != 1 {
+		t.Fatalf("unguarded acquisition must not retry release: %d", got)
+	}
+	if got := dockerComposeNameLockReleaseAttempts("ok\n" + dockerComposeFlockGuardMarker + "\n"); got != 3 {
+		t.Fatalf("guarded acquisition should retry release: %d", got)
 	}
 }

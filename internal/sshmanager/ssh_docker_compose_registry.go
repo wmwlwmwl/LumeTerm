@@ -11,9 +11,10 @@ import (
 )
 
 const (
-	dockerComposeProjectsRoot = "$HOME/.lumeterm/docker/projects"
-	dockerComposeTrashRoot    = "$HOME/.lumeterm/docker/compose-trash"
-	dockerComposeNameLockRoot = "$HOME/.lumeterm/docker/projects/.locks"
+	dockerComposeProjectsRoot     = "$HOME/.lumeterm/docker/projects"
+	dockerComposeTrashRoot        = "$HOME/.lumeterm/docker/compose-trash"
+	dockerComposeNameLockRoot     = "$HOME/.lumeterm/docker/projects/.locks"
+	dockerComposeFlockGuardMarker = "__LUMETERM_FLOCK_GUARD__"
 )
 
 type dockerComposeProjectRecord struct {
@@ -38,9 +39,11 @@ func dockerComposeNameLockScript(name string, token string) string {
 	return `mkdir -p "` + dockerComposeNameLockRoot + `" || { echo '创建项目锁目录失败' >&2; exit 1; }
 lock=` + lockExpr + `
 guard="$lock.guard"
+use_flock=0
 if command -v flock >/dev/null 2>&1; then
   exec 9>"$guard" || { echo '打开项目锁守卫失败' >&2; exit 1; }
   if ! flock -w 10 9; then echo '__LUMETERM_NAME_LOCKED__' >&2; exit 1; fi
+  use_flock=1
   if [ -d "$lock" ]; then
     now=$(date +%s)
     age=$(stat -c %Y "$lock" 2>/dev/null || stat -f %m "$lock" 2>/dev/null || echo "")
@@ -51,6 +54,7 @@ if command -v flock >/dev/null 2>&1; then
 fi
 if mkdir "$lock" 2>/dev/null; then
   printf '%s' ` + tokenExpr + ` > "$lock/token" || { rm -rf "$lock"; exit 1; }
+  if [ "$use_flock" = 1 ]; then echo '` + dockerComposeFlockGuardMarker + `'; fi
   exit 0
 fi
 echo '__LUMETERM_NAME_LOCKED__' >&2
@@ -59,13 +63,19 @@ exit 1`
 
 func dockerComposeNameLockReleaseScript(name string, token string) string {
 	return `lock=` + dockerComposeNameLockExpr(name) + `
-if [ ! -d "$lock" ]; then exit 0; fi
+if [ ! -e "$lock" ] && [ ! -L "$lock" ]; then exit 0; fi
 guard="$lock.guard"
 if command -v flock >/dev/null 2>&1; then
   exec 9>"$guard" || { echo '__LUMETERM_LOCK_RELEASE_FAILED__' >&2; exit 1; }
   flock -w 10 9 || { echo '__LUMETERM_LOCK_RELEASE_FAILED__' >&2; exit 1; }
 fi
-if [ "$(cat "$lock/token" 2>/dev/null)" = ` + shellQuotePath(token) + ` ]; then
+current=$(cat "$lock/token" 2>/dev/null) || {
+  if [ ! -e "$lock" ] && [ ! -L "$lock" ]; then exit 0; fi
+  echo '__LUMETERM_LOCK_RELEASE_FAILED__' >&2
+  exit 1
+}
+if [ -z "$current" ]; then echo '__LUMETERM_LOCK_RELEASE_FAILED__' >&2; exit 1; fi
+if [ "$current" = ` + shellQuotePath(token) + ` ]; then
   rm -rf "$lock" || { echo '__LUMETERM_LOCK_RELEASE_FAILED__' >&2; exit 1; }
 fi`
 }
@@ -87,11 +97,13 @@ func (m *SSHManager) acquireDockerComposeNameLock(sessionID string, name string)
 		}
 		return nil, fmt.Errorf("占用项目名称失败: %s", dockerErrorMessage(output, err))
 	}
+	releaseAttempts := dockerComposeNameLockReleaseAttempts(output)
 	release := func() error {
 		var lastErr error
-		// 释放失败时重试同一个受 guard 保护的脚本；每次都在 guard 内
-		// 重新校验令牌，不能在守卫外直接删除锁目录。
-		for attempt := 0; attempt < 3; attempt++ {
+		// 有 flock 时重试是安全的：获取和释放共用同一个 guard，重叠的释放
+		// 会被串行化。没有 flock 时只尝试一次，避免超时后仍在运行的旧释放
+		// 进程与重试各自删除一次，进而误删随后取得的同名新锁。
+		for attempt := 0; attempt < releaseAttempts; attempt++ {
 			output, err := m.runDockerShell(sessionID, dockerComposeNameLockReleaseScript(name, token), dockerListTimeout)
 			if err == nil {
 				return nil
@@ -101,6 +113,15 @@ func (m *SSHManager) acquireDockerComposeNameLock(sessionID string, name string)
 		return lastErr
 	}
 	return release, nil
+}
+
+// dockerComposeNameLockReleaseAttempts 只在确认获取锁时使用了 flock 守卫才重试。
+// 没有守卫时重试会与可能仍在运行的旧释放进程重叠，存在误删新锁的竞态。
+func dockerComposeNameLockReleaseAttempts(acquireOutput string) int {
+	if strings.Contains(acquireOutput, dockerComposeFlockGuardMarker) {
+		return 3
+	}
+	return 1
 }
 
 // saveDockerComposeProjectRecord 记录由本应用创建、但不在默认托管目录下的项目。

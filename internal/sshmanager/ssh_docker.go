@@ -1894,7 +1894,7 @@ func (m *SSHManager) dockerComposeSave(sessionID string, params map[string]inter
 			if releaseErr == nil {
 				return
 			}
-			lockMessage := "项目名称锁清理失败（已重试），同名创建可能暂时被占用: " + releaseErr.Error()
+			lockMessage := "项目名称锁清理失败，同名创建可能暂时被占用: " + releaseErr.Error()
 			if result == nil {
 				result = dockerResult(false, "", lockMessage, false)
 				return
