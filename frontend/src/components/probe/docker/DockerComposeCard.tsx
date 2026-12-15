@@ -79,10 +79,10 @@ export default function DockerComposeCard({
   const menuItems: MenuItem[] = [
     { label: t('详情'), onSelect: onOpen, disabled: busy },
     { label: t('编辑 YAML'), onSelect: onEdit, disabled: busy },
-    { label: t('强制拉取并启动'), onSelect: onForcePull, disabled: busy || !canOperate },
+    { label: t('强制拉取并启动'), onSelect: onForcePull, disabled: busy || !canOperate || state === 'unknown' },
     'separator',
     ...(running ? [{ label: t('停止'), danger: true, onSelect: onStop, disabled: busy || !canOperate }] : []),
-    { label: t('删除'), danger: true, onSelect: onDelete, disabled: busy || !canOperate },
+    { label: t('删除'), danger: true, onSelect: onDelete, disabled: busy || !canOperate || state === 'unknown' },
   ];
 
   return (
@@ -91,13 +91,13 @@ export default function DockerComposeCard({
         className="docker-container-card docker-compose-card"
         role="button"
         tabIndex={0}
-        onClick={onOpen}
+        onClick={() => { if (!busy) onOpen(); }}
         onKeyDown={(event) => {
           // 只处理卡片自身获得焦点时的按键，子按钮的 Enter/Space 不再冒泡触发详情。
           if (event.target !== event.currentTarget) return;
           if (event.key === 'Enter' || event.key === ' ') {
             event.preventDefault();
-            onOpen();
+            if (!busy) onOpen();
           }
         }}
       >

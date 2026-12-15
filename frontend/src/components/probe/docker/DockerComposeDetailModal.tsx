@@ -62,12 +62,19 @@ export default function DockerComposeDetailModal({
   const loadSeqRef = useRef(0);
   // 同一实例在 A/B 项目之间复用时，旧操作完成时必须能识别自己已过期。
   const viewKey = `${sessionId}\u0000${projectName}\u0000${path || ''}\u0000${configFile || ''}\u0000${open ? '1' : '0'}`;
-  const currentViewKeyRef = useRef(viewKey);
-  currentViewKeyRef.current = viewKey;
+  const lastViewKeyRef = useRef('');
+  const viewEpochRef = useRef(0);
+  if (viewKey !== lastViewKeyRef.current) {
+    lastViewKeyRef.current = viewKey;
+    viewEpochRef.current += 1;
+  }
+  const viewToken = `${viewEpochRef.current}:${viewKey}`;
+  const currentViewKeyRef = useRef(viewToken);
+  currentViewKeyRef.current = viewToken;
 
   const loadProject = useCallback(async () => {
     if (!projectName) return;
-    const requestViewKey = viewKey;
+    const requestViewKey = viewToken;
     const seq = ++loadSeqRef.current;
     setLoading(true);
     setError('');
@@ -103,7 +110,7 @@ export default function DockerComposeDetailModal({
     }
     setLoading(false);
     setDirty(false);
-  }, [configFile, path, projectName, sessionId, viewKey]);
+  }, [configFile, path, projectName, sessionId, viewToken]);
 
   useEffect(() => {
     if (!open) {
@@ -126,11 +133,10 @@ export default function DockerComposeDetailModal({
   const dotClass = state === 'running' ? 'running' : state === 'partial' ? 'danger' : state === 'stopped' ? 'paused' : 'idle';
 
   const runContainerAction = async (action: string, id: string) => {
-    const actionViewKey = viewKey;
+    const actionViewKey = viewToken;
     if (dirty) {
       const confirmed = await confirmDockerAction(`${t('未保存的修改')} - ${t('放弃更改')}？`);
       if (!confirmed) return;
-      setDirty(false);
     }
     setBusy(action + id);
     const payload: DockerPayload = await runDockerOperation(sessionId, action, { id });
@@ -146,11 +152,10 @@ export default function DockerComposeDetailModal({
   };
 
   const runProjectAction = async (action: string, params: Record<string, unknown>) => {
-    const actionViewKey = viewKey;
+    const actionViewKey = viewToken;
     if (dirty) {
       const confirmed = await confirmDockerAction(`${t('未保存的修改')} - ${t('放弃更改')}？`);
       if (!confirmed) return;
-      setDirty(false);
     }
     setBusy(action);
     const payload: DockerPayload = await runDockerOperation(sessionId, action, params);
@@ -169,7 +174,6 @@ export default function DockerComposeDetailModal({
     if (dirty) {
       const confirmed = await confirmDockerAction(`${t('未保存的修改')} - ${t('放弃更改')}？`);
       if (!confirmed) return;
-      setDirty(false);
     }
     await loadProject();
   };
@@ -190,7 +194,7 @@ export default function DockerComposeDetailModal({
     }
     const fileName = (configFile || 'docker-compose.yml').split('/').pop() || 'docker-compose.yml';
     setSaving(true);
-    const saveViewKey = viewKey;
+    const saveViewKey = viewToken;
     const payload: DockerPayload = await runDockerOperation(sessionId, 'compose.save', {
       name: projectName,
       dir: path || '',
@@ -212,10 +216,21 @@ export default function DockerComposeDetailModal({
     onChanged();
   };
 
+  const handleClose = () => {
+    if (saving) return;
+    if (!dirty) {
+      onClose();
+      return;
+    }
+    void confirmDockerAction(`${t('未保存的修改')} - ${t('放弃更改')}？`).then((confirmed) => {
+      if (confirmed) onClose();
+    });
+  };
+
   return (
     <Modal
       open={open}
-      onClose={onClose}
+      onClose={handleClose}
       title={t('项目详情')}
       size="lg"
       bodyClassName="docker-form-body"
@@ -238,7 +253,7 @@ export default function DockerComposeDetailModal({
           </div>
         </div>
         <div className="docker-container-actions">
-          <Button size="sm" variant="ghost" onClick={() => void handleRefresh()} disabled={loading || saving}>
+          <Button size="sm" variant="ghost" onClick={() => void handleRefresh()} disabled={loading || saving || Boolean(busy)}>
             <RefreshCw size={13} className={loading ? 'spin' : undefined} /> {t('刷新')}
           </Button>
           <button
@@ -329,7 +344,7 @@ export default function DockerComposeDetailModal({
               id="docker-compose-yaml"
               className="docker-input docker-textarea docker-compose-editor"
               spellCheck={false}
-              readOnly={!managed || loading || saving}
+              readOnly={!managed || loading || saving || Boolean(busy)}
               value={content}
               onChange={(event) => { setContent(event.target.value); setDirty(true); }}
             />
@@ -340,7 +355,7 @@ export default function DockerComposeDetailModal({
               id="docker-compose-env"
               className="docker-input docker-textarea docker-env-editor"
               spellCheck={false}
-              readOnly={!managed || loading || saving}
+              readOnly={!managed || loading || saving || Boolean(busy)}
               value={envText}
               onChange={(event) => { setEnvText(event.target.value); setDirty(true); }}
             />
@@ -348,7 +363,7 @@ export default function DockerComposeDetailModal({
           <div className="docker-yaml-actions">
             {!managed ? <span className="docker-hint">{t('外部项目：只读，可在项目目录直接修改')}</span> : null}
             {managed ? (
-              <Button size="sm" variant="primary" onClick={() => void handleSave()} disabled={saving || loading || !contentLoaded || !dirty}>
+              <Button size="sm" variant="primary" onClick={() => void handleSave()} disabled={saving || loading || Boolean(busy) || !contentLoaded || !dirty}>
                 <Save size={13} /> {t('保存')}
               </Button>
             ) : null}

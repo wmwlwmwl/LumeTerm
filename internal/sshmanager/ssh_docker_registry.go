@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -47,6 +48,12 @@ func validateDockerMirror(value string) error {
 	if parsed.RawQuery != "" || (parsed.Path != "" && parsed.Path != "/") {
 		return fmt.Errorf("加速源地址不能包含路径或查询参数: %s", value)
 	}
+	if port := parsed.Port(); port != "" {
+		number, err := strconv.Atoi(port)
+		if err != nil || number < 1 || number > 65535 {
+			return fmt.Errorf("加速源端口非法: %s", value)
+		}
+	}
 	return nil
 }
 
@@ -69,6 +76,12 @@ func validateDockerProxyURL(value string) error {
 	}
 	if parsed.Fragment != "" {
 		return fmt.Errorf("代理地址非法: %s", value)
+	}
+	if port := parsed.Port(); port != "" {
+		number, err := strconv.Atoi(port)
+		if err != nil || number < 1 || number > 65535 {
+			return fmt.Errorf("代理端口非法: %s", value)
+		}
 	}
 	return nil
 }
@@ -97,13 +110,14 @@ func dockerAtomicReplaceCommand(prefix, dir, target, tmpPrefix, encoded, expecte
 	guard := ""
 	switch {
 	case expectMissing:
-		guard = " && { [ ! -e " + target + " ] || { rm -f \"$LUMETERM_TMP\"; echo '目标文件已被其他程序创建，请刷新后重试'; exit 1; }; }"
+		guard = " && { [ ! -e " + target + " ] || { echo '目标文件已被其他程序创建，请刷新后重试'; exit 1; }; }"
 	case expectedHash != "":
-		guard = " && { current=$(" + prefix + "sha256sum " + target + " 2>/dev/null | cut -d' ' -f1); [ \"$current\" = \"" + expectedHash + "\" ] || { rm -f \"$LUMETERM_TMP\"; echo 'daemon.json 已被其他程序修改，请刷新后重试'; exit 1; }; }"
+		guard = " && { current=$(" + prefix + "sha256sum " + target + " 2>/dev/null | cut -d' ' -f1); [ \"$current\" = \"" + expectedHash + "\" ] || { echo '目标文件已被其他程序修改，请刷新后重试'; exit 1; }; }"
 	}
 	preserve := " && if [ -f " + target + " ]; then mode=$(" + prefix + "stat -c %a " + target + " 2>/dev/null || " + prefix + "stat -f %Lp " + target + " 2>/dev/null); [ -z \"$mode\" ] || " + prefix + "chmod \"$mode\" \"$LUMETERM_TMP\"; owner=$(" + prefix + "stat -c %u:%g " + target + " 2>/dev/null || " + prefix + "stat -f %u:%g " + target + " 2>/dev/null); [ -z \"$owner\" ] || " + prefix + "chown \"$owner\" \"$LUMETERM_TMP\"; fi"
 	mv := " && " + prefix + "mv \"$LUMETERM_TMP\" " + target
-	return "{ " + content + " && " + create + " && " + write + guard + preserve + mv + "; }"
+	cleanup := "LUMETERM_TMP=\"\"; cleanup(){ [ -z \"$LUMETERM_TMP\" ] || " + prefix + "rm -f \"$LUMETERM_TMP\" >/dev/null 2>&1 || true; }; trap cleanup EXIT; trap 'cleanup; exit 1' HUP INT TERM; "
+	return "{ " + cleanup + content + " && " + create + " && " + write + guard + preserve + mv + "; }"
 }
 
 func isDockerProxyName(name string) bool {
@@ -147,7 +161,9 @@ func parseSystemdEnvironment(value string) map[string]string {
 		}
 		name := normalizeDockerProxyName(item[:index])
 		if isDockerProxyName(name) {
-			result[name] = strings.TrimSpace(item[index+1:])
+			// systemd 源码文件中的 %% 在 systemctl show 输出里可能是原样或已展开，
+			// 这里统一解回字面 %，避免界面显示双百分号。
+			result[name] = strings.ReplaceAll(strings.TrimSpace(item[index+1:]), "%%", "%")
 		}
 	}
 	for _, r := range value {
@@ -444,6 +460,38 @@ func (m *SSHManager) restoreDockerConfigFile(sessionID string, prefix string, pa
 	return nil
 }
 
+// restoreDockerConfigFileIfChanged 只在当前文件确实等于本次写入的结果时回滚，
+// 避免并发修改的守卫已经拦下写入后，回滚又把外部修改覆盖掉。
+// 返回非空字符串表示跳过自动回滚的原因。
+func (m *SSHManager) restoreDockerConfigFileIfChanged(
+	sessionID string,
+	prefix string,
+	path string,
+	dir string,
+	tmpPrefix string,
+	originalExisted bool,
+	originalContent string,
+	intendedExisted bool,
+	intendedContent string,
+) (string, error) {
+	currentExisted, currentContent, readErr := m.readDockerConfigState(sessionID, prefix, path)
+	if readErr != nil {
+		return "", fmt.Errorf("读取当前配置失败: %w", readErr)
+	}
+	matchesIntended := currentExisted == intendedExisted && (!intendedExisted || currentContent == intendedContent)
+	if !matchesIntended {
+		matchesOriginal := currentExisted == originalExisted && (!originalExisted || currentContent == originalContent)
+		if matchesOriginal {
+			return "", nil
+		}
+		return path + " 已被其他程序修改，跳过自动回滚", nil
+	}
+	if err := m.restoreDockerConfigFile(sessionID, prefix, path, dir, tmpPrefix, originalExisted, originalContent); err != nil {
+		return "", err
+	}
+	return "", nil
+}
+
 func dedupeDockerStrings(values []string) []string {
 	seen := map[string]struct{}{}
 	result := make([]string, 0, len(values))
@@ -525,6 +573,11 @@ func (m *SSHManager) dockerRegistrySave(sessionID string, params map[string]inte
 		if mergeMirrors {
 			mirrors = dedupeDockerStrings(append(extractDockerDaemonMirrors(daemonContent), mirrors...))
 		}
+		for _, mirror := range mirrors {
+			if err := validateDockerMirror(mirror); err != nil {
+				return dockerFailure(err)
+			}
+		}
 		var mergeErr error
 		updatedDaemon, mergeErr = mergeDockerDaemonMirrors(daemonContent, mirrors)
 		if mergeErr != nil {
@@ -562,44 +615,57 @@ func (m *SSHManager) dockerRegistrySave(sessionID string, params map[string]inte
 		}
 	}
 
-	command := "true"
+	writeCommand := "true"
+	newProxyContent := ""
 	if hasMirrors {
 		encoded := base64.StdEncoding.EncodeToString([]byte(updatedDaemon))
-		command += " && " + prefix + "mkdir -p /etc/docker"
+		writeCommand += " && " + prefix + "mkdir -p /etc/docker"
 		if daemonExists {
-			command += " && " + prefix + "cp -a " + dockerDaemonConfig + " " + dockerDaemonConfig + ".bak.$(date +%Y%m%d%H%M%S)"
+			writeCommand += " && " + prefix + "cp -a " + dockerDaemonConfig + " " + dockerDaemonConfig + ".bak.$(date +%Y%m%d%H%M%S)"
 		}
-		command += " && " + dockerAtomicReplaceCommand(prefix, "/etc/docker", dockerDaemonConfig, ".lumeterm-daemon", encoded, sha256Hex(daemonContent), !daemonExists)
+		writeCommand += " && " + dockerAtomicReplaceCommand(prefix, "/etc/docker", dockerDaemonConfig, ".lumeterm-daemon", encoded, sha256Hex(daemonContent), !daemonExists)
 	}
 	if hasProxy {
-		newProxyContent := buildDockerProxyDropIn(httpProxy, httpsProxy, noProxy)
+		newProxyContent = buildDockerProxyDropIn(httpProxy, httpsProxy, noProxy)
 		if newProxyContent == "" {
-			command += " && " + prefix + "rm -f " + dockerProxyDropIn
+			if proxyExists {
+				writeCommand += " && if [ -f " + dockerProxyDropIn + " ]; then current=$(" + prefix + "sha256sum " + dockerProxyDropIn + " 2>/dev/null | cut -d' ' -f1); [ \"$current\" = \"" + sha256Hex(proxyContent) + "\" ] || { echo '代理配置已被其他程序修改，请刷新后重试'; exit 1; }; fi"
+			} else {
+				writeCommand += " && { [ ! -e " + dockerProxyDropIn + " ] || { echo '代理配置已被其他程序创建，请刷新后重试'; exit 1; }; }"
+			}
+			writeCommand += " && " + prefix + "rm -f " + dockerProxyDropIn
 		} else {
 			encoded := base64.StdEncoding.EncodeToString([]byte(newProxyContent))
-			command += " && " + prefix + "mkdir -p " + dockerProxyDropInDir
-			command += " && if [ -f " + dockerProxyDropIn + " ]; then " + prefix + "cp -a " + dockerProxyDropIn + " " + dockerProxyDropIn + ".bak.$(date +%Y%m%d%H%M%S); fi"
-			command += " && " + dockerAtomicReplaceCommand(prefix, dockerProxyDropInDir, dockerProxyDropIn, ".lumeterm-proxy", encoded, "", false)
+			writeCommand += " && " + prefix + "mkdir -p " + dockerProxyDropInDir
+			writeCommand += " && if [ -f " + dockerProxyDropIn + " ]; then " + prefix + "cp -a " + dockerProxyDropIn + " " + dockerProxyDropIn + ".bak.$(date +%Y%m%d%H%M%S); fi"
+			writeCommand += " && " + dockerAtomicReplaceCommand(prefix, dockerProxyDropInDir, dockerProxyDropIn, ".lumeterm-proxy", encoded, sha256Hex(proxyContent), !proxyExists)
 		}
 	}
-	if restart {
-		command += " && " + prefix + "systemctl daemon-reload && " + prefix + "systemctl restart " + dockerServiceUnit
+	output, err := m.runDockerShell(sessionID, writeCommand, dockerRegistryTimeout)
+	restartAttempted := false
+	if err == nil && restart {
+		restartAttempted = true
+		output, err = m.runDockerShell(sessionID, prefix+"systemctl daemon-reload && "+prefix+"systemctl restart "+dockerServiceUnit, dockerRegistryTimeout)
 	}
-
-	output, err := m.runDockerShell(sessionID, command, dockerRegistryTimeout)
 	if err != nil {
 		rollbackProblems := make([]string, 0)
 		if hasMirrors {
-			if restoreErr := m.restoreDockerConfigFile(sessionID, prefix, dockerDaemonConfig, "/etc/docker", ".lumeterm-daemon", daemonExists, daemonContent); restoreErr != nil {
+			message, restoreErr := m.restoreDockerConfigFileIfChanged(sessionID, prefix, dockerDaemonConfig, "/etc/docker", ".lumeterm-daemon", daemonExists, daemonContent, true, updatedDaemon)
+			if restoreErr != nil {
 				rollbackProblems = append(rollbackProblems, "daemon.json 恢复失败: "+restoreErr.Error())
+			} else if message != "" {
+				rollbackProblems = append(rollbackProblems, message)
 			}
 		}
 		if hasProxy {
-			if restoreErr := m.restoreDockerConfigFile(sessionID, prefix, dockerProxyDropIn, dockerProxyDropInDir, ".lumeterm-proxy", proxyExists, proxyContent); restoreErr != nil {
+			message, restoreErr := m.restoreDockerConfigFileIfChanged(sessionID, prefix, dockerProxyDropIn, dockerProxyDropInDir, ".lumeterm-proxy", proxyExists, proxyContent, newProxyContent != "", newProxyContent)
+			if restoreErr != nil {
 				rollbackProblems = append(rollbackProblems, "代理 drop-in 恢复失败: "+restoreErr.Error())
+			} else if message != "" {
+				rollbackProblems = append(rollbackProblems, message)
 			}
 		}
-		if restart {
+		if restartAttempted {
 			if reloadOut, reloadErr := m.runDockerShell(sessionID, prefix+"systemctl daemon-reload", dockerListTimeout); reloadErr != nil {
 				rollbackProblems = append(rollbackProblems, "daemon-reload 失败: "+dockerErrorMessage(reloadOut, reloadErr))
 			} else {
@@ -610,9 +676,14 @@ func (m *SSHManager) dockerRegistrySave(sessionID string, params map[string]inte
 		}
 		message := dockerErrorMessage(output, err)
 		if len(rollbackProblems) == 0 {
-			message += "\n保存失败，已恢复原配置并重启 Docker。"
+			if restartAttempted {
+				message += "\n保存失败，已恢复原配置并重启 Docker。"
+			} else {
+				message += "\n保存失败，已恢复原配置。"
+			}
 		} else {
-			message += "\n保存失败，回滚不完整:\n" + strings.Join(rollbackProblems, "\n")
+			message += "\n保存失败，回滚不完整:\n" + strings.Join(rollbackProblems, "\n") +
+				"\n请检查 " + dockerDaemonConfig + "、 " + dockerProxyDropIn + " 及其同目录 .bak.* 备份，必要时手动恢复。"
 		}
 		return dockerResult(false, dockerErrorCode(output, err), message, isChannelOpenUnavailableError(err))
 	}

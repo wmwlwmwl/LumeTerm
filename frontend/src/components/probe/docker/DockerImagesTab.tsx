@@ -73,10 +73,12 @@ export default function DockerImagesTab({ sessionId }: { sessionId: string }) {
       await alertDockerError(t('镜像列表为空'));
       return;
     }
+    setBusy(true);
     setChecking(true);
     setUpdateSummary('');
     const payload: DockerPayload = await runDockerOperation(sessionId, 'image.updates', {});
     setChecking(false);
+    setBusy(false);
     const next: Record<string, 'latest' | 'update' | 'unknown'> = {};
     (payload.items || []).forEach((item) => {
       const row = item as { ref?: string; status?: string };
@@ -94,7 +96,9 @@ export default function DockerImagesTab({ sessionId }: { sessionId: string }) {
     }
     // 成功时即使结果为空也要清掉上一轮标记，避免残留计数。
     setUpdates(next);
-    const values = Object.values(next);
+    const values = Object.entries(next)
+      .filter(([ref]) => currentRefs.has(ref))
+      .map(([, status]) => status);
     const outdated = values.filter((status) => status === 'update').length;
     const unknown = values.filter((status) => status === 'unknown').length;
     setUpdateSummary(

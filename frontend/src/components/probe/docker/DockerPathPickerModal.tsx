@@ -12,7 +12,8 @@ interface DockerPathEntry {
 
 function parentDockerPath(value: string): string {
   const trimmed = value.replace(/\/+$/, '');
-  if (!trimmed || trimmed === '~' || trimmed === '$HOME') return '~';
+  if (!trimmed) return '/';
+  if (trimmed === '~' || trimmed === '$HOME') return '~';
   if (trimmed === '/') return '/';
   const index = trimmed.lastIndexOf('/');
   if (index < 0) return '~';

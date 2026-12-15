@@ -3,6 +3,7 @@ package sshmanager
 import (
 	"encoding/base64"
 	"fmt"
+	"path"
 	"sort"
 	"strings"
 )
@@ -19,7 +20,7 @@ type dockerComposeProjectRecord struct {
 }
 
 func dockerComposeRecordPathExpr(name string) string {
-	return dockerComposeProjectsRoot + "/" + name
+	return `"` + dockerComposeProjectsRoot + "/" + name + `"`
 }
 
 // saveDockerComposeProjectRecord 记录由本应用创建、但不在默认托管目录下的项目。
@@ -41,8 +42,8 @@ func (m *SSHManager) saveDockerComposeProjectRecord(sessionID string, name strin
 	}
 	payload := base64.StdEncoding.EncodeToString([]byte(dir + "\t" + fileName))
 	recordExpr := dockerComposeRecordPathExpr(name)
-	command := "mkdir -p " + dockerComposeProjectsRoot +
-		" && tmp=$(mktemp " + dockerComposeProjectsRoot + "/.record.XXXXXX) || exit 1" +
+	command := `mkdir -p "` + dockerComposeProjectsRoot +
+		`" && tmp=$(mktemp "` + dockerComposeProjectsRoot + `/.record.XXXXXX") || exit 1` +
 		" && printf '%s' " + shellQuotePath(payload) + " | base64 -d > \"$tmp\"" +
 		" && mv -f \"$tmp\" " + recordExpr
 	output, err := m.runDockerShell(sessionID, command, dockerListTimeout)
@@ -108,56 +109,77 @@ done`
 // - 已运行的外部项目升级为 Managed，路径改为记录目录；
 // - 未运行的记录项目补一条 Managed 卡片。
 func applyDockerComposeProjectRecords(items []map[string]interface{}, records []dockerComposeProjectRecord, statusByName map[string]map[string]interface{}) []map[string]interface{} {
-	indexByName := make(map[string]int, len(items))
-	for index, item := range items {
-		indexByName[toDockerString(item["Name"])] = index
-	}
 	for _, record := range records {
 		status := statusByName[record.Name]
-		configFile := record.Dir + "/" + record.FileName
+		recordConfigFile := record.Dir + "/" + record.FileName
 		statusText := "unknown"
+		statusConfigFile := recordConfigFile
+		statusMatchesDir := false
 		if status != nil {
-			if value := toDockerString(status["Status"]); value != "" {
-				statusText = value
-			}
-			if value := toDockerString(status["ConfigFiles"]); value != "" {
-				configFile = value
+			statusConfig := toDockerString(status["ConfigFiles"])
+			if statusConfig == "" || path.Dir(composeFirstConfigFile(statusConfig)) == strings.TrimRight(record.Dir, "/") {
+				statusMatchesDir = true
+				if value := toDockerString(status["Status"]); value != "" {
+					statusText = value
+				}
+				if statusConfig != "" {
+					statusConfigFile = statusConfig
+				}
 			}
 		}
-		if index, ok := indexByName[record.Name]; ok {
-			item := items[index]
+		skipRecord := false
+		converted := false
+		for _, item := range items {
+			if toDockerString(item["Name"]) != record.Name {
+				continue
+			}
 			if managed, _ := item["Managed"].(bool); managed {
 				// 同名托管目录优先，避免记录冲突制造重复卡片。
+				skipRecord = true
+				break
+			}
+			configFiles := toDockerString(item["ConfigFiles"])
+			if configFiles == "" || path.Dir(composeFirstConfigFile(configFiles)) != strings.TrimRight(record.Dir, "/") {
+				// 同名但不同目录：绝不能把外部项目的状态/配置路径混进记录项目。
 				continue
 			}
 			item["Path"] = record.Dir
 			item["Managed"] = true
-			item["Status"] = statusText
-			item["ConfigFiles"] = configFile
+			if statusMatchesDir {
+				item["Status"] = statusText
+				item["ConfigFiles"] = statusConfigFile
+			} else {
+				item["Status"] = "unknown"
+				item["ConfigFiles"] = recordConfigFile
+			}
+			converted = true
+			break
+		}
+		if skipRecord || converted {
 			continue
+		}
+		itemStatus := "unknown"
+		itemConfigFile := recordConfigFile
+		if statusMatchesDir {
+			itemStatus = statusText
+			itemConfigFile = statusConfigFile
 		}
 		items = append(items, map[string]interface{}{
 			"Name":        record.Name,
 			"Path":        record.Dir,
-			"Status":      statusText,
-			"ConfigFiles": configFile,
+			"Status":      itemStatus,
+			"ConfigFiles": itemConfigFile,
 			"CreatedAt":   int64(0),
 			"Managed":     true,
 		})
-		indexByName[record.Name] = len(items) - 1
 	}
 	return items
 }
 
-func dockerComposeTrashTargetExpr(name string) string {
-	return dockerComposeTrashRoot + "/" + name + "-$(date +%Y%m%d%H%M%S)"
-}
-
 func dockerComposeTrashMoveCommand(dirExpr string, name string) string {
-	target := dockerComposeTrashTargetExpr(name)
-	return "mkdir -p " + dockerComposeTrashRoot +
-		" && dest=" + target +
-		" && if [ -e \"$dest\" ]; then dest=\"$dest-$$\"; fi" +
+	return `mkdir -p "` + dockerComposeTrashRoot + `"` +
+		` && dest="` + dockerComposeTrashRoot + `/` + name + `-$(date +%Y%m%d%H%M%S)"` +
+		` && if [ -e "$dest" ]; then dest="$dest-$$"; fi` +
 		" && mv " + dirExpr + " \"$dest\" && printf '%s' \"$dest\""
 }
 

@@ -129,7 +129,7 @@ export default function DockerRegistrySettingsModal({
         <button type="button" role="tab" aria-selected={tab === 'proxy'} className={`docker-form-tab${tab === 'proxy' ? ' active' : ''}`} onClick={() => setTab('proxy')}>
           {t('代理设置')}
         </button>
-        <Button size="sm" variant="ghost" className="ml-auto" onClick={() => void load()} disabled={loading}>
+          <Button size="sm" variant="ghost" className="ml-auto" onClick={() => void load()} disabled={loading || saving}>
           <RefreshCw size={13} className={loading ? 'spin' : undefined} /> {t('刷新')}
         </Button>
       </div>
@@ -149,6 +149,7 @@ export default function DockerRegistrySettingsModal({
               className="docker-input docker-textarea docker-env-editor"
               spellCheck={false}
               value={mirrorsText}
+              disabled={saving || loading}
               placeholder="https://mirror.example.com"
               onChange={(event) => setMirrorsText(event.target.value)}
             />
@@ -156,20 +157,21 @@ export default function DockerRegistrySettingsModal({
           <p className="docker-hint">
             {t('加速源写入 /etc/docker/daemon.json 的 registry-mirrors，保存后重启 Docker 生效。')}
           </p>
+          {!mirrorsKnown ? <p className="docker-hint">{t('加载失败')}</p> : null}
         </>
       ) : (
         <>
           <label className="docker-field">
             <span>HTTP_PROXY</span>
-            <input id="docker-proxy-http" className="docker-input" value={httpProxy} placeholder="http://192.168.1.10:7890" onChange={(event) => { setHttpProxy(event.target.value); setProxyDirty((value) => ({ ...value, http: true })); }} />
+            <input id="docker-proxy-http" className="docker-input" value={httpProxy} disabled={saving || loading} placeholder="http://192.168.1.10:7890" onChange={(event) => { setHttpProxy(event.target.value); setProxyDirty((value) => ({ ...value, http: true })); }} />
           </label>
           <label className="docker-field">
             <span>HTTPS_PROXY</span>
-            <input id="docker-proxy-https" className="docker-input" value={httpsProxy} placeholder="http://192.168.1.10:7890" onChange={(event) => { setHttpsProxy(event.target.value); setProxyDirty((value) => ({ ...value, https: true })); }} />
+            <input id="docker-proxy-https" className="docker-input" value={httpsProxy} disabled={saving || loading} placeholder="http://192.168.1.10:7890" onChange={(event) => { setHttpsProxy(event.target.value); setProxyDirty((value) => ({ ...value, https: true })); }} />
           </label>
           <label className="docker-field">
             <span>NO_PROXY</span>
-            <input id="docker-proxy-no" className="docker-input" value={noProxy} placeholder="localhost,127.0.0.1,192.168.0.0/16" onChange={(event) => { setNoProxy(event.target.value); setProxyDirty((value) => ({ ...value, no: true })); }} />
+            <input id="docker-proxy-no" className="docker-input" value={noProxy} disabled={saving || loading} placeholder="localhost,127.0.0.1,192.168.0.0/16" onChange={(event) => { setNoProxy(event.target.value); setProxyDirty((value) => ({ ...value, no: true })); }} />
           </label>
           <p className="docker-hint">
             {t('以上为服务器上正在运行的 Docker 实际生效的代理环境变量（自动读取，不需要重新配置）。')}

@@ -28,7 +28,10 @@ function specFromInspect(info: Record<string, unknown>): DockerContainerSpec {
   const config = (info.Config || {}) as Record<string, unknown>;
   const host = (info.HostConfig || {}) as Record<string, unknown>;
   const networks = (info.NetworkSettings as Record<string, unknown> | undefined)?.Networks as Record<string, Record<string, unknown>> | undefined || {};
-  const networkName = Object.keys(networks)[0] || '';
+  const hostNetworkMode = String(host.NetworkMode || '');
+  const networkName = hostNetworkMode && Object.prototype.hasOwnProperty.call(networks, hostNetworkMode)
+    ? hostNetworkMode
+    : Object.keys(networks)[0] || '';
   const network = networkName ? networks[networkName] : {};
   const containerName = String(info.Name || '').replace(/^\//, '');
   const containerId = String(info.Id || '');
@@ -91,7 +94,7 @@ function specFromInspect(info: Record<string, unknown>): DockerContainerSpec {
     // 固定成新容器的显式主机名。
     hostname: rawHostname === shortContainerId || rawHostname === containerId ? '' : rawHostname,
     network: networkName,
-    networkMode: String(host.NetworkMode || ''),
+    networkMode: hostNetworkMode,
     staticIP: String(ipam.IPv4Address || ''),
     staticIPv6: String(ipam.IPv6Address || ''),
     networkAliases: aliases,
@@ -233,6 +236,8 @@ export default function DockerContainerFormModal({
     { value: 'rw', label: t('读写') },
     { value: 'ro', label: t('只读') },
   ];
+  const specialNetworkMode = spec.networkMode === 'host' || spec.networkMode === 'none' || spec.networkMode.startsWith('container:');
+  const staticIpDisabled = !spec.network || specialNetworkMode || spec.network === 'bridge';
 
   const networkOptions = [{ value: '', label: t('默认') }, ...networks.map((row) => ({ value: String(row.Name || ''), label: String(row.Name || '') }))];
 
@@ -290,7 +295,7 @@ export default function DockerContainerFormModal({
           <div className="docker-switch-grid">
             <label className="docker-switch-row"><Switch size="sm" checked={spec.tty} onChange={() => update({ tty: !spec.tty })} aria-label="TTY" /><span>TTY (-t)</span></label>
             <label className="docker-switch-row"><Switch size="sm" checked={spec.openStdin} onChange={() => update({ openStdin: !spec.openStdin })} aria-label="STDIN" /><span>STDIN (-i)</span></label>
-            <label className="docker-switch-row"><Switch size="sm" checked={spec.autoRemove} onChange={() => update({ autoRemove: !spec.autoRemove })} aria-label={t('自动删除')} /><span>{t('自动删除')}</span></label>
+            <label className="docker-switch-row"><Switch size="sm" checked={spec.autoRemove} disabled={Boolean(editId && spec.autoRemove)} onChange={() => update({ autoRemove: !spec.autoRemove })} aria-label={t('自动删除')} /><span>{t('自动删除')}</span></label>
             <label className="docker-switch-row"><Switch size="sm" checked={spec.privileged} onChange={() => update({ privileged: !spec.privileged })} aria-label={t('特权模式')} /><span>{t('特权模式')}</span></label>
             <label className="docker-switch-row"><Switch size="sm" checked={spec.init} onChange={() => update({ init: !spec.init })} aria-label="Init" /><span>Init</span></label>
             <label className="docker-switch-row"><Switch size="sm" checked={spec.readOnlyRootfs} onChange={() => update({ readOnlyRootfs: !spec.readOnlyRootfs })} aria-label={t('只读')} /><span>{t('只读根文件系统')}</span></label>
@@ -303,22 +308,26 @@ export default function DockerContainerFormModal({
             <span>{t('网络')}</span>
             <Select
               value={spec.network}
-              onChange={(value) => update({ network: value, networkMode: value || 'default' })}
+              onChange={(value) => update({
+                network: value,
+                networkMode: value || 'default',
+                ...(value !== spec.network ? { staticIP: '', staticIPv6: '' } : {}),
+              })}
               options={networkOptions}
               aria-label={t('网络')}
             />
           </label>
-          {!spec.network && spec.networkMode && (spec.networkMode === 'host' || spec.networkMode === 'none' || spec.networkMode.startsWith('container:')) ? (
+          {specialNetworkMode ? (
             <p className="docker-hint">Network mode: {spec.networkMode}</p>
           ) : null}
           <div className="docker-grid-2">
             <label className="docker-field">
               <span>{t('静态 IP')}</span>
-              <input className="docker-input" value={spec.staticIP} onChange={(event) => update({ staticIP: event.target.value })} />
+              <input className="docker-input" disabled={staticIpDisabled} value={spec.staticIP} onChange={(event) => update({ staticIP: event.target.value })} />
             </label>
             <label className="docker-field">
               <span>{t('静态 IP')} (IPv6)</span>
-              <input className="docker-input" value={spec.staticIPv6} onChange={(event) => update({ staticIPv6: event.target.value })} />
+              <input className="docker-input" disabled={staticIpDisabled} value={spec.staticIPv6} onChange={(event) => update({ staticIPv6: event.target.value })} />
             </label>
           </div>
           <div className="docker-grid-2">

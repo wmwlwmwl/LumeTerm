@@ -196,10 +196,10 @@ export function dockerPayloadMessage(payload: DockerPayload | null | undefined):
   const message = String(payload.message || '').trim();
   if (codeKey) {
     const translated = t(codeKey);
-    return message ? `${translated}\n${message.slice(0, 4000)}` : translated;
+    return message ? `${translated}\n${message.slice(0, 6000)}` : translated;
   }
   if (message) {
-    return message.slice(0, 4000);
+    return message.slice(0, 6000);
   }
   return t('操作失败');
 }

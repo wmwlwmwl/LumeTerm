@@ -119,6 +119,7 @@ type dockerInspectHostConfig struct {
 	Mounts               []json.RawMessage `json:"Mounts"`
 	DeviceRequests       []json.RawMessage `json:"DeviceRequests"`
 	DeviceCgroupRules    []string          `json:"DeviceCgroupRules"`
+	BlkioWeightDevice    []json.RawMessage `json:"BlkioWeightDevice"`
 	BlkioDeviceReadBps   []json.RawMessage `json:"BlkioDeviceReadBps"`
 	BlkioDeviceWriteBps  []json.RawMessage `json:"BlkioDeviceWriteBps"`
 	BlkioDeviceReadIOps  []json.RawMessage `json:"BlkioDeviceReadIOps"`
@@ -220,14 +221,21 @@ type dockerUpdatePlan struct {
 func planDockerUpdateNetwork(inspect dockerInspectContainer, spec DockerContainerSpec) (dockerUpdatePlan, error) {
 	plan := dockerUpdatePlan{PrimaryNetwork: strings.TrimSpace(spec.Network)}
 	oldMode := strings.TrimSpace(inspect.HostConfig.NetworkMode)
-	if plan.PrimaryNetwork == "" {
-		requestedMode := strings.TrimSpace(spec.NetworkMode)
-		switch {
-		case dockerNetworkModeIsSpecial(requestedMode):
+	requestedMode := strings.TrimSpace(spec.NetworkMode)
+	switch {
+	case dockerNetworkModeIsSpecial(requestedMode):
+		// host/none/container:* 的 NetworkSettings.Networks 可能镜像目标容器的网络，
+		// 必须优先于下拉框回填的普通网络名。
+		plan.PrimaryNetwork = requestedMode
+	case requestedMode == "" && plan.PrimaryNetwork == "" && dockerNetworkModeIsSpecial(oldMode):
+		// 旧客户端没有传 networkMode 时仍保留特殊网络模式，避免回落到 bridge。
+		plan.PrimaryNetwork = oldMode
+	}
+	if !dockerNetworkModeIsSpecial(requestedMode) && requestedMode != "" && requestedMode != "default" {
+		if _, ok := inspect.Networks.Networks[requestedMode]; ok {
+			// 多网络容器以 HostConfig.NetworkMode 指向的网络为真正的默认网络，
+			// 不能被前端按 JSON 键顺序取到的第一个网络覆盖。
 			plan.PrimaryNetwork = requestedMode
-		case requestedMode == "" && dockerNetworkModeIsSpecial(oldMode):
-			// 旧客户端没有传 networkMode 时仍保留特殊网络模式，避免回落到 bridge。
-			plan.PrimaryNetwork = oldMode
 		}
 	}
 	if plan.PrimaryNetwork == "" {
@@ -350,6 +358,71 @@ func dockerParseBind(bind string) (host string, container string, mode string, o
 	return host, container, mode, true
 }
 
+// dockerMountsAreSimplyRebuildable 判断 --mount 长语法挂载是否等价于普通 -v：
+// 简单 bind/volume 无额外选项时，前端已经通过顶层 Mounts 生成 spec.Volumes，
+// 可以直接重建；带传播模式、nocopy、subpath、tmpfs 选项等情况则明确拒绝。
+func dockerMountsAreSimplyRebuildable(mounts []json.RawMessage) bool {
+	type bindOptions struct {
+		Propagation            string `json:"Propagation"`
+		NonRecursive           bool   `json:"NonRecursive"`
+		ReadOnlyNonRecursive   bool   `json:"ReadOnlyNonRecursive"`
+		ReadOnlyForceRecursive bool   `json:"ReadOnlyForceRecursive"`
+		CreateMountpoint       bool   `json:"CreateMountpoint"`
+	}
+	type volumeOptions struct {
+		NoCopy       bool              `json:"NoCopy"`
+		Labels       map[string]string `json:"Labels"`
+		DriverConfig *struct {
+			Name    string            `json:"Name"`
+			Options map[string]string `json:"Options"`
+		} `json:"DriverConfig"`
+		Subpath string `json:"Subpath"`
+	}
+	for _, raw := range mounts {
+		var mount struct {
+			Type          string          `json:"Type"`
+			Consistency   string          `json:"Consistency"`
+			BindOptions   *bindOptions    `json:"BindOptions"`
+			VolumeOptions *volumeOptions  `json:"VolumeOptions"`
+			TmpfsOptions  json.RawMessage `json:"TmpfsOptions"`
+		}
+		if err := json.Unmarshal(raw, &mount); err != nil {
+			return false
+		}
+		if mount.Consistency != "" && mount.Consistency != "default" {
+			return false
+		}
+		if len(mount.TmpfsOptions) > 0 && string(mount.TmpfsOptions) != "null" {
+			return false
+		}
+		switch mount.Type {
+		case "bind":
+			if mount.BindOptions != nil {
+				options := mount.BindOptions
+				if options.Propagation != "" && options.Propagation != "rprivate" {
+					return false
+				}
+				if options.NonRecursive || options.ReadOnlyNonRecursive || options.ReadOnlyForceRecursive || options.CreateMountpoint {
+					return false
+				}
+			}
+		case "volume":
+			if mount.VolumeOptions != nil {
+				options := mount.VolumeOptions
+				if options.NoCopy || len(options.Labels) > 0 || options.Subpath != "" {
+					return false
+				}
+				if options.DriverConfig != nil && (options.DriverConfig.Name != "" || len(options.DriverConfig.Options) > 0) {
+					return false
+				}
+			}
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 // dockerPreservedCreateArgs 返回旧容器中 UI 未建模的 create 参数，并消费掉
 // 可以原样保留的 Binds。遇到无法无损复刻的配置时返回错误，避免静默丢配置。
 func dockerPreservedCreateArgs(inspect dockerInspectContainer, spec *DockerContainerSpec) ([]string, error) {
@@ -358,7 +431,7 @@ func dockerPreservedCreateArgs(inspect dockerInspectContainer, spec *DockerConta
 	if len(host.DeviceRequests) > 0 {
 		return nil, fmt.Errorf("容器使用 GPU/设备请求（DeviceRequests），当前编辑流程无法无损保留，请使用 docker 命令重建")
 	}
-	if len(host.Mounts) > 0 {
+	if len(host.Mounts) > 0 && !dockerMountsAreSimplyRebuildable(host.Mounts) {
 		return nil, fmt.Errorf("容器使用 --mount 长语法挂载，当前编辑流程无法无损保留挂载选项，请使用 docker 命令重建")
 	}
 	if config.ArgsEscaped {
@@ -368,7 +441,7 @@ func dockerPreservedCreateArgs(inspect dockerInspectContainer, spec *DockerConta
 		return nil, fmt.Errorf("容器使用 Windows CPU 配置，当前编辑流程不支持")
 	}
 	if len(host.BlkioDeviceReadBps) > 0 || len(host.BlkioDeviceWriteBps) > 0 ||
-		len(host.BlkioDeviceReadIOps) > 0 || len(host.BlkioDeviceWriteIOps) > 0 {
+		len(host.BlkioDeviceReadIOps) > 0 || len(host.BlkioDeviceWriteIOps) > 0 || len(host.BlkioWeightDevice) > 0 {
 		return nil, fmt.Errorf("容器使用块设备限速配置，当前编辑流程无法无损保留，请使用 docker 命令重建")
 	}
 
@@ -411,7 +484,7 @@ func dockerPreservedCreateArgs(inspect dockerInspectContainer, spec *DockerConta
 				}
 				command = strings.Join(quoted, " ")
 			} else if len(health.Test) > 1 {
-				command = health.Test[1]
+				command = strings.Join(health.Test[1:], " ")
 			}
 			if command != "" {
 				args = append(args, "--health-cmd", command)
@@ -525,9 +598,6 @@ func dockerPreservedCreateArgs(inspect dockerInspectContainer, spec *DockerConta
 	}
 	if host.VolumeDriver != "" {
 		args = append(args, "--volume-driver", host.VolumeDriver)
-	}
-	for _, volume := range host.VolumesFrom {
-		appendFlag("--volumes-from", volume)
 	}
 	for _, link := range host.Links {
 		appendFlag("--link", link)

@@ -41,6 +41,8 @@ export default function DockerVolumesTab({ sessionId }: { sessionId: string }) {
     const payload: DockerPayload = await runDockerOperation(sessionId, action, params);
     setBusy(false);
     if (!payload.success) {
+      // 清理脚本可能已删除一部分卷后失败，刷新以显示真实剩余列表。
+      await reload();
       await alertDockerError(dockerPayloadMessage(payload));
       return false;
     }
