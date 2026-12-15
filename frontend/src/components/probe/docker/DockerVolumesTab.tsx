@@ -71,12 +71,14 @@ export default function DockerVolumesTab({ sessionId }: { sessionId: string }) {
     {
       label: t('复制挂载点'),
       onSelect: () => { void writeClipboardText(String(row.Mountpoint || '')); },
+      disabled: busy,
     },
     'separator',
     {
       label: t('删除'),
       danger: true,
       onSelect: () => { void run('volume.remove', { name: row.Name }, t('确定删除卷 {name} 吗？', { name: row.Name || '' })); },
+      disabled: busy,
     },
   ];
 
@@ -131,6 +133,7 @@ export default function DockerVolumesTab({ sessionId }: { sessionId: string }) {
                   aria-label={t('更多操作')}
                   aria-haspopup="menu"
                   aria-expanded={Boolean(menu)}
+                  disabled={busy}
                   onClick={(event) => {
                     const rect = event.currentTarget.getBoundingClientRect();
                     setMenu({ x: rect.right - 8, y: rect.bottom + 4, row });

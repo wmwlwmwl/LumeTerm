@@ -12,7 +12,7 @@ interface DockerPathEntry {
 
 function parentDockerPath(value: string): string {
   const trimmed = value.replace(/\/+$/, '');
-  if (!trimmed || trimmed === '~' || trimmed === '$HOME') return '/';
+  if (!trimmed || trimmed === '~' || trimmed === '$HOME') return '~';
   if (trimmed === '/') return '/';
   const index = trimmed.lastIndexOf('/');
   if (index < 0) return '~';
@@ -93,7 +93,7 @@ export default function DockerPathPickerModal({
       )}
     >
       <div className="docker-path-toolbar">
-        <Button size="sm" variant="ghost" title={t('上一级')} aria-label={t('上一级')} disabled={current === '/'} onClick={() => void load(parentDockerPath(current))}>
+        <Button size="sm" variant="ghost" title={t('上一级')} aria-label={t('上一级')} disabled={current === '/' || current === '~' || current === '$HOME'} onClick={() => void load(parentDockerPath(current))}>
           <ChevronUp size={13} />
         </Button>
         <input

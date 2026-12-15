@@ -1,0 +1,613 @@
+package sshmanager
+
+import (
+	"encoding/json"
+	"fmt"
+	"net"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// dockerInspectContainer 只声明更新流程需要保留的字段。
+// 编辑容器时 docker create 必须尽量复刻旧容器的完整配置，否则 UI 未覆盖的
+// 字段（用户、入口点、资源限制、安全选项等）会被静默重置为镜像默认值。
+type dockerInspectContainer struct {
+	ID         string `json:"Id"`
+	Name       string `json:"Name"`
+	Platform   string `json:"Platform"`
+	Config     dockerInspectConfig
+	HostConfig dockerInspectHostConfig
+	Mounts     []dockerInspectMount
+	State      struct {
+		Running bool `json:"Running"`
+	} `json:"State"`
+	Networks struct {
+		Networks map[string]dockerInspectNetworkEndpoint `json:"Networks"`
+	} `json:"NetworkSettings"`
+}
+
+type dockerInspectConfig struct {
+	Hostname     string              `json:"Hostname"`
+	Domainname   string              `json:"Domainname"`
+	User         string              `json:"User"`
+	ExposedPorts map[string]struct{} `json:"ExposedPorts"`
+	Tty          bool                `json:"Tty"`
+	OpenStdin    bool                `json:"OpenStdin"`
+	Env          []string            `json:"Env"`
+	Cmd          []string            `json:"Cmd"`
+	Healthcheck  *dockerHealthcheck  `json:"Healthcheck"`
+	ArgsEscaped  bool                `json:"ArgsEscaped"`
+	Image        string              `json:"Image"`
+	Volumes      map[string]struct{} `json:"Volumes"`
+	WorkingDir   string              `json:"WorkingDir"`
+	Entrypoint   []string            `json:"Entrypoint"`
+	Labels       map[string]string   `json:"Labels"`
+	StopSignal   string              `json:"StopSignal"`
+	StopTimeout  *int                `json:"StopTimeout"`
+	MacAddress   string              `json:"MacAddress"`
+}
+
+type dockerHealthcheck struct {
+	Test          []string `json:"Test"`
+	Interval      int64    `json:"Interval"`
+	Timeout       int64    `json:"Timeout"`
+	StartPeriod   int64    `json:"StartPeriod"`
+	StartInterval int64    `json:"StartInterval"`
+	Retries       int      `json:"Retries"`
+}
+
+type dockerInspectHostConfig struct {
+	Binds         []string                              `json:"Binds"`
+	NetworkMode   string                                `json:"NetworkMode"`
+	PortBindings  map[string][]dockerInspectPortBinding `json:"PortBindings"`
+	RestartPolicy struct {
+		Name              string `json:"Name"`
+		MaximumRetryCount int    `json:"MaximumRetryCount"`
+	} `json:"RestartPolicy"`
+	AutoRemove        bool                  `json:"AutoRemove"`
+	VolumeDriver      string                `json:"VolumeDriver"`
+	VolumesFrom       []string              `json:"VolumesFrom"`
+	CapAdd            []string              `json:"CapAdd"`
+	CapDrop           []string              `json:"CapDrop"`
+	DNS               []string              `json:"Dns"`
+	DNSOptions        []string              `json:"DnsOptions"`
+	DNSSearch         []string              `json:"DnsSearch"`
+	ExtraHosts        []string              `json:"ExtraHosts"`
+	GroupAdd          []string              `json:"GroupAdd"`
+	IpcMode           string                `json:"IpcMode"`
+	CgroupnsMode      string                `json:"CgroupnsMode"`
+	PidMode           string                `json:"PidMode"`
+	UTSMode           string                `json:"UTSMode"`
+	UsernsMode        string                `json:"UsernsMode"`
+	ShmSize           int64                 `json:"ShmSize"`
+	Sysctls           map[string]string     `json:"Sysctls"`
+	Runtime           string                `json:"Runtime"`
+	Isolation         string                `json:"Isolation"`
+	CgroupParent      string                `json:"CgroupParent"`
+	Memory            int64                 `json:"Memory"`
+	MemorySwap        int64                 `json:"MemorySwap"`
+	MemoryReservation int64                 `json:"MemoryReservation"`
+	MemorySwappiness  *int64                `json:"MemorySwappiness"`
+	NanoCpus          int64                 `json:"NanoCpus"`
+	CPUShares         int64                 `json:"CpuShares"`
+	CPUQuota          int64                 `json:"CpuQuota"`
+	CPUPeriod         int64                 `json:"CpuPeriod"`
+	CpusetCpus        string                `json:"CpusetCpus"`
+	CpusetMems        string                `json:"CpusetMems"`
+	BlkioWeight       int                   `json:"BlkioWeight"`
+	OomScoreAdj       int                   `json:"OomScoreAdj"`
+	OomKillDisable    *bool                 `json:"OomKillDisable"`
+	PidsLimit         *int64                `json:"PidsLimit"`
+	Ulimits           []dockerInspectUlimit `json:"Ulimits"`
+	Devices           []dockerInspectDevice `json:"Devices"`
+	SecurityOpt       []string              `json:"SecurityOpt"`
+	StorageOpt        map[string]string     `json:"StorageOpt"`
+	Tmpfs             map[string]string     `json:"Tmpfs"`
+	LogConfig         struct {
+		Type   string            `json:"Type"`
+		Config map[string]string `json:"Config"`
+	} `json:"LogConfig"`
+	MaskedPaths          []string          `json:"MaskedPaths"`
+	ReadonlyPaths        []string          `json:"ReadonlyPaths"`
+	Links                []string          `json:"Links"`
+	Init                 *bool             `json:"Init"`
+	Privileged           bool              `json:"Privileged"`
+	ReadonlyRootfs       bool              `json:"ReadonlyRootfs"`
+	PublishAllPorts      bool              `json:"PublishAllPorts"`
+	Mounts               []json.RawMessage `json:"Mounts"`
+	DeviceRequests       []json.RawMessage `json:"DeviceRequests"`
+	DeviceCgroupRules    []string          `json:"DeviceCgroupRules"`
+	BlkioDeviceReadBps   []json.RawMessage `json:"BlkioDeviceReadBps"`
+	BlkioDeviceWriteBps  []json.RawMessage `json:"BlkioDeviceWriteBps"`
+	BlkioDeviceReadIOps  []json.RawMessage `json:"BlkioDeviceReadIOps"`
+	BlkioDeviceWriteIOps []json.RawMessage `json:"BlkioDeviceWriteIOps"`
+	CPUCount             int64             `json:"CpuCount"`
+	CPUPercent           int64             `json:"CpuPercent"`
+}
+
+type dockerInspectPortBinding struct {
+	HostIP   string `json:"HostIp"`
+	HostPort string `json:"HostPort"`
+}
+
+type dockerInspectUlimit struct {
+	Name string `json:"Name"`
+	Soft int64  `json:"Soft"`
+	Hard int64  `json:"Hard"`
+}
+
+type dockerInspectDevice struct {
+	PathOnHost        string `json:"PathOnHost"`
+	PathInContainer   string `json:"PathInContainer"`
+	CgroupPermissions string `json:"CgroupPermissions"`
+}
+
+type dockerInspectMount struct {
+	Type        string `json:"Type"`
+	Name        string `json:"Name"`
+	Source      string `json:"Source"`
+	Destination string `json:"Destination"`
+	RW          bool   `json:"RW"`
+}
+
+type dockerInspectNetworkEndpoint struct {
+	Aliases     []string `json:"Aliases"`
+	IPAddress   string   `json:"IPAddress"`
+	IPv6Address string   `json:"IPv6Address"`
+	Links       []string `json:"Links"`
+	IPAMConfig  *struct {
+		IPv4Address string `json:"IPv4Address"`
+		IPv6Address string `json:"IPv6Address"`
+	} `json:"IPAMConfig"`
+}
+
+func parseDockerInspectContainer(output string) (dockerInspectContainer, error) {
+	trimmed := strings.TrimSpace(output)
+	start := strings.IndexByte(trimmed, '[')
+	end := strings.LastIndexByte(trimmed, ']')
+	if start < 0 || end <= start {
+		return dockerInspectContainer{}, fmt.Errorf("无法解析容器详情")
+	}
+	var items []dockerInspectContainer
+	if err := json.Unmarshal([]byte(trimmed[start:end+1]), &items); err != nil {
+		return dockerInspectContainer{}, fmt.Errorf("解析容器详情失败: %w", err)
+	}
+	if len(items) == 0 {
+		return dockerInspectContainer{}, fmt.Errorf("容器详情为空")
+	}
+	return items[0], nil
+}
+
+func dockerShortContainerID(id string) string {
+	id = strings.TrimSpace(id)
+	if len(id) > 12 {
+		return id[:12]
+	}
+	return id
+}
+
+func dockerNetworkModeIsSpecial(mode string) bool {
+	mode = strings.TrimSpace(mode)
+	return mode == "host" || mode == "none" || strings.HasPrefix(mode, "container:")
+}
+
+func dockerInspectNetworkNames(inspect dockerInspectContainer) []string {
+	names := make([]string, 0, len(inspect.Networks.Networks))
+	for name := range inspect.Networks.Networks {
+		if name != "" {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	return names
+}
+
+type dockerNetworkAttachment struct {
+	Network string
+	Aliases []string
+	IPv4    string
+	IPv6    string
+	Links   []string
+}
+
+type dockerUpdatePlan struct {
+	PrimaryNetwork string
+	ExtraNetworks  []dockerNetworkAttachment
+}
+
+func planDockerUpdateNetwork(inspect dockerInspectContainer, spec DockerContainerSpec) (dockerUpdatePlan, error) {
+	plan := dockerUpdatePlan{PrimaryNetwork: strings.TrimSpace(spec.Network)}
+	oldMode := strings.TrimSpace(inspect.HostConfig.NetworkMode)
+	if plan.PrimaryNetwork == "" {
+		requestedMode := strings.TrimSpace(spec.NetworkMode)
+		switch {
+		case dockerNetworkModeIsSpecial(requestedMode):
+			plan.PrimaryNetwork = requestedMode
+		case requestedMode == "" && dockerNetworkModeIsSpecial(oldMode):
+			// 旧客户端没有传 networkMode 时仍保留特殊网络模式，避免回落到 bridge。
+			plan.PrimaryNetwork = oldMode
+		}
+	}
+	if plan.PrimaryNetwork == "" {
+		return plan, nil
+	}
+	if dockerNetworkModeIsSpecial(plan.PrimaryNetwork) {
+		if strings.TrimSpace(spec.StaticIP) != "" || strings.TrimSpace(spec.StaticIPv6) != "" {
+			return plan, fmt.Errorf("特殊网络模式不能指定静态 IP")
+		}
+		return plan, nil
+	}
+	oldNames := dockerInspectNetworkNames(inspect)
+	for _, name := range oldNames {
+		if name == plan.PrimaryNetwork {
+			continue
+		}
+		endpoint := inspect.Networks.Networks[name]
+		attachment := dockerNetworkAttachment{
+			Network: name,
+			Aliases: append([]string(nil), endpoint.Aliases...),
+			Links:   append([]string(nil), endpoint.Links...),
+		}
+		if endpoint.IPAMConfig != nil {
+			attachment.IPv4 = strings.TrimSpace(endpoint.IPAMConfig.IPv4Address)
+			attachment.IPv6 = strings.TrimSpace(endpoint.IPAMConfig.IPv6Address)
+		}
+		plan.ExtraNetworks = append(plan.ExtraNetworks, attachment)
+	}
+	return plan, nil
+}
+
+func (m *SSHManager) connectDockerUpdateNetworks(sessionID string, containerID string, plan dockerUpdatePlan) error {
+	if containerID == "" || len(plan.ExtraNetworks) == 0 {
+		return nil
+	}
+	for _, attachment := range plan.ExtraNetworks {
+		args := []string{"network", "connect"}
+		for _, alias := range attachment.Aliases {
+			alias = strings.TrimSpace(alias)
+			if alias == "" || alias == "container" {
+				continue
+			}
+			args = append(args, "--alias", alias)
+		}
+		for _, link := range attachment.Links {
+			if strings.TrimSpace(link) == "" {
+				continue
+			}
+			args = append(args, "--link", link)
+		}
+		if attachment.IPv4 != "" {
+			args = append(args, "--ip", attachment.IPv4)
+		}
+		if attachment.IPv6 != "" {
+			args = append(args, "--ip6", attachment.IPv6)
+		}
+		args = append(args, attachment.Network, containerID)
+		output, err := m.runDocker(sessionID, args, dockerActionTimeout)
+		if err != nil {
+			return fmt.Errorf("连接原网络 %s 失败: %s", attachment.Network, dockerErrorMessage(output, err))
+		}
+	}
+	return nil
+}
+
+func dockerFormatDuration(value int64) string {
+	if value <= 0 {
+		return ""
+	}
+	return time.Duration(value).String()
+}
+
+func dockerFormatCpus(nanoCPUs int64) string {
+	if nanoCPUs <= 0 {
+		return ""
+	}
+	return strconv.FormatFloat(float64(nanoCPUs)/1e9, 'f', -1, 64)
+}
+
+func dockerSpecHasPublishedPort(spec DockerContainerSpec, exposed string) bool {
+	containerPort, protocol, ok := strings.Cut(exposed, "/")
+	if !ok || protocol == "" {
+		protocol = "tcp"
+	}
+	for _, port := range spec.Ports {
+		if strconv.Itoa(port.Container) != containerPort {
+			continue
+		}
+		specProtocol := strings.ToLower(strings.TrimSpace(port.Protocol))
+		if specProtocol == "" {
+			specProtocol = "tcp"
+		}
+		if specProtocol == strings.ToLower(protocol) {
+			return true
+		}
+	}
+	return false
+}
+
+func dockerParseBind(bind string) (host string, container string, mode string, ok bool) {
+	parts := strings.SplitN(bind, ":", 3)
+	if len(parts) < 2 {
+		return "", "", "", false
+	}
+	host = parts[0]
+	container = parts[1]
+	mode = "rw"
+	if len(parts) == 3 {
+		for _, option := range strings.Split(parts[2], ",") {
+			option = strings.TrimSpace(option)
+			if option == "ro" || option == "rw" {
+				mode = option
+				break
+			}
+		}
+	}
+	if host == "" || container == "" {
+		return "", "", "", false
+	}
+	return host, container, mode, true
+}
+
+// dockerPreservedCreateArgs 返回旧容器中 UI 未建模的 create 参数，并消费掉
+// 可以原样保留的 Binds。遇到无法无损复刻的配置时返回错误，避免静默丢配置。
+func dockerPreservedCreateArgs(inspect dockerInspectContainer, spec *DockerContainerSpec) ([]string, error) {
+	host := inspect.HostConfig
+	config := inspect.Config
+	if len(host.DeviceRequests) > 0 {
+		return nil, fmt.Errorf("容器使用 GPU/设备请求（DeviceRequests），当前编辑流程无法无损保留，请使用 docker 命令重建")
+	}
+	if len(host.Mounts) > 0 {
+		return nil, fmt.Errorf("容器使用 --mount 长语法挂载，当前编辑流程无法无损保留挂载选项，请使用 docker 命令重建")
+	}
+	if config.ArgsEscaped {
+		return nil, fmt.Errorf("容器使用 Windows 参数转义（ArgsEscaped），当前编辑流程不支持")
+	}
+	if host.CPUCount > 0 || host.CPUPercent > 0 {
+		return nil, fmt.Errorf("容器使用 Windows CPU 配置，当前编辑流程不支持")
+	}
+	if len(host.BlkioDeviceReadBps) > 0 || len(host.BlkioDeviceWriteBps) > 0 ||
+		len(host.BlkioDeviceReadIOps) > 0 || len(host.BlkioDeviceWriteIOps) > 0 {
+		return nil, fmt.Errorf("容器使用块设备限速配置，当前编辑流程无法无损保留，请使用 docker 命令重建")
+	}
+
+	args := make([]string, 0, 64)
+	appendFlag := func(name string, value string) {
+		if strings.TrimSpace(value) != "" {
+			args = append(args, name, value)
+		}
+	}
+
+	if config.User != "" {
+		appendFlag("--user", config.User)
+	}
+	if config.WorkingDir != "" {
+		appendFlag("--workdir", config.WorkingDir)
+	}
+	if config.Domainname != "" {
+		appendFlag("--domainname", config.Domainname)
+	}
+	if config.MacAddress != "" {
+		appendFlag("--mac-address", config.MacAddress)
+	}
+	if config.StopSignal != "" {
+		appendFlag("--stop-signal", config.StopSignal)
+	}
+	if config.StopTimeout != nil && *config.StopTimeout > 0 {
+		args = append(args, "--stop-timeout", strconv.Itoa(*config.StopTimeout))
+	}
+	if config.Healthcheck != nil && len(config.Healthcheck.Test) > 0 {
+		health := config.Healthcheck
+		switch strings.ToUpper(health.Test[0]) {
+		case "NONE":
+			args = append(args, "--no-healthcheck")
+		default:
+			command := ""
+			if strings.ToUpper(health.Test[0]) == "CMD" {
+				quoted := make([]string, 0, len(health.Test)-1)
+				for _, token := range health.Test[1:] {
+					quoted = append(quoted, shellQuotePath(token))
+				}
+				command = strings.Join(quoted, " ")
+			} else if len(health.Test) > 1 {
+				command = health.Test[1]
+			}
+			if command != "" {
+				args = append(args, "--health-cmd", command)
+			}
+			if value := dockerFormatDuration(health.Interval); value != "" {
+				args = append(args, "--health-interval", value)
+			}
+			if value := dockerFormatDuration(health.Timeout); value != "" {
+				args = append(args, "--health-timeout", value)
+			}
+			if value := dockerFormatDuration(health.StartPeriod); value != "" {
+				args = append(args, "--health-start-period", value)
+			}
+			if value := dockerFormatDuration(health.StartInterval); value != "" {
+				args = append(args, "--health-start-interval", value)
+			}
+			if health.Retries > 0 {
+				args = append(args, "--health-retries", strconv.Itoa(health.Retries))
+			}
+		}
+	}
+
+	exposedPorts := make([]string, 0, len(config.ExposedPorts))
+	for port := range config.ExposedPorts {
+		if port == "" || dockerSpecHasPublishedPort(*spec, port) {
+			continue
+		}
+		exposedPorts = append(exposedPorts, port)
+	}
+	sort.Strings(exposedPorts)
+	for _, port := range exposedPorts {
+		args = append(args, "--expose", port)
+	}
+
+	for _, capability := range host.CapAdd {
+		appendFlag("--cap-add", capability)
+	}
+	for _, capability := range host.CapDrop {
+		appendFlag("--cap-drop", capability)
+	}
+	for _, option := range host.SecurityOpt {
+		appendFlag("--security-opt", option)
+	}
+	if host.Memory > 0 {
+		args = append(args, "--memory", strconv.FormatInt(host.Memory, 10))
+	}
+	if host.MemorySwap != 0 {
+		args = append(args, "--memory-swap", strconv.FormatInt(host.MemorySwap, 10))
+	}
+	if host.MemoryReservation > 0 {
+		args = append(args, "--memory-reservation", strconv.FormatInt(host.MemoryReservation, 10))
+	}
+	if host.MemorySwappiness != nil {
+		args = append(args, "--memory-swappiness", strconv.FormatInt(*host.MemorySwappiness, 10))
+	}
+	if value := dockerFormatCpus(host.NanoCpus); value != "" {
+		args = append(args, "--cpus", value)
+	} else {
+		if host.CPUQuota > 0 {
+			args = append(args, "--cpu-quota", strconv.FormatInt(host.CPUQuota, 10))
+		}
+		if host.CPUPeriod > 0 {
+			args = append(args, "--cpu-period", strconv.FormatInt(host.CPUPeriod, 10))
+		}
+	}
+	if host.CPUShares > 0 {
+		args = append(args, "--cpu-shares", strconv.FormatInt(host.CPUShares, 10))
+	}
+	if host.CpusetCpus != "" {
+		args = append(args, "--cpuset-cpus", host.CpusetCpus)
+	}
+	if host.CpusetMems != "" {
+		args = append(args, "--cpuset-mems", host.CpusetMems)
+	}
+	if host.BlkioWeight > 0 {
+		args = append(args, "--blkio-weight", strconv.Itoa(host.BlkioWeight))
+	}
+	if host.OomScoreAdj != 0 {
+		args = append(args, "--oom-score-adj", strconv.Itoa(host.OomScoreAdj))
+	}
+	if host.OomKillDisable != nil && *host.OomKillDisable {
+		args = append(args, "--oom-kill-disable")
+	}
+	if host.PidsLimit != nil {
+		args = append(args, "--pids-limit", strconv.FormatInt(*host.PidsLimit, 10))
+	}
+	if host.ShmSize > 0 {
+		args = append(args, "--shm-size", strconv.FormatInt(host.ShmSize, 10))
+	}
+	for _, rule := range host.DeviceCgroupRules {
+		appendFlag("--device-cgroup-rule", rule)
+	}
+	for _, driverOpt := range sortedDockerMapKeys(host.StorageOpt) {
+		args = append(args, "--storage-opt", driverOpt+"="+host.StorageOpt[driverOpt])
+	}
+	for _, path := range sortedDockerMapKeys(host.Tmpfs) {
+		value := path
+		if options := strings.TrimSpace(host.Tmpfs[path]); options != "" {
+			value += ":" + options
+		}
+		args = append(args, "--tmpfs", value)
+	}
+	for _, key := range sortedDockerMapKeys(host.Sysctls) {
+		args = append(args, "--sysctl", key+"="+host.Sysctls[key])
+	}
+	if host.LogConfig.Type != "" {
+		args = append(args, "--log-driver", host.LogConfig.Type)
+		for _, key := range sortedDockerMapKeys(host.LogConfig.Config) {
+			args = append(args, "--log-opt", key+"="+host.LogConfig.Config[key])
+		}
+	}
+	if host.VolumeDriver != "" {
+		args = append(args, "--volume-driver", host.VolumeDriver)
+	}
+	for _, volume := range host.VolumesFrom {
+		appendFlag("--volumes-from", volume)
+	}
+	for _, link := range host.Links {
+		appendFlag("--link", link)
+	}
+	for _, option := range host.DNSOptions {
+		appendFlag("--dns-option", option)
+	}
+	for _, search := range host.DNSSearch {
+		appendFlag("--dns-search", search)
+	}
+	for _, group := range host.GroupAdd {
+		appendFlag("--group-add", group)
+	}
+	if host.IpcMode != "" && host.IpcMode != "private" {
+		args = append(args, "--ipc", host.IpcMode)
+	}
+	if host.CgroupnsMode != "" && host.CgroupnsMode != "private" {
+		args = append(args, "--cgroupns", host.CgroupnsMode)
+	}
+	appendFlag("--pid", host.PidMode)
+	appendFlag("--uts", host.UTSMode)
+	appendFlag("--userns", host.UsernsMode)
+	appendFlag("--cgroup-parent", host.CgroupParent)
+	appendFlag("--runtime", host.Runtime)
+	if host.Isolation != "" && host.Isolation != "default" {
+		args = append(args, "--isolation", host.Isolation)
+	}
+	for _, path := range host.MaskedPaths {
+		appendFlag("--masked-path", path)
+	}
+	for _, path := range host.ReadonlyPaths {
+		appendFlag("--readonly-path", path)
+	}
+
+	// HostConfig.Binds 保留 :z/:Z、传播模式等 -v 选项；只有用户未改动该行时
+	// 才复用原始字符串，改动过的挂载仍按表单值重新生成。
+	remaining := make([]DockerVolumeMountSpec, 0, len(spec.Volumes))
+	for _, mount := range spec.Volumes {
+		matched := false
+		for index, bind := range host.Binds {
+			hostPath, containerPath, mode, ok := dockerParseBind(bind)
+			if !ok || containerPath != mount.Container || hostPath != mount.Host {
+				continue
+			}
+			expectedMode := strings.ToLower(strings.TrimSpace(mount.Mode))
+			if expectedMode == "" {
+				expectedMode = "rw"
+			}
+			if mode != expectedMode {
+				continue
+			}
+			args = append(args, "-v", bind)
+			host.Binds = append(host.Binds[:index], host.Binds[index+1:]...)
+			matched = true
+			break
+		}
+		if !matched {
+			remaining = append(remaining, mount)
+		}
+	}
+	spec.Volumes = remaining
+	return args, nil
+}
+
+func sortedDockerMapKeys(values map[string]string) []string {
+	keys := make([]string, 0, len(values))
+	for key := range values {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+func validateDockerStaticIPv6(value string) error {
+	if strings.TrimSpace(value) == "" {
+		return nil
+	}
+	ip := net.ParseIP(strings.TrimSpace(value))
+	if ip == nil || ip.To4() != nil {
+		return fmt.Errorf("静态 IPv6 地址非法")
+	}
+	return nil
+}

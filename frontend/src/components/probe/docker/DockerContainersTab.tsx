@@ -75,6 +75,7 @@ export default function DockerContainersTab({
     if (seq !== statsRequestSeqRef.current) return;
     if (!payload.success) {
       setStatsError(dockerPayloadMessage(payload));
+      setStatsItems([]);
       return;
     }
     setStatsError('');
@@ -144,7 +145,7 @@ export default function DockerContainersTab({
               key={id || dockerContainerName(row)}
               row={row}
               stats={dockerStatsForContainer(row, statsIndex)}
-              busy={Boolean(busy) && busy.endsWith(id)}
+              busy={Boolean(busy)}
               onAction={run}
               onInfo={() => setInfoId(id)}
               onLogs={() => setLogsTarget({ id, name: dockerContainerName(row) })}

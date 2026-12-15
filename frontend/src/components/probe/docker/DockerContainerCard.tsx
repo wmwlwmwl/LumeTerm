@@ -71,23 +71,23 @@ export default function DockerContainerCard({
       : { label: t('启动'), icon: <Play size={13} />, action: 'container.start', danger: false };
 
   const menuItems: MenuItem[] = [
-    { label: t('详情'), icon: <Info size={14} />, onSelect: onInfo },
-    { label: t('复制 docker exec 命令'), icon: <Copy size={14} />, onSelect: onCopyCommand },
-    { label: t('重命名'), icon: <Pencil size={14} />, onSelect: onRename },
-    { label: t('编辑'), icon: <Pencil size={14} />, onSelect: onEdit },
+    { label: t('详情'), icon: <Info size={14} />, onSelect: onInfo, disabled: busy },
+    { label: t('复制 docker exec 命令'), icon: <Copy size={14} />, onSelect: onCopyCommand, disabled: busy },
+    { label: t('重命名'), icon: <Pencil size={14} />, onSelect: onRename, disabled: busy },
+    { label: t('编辑'), icon: <Pencil size={14} />, onSelect: onEdit, disabled: busy },
     'separator',
     ...(running
       ? [
-          { label: t('重启'), icon: <RotateCcw size={14} />, onSelect: () => { void onAction('container.restart', { id }); } },
-          { label: t('暂停'), icon: <CirclePause size={14} />, onSelect: () => { void onAction('container.pause', { id }); } },
-          { label: t('强制停止'), icon: <XCircle size={14} />, danger: true, onSelect: () => { void onAction('container.kill', { id }, t('确定强制停止该容器吗？')); } },
+          { label: t('重启'), icon: <RotateCcw size={14} />, disabled: busy, onSelect: () => { void onAction('container.restart', { id }); } },
+          { label: t('暂停'), icon: <CirclePause size={14} />, disabled: busy, onSelect: () => { void onAction('container.pause', { id }); } },
+          { label: t('强制停止'), icon: <XCircle size={14} />, danger: true, disabled: busy, onSelect: () => { void onAction('container.kill', { id }, t('确定强制停止该容器吗？')); } },
         ]
       : []),
     ...(paused
-      ? [{ label: t('恢复'), icon: <CirclePlay size={14} />, onSelect: () => { void onAction('container.unpause', { id }); } }]
+      ? [{ label: t('恢复'), icon: <CirclePlay size={14} />, disabled: busy, onSelect: () => { void onAction('container.unpause', { id }); } }]
       : []),
     'separator',
-    { label: t('删除'), icon: <Trash2 size={14} />, danger: true, onSelect: () => { void onAction('container.remove', { id }, t('确定删除容器 {name} 吗？', { name })); } },
+    { label: t('删除'), icon: <Trash2 size={14} />, danger: true, disabled: busy, onSelect: () => { void onAction('container.remove', { id }, t('确定删除容器 {name} 吗？', { name })); } },
   ];
 
   return (
@@ -132,7 +132,7 @@ export default function DockerContainerCard({
         >
           {primary.icon}
         </button>
-        <button type="button" className="docker-icon-btn" title={t('容器内终端')} aria-label={t('容器内终端')} disabled={busy} onClick={onTerminal}>
+        <button type="button" className="docker-icon-btn" title={t('容器内终端')} aria-label={t('容器内终端')} disabled={busy || !running} onClick={onTerminal}>
           <Terminal size={14} />
         </button>
         <button type="button" className="docker-icon-btn" title={t('日志')} aria-label={t('日志')} disabled={busy} onClick={onLogs}>
@@ -145,6 +145,7 @@ export default function DockerContainerCard({
           aria-label={t('更多操作')}
           aria-haspopup="menu"
           aria-expanded={Boolean(menu)}
+          disabled={busy}
           onClick={(event) => {
             const rect = event.currentTarget.getBoundingClientRect();
             setMenu({ x: rect.right - 8, y: rect.bottom + 4 });

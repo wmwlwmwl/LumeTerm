@@ -137,7 +137,9 @@ export interface DockerContainerSpec {
   readOnlyRootfs: boolean;
   hostname: string;
   network: string;
+  networkMode: string;
   staticIP: string;
+  staticIPv6: string;
   networkAliases: string[];
   dns: string[];
   extraHosts: string[];
@@ -162,7 +164,9 @@ export const EMPTY_CONTAINER_SPEC: DockerContainerSpec = {
   readOnlyRootfs: false,
   hostname: '',
   network: '',
+  networkMode: '',
   staticIP: '',
+  staticIPv6: '',
   networkAliases: [],
   dns: [],
   extraHosts: [],
@@ -189,12 +193,13 @@ export function dockerPayloadMessage(payload: DockerPayload | null | undefined):
     return t('服务器连接通道已满，请稍后重试');
   }
   const codeKey = payload.code ? ERROR_CODE_KEYS[payload.code] : '';
-  if (codeKey) {
-    return t(codeKey);
-  }
   const message = String(payload.message || '').trim();
+  if (codeKey) {
+    const translated = t(codeKey);
+    return message ? `${translated}\n${message.slice(0, 4000)}` : translated;
+  }
   if (message) {
-    return message.slice(0, 2000);
+    return message.slice(0, 4000);
   }
   return t('操作失败');
 }
