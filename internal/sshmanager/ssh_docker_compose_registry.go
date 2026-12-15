@@ -1,0 +1,377 @@
+package sshmanager
+
+import (
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/hex"
+	"fmt"
+	"path"
+	"sort"
+	"strings"
+)
+
+const (
+	dockerComposeProjectsRoot     = "$HOME/.lumeterm/docker/projects"
+	dockerComposeTrashRoot        = "$HOME/.lumeterm/docker/compose-trash"
+	dockerComposeNameLockRoot     = "$HOME/.lumeterm/docker/projects/.locks"
+	dockerComposeFlockGuardMarker = "__LUMETERM_FLOCK_GUARD__"
+)
+
+type dockerComposeProjectRecord struct {
+	Name     string
+	Dir      string
+	FileName string
+}
+
+func dockerComposeRecordPathExpr(name string) string {
+	return `"` + dockerComposeProjectsRoot + "/" + name + `"`
+}
+
+func dockerComposeNameLockExpr(name string) string {
+	return `"` + dockerComposeNameLockRoot + "/" + name + `"`
+}
+
+func dockerComposeNameLockScript(name string, token string) string {
+	lockExpr := dockerComposeNameLockExpr(name)
+	tokenExpr := shellQuotePath(token)
+	// 陈旧锁回收、获取和释放共用同一个 flock 守卫，避免清锁时误删其他请求
+	// 刚获取的锁。没有 flock 的环境只保留 mkdir 原子互斥，不按时间清锁。
+	return `mkdir -p "` + dockerComposeNameLockRoot + `" || { echo '创建项目锁目录失败' >&2; exit 1; }
+lock=` + lockExpr + `
+guard="$lock.guard"
+use_flock=0
+if command -v flock >/dev/null 2>&1; then
+  exec 9>"$guard" || { echo '打开项目锁守卫失败' >&2; exit 1; }
+  if ! flock -w 10 9; then echo '__LUMETERM_NAME_LOCKED__' >&2; exit 1; fi
+  use_flock=1
+  if [ -d "$lock" ]; then
+    now=$(date +%s)
+    age=$(stat -c %Y "$lock" 2>/dev/null || stat -f %m "$lock" 2>/dev/null || echo "")
+    if [ -n "$age" ] && [ "$age" -gt 0 ] && [ $((now - age)) -gt 3600 ]; then
+      rm -rf "$lock" || { echo '清理陈旧项目锁失败' >&2; exit 1; }
+    fi
+  fi
+fi
+if mkdir "$lock" 2>/dev/null; then
+  printf '%s' ` + tokenExpr + ` > "$lock/token" || { rm -rf "$lock"; exit 1; }
+  if [ "$use_flock" = 1 ]; then echo '` + dockerComposeFlockGuardMarker + `'; fi
+  exit 0
+fi
+echo '__LUMETERM_NAME_LOCKED__' >&2
+exit 1`
+}
+
+func dockerComposeNameLockReleaseScript(name string, token string) string {
+	return `lock=` + dockerComposeNameLockExpr(name) + `
+if [ ! -e "$lock" ] && [ ! -L "$lock" ]; then exit 0; fi
+guard="$lock.guard"
+if command -v flock >/dev/null 2>&1; then
+  exec 9>"$guard" || { echo '__LUMETERM_LOCK_RELEASE_FAILED__' >&2; exit 1; }
+  flock -w 10 9 || { echo '__LUMETERM_LOCK_RELEASE_FAILED__' >&2; exit 1; }
+fi
+current=$(cat "$lock/token" 2>/dev/null) || {
+  if [ ! -e "$lock" ] && [ ! -L "$lock" ]; then exit 0; fi
+  echo '__LUMETERM_LOCK_RELEASE_FAILED__' >&2
+  exit 1
+}
+if [ -z "$current" ]; then echo '__LUMETERM_LOCK_RELEASE_FAILED__' >&2; exit 1; fi
+if [ "$current" = ` + shellQuotePath(token) + ` ]; then
+  rm -rf "$lock" || { echo '__LUMETERM_LOCK_RELEASE_FAILED__' >&2; exit 1; }
+fi`
+}
+
+// acquireDockerComposeNameLock 先在远端原子占用项目名，避免两个不同目录的
+// createOnly 请求同时通过名称检查、随后互相覆盖项目记录。锁目录内含本次
+// 请求的随机令牌；远端有 flock 时才会在互斥守卫内回收超时的陈旧锁。
+func (m *SSHManager) acquireDockerComposeNameLock(sessionID string, name string) (func() error, error) {
+	tokenBytes := make([]byte, 16)
+	if _, err := rand.Read(tokenBytes); err != nil {
+		return nil, fmt.Errorf("生成项目锁令牌失败: %w", err)
+	}
+	token := hex.EncodeToString(tokenBytes)
+	script := dockerComposeNameLockScript(name, token)
+	output, err := m.runDockerShell(sessionID, script, dockerListTimeout)
+	if err != nil {
+		if strings.Contains(output, "__LUMETERM_NAME_LOCKED__") {
+			return nil, fmt.Errorf("同名项目正在创建中，请稍后重试")
+		}
+		return nil, fmt.Errorf("占用项目名称失败: %s", dockerErrorMessage(output, err))
+	}
+	releaseAttempts := dockerComposeNameLockReleaseAttempts(output)
+	release := func() error {
+		var lastErr error
+		// 有 flock 时重试是安全的：获取和释放共用同一个 guard，重叠的释放
+		// 会被串行化。没有 flock 时只尝试一次，避免超时后仍在运行的旧释放
+		// 进程与重试各自删除一次，进而误删随后取得的同名新锁。
+		for attempt := 0; attempt < releaseAttempts; attempt++ {
+			output, err := m.runDockerShell(sessionID, dockerComposeNameLockReleaseScript(name, token), dockerListTimeout)
+			if err == nil {
+				return nil
+			}
+			lastErr = fmt.Errorf("释放项目名称锁失败: %s", dockerErrorMessage(output, err))
+		}
+		return lastErr
+	}
+	return release, nil
+}
+
+// dockerComposeNameLockReleaseAttempts 只在确认获取锁时使用了 flock 守卫才重试。
+// 没有守卫时重试会与可能仍在运行的旧释放进程重叠，存在误删新锁的竞态。
+func dockerComposeNameLockReleaseAttempts(acquireOutput string) int {
+	if strings.Contains(acquireOutput, dockerComposeFlockGuardMarker) {
+		return 3
+	}
+	return 1
+}
+
+// saveDockerComposeProjectRecord 记录由本应用创建、但不在默认托管目录下的项目。
+// 记录使用绝对路径 + 配置文件名，项目停止/容器被删除后仍能从列表恢复。
+func (m *SSHManager) saveDockerComposeProjectRecord(sessionID string, name string, dirExpr string, fileName string) error {
+	if _, err := validateDockerComposeName(name); err != nil {
+		return err
+	}
+	if !dockerComposeFilePat.MatchString(fileName) {
+		return fmt.Errorf("compose 文件名非法")
+	}
+	resolvedOutput, resolveErr := m.runDockerShell(sessionID, "cd "+dirExpr+" && pwd -P", dockerListTimeout)
+	if resolveErr != nil {
+		return fmt.Errorf("解析项目目录失败: %s", dockerErrorMessage(resolvedOutput, resolveErr))
+	}
+	dir := strings.TrimSpace(resolvedOutput)
+	if !strings.HasPrefix(dir, "/") || strings.ContainsAny(dir, "\t\n\r\x00") {
+		return fmt.Errorf("项目目录非法")
+	}
+	payload := base64.StdEncoding.EncodeToString([]byte(dir + "\t" + fileName))
+	recordExpr := dockerComposeRecordPathExpr(name)
+	command := `mkdir -p "` + dockerComposeProjectsRoot +
+		`" && tmp=$(mktemp "` + dockerComposeProjectsRoot + `/.record.XXXXXX") || exit 1` +
+		" && printf '%s' " + shellQuotePath(payload) + " | base64 -d > \"$tmp\"" +
+		" && mv -f \"$tmp\" " + recordExpr
+	output, err := m.runDockerShell(sessionID, command, dockerListTimeout)
+	if err != nil {
+		return fmt.Errorf("记录项目位置失败: %s", dockerErrorMessage(output, err))
+	}
+	return nil
+}
+
+func (m *SSHManager) removeDockerComposeProjectRecord(sessionID string, name string) {
+	_, _ = m.runDockerShell(sessionID, "rm -f "+dockerComposeRecordPathExpr(name), dockerListTimeout)
+}
+
+func (m *SSHManager) readDockerComposeProjectRecords(sessionID string) ([]dockerComposeProjectRecord, error) {
+	script := `root="` + dockerComposeProjectsRoot + `"
+[ -d "$root" ] || exit 0
+for f in "$root"/*; do
+  [ -f "$f" ] || continue
+  n=${f##*/}
+  b=$(base64 < "$f" | tr -d '\n') || continue
+  c=$(printf '%s' "$b" | base64 -d 2>/dev/null) || continue
+  d=$(printf '%s' "$c" | cut -f1)
+  fn=$(printf '%s' "$c" | cut -f2)
+  [ -n "$d" ] && [ -n "$fn" ] || continue
+  [ -d "$d" ] || continue
+  [ -f "$d/$fn" ] || continue
+  printf '%s\t%s\n' "$n" "$b"
+done`
+	output, err := m.runDockerShell(sessionID, script, dockerListTimeout)
+	if err != nil {
+		return nil, err
+	}
+	records := make([]dockerComposeProjectRecord, 0)
+	for _, line := range strings.Split(output, "\n") {
+		parts := strings.SplitN(strings.TrimSpace(line), "\t", 2)
+		if len(parts) != 2 {
+			continue
+		}
+		name := strings.TrimSpace(parts[0])
+		if _, err := validateDockerComposeName(name); err != nil {
+			continue
+		}
+		decoded, decodeErr := base64.StdEncoding.DecodeString(strings.TrimSpace(parts[1]))
+		if decodeErr != nil {
+			continue
+		}
+		contentParts := strings.SplitN(string(decoded), "\t", 2)
+		if len(contentParts) != 2 {
+			continue
+		}
+		dir := strings.TrimSpace(contentParts[0])
+		fileName := strings.TrimSpace(contentParts[1])
+		if !strings.HasPrefix(dir, "/") || !dockerComposeFilePat.MatchString(fileName) {
+			continue
+		}
+		records = append(records, dockerComposeProjectRecord{Name: name, Dir: dir, FileName: fileName})
+	}
+	sort.Slice(records, func(left, right int) bool { return records[left].Name < records[right].Name })
+	return records, nil
+}
+
+// rewriteDockerComposeConfigDirs 对每个 Compose 配置文件目录应用 resolve；
+// resolve 返回空或原目录时保持原字符串，便于列表比较逻辑统一到物理路径。
+func rewriteDockerComposeConfigDirs(configFiles string, resolve func(string) string) string {
+	parts := strings.Split(configFiles, ",")
+	changed := false
+	for index, part := range parts {
+		item := strings.TrimSpace(part)
+		if item == "" {
+			continue
+		}
+		dir := path.Dir(item)
+		resolved := strings.TrimSpace(resolve(dir))
+		if resolved == "" || resolved == dir {
+			parts[index] = item
+			continue
+		}
+		parts[index] = path.Join(resolved, path.Base(item))
+		changed = true
+	}
+	if !changed {
+		return configFiles
+	}
+	return strings.Join(parts, ",")
+}
+
+func (m *SSHManager) canonicalDockerComposeDir(sessionID string, dir string) (string, bool) {
+	expr, err := composePathExpr(dir)
+	if err != nil {
+		return "", false
+	}
+	output, err := m.runDockerShell(sessionID, "cd "+expr+" && pwd -P", dockerListTimeout)
+	if err != nil {
+		return "", false
+	}
+	resolved := strings.TrimSpace(output)
+	if !strings.HasPrefix(resolved, "/") || strings.ContainsAny(resolved, "\t\n\r\x00") {
+		return "", false
+	}
+	return resolved, true
+}
+
+// reconcileDockerComposeRecordPaths 把 Compose 报告的逻辑配置路径解析成物理目录，
+// 避免符号链接目录创建的项目与项目记录被当成两个不同项目。
+func (m *SSHManager) reconcileDockerComposeRecordPaths(sessionID string, statusByName map[string]map[string]interface{}, records []dockerComposeProjectRecord) {
+	if len(records) == 0 {
+		return
+	}
+	resolvedDirs := map[string]string{}
+	for _, record := range records {
+		status, ok := statusByName[record.Name]
+		if !ok {
+			continue
+		}
+		configFiles := toDockerString(status["ConfigFiles"])
+		if configFiles == "" {
+			continue
+		}
+		rewritten := rewriteDockerComposeConfigDirs(configFiles, func(dir string) string {
+			if strings.TrimRight(dir, "/") == strings.TrimRight(record.Dir, "/") {
+				return ""
+			}
+			if value, ok := resolvedDirs[dir]; ok {
+				return value
+			}
+			value := ""
+			if physical, ok := m.canonicalDockerComposeDir(sessionID, dir); ok {
+				value = physical
+			}
+			resolvedDirs[dir] = value
+			return value
+		})
+		if rewritten != configFiles {
+			status["ConfigFiles"] = rewritten
+		}
+	}
+}
+
+// applyDockerComposeProjectRecords 合并本应用记录的项目：
+// - 已运行的外部项目升级为 Managed，路径改为记录目录；
+// - 未运行的记录项目补一条 Managed 卡片。
+func applyDockerComposeProjectRecords(items []map[string]interface{}, records []dockerComposeProjectRecord, statusByName map[string]map[string]interface{}) []map[string]interface{} {
+	for _, record := range records {
+		status := statusByName[record.Name]
+		recordConfigFile := record.Dir + "/" + record.FileName
+		statusText := "unknown"
+		statusConfigFile := recordConfigFile
+		statusMatchesDir := false
+		if status != nil {
+			statusConfig := toDockerString(status["ConfigFiles"])
+			if statusConfig == "" || path.Dir(composeFirstConfigFile(statusConfig)) == strings.TrimRight(record.Dir, "/") {
+				statusMatchesDir = true
+				if value := toDockerString(status["Status"]); value != "" {
+					statusText = value
+				}
+				if statusConfig != "" {
+					statusConfigFile = statusConfig
+				}
+			}
+		}
+		skipRecord := false
+		converted := false
+		for _, item := range items {
+			if toDockerString(item["Name"]) != record.Name {
+				continue
+			}
+			if managed, _ := item["Managed"].(bool); managed {
+				// 同名托管目录优先，避免记录冲突制造重复卡片。
+				skipRecord = true
+				break
+			}
+			configFiles := toDockerString(item["ConfigFiles"])
+			if configFiles == "" || path.Dir(composeFirstConfigFile(configFiles)) != strings.TrimRight(record.Dir, "/") {
+				// 同名但不同目录：绝不能把外部项目的状态/配置路径混进记录项目。
+				continue
+			}
+			item["Path"] = record.Dir
+			item["Managed"] = true
+			if statusMatchesDir {
+				item["Status"] = statusText
+				item["ConfigFiles"] = statusConfigFile
+			} else {
+				item["Status"] = "unknown"
+				item["ConfigFiles"] = recordConfigFile
+			}
+			converted = true
+			break
+		}
+		if skipRecord || converted {
+			continue
+		}
+		itemStatus := "unknown"
+		itemConfigFile := recordConfigFile
+		if statusMatchesDir {
+			itemStatus = statusText
+			itemConfigFile = statusConfigFile
+		}
+		items = append(items, map[string]interface{}{
+			"Name":        record.Name,
+			"Path":        record.Dir,
+			"Status":      itemStatus,
+			"ConfigFiles": itemConfigFile,
+			"CreatedAt":   int64(0),
+			"Managed":     true,
+		})
+	}
+	return items
+}
+
+func dockerComposeTrashMoveCommand(dirExpr string, name string) string {
+	return `mkdir -p "` + dockerComposeTrashRoot + `"` +
+		` && dest="` + dockerComposeTrashRoot + `/` + name + `-$(date +%Y%m%d%H%M%S)"` +
+		` && if [ -e "$dest" ]; then dest="$dest-$$"; fi` +
+		" && mv " + dirExpr + " \"$dest\" && printf '%s' \"$dest\""
+}
+
+func dockerComposeSafeDeleteCommand(dirExpr string, fileName string) string {
+	target := dirExpr + "/" + fileName
+	return "rm -f " + target + " || exit 1; rmdir " + dirExpr + " 2>/dev/null || true"
+}
+
+func dockerComposeRecordMatches(record dockerComposeProjectRecord, name string, dir string) bool {
+	if record.Name != name {
+		return false
+	}
+	if strings.TrimSpace(dir) == "" {
+		return true
+	}
+	return strings.TrimRight(record.Dir, "/") == strings.TrimRight(strings.TrimSpace(dir), "/")
+}

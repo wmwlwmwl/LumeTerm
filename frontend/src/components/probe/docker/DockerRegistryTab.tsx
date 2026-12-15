@@ -62,7 +62,7 @@ export default function DockerRegistryTab({
 
   useEffect(() => {
     // 只缓存已完成的查询，避免把新关键词和上一轮结果一起存成"可直接恢复"的缓存。
-    if (loading) return;
+    if (loading || query.trim() !== submitted) return;
     registryCache = { query, submitted, page, pageSize, count, items, error };
   }, [query, submitted, page, pageSize, count, items, error, loading]);
 

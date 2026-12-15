@@ -1,5 +1,5 @@
 import { CloudDownload, Download, Ellipsis, Image as ImageIcon, LoaderCircle, Play, RefreshCw, Search, Trash2, Upload } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { t } from '../../../i18n.ts';
 import { Button, ContextMenu, Modal, type MenuItem } from '../../ui';
 import { alertDockerError, confirmDockerAction } from './dockerDialog.ts';
@@ -39,7 +39,20 @@ export default function DockerImagesTab({ sessionId }: { sessionId: string }) {
       .some((value) => String(value || '').toLowerCase().includes(keyword)));
   }, [rows, query]);
 
-  const outdatedCount = Object.values(updates).filter((status) => status === 'update').length;
+  const currentRefs = useMemo(() => new Set(rows.map((row) => dockerImageRef(row))), [rows]);
+  const checkableRefs = useMemo(
+    () => rows
+      .filter((row) => row.Repository && row.Repository !== '<none>' && row.Tag && row.Tag !== '<none>')
+      .map((row) => dockerImageRef(row)),
+    [rows],
+  );
+  const checkableRefsRef = useRef(checkableRefs);
+  checkableRefsRef.current = checkableRefs;
+  const outdatedCount = Object.entries(updates).filter(([ref, status]) => status === 'update' && currentRefs.has(ref)).length;
+  const clearUpdateMarkers = () => {
+    setUpdates({});
+    setUpdateSummary('');
+  };
 
   const run = async (action: string, params: Record<string, unknown>, confirmMessage?: string): Promise<boolean> => {
     if (confirmMessage && !(await confirmDockerAction(confirmMessage))) {
@@ -52,15 +65,26 @@ export default function DockerImagesTab({ sessionId }: { sessionId: string }) {
       await alertDockerError(dockerPayloadMessage(payload));
       return false;
     }
+    clearUpdateMarkers();
     await reload();
     return true;
   };
 
   const checkUpdates = async () => {
+    if (rows.length === 0) {
+      await alertDockerError(t('镜像列表为空'));
+      return;
+    }
+    if (checkableRefs.length === 0) {
+      await alertDockerError(t('没有可检查的镜像'));
+      return;
+    }
+    setBusy(true);
     setChecking(true);
     setUpdateSummary('');
     const payload: DockerPayload = await runDockerOperation(sessionId, 'image.updates', {});
     setChecking(false);
+    setBusy(false);
     const next: Record<string, 'latest' | 'update' | 'unknown'> = {};
     (payload.items || []).forEach((item) => {
       const row = item as { ref?: string; status?: string };
@@ -78,7 +102,8 @@ export default function DockerImagesTab({ sessionId }: { sessionId: string }) {
     }
     // 成功时即使结果为空也要清掉上一轮标记，避免残留计数。
     setUpdates(next);
-    const values = Object.values(next);
+    const values = Array.from(new Set(checkableRefsRef.current))
+      .map((ref) => (Object.prototype.hasOwnProperty.call(next, ref) ? next[ref] : 'unknown'));
     const outdated = values.filter((status) => status === 'update').length;
     const unknown = values.filter((status) => status === 'unknown').length;
     setUpdateSummary(
@@ -102,6 +127,7 @@ export default function DockerImagesTab({ sessionId }: { sessionId: string }) {
     }
     setPullOpen(false);
     setPullRef('');
+    clearUpdateMarkers();
     await reload();
   };
 
@@ -136,10 +162,10 @@ export default function DockerImagesTab({ sessionId }: { sessionId: string }) {
   const menuItems = (row: DockerImageRow): MenuItem[] => {
     const ref = dockerImageRef(row);
     return [
-      { label: t('运行容器'), onSelect: () => setRunImage(ref) },
-      { label: t('导出镜像'), onSelect: () => { setExportRef(ref); setExportDir(''); setExportOpen(true); } },
+      { label: t('运行容器'), onSelect: () => setRunImage(ref), disabled: busy },
+      { label: t('导出镜像'), onSelect: () => { setExportRef(ref); setExportDir(''); setExportOpen(true); }, disabled: busy },
       'separator',
-      { label: t('删除镜像'), danger: true, onSelect: () => { void run('image.remove', { ref }, t('确定删除镜像 {name} 吗？', { name: ref })); } },
+      { label: t('删除镜像'), danger: true, onSelect: () => { void run('image.remove', { ref }, t('确定删除镜像 {name} 吗？', { name: ref })); }, disabled: busy },
     ];
   };
 
@@ -150,7 +176,7 @@ export default function DockerImagesTab({ sessionId }: { sessionId: string }) {
     listContent = (
       <div className="docker-state docker-state-error">
         <div className="docker-error-text">{error}</div>
-        <Button size="sm" onClick={() => void reload()}>{t('刷新')}</Button>
+        <Button size="sm" onClick={() => { clearUpdateMarkers(); void reload(); }}>{t('刷新')}</Button>
       </div>
     );
   } else if (filteredRows.length === 0) {
@@ -209,6 +235,7 @@ export default function DockerImagesTab({ sessionId }: { sessionId: string }) {
                   aria-label={t('更多操作')}
                   aria-haspopup="menu"
                   aria-expanded={Boolean(menu)}
+                  disabled={busy}
                   onClick={(event) => {
                     const rect = event.currentTarget.getBoundingClientRect();
                     setMenu({ x: rect.right - 8, y: rect.bottom + 4, row });
@@ -231,7 +258,7 @@ export default function DockerImagesTab({ sessionId }: { sessionId: string }) {
           <Search size={13} />
           <input className="docker-search-input" value={query} placeholder={t('搜索')} onChange={(event) => setQuery(event.target.value)} />
         </div>
-        <Button size="sm" variant="ghost" onClick={() => void reload()} disabled={loading || busy}>
+        <Button size="sm" variant="ghost" onClick={() => { clearUpdateMarkers(); void reload(); }} disabled={loading || busy}>
           <RefreshCw size={13} /> {t('刷新')}
         </Button>
         <Button size="sm" variant="ghost" title={t('导入镜像')} aria-label={t('导入镜像')} onClick={() => setImportOpen(true)} disabled={busy}>
@@ -252,7 +279,7 @@ export default function DockerImagesTab({ sessionId }: { sessionId: string }) {
           variant="ghost"
           title={t('检查更新')}
           aria-label={t('检查更新')}
-          disabled={busy || checking || rows.length === 0}
+          disabled={busy || checking || loading || rows.length === 0}
           onClick={() => void checkUpdates()}
         >
           {checking ? <LoaderCircle size={13} className="spin" /> : <CloudDownload size={13} />}

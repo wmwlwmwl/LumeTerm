@@ -24,6 +24,7 @@ export default function DockerRegistrySettingsModal({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [mirrorsText, setMirrorsText] = useState('');
+  const [mirrorsDirty, setMirrorsDirty] = useState(false);
   const [mirrorsKnown, setMirrorsKnown] = useState(true);
   const [proxyKnown, setProxyKnown] = useState(true);
   const [httpProxy, setHttpProxy] = useState('');
@@ -51,6 +52,7 @@ export default function DockerRegistrySettingsModal({
       return;
     }
     setMirrorsText((payload.mirrors || []).join('\n'));
+    setMirrorsDirty(false);
     setMirrorsKnown(payload.mirrorsKnown !== false);
     setProxyKnown(payload.proxyKnown !== false);
     setHttpProxy(String(payload.proxy?.HTTP_PROXY || ''));
@@ -79,35 +81,63 @@ export default function DockerRegistrySettingsModal({
     // 镜像源读不到时它是“未知”而非空列表：只改代理就不要把未知值当空值写回。
     if (mirrorsKnown || mirrorList.length > 0) {
       params.mirrors = mirrorList;
+      if (!mirrorsKnown) {
+        // 列表未知时不能把用户新增的几行当成完整列表覆盖服务器配置。
+        params.mirrorsMerge = true;
+      }
     }
     // 代理同理：读取失败且用户没编辑过任何字段时不提交，避免删掉服务器上已有的 drop-in；
     // 主动编辑（包括清空）则提交完整三项。
-    const proxyTouched = proxyDirty.http || proxyDirty.https || proxyDirty.no;
-    if (proxyKnown || proxyTouched) {
-      params.httpProxy = httpProxy.trim();
-      params.httpsProxy = httpsProxy.trim();
-      params.noProxy = noProxy.trim();
-    }
+    // 无论是否读取成功，都只提交用户真正编辑过的字段；后端会读取现有
+    // drop-in 并保留未编辑项，避免“只改镜像源却把代理清空”。
+    if (proxyDirty.http) params.httpProxy = httpProxy.trim();
+    if (proxyDirty.https) params.httpsProxy = httpsProxy.trim();
+    if (proxyDirty.no) params.noProxy = noProxy.trim();
     const payload: DockerPayload = await runDockerOperation(sessionId, 'registry.save', params);
     setSaving(false);
     if (!payload.success) {
       await alertDockerError(dockerPayloadMessage(payload));
       return;
     }
-    addToast(t('Docker 配置已保存并重启'), 'success');
+    addToast(payload.message ? String(payload.message) : t('Docker 配置已保存并重启'), 'success', 6000);
+    setMirrorsDirty(false);
+    setProxyDirty({ http: false, https: false, no: false });
     await load();
     onClose();
+  };
+
+  const handleClose = () => {
+    if (saving) return;
+    const dirty = mirrorsDirty || proxyDirty.http || proxyDirty.https || proxyDirty.no;
+    if (dirty) {
+      void confirmDockerAction(`${t('未保存的修改')} - ${t('放弃更改')}？`).then((confirmed) => {
+        if (confirmed) onClose();
+      });
+      return;
+    }
+    onClose();
+  };
+
+  const handleRefresh = () => {
+    const dirty = mirrorsDirty || proxyDirty.http || proxyDirty.https || proxyDirty.no;
+    if (!dirty) {
+      void load();
+      return;
+    }
+    void confirmDockerAction(`${t('未保存的修改')} - ${t('放弃更改')}？`).then((confirmed) => {
+      if (confirmed) void load();
+    });
   };
 
   return (
     <Modal
       open={open}
-      onClose={onClose}
+      onClose={handleClose}
       title={t('Docker 设置')}
       size="lg"
       footer={(
         <>
-          <Button size="sm" onClick={onClose} disabled={saving}>{t('取消')}</Button>
+          <Button size="sm" onClick={handleClose} disabled={saving}>{t('取消')}</Button>
           <Button size="sm" variant="primary" onClick={() => void handleSave()} disabled={saving || loading || !loaded}>
             <Save size={13} /> {t('保存并重启 Docker')}
           </Button>
@@ -121,7 +151,7 @@ export default function DockerRegistrySettingsModal({
         <button type="button" role="tab" aria-selected={tab === 'proxy'} className={`docker-form-tab${tab === 'proxy' ? ' active' : ''}`} onClick={() => setTab('proxy')}>
           {t('代理设置')}
         </button>
-        <Button size="sm" variant="ghost" className="ml-auto" onClick={() => void load()} disabled={loading}>
+          <Button size="sm" variant="ghost" className="ml-auto" onClick={handleRefresh} disabled={loading || saving}>
           <RefreshCw size={13} className={loading ? 'spin' : undefined} /> {t('刷新')}
         </Button>
       </div>
@@ -141,31 +171,34 @@ export default function DockerRegistrySettingsModal({
               className="docker-input docker-textarea docker-env-editor"
               spellCheck={false}
               value={mirrorsText}
+              disabled={saving || loading}
               placeholder="https://mirror.example.com"
-              onChange={(event) => setMirrorsText(event.target.value)}
+              onChange={(event) => { setMirrorsText(event.target.value); setMirrorsDirty(true); }}
             />
           </label>
           <p className="docker-hint">
             {t('加速源写入 /etc/docker/daemon.json 的 registry-mirrors，保存后重启 Docker 生效。')}
           </p>
+          {!mirrorsKnown ? <p className="docker-hint">{t('加载失败')}</p> : null}
         </>
       ) : (
         <>
           <label className="docker-field">
             <span>HTTP_PROXY</span>
-            <input id="docker-proxy-http" className="docker-input" value={httpProxy} placeholder="http://192.168.1.10:7890" onChange={(event) => { setHttpProxy(event.target.value); setProxyDirty((value) => ({ ...value, http: true })); }} />
+            <input id="docker-proxy-http" className="docker-input" value={httpProxy} disabled={saving || loading} placeholder="http://192.168.1.10:7890" onChange={(event) => { setHttpProxy(event.target.value); setProxyDirty((value) => ({ ...value, http: true })); }} />
           </label>
           <label className="docker-field">
             <span>HTTPS_PROXY</span>
-            <input id="docker-proxy-https" className="docker-input" value={httpsProxy} placeholder="http://192.168.1.10:7890" onChange={(event) => { setHttpsProxy(event.target.value); setProxyDirty((value) => ({ ...value, https: true })); }} />
+            <input id="docker-proxy-https" className="docker-input" value={httpsProxy} disabled={saving || loading} placeholder="http://192.168.1.10:7890" onChange={(event) => { setHttpsProxy(event.target.value); setProxyDirty((value) => ({ ...value, https: true })); }} />
           </label>
           <label className="docker-field">
             <span>NO_PROXY</span>
-            <input id="docker-proxy-no" className="docker-input" value={noProxy} placeholder="localhost,127.0.0.1,192.168.0.0/16" onChange={(event) => { setNoProxy(event.target.value); setProxyDirty((value) => ({ ...value, no: true })); }} />
+            <input id="docker-proxy-no" className="docker-input" value={noProxy} disabled={saving || loading} placeholder="localhost,127.0.0.1,192.168.0.0/16" onChange={(event) => { setNoProxy(event.target.value); setProxyDirty((value) => ({ ...value, no: true })); }} />
           </label>
           <p className="docker-hint">
             {t('以上为服务器上正在运行的 Docker 实际生效的代理环境变量（自动读取，不需要重新配置）。')}
           </p>
+          {!proxyKnown ? <p className="docker-hint">{t('加载失败')}</p> : null}
           <p className="docker-hint">
             {t('代理写入 docker.service 的专用 drop-in：{path}。systemd 按文件名顺序加载 drop-in，同名变量以靠后的文件为准；若你的配置文件排序在 zz- 之后，可能覆盖本应用的设置。', {
               path: '/etc/systemd/system/docker.service.d/zz-lumeterm-proxy.conf',

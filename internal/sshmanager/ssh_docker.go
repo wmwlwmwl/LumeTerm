@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"path"
 	"regexp"
@@ -31,6 +32,7 @@ const (
 	dockerComposeTimeout  = 5 * time.Minute
 	dockerComposeRoot     = "$HOME/.lumeterm/docker/compose"
 	dockerMaxComposeSize  = 512 * 1024
+	dockerMaxEnvSize      = 512 * 1024
 	// base64 分块上限，避免单个 shell 参数超过内核 MAX_ARG_STRLEN(128KiB) 触发 E2BIG。
 	dockerComposeChunkSize = 48 * 1024
 )
@@ -42,7 +44,7 @@ var (
 	dockerComposeFilePat   = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}\.(ya?ml)$`)
 	dockerHostnamePattern  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$`)
 	dockerHostValuePattern = regexp.MustCompile(`^[A-Za-z0-9_.:\[\]-]+$`)
-	dockerExtraHostPattern = regexp.MustCompile(`^[A-Za-z0-9_.:-]+$`)
+	dockerExtraHostPattern = regexp.MustCompile(`^[A-Za-z0-9_.:\[\]-]+$`)
 	dockerDevicePattern    = regexp.MustCompile(`^[A-Za-z0-9_./:@-]+$`)
 	dockerUlimitPattern    = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
 	dockerRestartPattern   = regexp.MustCompile(`^(no|always|unless-stopped|on-failure(:[0-9]+)?)$`)
@@ -75,28 +77,33 @@ type DockerUlimitSpec struct {
 
 // DockerContainerSpec 容器创建/更新参数。
 type DockerContainerSpec struct {
-	Name           string
-	Image          string
-	Command        string
-	RestartPolicy  string
-	TTY            bool
-	OpenStdin      bool
-	AutoRemove     bool
-	Privileged     bool
-	Init           bool
-	ReadOnlyRootfs bool
-	Hostname       string
-	Network        string
-	StaticIP       string
-	NetworkAliases []string
-	DNS            []string
-	ExtraHosts     []string
-	Ports          []DockerPortSpec
-	Volumes        []DockerVolumeMountSpec
-	Env            []DockerKeyValue
-	Labels         []DockerKeyValue
-	Devices        []string
-	Ulimits        []DockerUlimitSpec
+	Name              string
+	Image             string
+	Command           string
+	Entrypoint        []string
+	ClearEntrypoint   bool
+	RestartPolicy     string
+	TTY               bool
+	OpenStdin         bool
+	AutoRemove        bool
+	Privileged        bool
+	Init              bool
+	ReadOnlyRootfs    bool
+	Hostname          string
+	Network           string
+	NetworkMode       string
+	StaticIP          string
+	StaticIPv6        string
+	NetworkAliases    []string
+	NetworkGwPriority int
+	DNS               []string
+	ExtraHosts        []string
+	Ports             []DockerPortSpec
+	Volumes           []DockerVolumeMountSpec
+	Env               []DockerKeyValue
+	Labels            []DockerKeyValue
+	Devices           []string
+	Ulimits           []DockerUlimitSpec
 }
 
 func validateDockerRef(value string) (string, error) {
@@ -233,11 +240,21 @@ func buildDockerCommand(args []string) string {
 
 // buildDockerRunArgs 生成 docker run 参数；镜像之后是拆分后的用户命令。
 func buildDockerRunArgs(spec DockerContainerSpec) ([]string, error) {
+	return buildDockerRunArgsWithExtra(spec, nil)
+}
+
+// buildDockerRunArgsWithExtra 把旧容器保留参数插到镜像之前。
+func buildDockerRunArgsWithExtra(spec DockerContainerSpec, extra []string) ([]string, error) {
 	image, err := validateDockerImage(spec.Image)
 	if err != nil {
 		return nil, err
 	}
 	args := []string{"run", "-d"}
+	if len(spec.Entrypoint) > 0 {
+		args = append(args, "--entrypoint", spec.Entrypoint[0])
+	} else if spec.ClearEntrypoint {
+		args = append(args, "--entrypoint", "")
+	}
 	if name := strings.TrimSpace(spec.Name); name != "" {
 		if _, err = validateDockerRef(name); err != nil {
 			return nil, fmt.Errorf("容器名称非法")
@@ -274,17 +291,36 @@ func buildDockerRunArgs(spec DockerContainerSpec) ([]string, error) {
 		}
 		args = append(args, "--hostname", hostname)
 	}
-	if network := strings.TrimSpace(spec.Network); network != "" {
-		if _, err = validateDockerRef(network); err != nil {
+	network := strings.TrimSpace(spec.Network)
+	if network == "" && dockerNetworkModeIsSpecial(spec.NetworkMode) {
+		network = strings.TrimSpace(spec.NetworkMode)
+	}
+	if network != "" {
+		if strings.HasPrefix(network, "container:") {
+			if _, err = validateDockerRef(strings.TrimPrefix(network, "container:")); err != nil {
+				return nil, fmt.Errorf("网络名称非法")
+			}
+		} else if _, err = validateDockerRef(network); err != nil {
 			return nil, fmt.Errorf("网络名称非法")
 		}
-		args = append(args, "--network", network)
+		networkArg := network
+		if spec.NetworkGwPriority != 0 && !dockerNetworkModeIsSpecial(network) {
+			networkArg = "name=" + network + ",gw-priority=" + strconv.Itoa(spec.NetworkGwPriority)
+		}
+		args = append(args, "--network", networkArg)
 	}
 	if ip := strings.TrimSpace(spec.StaticIP); ip != "" {
-		if net.ParseIP(ip) == nil {
+		parsed := net.ParseIP(ip)
+		if parsed == nil || parsed.To4() == nil {
 			return nil, fmt.Errorf("静态 IP 非法")
 		}
 		args = append(args, "--ip", ip)
+	}
+	if ip := strings.TrimSpace(spec.StaticIPv6); ip != "" {
+		if err = validateDockerStaticIPv6(ip); err != nil {
+			return nil, err
+		}
+		args = append(args, "--ip6", ip)
 	}
 	for _, alias := range spec.NetworkAliases {
 		alias = strings.TrimSpace(alias)
@@ -412,16 +448,20 @@ func buildDockerRunArgs(spec DockerContainerSpec) ([]string, error) {
 		if name == "" || !dockerUlimitPattern.MatchString(name) {
 			return nil, fmt.Errorf("Ulimit 名称非法")
 		}
-		if limit.Soft < 0 || limit.Hard < 0 {
+		if limit.Soft < -1 || limit.Hard < -1 {
 			return nil, fmt.Errorf("Ulimit 数值非法")
 		}
 		value := fmt.Sprintf("%s=%d", name, limit.Soft)
-		if limit.Hard > 0 {
+		if limit.Hard != 0 {
 			value = fmt.Sprintf("%s=%d:%d", name, limit.Soft, limit.Hard)
 		}
 		args = append(args, "--ulimit", value)
 	}
+	args = append(args, extra...)
 	args = append(args, image)
+	if len(spec.Entrypoint) > 1 {
+		args = append(args, spec.Entrypoint[1:]...)
+	}
 	if command := strings.TrimSpace(spec.Command); command != "" {
 		tokens, err := splitCommandArgs(command)
 		if err != nil {
@@ -487,6 +527,9 @@ func dockerErrorCode(output string, err error) string {
 		strings.Contains(message, "docker-compose: not found") ||
 		strings.Contains(message, "docker-compose: command not found"):
 		return "DOCKER_COMPOSE_UNAVAILABLE"
+	case strings.Contains(message, "has active endpoints") ||
+		(strings.Contains(message, "network") && strings.Contains(message, "is in use")):
+		return "DOCKER_NETWORK_IN_USE"
 	}
 	return ""
 }
@@ -500,8 +543,11 @@ func dockerErrorMessage(output string, err error) string {
 			message += "\n" + strings.TrimSpace(err.Error())
 		}
 	}
-	if len(message) > 4000 {
-		message = message[:4000]
+	if runes := []rune(message); len(runes) > 4000 {
+		// 恢复/回滚指令追加在尾部，截断中间而不是只留头部。
+		head := string(runes[:3000])
+		tail := string(runes[len(runes)-900:])
+		message = head + "\n…\n" + tail
 	}
 	return message
 }
@@ -638,8 +684,17 @@ func (m *SSHManager) listDockerCompose(sessionID string) map[string]interface{} 
 		result["items"] = []interface{}{}
 		return result
 	}
+	records, recordErr := m.readDockerComposeProjectRecords(sessionID)
+	if recordErr != nil {
+		result := dockerResult(false, "", "读取自定义项目记录失败: "+recordErr.Error(), isChannelOpenUnavailableError(recordErr))
+		result["items"] = []interface{}{}
+		return result
+	}
+	m.reconcileDockerComposeRecordPaths(sessionID, statusByName, records)
+	itemsRaw := buildDockerComposeItems(dirOutput, statusByName)
+	itemsRaw = applyDockerComposeProjectRecords(itemsRaw, records, statusByName)
 	items := make([]interface{}, 0)
-	for _, item := range buildDockerComposeItems(dirOutput, statusByName) {
+	for _, item := range itemsRaw {
 		items = append(items, item)
 	}
 	result := dockerResult(true, "", "", false)
@@ -745,7 +800,9 @@ func composeDirOfConfigFiles(configFiles string) string {
 }
 
 func composeListDirectoriesCommand() string {
-	return "for d in " + dockerComposeRoot + "/*/; do [ -d \"$d\" ] || continue; n=${d%/}; n=${n##*/}; t=$(stat -c %Y \"$d\" 2>/dev/null || echo 0); printf '%s\\t%s\\t%s\\n' \"$n\" \"$t\" \"${d%/}\"; done"
+	// 只列出仍含 compose 文件的目录：删除项目后若目录里还有用户数据，
+	// 不应继续作为空项目出现在列表里。
+	return "for d in \"$HOME\"/.lumeterm/docker/compose/*/; do [ -d \"$d\" ] || continue; has=0; for f in \"$d\"docker-compose.yml \"$d\"docker-compose.yaml \"$d\"compose.yml \"$d\"compose.yaml \"$d\"*.yml \"$d\"*.yaml; do [ -f \"$f\" ] && has=1 && break; done; [ \"$has\" = \"1\" ] || continue; n=${d%/}; n=${n##*/}; t=$(stat -c %Y \"$d\" 2>/dev/null || echo 0); printf '%s\\t%s\\t%s\\n' \"$n\" \"$t\" \"${d%/}\"; done"
 }
 
 // composeDefaultFileNames 是 docker compose 自动识别的配置文件名（含自动合并的 override）。
@@ -813,7 +870,8 @@ func composeDirExpr(params map[string]interface{}, name string) (string, error) 
 func isManagedComposeDir(dir string) bool {
 	trimmed := strings.TrimRight(strings.TrimSpace(dir), "/")
 	if trimmed == "" {
-		return true
+		// 空目录无法证明归属，不能据此删除/移动任何目录。
+		return false
 	}
 	for _, root := range []string{"$HOME/.lumeterm/docker/compose", "~/.lumeterm/docker/compose"} {
 		if strings.HasPrefix(trimmed, root+"/") {
@@ -873,18 +931,23 @@ func (m *SSHManager) ReadDockerCompose(sessionID string, filePath string) (map[s
 		return dockerFailure(err), nil
 	}
 	// YAML 必须能读到；.env 允许不存在，但存在却读不了也要报错，不能显示成空白。
-	command := "cat " + fileExpr + " || exit 1; printf '\\n---LUMETERM-ENV---\\n'; if [ -f " + envExpr + " ]; then cat " + envExpr + " || exit 1; fi"
-	output, commandErr := m.runDockerShell(sessionID, command, dockerListTimeout)
+	// 分两次读取，避免用固定分隔符时被 YAML 内容自身的文本碰撞截断。
+	output, commandErr := m.runDockerShell(sessionID, "cat "+fileExpr+" || exit 1", dockerListTimeout)
 	if commandErr != nil {
 		return dockerResult(false, dockerErrorCode(output, commandErr), dockerErrorMessage(output, commandErr), isChannelOpenUnavailableError(commandErr)), nil
 	}
-	content, env := output, ""
-	if idx := strings.Index(output, "\n---LUMETERM-ENV---\n"); idx >= 0 {
-		content = output[:idx]
-		env = output[idx+len("\n---LUMETERM-ENV---\n"):]
+	envOutput, envErr := m.runDockerShell(sessionID, "if [ -f "+envExpr+" ]; then printf E; cat "+envExpr+" || exit 1; else printf M; fi", dockerListTimeout)
+	if envErr != nil {
+		return dockerResult(false, dockerErrorCode(envOutput, envErr), dockerErrorMessage(envOutput, envErr), isChannelOpenUnavailableError(envErr)), nil
+	}
+	env := ""
+	if strings.HasPrefix(envOutput, "E") {
+		env = envOutput[1:]
+	} else if envOutput != "M" {
+		return dockerFailure(fmt.Errorf("无法读取 .env 内容")), nil
 	}
 	result := dockerResult(true, "", "", false)
-	result["content"] = content
+	result["content"] = output
 	result["env"] = env
 	return result, nil
 }
@@ -951,7 +1014,7 @@ func (m *SSHManager) DockerOperation(sessionID string, action string, params map
 		}
 		return m.runDockerAction(sessionID, []string{"volume", "rm", ref}, dockerActionTimeout), nil
 	case "volume.prune":
-		return m.runDockerAction(sessionID, []string{"volume", "prune", "-f"}, dockerPruneTimeout), nil
+		return m.dockerVolumePrune(sessionID), nil
 	case "compose.save":
 		return m.dockerComposeSave(sessionID, params), nil
 	case "compose.up":
@@ -1071,32 +1134,101 @@ func (m *SSHManager) dockerContainerUpdate(sessionID string, params map[string]i
 	if err != nil {
 		return dockerFailure(err)
 	}
-	args, err := buildDockerRunArgs(spec)
-	if err != nil {
-		return dockerFailure(err)
-	}
-	infoOutput, infoErr := m.runDocker(sessionID, []string{"inspect", "-f", "{{.Name}}|{{.State.Running}}|{{.HostConfig.AutoRemove}}", ref}, dockerActionTimeout)
+	inspectOutput, infoErr := m.runDocker(sessionID, []string{"inspect", ref}, dockerActionTimeout)
 	if infoErr != nil {
-		return dockerResult(false, dockerErrorCode(infoOutput, infoErr), dockerErrorMessage(infoOutput, infoErr), isChannelOpenUnavailableError(infoErr))
+		return dockerResult(false, dockerErrorCode(inspectOutput, infoErr), dockerErrorMessage(inspectOutput, infoErr), isChannelOpenUnavailableError(infoErr))
 	}
-	fields := strings.SplitN(strings.TrimSpace(infoOutput), "|", 3)
-	if len(fields) < 3 || strings.TrimSpace(fields[0]) == "" {
-		return dockerFailure(fmt.Errorf("无法读取容器状态，已取消更新"))
+	inspect, parseErr := parseDockerInspectContainer(inspectOutput)
+	if parseErr != nil {
+		return dockerFailure(fmt.Errorf("无法读取容器状态，已取消更新: %w", parseErr))
 	}
-	oldName := strings.TrimPrefix(strings.TrimSpace(fields[0]), "/")
-	wasRunning := strings.TrimSpace(fields[1]) == "true"
-	if strings.TrimSpace(fields[2]) == "true" {
+	oldName := strings.TrimPrefix(strings.TrimSpace(inspect.Name), "/")
+	if oldName == "" {
+		return dockerFailure(fmt.Errorf("无法读取容器名称，已取消更新"))
+	}
+	wasRunning := inspect.State.Running || inspect.State.Restarting
+	if inspect.HostConfig.AutoRemove {
 		// --rm 容器一停止就被 Docker 删除，无法保留旧容器做回滚。
 		return dockerFailure(fmt.Errorf("该容器启用了自动删除（--rm），不支持编辑更新，请手动重建"))
 	}
+	if strings.TrimSpace(spec.Name) == "" {
+		spec.Name = oldName
+	}
+	oldShortID := dockerShortContainerID(inspect.ID)
+	if spec.Hostname != "" && inspect.Config.Hostname == oldShortID && spec.Hostname == inspect.Config.Hostname {
+		// Docker 默认把短 ID 作为 hostname；重建时不应把旧 ID 固定成显式 hostname。
+		spec.Hostname = ""
+	}
+	if spec.RestartPolicy == inspect.HostConfig.RestartPolicy.Name &&
+		spec.RestartPolicy == "on-failure" && inspect.HostConfig.RestartPolicy.MaximumRetryCount > 0 {
+		spec.RestartPolicy = "on-failure:" + strconv.Itoa(inspect.HostConfig.RestartPolicy.MaximumRetryCount)
+	}
+	imageChanged := strings.TrimSpace(spec.Image) != strings.TrimSpace(inspect.Config.Image)
+	if imageChanged {
+		// 改镜像时不要冻结旧镜像的入口点和健康检查，让新镜像默认配置生效。
+		spec.Entrypoint = nil
+		spec.ClearEntrypoint = false
+	} else if inspect.Config.Entrypoint != nil {
+		spec.Entrypoint = append([]string(nil), inspect.Config.Entrypoint...)
+		spec.ClearEntrypoint = len(inspect.Config.Entrypoint) == 0
+	} else {
+		spec.Entrypoint = nil
+		spec.ClearEntrypoint = false
+	}
+	networkPlan, planErr := planDockerUpdateNetwork(inspect, spec)
+	if planErr != nil {
+		return dockerFailure(planErr)
+	}
+	if hostnameErr := resolveDockerUpdateHostname(inspect, &spec, networkPlan.PrimaryNetwork); hostnameErr != nil {
+		return dockerFailure(hostnameErr)
+	}
+	spec.Network = networkPlan.PrimaryNetwork
+	spec.NetworkGwPriority = networkPlan.PrimaryGwPriority
+	preservedInspect := inspect
+	expectedImageID := ""
+	if imageChanged {
+		preservedInspect.Config.Healthcheck = nil
+		preservedInspect.Config.ExposedPorts = nil
+	} else if dockerHealthcheckIsExecForm(inspect.Config.Healthcheck) {
+		// Docker CLI 的 --health-cmd 只能写 CMD-SHELL，exec 形式只能省略 Test、
+		// 让 daemon 从镜像回填。Test 与镜像一致时置空 Test，时间/重试字段仍按
+		// 原值传递；同时记下镜像 ID，创建后核对实际镜像，避免标签在更新期间漂移。
+		imageID, imageHealth, healthErr := m.dockerImageHealthcheck(sessionID, spec.Image)
+		if healthErr != nil {
+			return dockerResult(false, "", "读取镜像健康检查失败，已取消更新: "+healthErr.Error(), isChannelOpenUnavailableError(healthErr))
+		}
+		if dockerHealthcheckCanInheritExecTest(inspect.Config.Healthcheck, imageHealth) {
+			health := *preservedInspect.Config.Healthcheck
+			health.Test = nil
+			preservedInspect.Config.Healthcheck = &health
+			expectedImageID = imageID
+		}
+	}
+	extraArgs, preserveErr := dockerPreservedCreateArgs(preservedInspect, &spec)
+	if preserveErr != nil {
+		return dockerFailure(preserveErr)
+	}
+	args, err := buildDockerRunArgsWithExtra(spec, extraArgs)
+	if err != nil {
+		return dockerFailure(err)
+	}
+	// 无论快照时是否在运行都必须 stop：inspect 之后旧容器可能被外部启动，
+	// 直接 rename/create 会让新容器保持停止，并把运行中的旧容器备份强删。
 	if output, stopErr := m.runDocker(sessionID, []string{"stop", ref}, dockerActionTimeout); stopErr != nil {
-		if !strings.Contains(strings.ToLower(output+stopErr.Error()), "is not running") {
+		if !dockerStopAlreadyStopped(output, stopErr) {
 			return dockerResult(false, dockerErrorCode(output, stopErr), dockerErrorMessage(output, stopErr), isChannelOpenUnavailableError(stopErr))
 		}
 	}
 	backupName := oldName + ".lumeterm-old-" + strconv.FormatInt(time.Now().Unix(), 10)
 	if output, renameErr := m.runDocker(sessionID, []string{"rename", ref, backupName}, dockerActionTimeout); renameErr != nil {
-		return dockerResult(false, dockerErrorCode(output, renameErr), "备份旧容器失败，已取消更新\n"+dockerErrorMessage(output, renameErr), isChannelOpenUnavailableError(renameErr))
+		recovery := ""
+		if wasRunning {
+			startOutput, startErr := m.runDocker(sessionID, []string{"start", ref}, dockerActionTimeout)
+			if startErr != nil {
+				recovery = "\n原容器重新启动失败: " + dockerErrorMessage(startOutput, startErr)
+			}
+		}
+		return dockerResult(false, dockerErrorCode(output, renameErr), "备份旧容器失败，已取消更新\n"+dockerErrorMessage(output, renameErr)+recovery, isChannelOpenUnavailableError(renameErr))
 	}
 	// 先 create 拿到本次容器的 ID，再 start；失败清理只按这个 ID，绝不碰同名容器。
 	createArgs := append([]string{"create"}, args[2:]...)
@@ -1106,16 +1238,93 @@ func (m *SSHManager) dockerContainerUpdate(sessionID string, params map[string]i
 	}
 	newID := lastDockerContainerID(createOutput)
 	if newID == "" {
+		// create 成功但没解析到 ID 时，按本次指定的名称清理新容器，避免它占住原名导致恢复失败。
+		_, _ = m.runDocker(sessionID, []string{"rm", "-f", spec.Name}, dockerActionTimeout)
 		return dockerFailure(fmt.Errorf("无法确认新容器 ID，已取消更新%s", m.restoreContainer(sessionID, backupName, oldName, wasRunning)))
 	}
-	if startOutput, startErr := m.runDocker(sessionID, []string{"start", newID}, dockerActionTimeout); startErr != nil {
-		_, _ = m.runDocker(sessionID, []string{"rm", "-f", newID}, dockerActionTimeout)
-		return dockerResult(false, dockerErrorCode(startOutput, startErr), "新容器启动失败"+dockerErrorMessage(startOutput, startErr)+m.restoreContainer(sessionID, backupName, oldName, wasRunning), isChannelOpenUnavailableError(startErr))
+	if expectedImageID != "" {
+		imageOutput, imageErr := m.runDocker(sessionID, []string{"inspect", "-f", "{{.Image}}", newID}, dockerActionTimeout)
+		actualImageID := strings.TrimSpace(imageOutput)
+		if imageErr != nil || actualImageID != expectedImageID {
+			_, _ = m.runDocker(sessionID, []string{"rm", "-f", newID}, dockerActionTimeout)
+			message := "镜像在更新期间发生变化，已取消更新"
+			if imageErr != nil {
+				message += ": " + dockerErrorMessage(imageOutput, imageErr)
+			} else if actualImageID != "" {
+				message += "（实际镜像 " + actualImageID + "）"
+			}
+			return dockerFailure(fmt.Errorf("%s%s", message, m.restoreContainer(sessionID, backupName, oldName, wasRunning)))
+		}
 	}
-	_, _ = m.runDocker(sessionID, []string{"rm", "-f", backupName}, dockerActionTimeout)
+	if connectErr := m.connectDockerUpdateNetworks(sessionID, newID, networkPlan); connectErr != nil {
+		_, _ = m.runDocker(sessionID, []string{"rm", "-f", newID}, dockerActionTimeout)
+		return dockerFailure(fmt.Errorf("新容器连接原网络失败: %v%s", connectErr, m.restoreContainer(sessionID, backupName, oldName, wasRunning)))
+	}
+	if !wasRunning {
+		if names := dockerUpdateNetworkNames(networkPlan); len(names) > 0 {
+			args := append([]string{"network", "inspect", "--format", "{{.Name}}"}, names...)
+			checkOutput, checkErr := m.runDocker(sessionID, args, dockerActionTimeout)
+			if checkErr != nil {
+				_, _ = m.runDocker(sessionID, []string{"rm", "-f", newID}, dockerActionTimeout)
+				return dockerResult(false, dockerErrorCode(checkOutput, checkErr), "新容器网络配置校验失败: "+dockerErrorMessage(checkOutput, checkErr)+m.restoreContainer(sessionID, backupName, oldName, wasRunning), isChannelOpenUnavailableError(checkErr))
+			}
+		}
+	}
+	if wasRunning {
+		if startOutput, startErr := m.runDocker(sessionID, []string{"start", newID}, dockerActionTimeout); startErr != nil {
+			_, _ = m.runDocker(sessionID, []string{"rm", "-f", newID}, dockerActionTimeout)
+			return dockerResult(false, dockerErrorCode(startOutput, startErr), "新容器启动失败"+dockerErrorMessage(startOutput, startErr)+m.restoreContainer(sessionID, backupName, oldName, wasRunning), isChannelOpenUnavailableError(startErr))
+		}
+		// docker start 成功不代表服务可用：容器可能在入口点/依赖错误后立即退出。
+		// 一次性任务正常执行完退出码 0 属于成功，不能按失败回滚。
+		time.Sleep(800 * time.Millisecond)
+		stateOutput, stateErr := m.runDocker(sessionID, []string{"inspect", "-f", "{{.State.Status}}|{{.State.ExitCode}}", newID}, dockerActionTimeout)
+		if !dockerReplacementStartedSuccessfully(stateOutput, stateErr) {
+			_, _ = m.runDocker(sessionID, []string{"rm", "-f", newID}, dockerActionTimeout)
+			message := "新容器启动后未保持运行，已回滚"
+			if stateErr != nil {
+				message += ": " + dockerErrorMessage(stateOutput, stateErr)
+			}
+			return dockerFailure(fmt.Errorf("%s%s", message, m.restoreContainer(sessionID, backupName, oldName, wasRunning)))
+		}
+	}
+	cleanupMessage := ""
+	if output, removeErr := m.runDocker(sessionID, []string{"rm", "-f", backupName}, dockerActionTimeout); removeErr != nil {
+		cleanupMessage = "旧容器备份清理失败，请手动删除 " + backupName + ": " + dockerErrorMessage(output, removeErr)
+	}
 	result := dockerResult(true, "", "", false)
 	result["output"] = newID
+	if cleanupMessage != "" {
+		result["message"] = cleanupMessage
+	}
 	return result
+}
+
+// dockerStopAlreadyStopped 判断 docker stop 是否只是因为容器原本已停止而失败。
+// 新版 daemon 返回 304 "container is already stopped"，旧版/其他路径可能返回
+// "is not running"；两者都表示目标状态已经满足，可以继续更新。
+func dockerStopAlreadyStopped(output string, err error) bool {
+	if err == nil {
+		return false
+	}
+	message := strings.ToLower(output + " " + err.Error())
+	return strings.Contains(message, "is not running") || strings.Contains(message, "already stopped")
+}
+
+func dockerReplacementStartedSuccessfully(stateOutput string, err error) bool {
+	if err != nil {
+		return false
+	}
+	parts := strings.SplitN(strings.TrimSpace(stateOutput), "|", 2)
+	if len(parts) != 2 {
+		return false
+	}
+	status := strings.TrimSpace(parts[0])
+	exitCode := strings.TrimSpace(parts[1])
+	if status == "running" || status == "restarting" {
+		return true
+	}
+	return status == "exited" && exitCode == "0"
 }
 
 // restoreContainer 把备份容器改回原名并按原状态启动；返回给用户看的恢复结果。
@@ -1124,7 +1333,9 @@ func (m *SSHManager) restoreContainer(sessionID string, backupName string, oldNa
 		return "\n原容器恢复失败，请手动执行 docker rename " + backupName + " " + oldName
 	}
 	if wasRunning {
-		_, _ = m.runDocker(sessionID, []string{"start", oldName}, dockerActionTimeout)
+		if output, startErr := m.runDocker(sessionID, []string{"start", oldName}, dockerActionTimeout); startErr != nil {
+			return "\n原容器已恢复名称，但重新启动失败: " + dockerErrorMessage(output, startErr)
+		}
 	}
 	return "\n已恢复原容器"
 }
@@ -1185,6 +1396,55 @@ func toDockerFloat(value interface{}) float64 {
 		}
 	}
 	return 0
+}
+
+// dockerParseIntValue 严格解析整数字段。空值只在 allowEmpty 时视为 0，
+// 避免把 "808O"、负端口等输入静默当成“随机端口”。
+func dockerParseIntValue(value interface{}, allowEmpty bool) (int64, error) {
+	switch typed := value.(type) {
+	case nil:
+		if allowEmpty {
+			return 0, nil
+		}
+		return 0, fmt.Errorf("数值为空")
+	case string:
+		trimmed := strings.TrimSpace(typed)
+		if trimmed == "" {
+			if allowEmpty {
+				return 0, nil
+			}
+			return 0, fmt.Errorf("数值为空")
+		}
+		parsed, err := strconv.ParseInt(trimmed, 10, 64)
+		if err != nil {
+			return 0, err
+		}
+		return parsed, nil
+	case float64:
+		if math.IsNaN(typed) || math.IsInf(typed, 0) || typed != math.Trunc(typed) {
+			return 0, fmt.Errorf("数值必须是整数")
+		}
+		if typed > float64(1<<62) || typed < -float64(1<<62) {
+			return 0, fmt.Errorf("数值超出范围")
+		}
+		return int64(typed), nil
+	case float32:
+		return dockerParseIntValue(float64(typed), allowEmpty)
+	case int:
+		return int64(typed), nil
+	case int64:
+		return typed, nil
+	case int32:
+		return int64(typed), nil
+	case json.Number:
+		parsed, err := typed.Int64()
+		if err != nil {
+			return 0, err
+		}
+		return parsed, nil
+	default:
+		return 0, fmt.Errorf("数值类型非法")
+	}
 }
 
 // dockerImageTarName 用稳定散列后缀区分清理后同名的镜像引用（team/app:1 与 team_app:1）。
@@ -1369,7 +1629,212 @@ func (m *SSHManager) dockerVolumeCreate(sessionID string, params map[string]inte
 	return m.runDockerAction(sessionID, args, dockerActionTimeout)
 }
 
-func (m *SSHManager) dockerComposeSave(sessionID string, params map[string]interface{}) map[string]interface{} {
+func dockerAPIVersionAtLeast(version string, wantMajor int, wantMinor int) bool {
+	trimmed := strings.TrimPrefix(strings.TrimSpace(version), "v")
+	parts := strings.SplitN(trimmed, ".", 3)
+	if len(parts) < 2 {
+		return false
+	}
+	major, majorErr := strconv.Atoi(parts[0])
+	minor, minorErr := strconv.Atoi(parts[1])
+	if majorErr != nil || minorErr != nil {
+		return false
+	}
+	return major > wantMajor || (major == wantMajor && minor >= wantMinor)
+}
+
+// dockerVolumePrune 只清理匿名卷：Docker CLI 与 Engine 的实际 API 版本都达到
+// 1.42 时，原生 prune 才默认保留命名卷；旧客户端连接新服务端时 Moby 仍会按旧
+// API 语义删除命名卷，所以必须同时校验两端版本。
+func (m *SSHManager) dockerVolumePrune(sessionID string) map[string]interface{} {
+	versionOutput, versionErr := m.runDocker(sessionID, []string{"version", "--format", "{{.Client.APIVersion}} {{.Server.APIVersion}}"}, dockerListTimeout)
+	if versionErr != nil {
+		return dockerResult(false, dockerErrorCode(versionOutput, versionErr), dockerErrorMessage(versionOutput, versionErr), isChannelOpenUnavailableError(versionErr))
+	}
+	fields := strings.Fields(versionOutput)
+	if len(fields) != 2 || !dockerAPIVersionAtLeast(fields[0], 1, 42) || !dockerAPIVersionAtLeast(fields[1], 1, 42) {
+		return dockerFailure(fmt.Errorf("当前 Docker 客户端或服务端 API 版本不支持安全清理匿名卷，请升级 Docker 后重试"))
+	}
+	return m.runDockerAction(sessionID, []string{"volume", "prune", "-f"}, dockerPruneTimeout)
+}
+
+type dockerFileGuard struct {
+	expectMissing bool
+	expectedHash  string
+}
+
+const dockerShellHashFunc = `hash_file() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" 2>/dev/null | cut -d' ' -f1; elif command -v shasum >/dev/null 2>&1; then shasum -a 256 "$1" 2>/dev/null | cut -d' ' -f1; fi; }; `
+
+func dockerFileGuardCommand(targetExpr string, guard *dockerFileGuard) string {
+	if guard == nil {
+		return ""
+	}
+	if guard.expectMissing {
+		return "{ [ ! -e " + targetExpr + " ] || { echo '目标文件已被其他程序创建，请刷新后重试' >&2; exit 1; }; } && "
+	}
+	if guard.expectedHash == "" {
+		return "{ echo '目标文件校验参数缺失，已取消写入' >&2; exit 1; } && "
+	}
+	return dockerShellHashFunc + "current=$(hash_file " + targetExpr + "); [ \"$current\" = \"" + guard.expectedHash + "\" ] || { echo '目标文件已被其他程序修改，请刷新后重试' >&2; exit 1; } && "
+}
+
+// dockerReplaceTempFileCommand 只替换准确目标文件；目标为目录时 GNU mv 会把
+// 临时文件塞进目录并返回成功，所以写入前拒绝目录，写入后再确认目标仍是普通文件。
+func dockerReplaceTempFileCommand(targetExpr string, tmpExpr string, tmpPath string, preserve string) string {
+	overflow := targetExpr + "/" + path.Base(tmpPath)
+	return "if [ -d " + targetExpr + " ]; then echo '目标路径已被目录占用，无法保存文件' >&2; exit 1; fi; " +
+		preserve + " && mv -f " + tmpExpr + " " + targetExpr + " || exit 1; " +
+		"if [ ! -f " + targetExpr + " ]; then rm -f " + overflow + " >/dev/null 2>&1 || true; echo '目标路径已被目录占用，无法保存文件' >&2; exit 1; fi"
+}
+
+// writeDockerRemoteFileAtomic 把内容分块写入远端临时文件，保留原文件权限/属主后
+// 原子替换目标，避免 shell 重定向先截断旧文件。
+func (m *SSHManager) writeDockerRemoteFileAtomic(sessionID string, dirExpr string, targetExpr string, tmpPrefix string, content string, timeout time.Duration) (string, error) {
+	return m.writeDockerRemoteFile(sessionID, dirExpr, targetExpr, tmpPrefix, content, timeout, false, nil)
+}
+
+// writeDockerRemoteFileChecked 在替换前校验目标仍是调用方读到的那份内容（或仍不存在）。
+func (m *SSHManager) writeDockerRemoteFileChecked(sessionID string, dirExpr string, targetExpr string, tmpPrefix string, content string, timeout time.Duration, guard dockerFileGuard) (string, error) {
+	return m.writeDockerRemoteFile(sessionID, dirExpr, targetExpr, tmpPrefix, content, timeout, false, &guard)
+}
+
+// createDockerRemoteFileExclusive 与 writeDockerRemoteFileAtomic 类似，但只在
+// 目标不存在时原子创建；用于 createOnly，避免并发请求互相覆盖。
+func (m *SSHManager) createDockerRemoteFileExclusive(sessionID string, dirExpr string, targetExpr string, tmpPrefix string, content string, timeout time.Duration) (string, error) {
+	return m.writeDockerRemoteFile(sessionID, dirExpr, targetExpr, tmpPrefix, content, timeout, true, nil)
+}
+
+func (m *SSHManager) writeDockerRemoteTempFile(sessionID string, dirExpr string, tmpPrefix string, content string) (string, string, error) {
+	tmpOutput, tmpErr := m.runDockerShell(sessionID, "mkdir -p "+dirExpr+" && mktemp "+dirExpr+"/"+tmpPrefix+".XXXXXX", dockerListTimeout)
+	if tmpErr != nil {
+		return "", tmpOutput, tmpErr
+	}
+	tmpPath := strings.TrimSpace(tmpOutput)
+	if !strings.HasPrefix(tmpPath, "/") {
+		return "", "", fmt.Errorf("创建临时文件失败，请重试")
+	}
+	tmpExpr := shellQuotePath(tmpPath)
+	encoded := base64.StdEncoding.EncodeToString([]byte(content))
+	for offset := 0; offset < len(encoded); offset += dockerComposeChunkSize {
+		end := offset + dockerComposeChunkSize
+		if end > len(encoded) {
+			end = len(encoded)
+		}
+		output, chunkErr := m.runDockerShell(sessionID, "printf '%s' "+shellQuotePath(encoded[offset:end])+" | base64 -d >> "+tmpExpr, dockerActionTimeout)
+		if chunkErr != nil {
+			_, _ = m.runDockerShell(sessionID, "rm -f "+tmpExpr, dockerListTimeout)
+			return "", output, chunkErr
+		}
+	}
+	return tmpPath, "", nil
+}
+
+// dockerRemoteFilePreserveCommand 把 target 的权限/属主复制到临时文件。
+func dockerRemoteFilePreserveCommand(targetExpr string, fileExpr string) string {
+	return "if [ -e " + targetExpr + " ]; then mode=$(stat -c %a " + targetExpr + " 2>/dev/null || stat -f %Lp " + targetExpr + " 2>/dev/null); [ -z \"$mode\" ] || chmod \"$mode\" " + fileExpr + " 2>/dev/null || true; owner=$(stat -c %u:%g " + targetExpr + " 2>/dev/null || stat -f %u:%g " + targetExpr + " 2>/dev/null); [ -z \"$owner\" ] || chown \"$owner\" " + fileExpr + " 2>/dev/null || true; fi"
+}
+
+func (m *SSHManager) writeDockerRemoteFile(sessionID string, dirExpr string, targetExpr string, tmpPrefix string, content string, timeout time.Duration, exclusive bool, guard *dockerFileGuard) (string, error) {
+	tmpPath, output, tmpErr := m.writeDockerRemoteTempFile(sessionID, dirExpr, tmpPrefix, content)
+	if tmpErr != nil {
+		return output, tmpErr
+	}
+	tmpExpr := shellQuotePath(tmpPath)
+	if exclusive {
+		// ln 在目标已存在为文件时失败；但目标是目录时 GNU ln 会把链接建到目录
+		// 里面并返回成功，因此必须再确认目标本身是普通文件，并清理误建的链接。
+		overflow := targetExpr + "/" + path.Base(tmpPath)
+		command := "if ln " + tmpExpr + " " + targetExpr + " 2>&1; then " +
+			"if [ -f " + targetExpr + " ]; then rm -f " + tmpExpr + " >/dev/null 2>&1 || true; exit 0; fi; " +
+			"rm -f " + overflow + " >/dev/null 2>&1 || true; " +
+			"rm -f " + tmpExpr + " >/dev/null 2>&1 || true; " +
+			"echo '目标路径已被目录占用，创建 compose 文件失败' >&2; exit 1; " +
+			"else rc=$?; rm -f " + tmpExpr + " >/dev/null 2>&1 || true; exit $rc; fi"
+		output, linkErr := m.runDockerShell(sessionID, command, timeout)
+		if linkErr != nil {
+			return output, linkErr
+		}
+		return "", nil
+	}
+	preserve := dockerRemoteFilePreserveCommand(targetExpr, tmpExpr)
+	command := dockerFileGuardCommand(targetExpr, guard) + dockerReplaceTempFileCommand(targetExpr, tmpExpr, tmpPath, preserve)
+	if output, mvErr := m.runDockerShell(sessionID, command, timeout); mvErr != nil {
+		_, _ = m.runDockerShell(sessionID, "rm -f "+tmpExpr, dockerListTimeout)
+		return output, mvErr
+	}
+	return "", nil
+}
+
+func (m *SSHManager) readDockerRemoteFileExpr(sessionID string, fileExpr string) (bool, string, error) {
+	output, err := m.runDockerShell(sessionID, "if [ -f "+fileExpr+" ]; then printf E; base64 < "+fileExpr+"; else printf M; fi", dockerActionTimeout)
+	if err != nil {
+		return false, "", fmt.Errorf("%w: %s", err, dockerErrorMessage(output, nil))
+	}
+	if output == "M" {
+		return false, "", nil
+	}
+	if !strings.HasPrefix(output, "E") {
+		return false, "", fmt.Errorf("读取远端文件失败")
+	}
+	encoded := strings.Join(strings.Fields(output[1:]), "")
+	if encoded == "" {
+		return true, "", nil
+	}
+	decoded, decodeErr := base64.StdEncoding.DecodeString(encoded)
+	if decodeErr != nil {
+		return false, "", fmt.Errorf("读取远端文件失败: %w", decodeErr)
+	}
+	return true, string(decoded), nil
+}
+
+// rollbackDockerComposeFile 在 .env 写入失败后恢复 compose 文件。恢复内容先
+// 上传到临时文件，再在同一次远端 shell 中比较当前内容哈希并立即 mv/rm，
+// 避免“先读取确认、再上传/删除”之间较长的并发修改窗口。
+// 返回空字符串表示回滚成功；否则返回给用户看的说明。
+func (m *SSHManager) rollbackDockerComposeFile(sessionID string, dirExpr string, targetExpr string, originalContent string, writtenContent string, originalExists bool) string {
+	const changedMarker = "__LUMETERM_COMPOSE_CHANGED__"
+	expectedHash := sha256Hex(writtenContent)
+	if originalExists {
+		tmpPath, tmpOutput, tmpErr := m.writeDockerRemoteTempFile(sessionID, dirExpr, ".lumeterm-compose-restore", originalContent)
+		if tmpErr != nil {
+			return "回滚 compose 文件失败: " + dockerErrorMessage(tmpOutput, tmpErr)
+		}
+		tmpExpr := shellQuotePath(tmpPath)
+		preserve := dockerRemoteFilePreserveCommand(targetExpr, tmpExpr)
+		command := dockerShellHashFunc + "current=$(hash_file " + targetExpr + "); if [ \"$current\" = \"" + expectedHash + "\" ]; then " +
+			dockerReplaceTempFileCommand(targetExpr, tmpExpr, tmpPath, preserve) + "; else rm -f " + tmpExpr + " >/dev/null 2>&1 || true; echo " + changedMarker + " >&2; exit 1; fi"
+		output, rollbackErr := m.runDockerShell(sessionID, command, dockerListTimeout)
+		if rollbackErr == nil {
+			return ""
+		}
+		if strings.Contains(output+" "+rollbackErr.Error(), changedMarker) {
+			return "compose 文件已被其他程序修改或删除，跳过自动回滚"
+		}
+		_, _ = m.runDockerShell(sessionID, "rm -f "+tmpExpr, dockerListTimeout)
+		return "回滚 compose 文件失败: " + dockerErrorMessage(output, rollbackErr)
+	}
+	command := dockerShellHashFunc + "current=$(hash_file " + targetExpr + "); if [ \"$current\" = \"" + expectedHash + "\" ]; then rm -f " + targetExpr + "; else echo " + changedMarker + " >&2; exit 1; fi"
+	output, rollbackErr := m.runDockerShell(sessionID, command, dockerListTimeout)
+	if rollbackErr == nil {
+		return ""
+	}
+	if strings.Contains(output+" "+rollbackErr.Error(), changedMarker) {
+		return "compose 文件已被其他程序修改或删除，跳过自动回滚"
+	}
+	return "回滚新 compose 文件失败: " + dockerErrorMessage(output, rollbackErr)
+}
+
+func composeTargetExistsProbe(dirExpr string, targetName string) string {
+	probe := composeFileExistsProbe(dirExpr)
+	for _, name := range composeDefaultFileNames {
+		if name == targetName {
+			return probe
+		}
+	}
+	return probe + "if [ -e " + dirExpr + "/" + targetName + " ]; then printf yes; fi; "
+}
+
+func (m *SSHManager) dockerComposeSave(sessionID string, params map[string]interface{}) (result map[string]interface{}) {
 	name, err := validateDockerComposeName(dockerParamString(params, "name"))
 	if err != nil {
 		return dockerFailure(err)
@@ -1382,18 +1847,28 @@ func (m *SSHManager) dockerComposeSave(sessionID string, params map[string]inter
 		return dockerFailure(fmt.Errorf("compose 文件过大"))
 	}
 	// envContent 为原始 .env 文本（保留多行引号等写法）；envs 仅作为旧调用方的兼容回退。
-	var envB64 string
-	if raw, ok := params["envContent"]; ok {
-		envB64 = base64.StdEncoding.EncodeToString([]byte(toDockerString(raw)))
-	} else {
-		var envBuilder strings.Builder
-		for _, item := range dockerParamKeyValues(params, "envs") {
-			envBuilder.WriteString(item.Key)
-			envBuilder.WriteString("=")
-			envBuilder.WriteString(item.Value)
-			envBuilder.WriteString("\n")
+	// 没有 envContent/envs 时不写 .env，避免任何调用方漏字段时把已有 .env 清空。
+	writeEnv := dockerParamBool(params, "writeEnv")
+	envContent := ""
+	shouldWriteEnv := false
+	if writeEnv {
+		if raw, ok := params["envContent"]; ok {
+			envContent = toDockerString(raw)
+			shouldWriteEnv = true
+		} else if raw, ok := params["envs"]; ok && raw != nil {
+			var envBuilder strings.Builder
+			for _, item := range dockerParamKeyValues(params, "envs") {
+				envBuilder.WriteString(item.Key)
+				envBuilder.WriteString("=")
+				envBuilder.WriteString(item.Value)
+				envBuilder.WriteString("\n")
+			}
+			envContent = envBuilder.String()
+			shouldWriteEnv = true
 		}
-		envB64 = base64.StdEncoding.EncodeToString([]byte(envBuilder.String()))
+	}
+	if len(envContent) > dockerMaxEnvSize {
+		return dockerFailure(fmt.Errorf(".env 文件过大"))
 	}
 	dirExpr, err := composeDirExpr(params, name)
 	if err != nil {
@@ -1408,8 +1883,67 @@ func (m *SSHManager) dockerComposeSave(sessionID string, params map[string]inter
 		targetName = fileName
 	}
 	targetExpr := dirExpr + "/" + targetName
-	if dockerParamBool(params, "createOnly") {
-		existsOutput, existsErr := m.runDockerShell(sessionID, composeFileExistsProbe(dirExpr), dockerListTimeout)
+	createOnly := dockerParamBool(params, "createOnly")
+	if createOnly {
+		releaseNameLock, lockErr := m.acquireDockerComposeNameLock(sessionID, name)
+		if lockErr != nil {
+			return dockerFailure(lockErr)
+		}
+		defer func() {
+			releaseErr := releaseNameLock()
+			if releaseErr == nil {
+				return
+			}
+			lockMessage := "项目名称锁清理失败，同名创建可能暂时被占用: " + releaseErr.Error()
+			if result == nil {
+				result = dockerResult(false, "", lockMessage, false)
+				return
+			}
+			if existing, _ := result["message"].(string); strings.TrimSpace(existing) != "" {
+				result["message"] = existing + "\n" + lockMessage
+			} else {
+				result["message"] = lockMessage
+			}
+		}()
+		statusOutput, statusErr := m.runDocker(sessionID, []string{"compose", "ls", "-a", "--format", "json"}, dockerListTimeout)
+		if statusErr != nil {
+			if code := dockerErrorCode(statusOutput, statusErr); code != "DOCKER_COMPOSE_UNAVAILABLE" {
+				return dockerResult(false, code, "无法确认项目名是否已被占用: "+dockerErrorMessage(statusOutput, statusErr), isChannelOpenUnavailableError(statusErr))
+			}
+		} else {
+			items, parseErr := parseDockerJSONArray(statusOutput)
+			if parseErr != nil {
+				return dockerResult(false, "", "无法确认项目名是否已被占用: "+parseErr.Error(), false)
+			}
+			for _, item := range items {
+				if strings.TrimSpace(toDockerString(item["Name"])) == name {
+					return dockerFailure(fmt.Errorf("项目已存在，请换一个名称"))
+				}
+			}
+		}
+		scanOutput, scanErr := m.runDockerShell(sessionID, composeListDirectoriesCommand(), dockerListTimeout)
+		if scanErr != nil {
+			return dockerResult(false, dockerErrorCode(scanOutput, scanErr), "无法确认项目名是否已被占用: "+dockerErrorMessage(scanOutput, scanErr), isChannelOpenUnavailableError(scanErr))
+		}
+		for _, line := range strings.Split(scanOutput, "\n") {
+			line = strings.TrimSpace(line)
+			if line == "" {
+				continue
+			}
+			if strings.TrimSpace(strings.SplitN(line, "\t", 2)[0]) == name {
+				return dockerFailure(fmt.Errorf("项目已存在，请换一个名称"))
+			}
+		}
+		records, recordErr := m.readDockerComposeProjectRecords(sessionID)
+		if recordErr != nil {
+			return dockerFailure(fmt.Errorf("无法读取自定义项目记录，已取消保存: %w", recordErr))
+		}
+		for _, record := range records {
+			if record.Name == name {
+				return dockerFailure(fmt.Errorf("项目已存在，请换一个名称"))
+			}
+		}
+		existsOutput, existsErr := m.runDockerShell(sessionID, composeTargetExistsProbe(dirExpr, targetName), dockerListTimeout)
 		if existsErr != nil {
 			return dockerResult(false, dockerErrorCode(existsOutput, existsErr), dockerErrorMessage(existsOutput, existsErr), isChannelOpenUnavailableError(existsErr))
 		}
@@ -1417,41 +1951,57 @@ func (m *SSHManager) dockerComposeSave(sessionID string, params map[string]inter
 			return dockerFailure(fmt.Errorf("目标目录已存在 compose 配置文件，请换一个目录或项目名"))
 		}
 	}
-	// 先写临时文件再改名：分块上传保证大文件不触发参数长度上限，失败也不会留下半个 compose 文件。
-	// 每次保存用 mktemp 独占临时路径，避免并发保存互相截断或误删。
-	tmpOutput, tmpErr := m.runDockerShell(sessionID, "mkdir -p "+dirExpr+" && mktemp "+dirExpr+"/.lumeterm-compose.XXXXXX", dockerListTimeout)
-	if tmpErr != nil {
-		return dockerResult(false, dockerErrorCode(tmpOutput, tmpErr), dockerErrorMessage(tmpOutput, tmpErr), isChannelOpenUnavailableError(tmpErr))
-	}
-	tmpPath := strings.TrimSpace(tmpOutput)
-	if !strings.HasPrefix(tmpPath, "/") {
-		return dockerFailure(fmt.Errorf("创建临时文件失败，请重试"))
-	}
-	tmpExpr := shellQuotePath(tmpPath)
-	contentB64 := base64.StdEncoding.EncodeToString([]byte(content))
-	for offset := 0; offset < len(contentB64); offset += dockerComposeChunkSize {
-		end := offset + dockerComposeChunkSize
-		if end > len(contentB64) {
-			end = len(contentB64)
+	originalExists, originalContent, originalErr := false, "", error(nil)
+	envOriginalExists, envOriginalContent := false, ""
+	if shouldWriteEnv {
+		originalExists, originalContent, originalErr = m.readDockerRemoteFileExpr(sessionID, targetExpr)
+		if originalErr != nil {
+			return dockerFailure(fmt.Errorf("读取原 compose 文件失败，已取消保存: %w", originalErr))
 		}
-		output, chunkErr := m.runDockerShell(sessionID, "printf '%s' "+shellQuotePath(contentB64[offset:end])+" | base64 -d >> "+tmpExpr, dockerActionTimeout)
-		if chunkErr != nil {
-			_, _ = m.runDockerShell(sessionID, "rm -f "+tmpExpr, dockerListTimeout)
-			return dockerResult(false, dockerErrorCode(output, chunkErr), "写入 compose 文件失败\n"+dockerErrorMessage(output, chunkErr), isChannelOpenUnavailableError(chunkErr))
+		envOriginalExists, envOriginalContent, originalErr = m.readDockerRemoteFileExpr(sessionID, dirExpr+"/.env")
+		if originalErr != nil {
+			return dockerFailure(fmt.Errorf("读取原 .env 文件失败，已取消保存: %w", originalErr))
 		}
 	}
-	if output, mvErr := m.runDockerShell(sessionID, "mv "+tmpExpr+" "+targetExpr, dockerListTimeout); mvErr != nil {
-		_, _ = m.runDockerShell(sessionID, "rm -f "+tmpExpr, dockerListTimeout)
-		return dockerResult(false, dockerErrorCode(output, mvErr), dockerErrorMessage(output, mvErr), isChannelOpenUnavailableError(mvErr))
+	var output string
+	var fileErr error
+	if createOnly {
+		output, fileErr = m.createDockerRemoteFileExclusive(sessionID, dirExpr, targetExpr, ".lumeterm-compose", content, dockerActionTimeout)
+	} else if shouldWriteEnv {
+		guard := dockerFileGuard{expectMissing: !originalExists}
+		if originalExists {
+			guard.expectedHash = sha256Hex(originalContent)
+		}
+		output, fileErr = m.writeDockerRemoteFileChecked(sessionID, dirExpr, targetExpr, ".lumeterm-compose", content, dockerActionTimeout, guard)
+	} else {
+		output, fileErr = m.writeDockerRemoteFileAtomic(sessionID, dirExpr, targetExpr, ".lumeterm-compose", content, dockerActionTimeout)
 	}
-	// 仅在显式要求时写入 .env，避免新建项目时覆盖目录里已有的 .env。
-	if dockerParamBool(params, "writeEnv") {
-		output, envErr := m.runDockerShell(sessionID, "printf '%s' "+shellQuotePath(envB64)+" | base64 -d > "+dirExpr+"/.env", dockerActionTimeout)
+	if fileErr != nil {
+		return dockerResult(false, dockerErrorCode(output, fileErr), "写入 compose 文件失败\n"+dockerErrorMessage(output, fileErr), isChannelOpenUnavailableError(fileErr))
+	}
+	if shouldWriteEnv {
+		envGuard := dockerFileGuard{expectMissing: !envOriginalExists}
+		if envOriginalExists {
+			envGuard.expectedHash = sha256Hex(envOriginalContent)
+		}
+		output, envErr := m.writeDockerRemoteFileChecked(sessionID, dirExpr, dirExpr+"/.env", ".lumeterm-env", envContent, dockerActionTimeout, envGuard)
 		if envErr != nil {
-			return dockerResult(false, dockerErrorCode(output, envErr), dockerErrorMessage(output, envErr), isChannelOpenUnavailableError(envErr))
+			rollbackStatus := m.rollbackDockerComposeFile(sessionID, dirExpr, targetExpr, originalContent, content, originalExists)
+			if rollbackStatus == "" {
+				rollbackStatus = "已回滚 compose 文件"
+			}
+			return dockerResult(false, dockerErrorCode(output, envErr), "写入 .env 失败\n"+dockerErrorMessage(output, envErr)+"\n"+rollbackStatus, isChannelOpenUnavailableError(envErr))
 		}
 	}
-	return dockerResult(true, "", "", false)
+	result = dockerResult(true, "", "", false)
+	// 默认托管目录会由目录扫描发现；自定义目录必须记录位置，否则项目未启动
+	// 或 compose down 后会从列表里消失。
+	if explicitDir := strings.TrimSpace(dockerParamString(params, "dir")); explicitDir != "" && !isManagedComposeDir(explicitDir) {
+		if recordErr := m.saveDockerComposeProjectRecord(sessionID, name, dirExpr, targetName); recordErr != nil {
+			result["message"] = "项目已保存，但记录项目位置失败: " + recordErr.Error()
+		}
+	}
+	return result
 }
 
 // composeFileFlags 用 docker compose ls 报告的配置文件生成 -f 参数，
@@ -1516,7 +2066,8 @@ func (m *SSHManager) dockerComposeDown(sessionID string, params map[string]inter
 	if err != nil {
 		return dockerFailure(err)
 	}
-	output, commandErr := m.runDockerShell(sessionID, composeShellCommand(dirExpr, name, "down", "", fileFlags), dockerComposeTimeout)
+	// “停止项目”只停止容器，不删除容器/网络；删除项目由 compose.remove 负责 down。
+	output, commandErr := m.runDockerShell(sessionID, composeShellCommand(dirExpr, name, "stop", "", fileFlags), dockerComposeTimeout)
 	if commandErr != nil {
 		return dockerResult(false, dockerErrorCode(output, commandErr), dockerErrorMessage(output, commandErr), isChannelOpenUnavailableError(commandErr))
 	}
@@ -1539,8 +2090,23 @@ func (m *SSHManager) dockerComposeRemove(sessionID string, params map[string]int
 	if err != nil {
 		return dockerFailure(err)
 	}
+	records, _ := m.readDockerComposeProjectRecords(sessionID)
+	var matchedRecord *dockerComposeProjectRecord
+	for index := range records {
+		if dockerComposeRecordMatches(records[index], name, dir) {
+			matchedRecord = &records[index]
+			break
+		}
+	}
+	if matchedRecord != nil && strings.TrimSpace(dir) == "" {
+		// 防止直接调用绑定且不传 dir 时在默认托管目录执行了错误的项目。
+		dirExpr, err = composePathExpr(matchedRecord.Dir)
+		if err != nil {
+			return dockerFailure(err)
+		}
+	}
 	downOutput, downErr := m.runDockerShell(sessionID, composeShellCommand(dirExpr, name, "down", "", fileFlags), dockerComposeTimeout)
-	if !isManagedComposeDir(dir) {
+	if matchedRecord == nil && !isManagedComposeDir(dir) {
 		if downErr != nil {
 			return dockerResult(false, dockerErrorCode(downOutput, downErr), dockerErrorMessage(downOutput, downErr), isChannelOpenUnavailableError(downErr))
 		}
@@ -1553,11 +2119,24 @@ func (m *SSHManager) dockerComposeRemove(sessionID string, params map[string]int
 	if downErr != nil && !strings.Contains(strings.ToLower(downOutput+downErr.Error()), "no configuration file provided") {
 		return dockerResult(false, dockerErrorCode(downOutput, downErr), "已保留项目文件\n"+dockerErrorMessage(downOutput, downErr), isChannelOpenUnavailableError(downErr))
 	}
-	output, commandErr := m.runDockerShell(sessionID, "rm -rf "+dirExpr, dockerActionTimeout)
+	if matchedRecord != nil {
+		output, commandErr := m.runDockerShell(sessionID, dockerComposeSafeDeleteCommand(dirExpr, matchedRecord.FileName), dockerActionTimeout)
+		if commandErr != nil {
+			return dockerResult(false, dockerErrorCode(output, commandErr), dockerErrorMessage(output, commandErr), isChannelOpenUnavailableError(commandErr))
+		}
+		m.removeDockerComposeProjectRecord(sessionID, name)
+		result := dockerResult(true, "", "", false)
+		result["output"] = "已停止项目并删除 compose 配置，目录内其他文件保留"
+		return result
+	}
+	// 默认托管目录：移动到回收站而不是 rm -rf，避免连带删除相对挂载数据。
+	output, commandErr := m.runDockerShell(sessionID, dockerComposeTrashMoveCommand(dirExpr, name), dockerActionTimeout)
 	if commandErr != nil {
 		return dockerResult(false, dockerErrorCode(output, commandErr), dockerErrorMessage(output, commandErr), isChannelOpenUnavailableError(commandErr))
 	}
-	return dockerResult(true, "", "", false)
+	result := dockerResult(true, "", "", false)
+	result["output"] = "项目已停止，目录已移入回收站: " + strings.TrimSpace(output)
+	return result
 }
 
 // dockerComposeBrowse 列出远程目录下的子目录，供目录选择器使用。
@@ -1610,9 +2189,21 @@ func dockerSpecFromParams(raw interface{}) (DockerContainerSpec, error) {
 	spec.ReadOnlyRootfs = dockerParamBool(mapped, "readOnlyRootfs")
 	spec.Hostname = dockerParamString(mapped, "hostname")
 	spec.Network = dockerParamString(mapped, "network")
+	spec.NetworkMode = dockerParamString(mapped, "networkMode")
 	spec.StaticIP = dockerParamString(mapped, "staticIP")
 	if spec.StaticIP == "" {
 		spec.StaticIP = dockerParamString(mapped, "staticIp")
+	}
+	spec.StaticIPv6 = dockerParamString(mapped, "staticIPv6")
+	if spec.StaticIPv6 == "" {
+		spec.StaticIPv6 = dockerParamString(mapped, "staticIp6")
+	}
+	if list, ok := mapped["entrypoint"].([]interface{}); ok {
+		for _, entry := range list {
+			if value := strings.TrimSpace(toDockerString(entry)); value != "" {
+				spec.Entrypoint = append(spec.Entrypoint, value)
+			}
+		}
 	}
 	spec.NetworkAliases = dockerToStringSlice(mapped["networkAliases"])
 	spec.DNS = dockerToStringSlice(mapped["dns"])
@@ -1624,9 +2215,17 @@ func dockerSpecFromParams(raw interface{}) (DockerContainerSpec, error) {
 			if !ok {
 				continue
 			}
+			hostPort, parseErr := dockerParseIntValue(dockerMapValue(portMap, "Host", "host"), true)
+			if parseErr != nil || hostPort < 0 || hostPort > 65535 {
+				return spec, fmt.Errorf("宿主端口非法")
+			}
+			containerPort, parseErr := dockerParseIntValue(dockerMapValue(portMap, "Container", "container"), false)
+			if parseErr != nil || containerPort < 1 || containerPort > 65535 {
+				return spec, fmt.Errorf("容器端口非法")
+			}
 			spec.Ports = append(spec.Ports, DockerPortSpec{
-				Host:      int(toDockerFloat(dockerMapValue(portMap, "Host", "host"))),
-				Container: int(toDockerFloat(dockerMapValue(portMap, "Container", "container"))),
+				Host:      int(hostPort),
+				Container: int(containerPort),
 				Protocol:  strings.TrimSpace(toDockerString(dockerMapValue(portMap, "Protocol", "protocol"))),
 				HostIP:    strings.TrimSpace(toDockerString(dockerMapValue(portMap, "HostIP", "HostIp", "hostIP", "hostIp"))),
 			})
@@ -1675,10 +2274,18 @@ func dockerSpecFromParams(raw interface{}) (DockerContainerSpec, error) {
 			if !ok {
 				continue
 			}
+			soft, parseErr := dockerParseIntValue(dockerMapValue(limitMap, "Soft", "soft"), true)
+			if parseErr != nil {
+				return spec, fmt.Errorf("Ulimit Soft 数值非法")
+			}
+			hard, parseErr := dockerParseIntValue(dockerMapValue(limitMap, "Hard", "hard"), true)
+			if parseErr != nil {
+				return spec, fmt.Errorf("Ulimit Hard 数值非法")
+			}
 			spec.Ulimits = append(spec.Ulimits, DockerUlimitSpec{
 				Name: strings.TrimSpace(toDockerString(dockerMapValue(limitMap, "Name", "name"))),
-				Soft: int64(toDockerFloat(dockerMapValue(limitMap, "Soft", "soft"))),
-				Hard: int64(toDockerFloat(dockerMapValue(limitMap, "Hard", "hard"))),
+				Soft: soft,
+				Hard: hard,
 			})
 		}
 	}

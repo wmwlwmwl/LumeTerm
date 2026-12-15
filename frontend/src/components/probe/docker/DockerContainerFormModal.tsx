@@ -16,19 +16,33 @@ import {
   type DockerUlimitRow,
 } from './dockerTypes.ts';
 
-const RESTART_OPTIONS = [
-  { value: '', label: t('无') },
-  { value: 'no', label: 'no' },
-  { value: 'always', label: 'always' },
-  { value: 'on-failure', label: 'on-failure' },
-  { value: 'unless-stopped', label: 'unless-stopped' },
-];
-
 const PROTOCOL_OPTIONS = ['tcp', 'udp', 'sctp'].map((value) => ({ value, label: value }));
-const MODE_OPTIONS = [
-  { value: 'rw', label: t('读写') },
-  { value: 'ro', label: t('只读') },
-];
+
+interface DockerNetworkEndpointValues {
+  staticIP: string;
+  staticIPv6: string;
+  networkAliases: string[];
+}
+
+function emptyNetworkEndpoint(): DockerNetworkEndpointValues {
+  return { staticIP: '', staticIPv6: '', networkAliases: [] };
+}
+
+function emptyNetworkEndpointMap(): Record<string, DockerNetworkEndpointValues> {
+  return Object.create(null) as Record<string, DockerNetworkEndpointValues>;
+}
+
+function networkEndpointFor(endpoints: Record<string, DockerNetworkEndpointValues>, name: string): DockerNetworkEndpointValues {
+  return Object.prototype.hasOwnProperty.call(endpoints, name) ? endpoints[name] : emptyNetworkEndpoint();
+}
+
+function cloneNetworkEndpointMap(endpoints: Record<string, DockerNetworkEndpointValues>): Record<string, DockerNetworkEndpointValues> {
+  const next = emptyNetworkEndpointMap();
+  Object.keys(endpoints).forEach((name) => {
+    next[name] = endpoints[name];
+  });
+  return next;
+}
 
 function quoteCommandArg(value: string): string {
   // 空参数必须显式写成 ""，否则回填再拆分时会被丢掉。
@@ -36,17 +50,52 @@ function quoteCommandArg(value: string): string {
   return /[\s"'\\$`]/.test(value) ? `"${value.replace(/["\\$`]/g, '\\$&')}"` : value;
 }
 
-function specFromInspect(info: Record<string, unknown>): DockerContainerSpec {
+function networkEndpointsFromInspect(
+  info: Record<string, unknown>,
+  containerName: string,
+  containerId: string,
+): Record<string, DockerNetworkEndpointValues> {
+  const networks = (info.NetworkSettings as Record<string, unknown> | undefined)?.Networks as
+    Record<string, Record<string, unknown>> | undefined || {};
+  const shortContainerId = containerId.slice(0, 12);
+  const endpoints = emptyNetworkEndpointMap();
+  Object.entries(networks).forEach(([networkName, rawEndpoint]) => {
+    const endpoint = rawEndpoint || {};
+    const ipam = (endpoint.IPAMConfig || {}) as Record<string, unknown>;
+    const aliases = Array.isArray(endpoint.Aliases)
+      ? (endpoint.Aliases as unknown[])
+        .map(String)
+        .filter((alias) => alias !== containerName && alias !== containerId && alias !== shortContainerId)
+      : [];
+    endpoints[networkName] = {
+      staticIP: String(ipam.IPv4Address || ''),
+      staticIPv6: String(ipam.IPv6Address || ''),
+      networkAliases: aliases,
+    };
+  });
+  return endpoints;
+}
+
+function formStateFromInspect(info: Record<string, unknown>): {
+  spec: DockerContainerSpec;
+  endpoints: Record<string, DockerNetworkEndpointValues>;
+  autoRemove: boolean;
+} {
   const config = (info.Config || {}) as Record<string, unknown>;
   const host = (info.HostConfig || {}) as Record<string, unknown>;
   const networks = (info.NetworkSettings as Record<string, unknown> | undefined)?.Networks as Record<string, Record<string, unknown>> | undefined || {};
-  const networkName = Object.keys(networks)[0] || '';
-  const network = networkName ? networks[networkName] : {};
   const containerName = String(info.Name || '').replace(/^\//, '');
   const containerId = String(info.Id || '');
-  const aliases = Array.isArray(network.Aliases)
-    ? (network.Aliases as unknown[]).map(String).filter((alias) => alias !== containerName && alias !== containerId.slice(0, 12))
-    : [];
+  const shortContainerId = containerId.slice(0, 12);
+  const endpoints = networkEndpointsFromInspect(info, containerName, containerId);
+  const hostNetworkMode = String(host.NetworkMode || '');
+  const specialHostNetworkMode = hostNetworkMode === 'host' || hostNetworkMode === 'none' || hostNetworkMode.startsWith('container:');
+  const networkName = specialHostNetworkMode
+    ? hostNetworkMode
+    : (hostNetworkMode && Object.prototype.hasOwnProperty.call(networks, hostNetworkMode)
+      ? hostNetworkMode
+      : Object.keys(networks)[0] || '');
+  const endpoint = networkEndpointFor(endpoints, networkName);
   const ports: DockerPortRow[] = [];
   const bindings = (host.PortBindings || {}) as Record<string, Array<Record<string, unknown>>>;
   Object.entries(bindings).forEach(([containerPort, list]) => {
@@ -84,9 +133,8 @@ function specFromInspect(info: Record<string, unknown>): DockerContainerSpec {
     return { Name: String(item.Name || ''), Soft: String(item.Soft ?? ''), Hard: String(item.Hard ?? '') };
   });
   const restart = host.RestartPolicy as Record<string, unknown> | undefined;
-  // IPAMConfig 只在用户显式指定静态 IP 时存在；NetworkSettings 里的 IPAddress 是运行时地址。
-  const ipam = (network.IPAMConfig || {}) as Record<string, unknown>;
-  return {
+  const rawHostname = String(config.Hostname || '');
+  const spec: DockerContainerSpec = {
     name: containerName,
     image: String(config.Image || ''),
     command: (Array.isArray(config.Cmd) ? config.Cmd : []).map(String).map(quoteCommandArg).join(' '),
@@ -97,10 +145,17 @@ function specFromInspect(info: Record<string, unknown>): DockerContainerSpec {
     privileged: Boolean(host.Privileged),
     init: Boolean(host.Init),
     readOnlyRootfs: Boolean(host.ReadonlyRootfs),
-    hostname: String(config.Hostname || ''),
+    // Docker 未显式设置主机名时会把容器短 ID 当作 Hostname；编辑时不能把它
+    // 固定成新容器的显式主机名。
+    // 共享网络命名空间的容器必须继承目标容器的主机名，不能作为 --hostname 回传。
+    hostname: hostNetworkMode.startsWith('container:') || rawHostname === shortContainerId || rawHostname === containerId
+      ? ''
+      : rawHostname,
     network: networkName,
-    staticIP: String(ipam.IPv4Address || ''),
-    networkAliases: aliases,
+    networkMode: hostNetworkMode,
+    staticIP: endpoint.staticIP,
+    staticIPv6: endpoint.staticIPv6,
+    networkAliases: endpoint.networkAliases,
     dns: (Array.isArray(host.Dns) ? host.Dns : []).map(String),
     extraHosts: (Array.isArray(host.ExtraHosts) ? host.ExtraHosts : []).map(String),
     ports,
@@ -110,6 +165,7 @@ function specFromInspect(info: Record<string, unknown>): DockerContainerSpec {
     devices,
     ulimits,
   };
+  return { spec, endpoints, autoRemove: Boolean(host.AutoRemove) };
 }
 
 export default function DockerContainerFormModal({
@@ -132,40 +188,82 @@ export default function DockerContainerFormModal({
   const [networks, setNetworks] = useState<DockerNetworkRow[]>([]);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [loadError, setLoadError] = useState('');
+  const [networkError, setNetworkError] = useState('');
+  const [reloadTick, setReloadTick] = useState(0);
+  const [networkAliasesText, setNetworkAliasesText] = useState('');
+  const [dnsText, setDnsText] = useState('');
+  const [extraHostsText, setExtraHostsText] = useState('');
+  const [devicesText, setDevicesText] = useState('');
+  const [networkEndpoints, setNetworkEndpoints] = useState<Record<string, DockerNetworkEndpointValues>>(() => emptyNetworkEndpointMap());
+  const [originalAutoRemove, setOriginalAutoRemove] = useState(false);
+
+  const syncMultilineText = (next: DockerContainerSpec) => {
+    setNetworkAliasesText(next.networkAliases.join('\n'));
+    setDnsText(next.dns.join('\n'));
+    setExtraHostsText(next.extraHosts.join('\n'));
+    setDevicesText(next.devices.join('\n'));
+  };
 
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
     setTab('basic');
-    setSpec(editId || !initialImage ? EMPTY_CONTAINER_SPEC : { ...EMPTY_CONTAINER_SPEC, image: initialImage });
+    const initialSpec = editId || !initialImage ? EMPTY_CONTAINER_SPEC : { ...EMPTY_CONTAINER_SPEC, image: initialImage };
+    setSpec(initialSpec);
+    syncMultilineText(initialSpec);
     setNetworks([]);
+    setNetworkEndpoints(emptyNetworkEndpointMap());
+    setOriginalAutoRemove(false);
+    setLoadError('');
+    setNetworkError('');
     const load = async () => {
       setLoading(true);
-      const networkPayload = await listDockerResources(sessionId, 'networks');
-      if (!cancelled && networkPayload.success) {
-        setNetworks((networkPayload.items || []) as DockerNetworkRow[]);
-      }
-      if (editId) {
-        const payload = await inspectDockerResource(sessionId, 'containers', editId);
-        if (!cancelled) {
-          if (payload.success && payload.item) {
-            setSpec(specFromInspect(payload.item));
-          } else {
-            await alertDockerError(dockerPayloadMessage(payload));
-          }
+      try {
+        const networkPayload = await listDockerResources(sessionId, 'networks');
+        if (cancelled) return;
+        if (networkPayload.success) {
+          setNetworks((networkPayload.items || []) as DockerNetworkRow[]);
+        } else {
+          setNetworkError(dockerPayloadMessage(networkPayload));
         }
+        if (!editId) return;
+        const payload = await inspectDockerResource(sessionId, 'containers', editId);
+        if (cancelled) return;
+        if (!payload.success || !payload.item) {
+          const message = dockerPayloadMessage(payload);
+          setLoadError(message);
+          await alertDockerError(message);
+          return;
+        }
+        try {
+          const state = formStateFromInspect(payload.item);
+          setSpec(state.spec);
+          syncMultilineText(state.spec);
+          setNetworkEndpoints(state.endpoints);
+          setOriginalAutoRemove(state.autoRemove);
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          setLoadError(message);
+          await alertDockerError(message);
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
       }
-      if (!cancelled) setLoading(false);
     };
     void load();
     return () => {
       cancelled = true;
     };
-  }, [open, editId, initialImage, sessionId]);
+  }, [open, editId, initialImage, sessionId, reloadTick]);
 
   const update = (patch: Partial<DockerContainerSpec>) => setSpec((current) => ({ ...current, ...patch }));
 
   const handleSave = async () => {
+    if (editId && loadError) {
+      await alertDockerError(loadError);
+      return;
+    }
     if (!spec.image.trim()) {
       await alertDockerError(t('镜像名称不能为空'));
       return;
@@ -192,23 +290,74 @@ export default function DockerContainerFormModal({
       await alertDockerError(dockerPayloadMessage(payload));
       return;
     }
+    if (payload.message) {
+      await alertDockerError(String(payload.message));
+    }
     onSaved();
     onClose();
   };
 
-  const networkOptions = [{ value: '', label: t('默认') }, ...networks.map((row) => ({ value: String(row.Name || ''), label: String(row.Name || '') }))];
+  const handleClose = () => {
+    if (saving) return;
+    onClose();
+  };
+
+  const restartOptions = [
+    { value: '', label: t('无') },
+    { value: 'no', label: 'no' },
+    { value: 'always', label: 'always' },
+    { value: 'on-failure', label: 'on-failure' },
+    { value: 'unless-stopped', label: 'unless-stopped' },
+  ];
+  const modeOptions = [
+    { value: 'rw', label: t('读写') },
+    { value: 'ro', label: t('只读') },
+  ];
+  const specialNetworkMode = spec.networkMode === 'host' || spec.networkMode === 'none' || spec.networkMode.startsWith('container:');
+  const staticIpDisabled = !spec.network || specialNetworkMode || spec.network === 'bridge';
+  const sharedNetworkMode = spec.networkMode.startsWith('container:');
+  const switchNetwork = (value: string) => {
+    if (value === spec.network) return;
+    const nextEndpoints = cloneNetworkEndpointMap(networkEndpoints);
+    if (spec.network && !specialNetworkMode) {
+      nextEndpoints[spec.network] = {
+        staticIP: spec.staticIP,
+        staticIPv6: spec.staticIPv6,
+        networkAliases: spec.networkAliases,
+      };
+    }
+    const next = value ? networkEndpointFor(nextEndpoints, value) : emptyNetworkEndpoint();
+    setNetworkEndpoints(nextEndpoints);
+    update({
+      network: value,
+      networkMode: value || 'default',
+      staticIP: next.staticIP,
+      staticIPv6: next.staticIPv6,
+      networkAliases: next.networkAliases,
+    });
+    setNetworkAliasesText(next.networkAliases.join('\n'));
+  };
+
+  const networkOptionValues = new Set(networks.map((row) => String(row.Name || '')).filter(Boolean));
+  const networkOptions = [
+    { value: '', label: t('默认') },
+    ...(spec.network && !networkOptionValues.has(spec.network)
+      ? [{ value: spec.network, label: spec.network }]
+      : []),
+    ...networks.map((row) => ({ value: String(row.Name || ''), label: String(row.Name || '') })),
+  ];
 
   return (
     <Modal
       open={open}
-      onClose={onClose}
+      onClose={handleClose}
       title={editId ? t('编辑容器') : t('创建容器')}
       size="lg"
       bodyClassName="docker-form-body"
       footer={(
         <>
-          <Button size="sm" onClick={onClose} disabled={saving}>{t('取消')}</Button>
-          <Button size="sm" variant="primary" onClick={() => void handleSave()} disabled={saving || loading}>{t('保存')}</Button>
+          <Button size="sm" onClick={handleClose} disabled={saving}>{t('取消')}</Button>
+          <Button size="sm" variant="primary" onClick={() => void handleSave()} disabled={saving || loading || Boolean(editId && loadError)}>{t('保存')}</Button>
         </>
       )}
     >
@@ -224,6 +373,13 @@ export default function DockerContainerFormModal({
         ))}
       </div>
       {loading ? <div className="docker-state">{t('加载中...')}</div> : null}
+      {!loading && loadError ? (
+        <div className="docker-state docker-state-error">
+          <div className="docker-error-text">{loadError}</div>
+          <Button size="sm" onClick={() => setReloadTick((value) => value + 1)}>{t('刷新')}</Button>
+        </div>
+      ) : null}
+      {!loading && networkError ? <div className="docker-hint">{t('加载失败')}: {networkError}</div> : null}
       {!loading && tab === 'basic' ? (
         <>
           <label className="docker-field">
@@ -240,12 +396,12 @@ export default function DockerContainerFormModal({
           </label>
           <label className="docker-field">
             <span>{t('重启策略')}</span>
-            <Select value={spec.restartPolicy} onChange={(value) => update({ restartPolicy: value })} options={RESTART_OPTIONS} aria-label={t('重启策略')} />
+            <Select value={spec.restartPolicy} onChange={(value) => update({ restartPolicy: value })} options={restartOptions} aria-label={t('重启策略')} />
           </label>
           <div className="docker-switch-grid">
             <label className="docker-switch-row"><Switch size="sm" checked={spec.tty} onChange={() => update({ tty: !spec.tty })} aria-label="TTY" /><span>TTY (-t)</span></label>
             <label className="docker-switch-row"><Switch size="sm" checked={spec.openStdin} onChange={() => update({ openStdin: !spec.openStdin })} aria-label="STDIN" /><span>STDIN (-i)</span></label>
-            <label className="docker-switch-row"><Switch size="sm" checked={spec.autoRemove} onChange={() => update({ autoRemove: !spec.autoRemove })} aria-label={t('自动删除')} /><span>{t('自动删除')}</span></label>
+            <label className="docker-switch-row"><Switch size="sm" checked={spec.autoRemove} disabled={Boolean(editId && originalAutoRemove)} onChange={() => update({ autoRemove: !spec.autoRemove })} aria-label={t('自动删除')} /><span>{t('自动删除')}</span></label>
             <label className="docker-switch-row"><Switch size="sm" checked={spec.privileged} onChange={() => update({ privileged: !spec.privileged })} aria-label={t('特权模式')} /><span>{t('特权模式')}</span></label>
             <label className="docker-switch-row"><Switch size="sm" checked={spec.init} onChange={() => update({ init: !spec.init })} aria-label="Init" /><span>Init</span></label>
             <label className="docker-switch-row"><Switch size="sm" checked={spec.readOnlyRootfs} onChange={() => update({ readOnlyRootfs: !spec.readOnlyRootfs })} aria-label={t('只读')} /><span>{t('只读根文件系统')}</span></label>
@@ -256,29 +412,67 @@ export default function DockerContainerFormModal({
         <>
           <label className="docker-field">
             <span>{t('网络')}</span>
-            <Select value={spec.network} onChange={(value) => update({ network: value })} options={networkOptions} aria-label={t('网络')} />
+            <Select
+              value={spec.network}
+              onChange={switchNetwork}
+              options={networkOptions}
+              aria-label={t('网络')}
+            />
           </label>
+          {specialNetworkMode ? (
+            <p className="docker-hint">Network mode: {spec.networkMode}</p>
+          ) : null}
           <div className="docker-grid-2">
             <label className="docker-field">
               <span>{t('静态 IP')}</span>
-              <input className="docker-input" value={spec.staticIP} onChange={(event) => update({ staticIP: event.target.value })} />
+              <input className="docker-input" disabled={staticIpDisabled} value={spec.staticIP} onChange={(event) => update({ staticIP: event.target.value })} />
             </label>
             <label className="docker-field">
+              <span>{t('静态 IP')} (IPv6)</span>
+              <input className="docker-input" disabled={staticIpDisabled} value={spec.staticIPv6} onChange={(event) => update({ staticIPv6: event.target.value })} />
+            </label>
+          </div>
+          <div className="docker-grid-2">
+            <label className="docker-field">
               <span>{t('主机名')}</span>
-              <input className="docker-input" value={spec.hostname} onChange={(event) => update({ hostname: event.target.value })} />
+              <input className="docker-input" disabled={sharedNetworkMode} value={spec.hostname} onChange={(event) => update({ hostname: event.target.value })} />
             </label>
           </div>
           <label className="docker-field">
             <span>{t('网络别名')}</span>
-            <textarea className="docker-input docker-textarea-sm" value={spec.networkAliases.join('\n')} onChange={(event) => update({ networkAliases: event.target.value.split('\n').map((item) => item.trim()).filter(Boolean) })} />
+            <textarea
+              className="docker-input docker-textarea-sm"
+              value={networkAliasesText}
+              onChange={(event) => {
+                const value = event.target.value;
+                setNetworkAliasesText(value);
+                update({ networkAliases: value.split('\n').map((item) => item.trim()).filter(Boolean) });
+              }}
+            />
           </label>
           <label className="docker-field">
             <span>{t('DNS')}</span>
-            <textarea className="docker-input docker-textarea-sm" value={spec.dns.join('\n')} onChange={(event) => update({ dns: event.target.value.split('\n').map((item) => item.trim()).filter(Boolean) })} />
+            <textarea
+              className="docker-input docker-textarea-sm"
+              value={dnsText}
+              onChange={(event) => {
+                const value = event.target.value;
+                setDnsText(value);
+                update({ dns: value.split('\n').map((item) => item.trim()).filter(Boolean) });
+              }}
+            />
           </label>
           <label className="docker-field">
             <span>{t('额外主机')}</span>
-            <textarea className="docker-input docker-textarea-sm" value={spec.extraHosts.join('\n')} onChange={(event) => update({ extraHosts: event.target.value.split('\n').map((item) => item.trim()).filter(Boolean) })} />
+            <textarea
+              className="docker-input docker-textarea-sm"
+              value={extraHostsText}
+              onChange={(event) => {
+                const value = event.target.value;
+                setExtraHostsText(value);
+                update({ extraHosts: value.split('\n').map((item) => item.trim()).filter(Boolean) });
+              }}
+            />
           </label>
         </>
       ) : null}
@@ -287,6 +481,7 @@ export default function DockerContainerFormModal({
           <span>{t('端口映射')}</span>
           {spec.ports.map((row, index) => (
             <div className="docker-row" key={index}>
+              <input className="docker-input" placeholder="Host IP" value={row.HostIP} onChange={(event) => update({ ports: spec.ports.map((item, itemIndex) => itemIndex === index ? { ...item, HostIP: event.target.value } : item) })} />
               <input className="docker-input" placeholder={t('宿主端口')} value={row.Host} onChange={(event) => update({ ports: spec.ports.map((item, itemIndex) => itemIndex === index ? { ...item, Host: event.target.value } : item) })} />
               <input className="docker-input" placeholder={t('容器端口')} value={row.Container} onChange={(event) => update({ ports: spec.ports.map((item, itemIndex) => itemIndex === index ? { ...item, Container: event.target.value } : item) })} />
               <Select width={88} value={row.Protocol} onChange={(value) => update({ ports: spec.ports.map((item, itemIndex) => itemIndex === index ? { ...item, Protocol: value } : item) })} options={PROTOCOL_OPTIONS} aria-label={t('协议')} />
@@ -303,7 +498,7 @@ export default function DockerContainerFormModal({
             <div className="docker-row" key={index}>
               <input className="docker-input" placeholder={t('主机路径/卷')} value={row.Host} onChange={(event) => update({ volumes: spec.volumes.map((item, itemIndex) => itemIndex === index ? { ...item, Host: event.target.value } : item) })} />
               <input className="docker-input" placeholder={t('容器路径')} value={row.Container} onChange={(event) => update({ volumes: spec.volumes.map((item, itemIndex) => itemIndex === index ? { ...item, Container: event.target.value } : item) })} />
-              <Select width={88} value={row.Mode} onChange={(value) => update({ volumes: spec.volumes.map((item, itemIndex) => itemIndex === index ? { ...item, Mode: value } : item) })} options={MODE_OPTIONS} aria-label={t('读写')} />
+              <Select width={88} value={row.Mode} onChange={(value) => update({ volumes: spec.volumes.map((item, itemIndex) => itemIndex === index ? { ...item, Mode: value } : item) })} options={modeOptions} aria-label={t('读写')} />
               <Button size="icon" variant="ghost" aria-label={t('删除')} onClick={() => update({ volumes: spec.volumes.filter((_, itemIndex) => itemIndex !== index) })}><Trash2 size={13} /></Button>
             </div>
           ))}
@@ -322,7 +517,16 @@ export default function DockerContainerFormModal({
           </div>
           <label className="docker-field">
             <span>{t('设备')}</span>
-            <textarea className="docker-input docker-textarea-sm" value={spec.devices.join('\n')} placeholder="/dev/fuse:/dev/fuse:rwm" onChange={(event) => update({ devices: event.target.value.split('\n').map((item) => item.trim()).filter(Boolean) })} />
+            <textarea
+              className="docker-input docker-textarea-sm"
+              value={devicesText}
+              placeholder="/dev/fuse:/dev/fuse:rwm"
+              onChange={(event) => {
+                const value = event.target.value;
+                setDevicesText(value);
+                update({ devices: value.split('\n').map((item) => item.trim()).filter(Boolean) });
+              }}
+            />
           </label>
           <div className="docker-field">
             <span>Ulimit</span>

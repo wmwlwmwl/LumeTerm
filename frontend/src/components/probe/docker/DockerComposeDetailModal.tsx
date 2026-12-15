@@ -2,7 +2,7 @@ import { Layers, Play, RefreshCw, Save, Square } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { t } from '../../../i18n.ts';
 import { Button, Modal } from '../../ui';
-import { alertDockerError } from './dockerDialog.ts';
+import { alertDockerError, confirmDockerAction } from './dockerDialog.ts';
 import { fetchDockerStats, listDockerResources, readDockerCompose, runDockerOperation } from './dockerApi.ts';
 import { dockerComposeState, dockerComposeStateLabel, shortDockerPath } from './DockerComposeCard.tsx';
 import DockerLogo from './DockerLogo.tsx';
@@ -55,12 +55,26 @@ export default function DockerComposeDetailModal({
   const [contentLoaded, setContentLoaded] = useState(false);
   const [saving, setSaving] = useState(false);
   const [busy, setBusy] = useState('');
+  const [dirty, setDirty] = useState(false);
+  const [containersKnown, setContainersKnown] = useState(false);
   const [error, setError] = useState('');
   // 弹窗实例跨项目复用，旧项目的加载结果不能写回、更不能授予保存资格。
   const loadSeqRef = useRef(0);
+  // 同一实例在 A/B 项目之间复用时，旧操作完成时必须能识别自己已过期。
+  const viewKey = `${sessionId}\u0000${projectName}\u0000${path || ''}\u0000${configFile || ''}\u0000${open ? '1' : '0'}`;
+  const lastViewKeyRef = useRef('');
+  const viewEpochRef = useRef(0);
+  if (viewKey !== lastViewKeyRef.current) {
+    lastViewKeyRef.current = viewKey;
+    viewEpochRef.current += 1;
+  }
+  const viewToken = `${viewEpochRef.current}:${viewKey}`;
+  const currentViewKeyRef = useRef(viewToken);
+  currentViewKeyRef.current = viewToken;
 
   const loadProject = useCallback(async () => {
     if (!projectName) return;
+    const requestViewKey = viewToken;
     const seq = ++loadSeqRef.current;
     setLoading(true);
     setError('');
@@ -69,26 +83,35 @@ export default function DockerComposeDetailModal({
     setContent('');
     setEnvText('');
     setContainers([]);
+    setContainersKnown(false);
+    setStatsIndex(new Map());
     const [composePayload, containersPayload, statsPayload] = await Promise.all([
       readDockerCompose(sessionId, configFile || `${path || ''}/docker-compose.yml`),
       listDockerResources(sessionId, 'containers'),
       fetchDockerStats(sessionId),
     ]);
-    if (seq !== loadSeqRef.current) return;
+    if (requestViewKey !== currentViewKeyRef.current || seq !== loadSeqRef.current) return;
     if (!composePayload.success) {
       setError(dockerPayloadMessage(composePayload));
     } else {
       setContent(String(composePayload.content || ''));
       setEnvText(String(composePayload.env || ''));
       setContentLoaded(true);
+      if (!containersPayload.success) {
+        setError(dockerPayloadMessage(containersPayload));
+      }
     }
     const rows = Array.isArray(containersPayload.items) ? containersPayload.items as DockerContainerRow[] : [];
-    setContainers(rows.filter((row) => dockerContainerProject(row) === projectName));
+    if (containersPayload.success) {
+      setContainers(rows.filter((row) => dockerContainerProject(row) === projectName));
+      setContainersKnown(true);
+    }
     if (statsPayload.success) {
       setStatsIndex(indexDockerStats((statsPayload.items || []) as DockerContainerStats[]));
     }
     setLoading(false);
-  }, [configFile, path, projectName, sessionId]);
+    setDirty(false);
+  }, [configFile, path, projectName, sessionId, viewToken]);
 
   useEffect(() => {
     if (!open) {
@@ -99,35 +122,83 @@ export default function DockerComposeDetailModal({
     void loadProject();
   }, [open, initialTab, loadProject]);
 
-  const state = dockerComposeState(containers, status);
+  useEffect(() => {
+    // 关闭或切换项目后，旧项目的 busy/saving/dirty 不应留在新项目上。
+    setBusy('');
+    setSaving(false);
+    setDirty(false);
+  }, [viewKey]);
+
+  const state = dockerComposeState(containers, status, containersKnown);
+  const loadingContainers = loading && !containersKnown;
   const running = state === 'running' || state === 'partial';
   const dotClass = state === 'running' ? 'running' : state === 'partial' ? 'danger' : state === 'stopped' ? 'paused' : 'idle';
 
   const runContainerAction = async (action: string, id: string) => {
+    if (saving || busy) return;
+    const actionViewKey = viewToken;
     setBusy(action + id);
+    if (dirty) {
+      const confirmed = await confirmDockerAction(`${t('未保存的修改')} - ${t('放弃更改')}？`);
+      if (!confirmed) {
+        if (actionViewKey === currentViewKeyRef.current) setBusy('');
+        return;
+      }
+    }
+    if (actionViewKey !== currentViewKeyRef.current) return;
     const payload: DockerPayload = await runDockerOperation(sessionId, action, { id });
+    if (actionViewKey !== currentViewKeyRef.current) {
+      onChanged();
+      return;
+    }
     setBusy('');
     if (!payload.success) {
       await alertDockerError(dockerPayloadMessage(payload));
       return;
     }
     await loadProject();
+    if (actionViewKey !== currentViewKeyRef.current) return;
     onChanged();
   };
 
   const runProjectAction = async (action: string, params: Record<string, unknown>) => {
+    if (saving || busy) return;
+    const actionViewKey = viewToken;
     setBusy(action);
+    if (dirty) {
+      const confirmed = await confirmDockerAction(`${t('未保存的修改')} - ${t('放弃更改')}？`);
+      if (!confirmed) {
+        if (actionViewKey === currentViewKeyRef.current) setBusy('');
+        return;
+      }
+    }
+    if (actionViewKey !== currentViewKeyRef.current) return;
     const payload: DockerPayload = await runDockerOperation(sessionId, action, params);
+    if (actionViewKey !== currentViewKeyRef.current) {
+      onChanged();
+      return;
+    }
     setBusy('');
     if (!payload.success) {
       await alertDockerError(dockerPayloadMessage(payload));
       return;
     }
     await loadProject();
+    if (actionViewKey !== currentViewKeyRef.current) return;
     onChanged();
   };
 
+  const handleRefresh = async () => {
+    if (saving || busy) return;
+    if (dirty) {
+      const confirmed = await confirmDockerAction(`${t('未保存的修改')} - ${t('放弃更改')}？`);
+      if (!confirmed) return;
+    }
+    await loadProject();
+  };
+
   const handleSave = async () => {
+    if (saving || busy) return;
     if (!managed) {
       await alertDockerError(t('外部项目的配置文件为只读'));
       return;
@@ -136,12 +207,14 @@ export default function DockerComposeDetailModal({
       await alertDockerError(t('加载中...'));
       return;
     }
+    if (!dirty) return;
     if (!content.trim()) {
       await alertDockerError(t('compose 文件内容不能为空'));
       return;
     }
     const fileName = (configFile || 'docker-compose.yml').split('/').pop() || 'docker-compose.yml';
     setSaving(true);
+    const saveViewKey = viewToken;
     const payload: DockerPayload = await runDockerOperation(sessionId, 'compose.save', {
       name: projectName,
       dir: path || '',
@@ -150,18 +223,34 @@ export default function DockerComposeDetailModal({
       envContent: envText,
       writeEnv: true,
     });
+    if (saveViewKey !== currentViewKeyRef.current) return;
     setSaving(false);
     if (!payload.success) {
       await alertDockerError(dockerPayloadMessage(payload));
       return;
     }
+    setDirty(false);
+    if (payload.message) {
+      await alertDockerError(String(payload.message));
+    }
     onChanged();
+  };
+
+  const handleClose = () => {
+    if (saving || busy) return;
+    if (!dirty) {
+      onClose();
+      return;
+    }
+    void confirmDockerAction(`${t('未保存的修改')} - ${t('放弃更改')}？`).then((confirmed) => {
+      if (confirmed) onClose();
+    });
   };
 
   return (
     <Modal
       open={open}
-      onClose={onClose}
+      onClose={handleClose}
       title={t('项目详情')}
       size="lg"
       bodyClassName="docker-form-body"
@@ -174,8 +263,8 @@ export default function DockerComposeDetailModal({
         <div className="docker-container-body">
           <div className="docker-container-head">
             <strong className="docker-container-name">{projectName}</strong>
-            <span className={`docker-badge${state === 'running' ? ' docker-badge-running' : state === 'partial' ? ' docker-badge-danger' : state === 'stopped' ? ' docker-badge-warning' : ''}`}>
-              {dockerComposeStateLabel(state)}
+            <span className={`docker-badge${loadingContainers ? '' : state === 'running' ? ' docker-badge-running' : state === 'partial' ? ' docker-badge-danger' : state === 'stopped' ? ' docker-badge-warning' : ''}`}>
+              {loadingContainers ? t('加载中...') : dockerComposeStateLabel(state)}
             </span>
           </div>
           <div className="docker-container-meta">
@@ -184,7 +273,7 @@ export default function DockerComposeDetailModal({
           </div>
         </div>
         <div className="docker-container-actions">
-          <Button size="sm" variant="ghost" onClick={() => void loadProject()} disabled={loading}>
+          <Button size="sm" variant="ghost" onClick={() => void handleRefresh()} disabled={loading || saving || Boolean(busy)}>
             <RefreshCw size={13} className={loading ? 'spin' : undefined} /> {t('刷新')}
           </Button>
           <button
@@ -192,7 +281,7 @@ export default function DockerComposeDetailModal({
             className={`docker-icon-btn${running ? ' docker-icon-btn-danger' : ' docker-icon-btn-success'}`}
             title={running ? t('停止') : t('启动')}
             aria-label={running ? t('停止') : t('启动')}
-            disabled={Boolean(busy) || loading}
+            disabled={Boolean(busy) || loading || saving || state === 'unknown'}
             onClick={() => void runProjectAction(running ? 'compose.down' : 'compose.up', {
               name: projectName,
               dir: path || '',
@@ -220,7 +309,7 @@ export default function DockerComposeDetailModal({
         loading && containers.length === 0 ? (
           <div className="docker-state">{t('加载中...')}</div>
         ) : containers.length === 0 ? (
-          <div className="docker-state">{t('该项目没有容器')}</div>
+          <div className="docker-state">{containersKnown ? t('该项目没有容器') : (loading ? t('加载中...') : t('加载失败'))}</div>
         ) : (
           <div className="docker-project-containers">
             {containers.map((row) => {
@@ -256,7 +345,7 @@ export default function DockerComposeDetailModal({
                       className={`docker-icon-btn${isRunning ? ' docker-icon-btn-danger' : ' docker-icon-btn-success'}`}
                       title={isRunning ? t('停止') : t('启动')}
                       aria-label={isRunning ? t('停止') : t('启动')}
-                      disabled={Boolean(busy)}
+                      disabled={Boolean(busy) || loading || saving}
                       onClick={() => void runContainerAction(isRunning ? 'container.stop' : 'container.start', id)}
                     >
                       {isRunning ? <Square size={13} /> : <Play size={13} />}
@@ -275,9 +364,9 @@ export default function DockerComposeDetailModal({
               id="docker-compose-yaml"
               className="docker-input docker-textarea docker-compose-editor"
               spellCheck={false}
-              readOnly={!managed}
+              readOnly={!managed || loading || saving || Boolean(busy)}
               value={content}
-              onChange={(event) => setContent(event.target.value)}
+              onChange={(event) => { setContent(event.target.value); setDirty(true); }}
             />
           </label>
           <label className="docker-field">
@@ -286,15 +375,15 @@ export default function DockerComposeDetailModal({
               id="docker-compose-env"
               className="docker-input docker-textarea docker-env-editor"
               spellCheck={false}
-              readOnly={!managed}
+              readOnly={!managed || loading || saving || Boolean(busy)}
               value={envText}
-              onChange={(event) => setEnvText(event.target.value)}
+              onChange={(event) => { setEnvText(event.target.value); setDirty(true); }}
             />
           </label>
           <div className="docker-yaml-actions">
             {!managed ? <span className="docker-hint">{t('外部项目：只读，可在项目目录直接修改')}</span> : null}
             {managed ? (
-              <Button size="sm" variant="primary" onClick={() => void handleSave()} disabled={saving || loading || !contentLoaded}>
+              <Button size="sm" variant="primary" onClick={() => void handleSave()} disabled={saving || loading || Boolean(busy) || !contentLoaded || !dirty}>
                 <Save size={13} /> {t('保存')}
               </Button>
             ) : null}

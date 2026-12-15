@@ -137,7 +137,9 @@ export interface DockerContainerSpec {
   readOnlyRootfs: boolean;
   hostname: string;
   network: string;
+  networkMode: string;
   staticIP: string;
+  staticIPv6: string;
   networkAliases: string[];
   dns: string[];
   extraHosts: string[];
@@ -162,7 +164,9 @@ export const EMPTY_CONTAINER_SPEC: DockerContainerSpec = {
   readOnlyRootfs: false,
   hostname: '',
   network: '',
+  networkMode: '',
   staticIP: '',
+  staticIPv6: '',
   networkAliases: [],
   dns: [],
   extraHosts: [],
@@ -179,22 +183,25 @@ const ERROR_CODE_KEYS: Record<string, I18nKey> = {
   DOCKER_DAEMON_UNAVAILABLE: '无法连接 Docker 守护进程',
   DOCKER_PERMISSION_DENIED: '无权限访问 Docker，请检查当前用户权限',
   DOCKER_COMPOSE_UNAVAILABLE: '当前服务器不支持 docker compose',
+  DOCKER_NETWORK_IN_USE: '网络正在被容器使用，请先移除关联容器后再删除',
 };
 
 export function dockerPayloadMessage(payload: DockerPayload | null | undefined): string {
   if (!payload) {
     return t('操作失败');
   }
+  const message = String(payload.message || '').trim();
   if (payload.channelBusy) {
-    return t('服务器连接通道已满，请稍后重试');
+    const busyMessage = t('服务器连接通道已满，请稍后重试');
+    return message ? `${busyMessage}\n${message.slice(0, 6000)}` : busyMessage;
   }
   const codeKey = payload.code ? ERROR_CODE_KEYS[payload.code] : '';
   if (codeKey) {
-    return t(codeKey);
+    const translated = t(codeKey);
+    return message ? `${translated}\n${message.slice(0, 6000)}` : translated;
   }
-  const message = String(payload.message || '').trim();
   if (message) {
-    return message.slice(0, 2000);
+    return message.slice(0, 6000);
   }
   return t('操作失败');
 }

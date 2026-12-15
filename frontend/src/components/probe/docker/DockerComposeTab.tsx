@@ -1,5 +1,5 @@
 import { Plus, RefreshCw, Search } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { t } from '../../../i18n.ts';
 import { Button } from '../../ui';
 import { alertDockerError, confirmDockerAction } from './dockerDialog.ts';
@@ -22,15 +22,35 @@ import {
 export default function DockerComposeTab({ sessionId }: { sessionId: string }) {
   const { rows, loading, error, reload } = useDockerList<DockerComposeRow>(sessionId, 'compose', (items) => items as DockerComposeRow[]);
   const [containers, setContainers] = useState<DockerContainerRow[]>([]);
+  const [containersKnown, setContainersKnown] = useState(false);
+  const [containersLoading, setContainersLoading] = useState(true);
+  const [containersError, setContainersError] = useState('');
   const [query, setQuery] = useState('');
-  const [busy, setBusy] = useState('');
+  const [busyNames, setBusyNames] = useState<Set<string>>(new Set());
+  const busyNamesRef = useRef<Set<string>>(new Set());
   const [formOpen, setFormOpen] = useState(false);
   const [detail, setDetail] = useState<{ name: string; path: string; configFile: string; configFiles: string; managed: boolean; status: string; tab: 'containers' | 'yaml' } | null>(null);
+  const containersSeqRef = useRef(0);
 
   const loadContainers = useCallback(async () => {
-    if (!sessionId) return;
+    if (!sessionId) {
+      setContainersLoading(false);
+      return;
+    }
+    const seq = ++containersSeqRef.current;
+    setContainersLoading(true);
     const payload = await listDockerResources(sessionId, 'containers');
+    if (seq !== containersSeqRef.current) return;
+    setContainersLoading(false);
+    if (!payload.success) {
+      // 保留上一轮容器列表，但标记状态未知，避免把运行中项目显示成未构建。
+      setContainersKnown(false);
+      setContainersError(dockerPayloadMessage(payload));
+      return;
+    }
     setContainers(Array.isArray(payload.items) ? payload.items as DockerContainerRow[] : []);
+    setContainersKnown(true);
+    setContainersError('');
   }, [sessionId]);
 
   useEffect(() => {
@@ -63,13 +83,30 @@ export default function DockerComposeTab({ sessionId }: { sessionId: string }) {
     await Promise.all([reload(), loadContainers()]);
   };
 
+  const releaseBusy = (name: string) => {
+    busyNamesRef.current.delete(name);
+    setBusyNames(new Set(busyNamesRef.current));
+  };
+
   const run = async (action: string, params: Record<string, unknown>, confirmMessage?: string): Promise<boolean> => {
-    if (confirmMessage && !(await confirmDockerAction(confirmMessage))) {
+    const name = String(params.name || '');
+    if (busyNamesRef.current.has(name)) return false;
+    // 先占位再弹确认框，避免确认期间同一个项目再排队第二个操作。
+    busyNamesRef.current.add(name);
+    setBusyNames(new Set(busyNamesRef.current));
+    let payload: DockerPayload;
+    try {
+      if (confirmMessage && !(await confirmDockerAction(confirmMessage))) {
+        releaseBusy(name);
+        return false;
+      }
+      payload = await runDockerOperation(sessionId, action, params);
+    } catch (error) {
+      releaseBusy(name);
+      await alertDockerError(error instanceof Error ? error.message : String(error));
       return false;
     }
-    setBusy(`${action}:${String(params.name || '')}`);
-    const payload: DockerPayload = await runDockerOperation(sessionId, action, params);
-    setBusy('');
+    releaseBusy(name);
     if (!payload.success) {
       await alertDockerError(dockerPayloadMessage(payload));
       return false;
@@ -112,7 +149,9 @@ export default function DockerComposeTab({ sessionId }: { sessionId: string }) {
               key={`${name}|${dir}`}
               row={row}
               containers={containersByProject.get(name) || []}
-              busy={Boolean(busy) && busy.endsWith(`:${name}`)}
+              containersKnown={containersKnown}
+              containersLoading={containersLoading}
+              busy={busyNames.has(name)}
               onOpen={() => openDetail('containers')}
               onEdit={() => openDetail('yaml')}
               onStart={() => { void run('compose.up', { name, dir, configFiles, forcePull: false }); }}
@@ -123,7 +162,7 @@ export default function DockerComposeTab({ sessionId }: { sessionId: string }) {
                   ? t('确定删除项目 {name} 吗？', { name })
                   : t('确定停止外部项目 {name} 吗？不会删除文件', { name });
                 void run('compose.remove', { name, dir, configFiles }, confirmMessage).then((ok) => {
-                  if (ok && detail?.name === name) setDetail(null);
+                  if (ok) setDetail((current) => (current?.name === name ? null : current));
                 });
               }}
             />
@@ -140,16 +179,17 @@ export default function DockerComposeTab({ sessionId }: { sessionId: string }) {
           <Search size={13} />
           <input className="docker-search-input" value={query} placeholder={t('搜索')} onChange={(event) => setQuery(event.target.value)} />
         </div>
-        <Button size="sm" variant="ghost" onClick={() => void refreshAll()} disabled={loading || Boolean(busy)}>
+        <Button size="sm" variant="ghost" onClick={() => void refreshAll()} disabled={loading || busyNames.size > 0}>
           <RefreshCw size={13} /> {t('刷新')}
         </Button>
-        <Button size="sm" variant="primary" onClick={() => setFormOpen(true)} disabled={Boolean(busy)}>
+        <Button size="sm" variant="primary" onClick={() => setFormOpen(true)} disabled={busyNames.size > 0}>
           <Plus size={13} /> {t('新建项目')}
         </Button>
       </div>
       {listContent}
       <div className="docker-container-footer">
         <span>{t('共 {count} 个项目', { count: filteredRows.length })}</span>
+        {containersError ? <span className="docker-stats-error" title={containersError}>{t('加载失败')}</span> : null}
       </div>
       <DockerComposeFormModal
         sessionId={sessionId}

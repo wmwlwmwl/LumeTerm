@@ -75,6 +75,9 @@ export default function DockerComposeFormModal({
       await alertDockerError(dockerPayloadMessage(payload));
       return;
     }
+    if (payload.message) {
+      await alertDockerError(String(payload.message));
+    }
     if (startAfter) {
       const upPayload = await runDockerOperation(sessionId, 'compose.up', { name: name.trim(), dir: dir.trim(), forcePull: false });
       if (!upPayload.success) {

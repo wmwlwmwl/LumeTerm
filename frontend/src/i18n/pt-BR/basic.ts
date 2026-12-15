@@ -2196,4 +2196,6 @@ export default {
   "项目已存在，请换一个名称": "Project already exists; choose another name",
   "项目详情": "Project Details",
   "驱动程序": "Driver",
+  "网络正在被容器使用，请先移除关联容器后再删除": "Esta rede está em uso por contêineres. Remova os contêineres associados antes de excluí-la.",
+  "没有可检查的镜像": "Nenhuma imagem disponível para verificar atualizações.",
 } satisfies I18nDict;

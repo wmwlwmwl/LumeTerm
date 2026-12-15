@@ -2,21 +2,11 @@ import { Ellipsis, Layers, Play, Square } from 'lucide-react';
 import { useState } from 'react';
 import { t } from '../../../i18n.ts';
 import { ContextMenu, type MenuItem } from '../../ui';
+import { dockerComposeState, type DockerComposeState } from './dockerComposeState.ts';
 import { formatDockerTime, isManagedDockerCompose, type DockerComposeRow, type DockerContainerRow } from './dockerTypes.ts';
 
-export type DockerComposeState = 'running' | 'partial' | 'stopped' | 'unbuilt';
-
-export function dockerComposeState(containers: DockerContainerRow[], rawStatus?: string): DockerComposeState {
-  const total = containers.length;
-  const running = containers.filter((row) => String(row.State || '').toLowerCase() === 'running').length;
-  if (total === 0) {
-    const status = String(rawStatus || '').toLowerCase();
-    return status.includes('exited') || status.includes('stopped') ? 'stopped' : 'unbuilt';
-  }
-  if (running === 0) return 'stopped';
-  if (running < total) return 'partial';
-  return 'running';
-}
+export { dockerComposeState };
+export type { DockerComposeState };
 
 export function dockerComposeStateLabel(state: DockerComposeState): string {
   switch (state) {
@@ -26,6 +16,8 @@ export function dockerComposeStateLabel(state: DockerComposeState): string {
       return t('部分运行');
     case 'stopped':
       return t('已停止');
+    case 'unknown':
+      return t('加载失败');
     default:
       return t('未构建');
   }
@@ -39,6 +31,8 @@ function composeBadgeClass(state: DockerComposeState): string {
       return 'docker-badge docker-badge-danger';
     case 'stopped':
       return 'docker-badge docker-badge-warning';
+    case 'unknown':
+      return 'docker-badge docker-badge-danger';
     default:
       return 'docker-badge';
   }
@@ -52,6 +46,8 @@ export function shortDockerPath(value?: string): string {
 export interface DockerComposeCardProps {
   row: DockerComposeRow;
   containers: DockerContainerRow[];
+  containersKnown?: boolean;
+  containersLoading?: boolean;
   busy: boolean;
   onOpen: () => void;
   onStart: () => void;
@@ -64,6 +60,8 @@ export interface DockerComposeCardProps {
 export default function DockerComposeCard({
   row,
   containers,
+  containersKnown = true,
+  containersLoading = false,
   busy,
   onOpen,
   onStart,
@@ -74,19 +72,20 @@ export default function DockerComposeCard({
 }: DockerComposeCardProps) {
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const name = String(row.Name || '');
-  const state = dockerComposeState(containers, row.Status);
+  const state = dockerComposeState(containers, row.Status, containersKnown);
+  const loadingContainers = containersLoading && !containersKnown;
   const running = state === 'running' || state === 'partial';
   const managed = isManagedDockerCompose(row);
   const canOperate = managed || Boolean(row.Path);
   const dotClass = state === 'running' ? 'running' : state === 'partial' ? 'danger' : state === 'stopped' ? 'paused' : 'idle';
 
   const menuItems: MenuItem[] = [
-    { label: t('详情'), onSelect: onOpen },
-    { label: t('编辑 YAML'), onSelect: onEdit },
-    { label: t('强制拉取并启动'), onSelect: onForcePull, disabled: !canOperate },
+    { label: t('详情'), onSelect: onOpen, disabled: busy },
+    { label: t('编辑 YAML'), onSelect: onEdit, disabled: busy },
+    { label: t('强制拉取并启动'), onSelect: onForcePull, disabled: busy || !canOperate || state === 'unknown' },
     'separator',
-    ...(running ? [{ label: t('停止'), danger: true, onSelect: onStop, disabled: !canOperate }] : []),
-    { label: t('删除'), danger: true, onSelect: onDelete, disabled: !canOperate },
+    ...(running ? [{ label: t('停止'), danger: true, onSelect: onStop, disabled: busy || !canOperate }] : []),
+    { label: t('删除'), danger: true, onSelect: onDelete, disabled: busy || !canOperate || state === 'unknown' },
   ];
 
   return (
@@ -95,13 +94,13 @@ export default function DockerComposeCard({
         className="docker-container-card docker-compose-card"
         role="button"
         tabIndex={0}
-        onClick={onOpen}
+        onClick={() => { if (!busy) onOpen(); }}
         onKeyDown={(event) => {
           // 只处理卡片自身获得焦点时的按键，子按钮的 Enter/Space 不再冒泡触发详情。
           if (event.target !== event.currentTarget) return;
           if (event.key === 'Enter' || event.key === ' ') {
             event.preventDefault();
-            onOpen();
+            if (!busy) onOpen();
           }
         }}
       >
@@ -112,7 +111,9 @@ export default function DockerComposeCard({
       <div className="docker-container-body">
         <div className="docker-container-head">
           <strong className="docker-container-name" title={name}>{name}</strong>
-          <span className={composeBadgeClass(state)}>{dockerComposeStateLabel(state)}</span>
+          <span className={loadingContainers ? 'docker-badge' : composeBadgeClass(state)}>
+            {loadingContainers ? t('加载中...') : dockerComposeStateLabel(state)}
+          </span>
           {!managed ? <span className="docker-badge">{t('外部项目')}</span> : null}
         </div>
         <div className="docker-container-meta">
@@ -127,7 +128,7 @@ export default function DockerComposeCard({
           className={`docker-icon-btn${running ? ' docker-icon-btn-danger' : ' docker-icon-btn-success'}`}
           title={running ? t('停止') : t('启动')}
           aria-label={running ? t('停止') : t('启动')}
-          disabled={busy || !canOperate}
+          disabled={busy || !canOperate || state === 'unknown'}
           onClick={running ? onStop : onStart}
         >
           {running ? <Square size={13} /> : <Play size={13} />}
@@ -139,6 +140,7 @@ export default function DockerComposeCard({
           aria-label={t('更多操作')}
           aria-haspopup="menu"
           aria-expanded={Boolean(menu)}
+          disabled={busy}
           onClick={(event) => {
             const rect = event.currentTarget.getBoundingClientRect();
             setMenu({ x: rect.right - 8, y: rect.bottom + 4 });

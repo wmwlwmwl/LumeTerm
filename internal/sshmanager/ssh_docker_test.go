@@ -227,7 +227,6 @@ func TestBuildDockerComposeItemsSameNameExternal(t *testing.T) {
 
 func TestIsManagedComposeDir(t *testing.T) {
 	managed := []string{
-		"",
 		"$HOME/.lumeterm/docker/compose/blog",
 		"~/.lumeterm/docker/compose/blog/",
 		"$HOME/.lumeterm/docker/compose/a/b",
@@ -238,6 +237,7 @@ func TestIsManagedComposeDir(t *testing.T) {
 		}
 	}
 	notManaged := []string{
+		"",
 		"$HOME/.lumeterm/docker/compose",
 		"~/.lumeterm/docker/compose",
 		"$HOME/.lumeterm/docker/compose-evil",
@@ -323,7 +323,7 @@ func TestParseSystemdEnvironment(t *testing.T) {
 }
 
 func TestParseDockerUnitInfo(t *testing.T) {
-	fragment, dropIns, environment := parseDockerUnitInfo("FragmentPath=/lib/systemd/system/docker.service\nDropInPaths=/etc/systemd/system/docker.service.d/proxy.conf /etc/systemd/system/docker.service.d/99-lumeterm-proxy.conf\nEnvironment=HTTP_PROXY=http://a:1\n")
+	fragment, dropIns, environment, environmentFiles := parseDockerUnitInfo("FragmentPath=/lib/systemd/system/docker.service\nDropInPaths=/etc/systemd/system/docker.service.d/proxy.conf /etc/systemd/system/docker.service.d/99-lumeterm-proxy.conf\nEnvironment=HTTP_PROXY=http://a:1\nEnvironmentFiles=/etc/default/docker (ignore_errors=no)\n")
 	if fragment != "/lib/systemd/system/docker.service" {
 		t.Fatalf("fragment = %q", fragment)
 	}
@@ -332,6 +332,9 @@ func TestParseDockerUnitInfo(t *testing.T) {
 	}
 	if environment != "HTTP_PROXY=http://a:1" {
 		t.Fatalf("environment = %q", environment)
+	}
+	if len(environmentFiles) != 1 || environmentFiles[0] != "/etc/default/docker" {
+		t.Fatalf("environmentFiles = %#v", environmentFiles)
 	}
 }
 
@@ -435,6 +438,8 @@ func TestDockerErrorCode(t *testing.T) {
 		{"", errors.New("exec: \"docker\": executable file not found in $PATH"), ""},
 		{"", errors.New("/bin/sh: docker: not found"), "DOCKER_UNAVAILABLE"},
 		{"", errors.New("docker: 'compose' is not a docker command"), "DOCKER_COMPOSE_UNAVAILABLE"},
+		{"", errors.New("Error response from daemon: error while removing network: network demo id 123 has active endpoints"), "DOCKER_NETWORK_IN_USE"},
+		{"", errors.New("Error response from daemon: network demo is in use"), "DOCKER_NETWORK_IN_USE"},
 		{"unknown flag", nil, ""},
 	}
 	for _, tc := range cases {
