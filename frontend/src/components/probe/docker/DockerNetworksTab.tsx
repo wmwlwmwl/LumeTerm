@@ -157,7 +157,12 @@ export default function DockerNetworksTab({ sessionId }: { sessionId: string }) 
             const key = String(row.Id || row.Name || '');
             const isOpen = expanded.has(key);
             const names = networkContainerNames(row);
+            const containerCount = Object.keys(row.Containers || {}).length;
             const canDelete = !BUILTIN_NETWORKS.has(String(row.Name || ''));
+            const inUse = containerCount > 0;
+            const deleteHint = inUse
+              ? t('网络正在被容器使用，请先移除关联容器后再删除')
+              : t('删除网络');
             return (
               <div className={`docker-network-row${isOpen ? ' open' : ''}`} key={key}>
                 <div
@@ -176,16 +181,22 @@ export default function DockerNetworksTab({ sessionId }: { sessionId: string }) 
                   <ChevronRight size={14} className={`docker-network-chevron${isOpen ? ' open' : ''}`} />
                   <span className="docker-network-name" title={String(row.Name || '')}>{row.Name || '-'}</span>
                   <span className="docker-network-driver">{row.Driver || '-'}</span>
-                  <span className="docker-network-count">{names.length}</span>
+                  <span className="docker-network-count">{containerCount}</span>
                   <span className="docker-network-actions" onClick={(event) => event.stopPropagation()}>
                     {canDelete ? (
                       <button
                         type="button"
                         className="docker-icon-btn docker-icon-btn-danger"
-                        title={t('删除网络')}
-                        aria-label={t('删除网络')}
+                        title={deleteHint}
+                        aria-label={deleteHint}
                         disabled={busy}
-                        onClick={() => void run('network.remove', { id: row.Id }, t('确定删除网络 {name} 吗？', { name: row.Name || '' }))}
+                        onClick={() => {
+                          if (inUse) {
+                            void alertDockerError(deleteHint);
+                            return;
+                          }
+                          void run('network.remove', { id: row.Id }, t('确定删除网络 {name} 吗？', { name: row.Name || '' }));
+                        }}
                       >
                         <Trash2 size={13} />
                       </button>

@@ -438,6 +438,8 @@ func TestDockerErrorCode(t *testing.T) {
 		{"", errors.New("exec: \"docker\": executable file not found in $PATH"), ""},
 		{"", errors.New("/bin/sh: docker: not found"), "DOCKER_UNAVAILABLE"},
 		{"", errors.New("docker: 'compose' is not a docker command"), "DOCKER_COMPOSE_UNAVAILABLE"},
+		{"", errors.New("Error response from daemon: error while removing network: network demo id 123 has active endpoints"), "DOCKER_NETWORK_IN_USE"},
+		{"", errors.New("Error response from daemon: network demo is in use"), "DOCKER_NETWORK_IN_USE"},
 		{"unknown flag", nil, ""},
 	}
 	for _, tc := range cases {

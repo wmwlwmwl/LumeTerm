@@ -522,6 +522,9 @@ func dockerErrorCode(output string, err error) string {
 		strings.Contains(message, "docker-compose: not found") ||
 		strings.Contains(message, "docker-compose: command not found"):
 		return "DOCKER_COMPOSE_UNAVAILABLE"
+	case strings.Contains(message, "has active endpoints") ||
+		(strings.Contains(message, "network") && strings.Contains(message, "is in use")):
+		return "DOCKER_NETWORK_IN_USE"
 	}
 	return ""
 }
