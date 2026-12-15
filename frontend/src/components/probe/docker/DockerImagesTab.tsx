@@ -40,14 +40,14 @@ export default function DockerImagesTab({ sessionId }: { sessionId: string }) {
   }, [rows, query]);
 
   const currentRefs = useMemo(() => new Set(rows.map((row) => dockerImageRef(row))), [rows]);
-  const currentRefsRef = useRef(currentRefs);
-  currentRefsRef.current = currentRefs;
   const checkableRefs = useMemo(
     () => rows
       .filter((row) => row.Repository && row.Repository !== '<none>' && row.Tag && row.Tag !== '<none>')
       .map((row) => dockerImageRef(row)),
     [rows],
   );
+  const checkableRefsRef = useRef(checkableRefs);
+  checkableRefsRef.current = checkableRefs;
   const outdatedCount = Object.entries(updates).filter(([ref, status]) => status === 'update' && currentRefs.has(ref)).length;
   const clearUpdateMarkers = () => {
     setUpdates({});
@@ -71,8 +71,12 @@ export default function DockerImagesTab({ sessionId }: { sessionId: string }) {
   };
 
   const checkUpdates = async () => {
-    if (checkableRefs.length === 0) {
+    if (rows.length === 0) {
       await alertDockerError(t('镜像列表为空'));
+      return;
+    }
+    if (checkableRefs.length === 0) {
+      await alertDockerError(t('没有可检查的镜像'));
       return;
     }
     setBusy(true);
@@ -98,9 +102,8 @@ export default function DockerImagesTab({ sessionId }: { sessionId: string }) {
     }
     // 成功时即使结果为空也要清掉上一轮标记，避免残留计数。
     setUpdates(next);
-    const values = Object.entries(next)
-      .filter(([ref]) => currentRefsRef.current.has(ref))
-      .map(([, status]) => status);
+    const values = Array.from(new Set(checkableRefsRef.current))
+      .map((ref) => (Object.prototype.hasOwnProperty.call(next, ref) ? next[ref] : 'unknown'));
     const outdated = values.filter((status) => status === 'update').length;
     const unknown = values.filter((status) => status === 'unknown').length;
     setUpdateSummary(

@@ -33,24 +33,43 @@ func dockerComposeNameLockExpr(name string) string {
 func dockerComposeNameLockScript(name string, token string) string {
 	lockExpr := dockerComposeNameLockExpr(name)
 	tokenExpr := shellQuotePath(token)
+	// 陈旧锁回收、获取和释放共用同一个 flock 守卫，避免清锁时误删其他请求
+	// 刚获取的锁。没有 flock 的环境只保留 mkdir 原子互斥，不按时间清锁。
 	return `mkdir -p "` + dockerComposeNameLockRoot + `" || { echo '创建项目锁目录失败' >&2; exit 1; }
 lock=` + lockExpr + `
-if mkdir "$lock" 2>/dev/null; then printf '%s' ` + tokenExpr + ` > "$lock/token" || { rm -rf "$lock"; exit 1; }; exit 0; fi
-now=$(date +%s)
-age=$(stat -c %Y "$lock" 2>/dev/null || stat -f %m "$lock" 2>/dev/null || echo 0)
-if [ -n "$age" ] && [ "$age" -gt 0 ] && [ $((now - age)) -gt 3600 ]; then rm -rf "$lock"; fi
-if mkdir "$lock" 2>/dev/null; then printf '%s' ` + tokenExpr + ` > "$lock/token" || { rm -rf "$lock"; exit 1; }; exit 0; fi
+guard="$lock.guard"
+if command -v flock >/dev/null 2>&1; then
+  exec 9>"$guard" || { echo '打开项目锁守卫失败' >&2; exit 1; }
+  if ! flock -w 10 9; then echo '__LUMETERM_NAME_LOCKED__' >&2; exit 1; fi
+  if [ -d "$lock" ]; then
+    now=$(date +%s)
+    age=$(stat -c %Y "$lock" 2>/dev/null || stat -f %m "$lock" 2>/dev/null || echo "")
+    if [ -n "$age" ] && [ "$age" -gt 0 ] && [ $((now - age)) -gt 3600 ]; then
+      rm -rf "$lock" || { echo '清理陈旧项目锁失败' >&2; exit 1; }
+    fi
+  fi
+fi
+if mkdir "$lock" 2>/dev/null; then
+  printf '%s' ` + tokenExpr + ` > "$lock/token" || { rm -rf "$lock"; exit 1; }
+  exit 0
+fi
 echo '__LUMETERM_NAME_LOCKED__' >&2
 exit 1`
 }
 
 func dockerComposeNameLockReleaseScript(name string, token string) string {
-	return `lock=` + dockerComposeNameLockExpr(name) + `; if [ "$(cat "$lock/token" 2>/dev/null)" = ` + shellQuotePath(token) + ` ]; then rm -rf "$lock"; fi`
+	return `lock=` + dockerComposeNameLockExpr(name) + `
+guard="$lock.guard"
+if command -v flock >/dev/null 2>&1; then
+  exec 9>"$guard" 2>/dev/null || exit 0
+  flock -w 10 9 || exit 0
+fi
+if [ "$(cat "$lock/token" 2>/dev/null)" = ` + shellQuotePath(token) + ` ]; then rm -rf "$lock"; fi`
 }
 
 // acquireDockerComposeNameLock 先在远端原子占用项目名，避免两个不同目录的
 // createOnly 请求同时通过名称检查、随后互相覆盖项目记录。锁目录内含本次
-// 请求的随机令牌，超时只用于清理异常中断留下的陈旧锁。
+// 请求的随机令牌；远端有 flock 时才会在互斥守卫内回收超时的陈旧锁。
 func (m *SSHManager) acquireDockerComposeNameLock(sessionID string, name string) (func(), error) {
 	tokenBytes := make([]byte, 16)
 	if _, err := rand.Read(tokenBytes); err != nil {

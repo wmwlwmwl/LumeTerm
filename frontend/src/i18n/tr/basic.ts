@@ -2197,4 +2197,5 @@ export default {
   "项目详情": "Project Details",
   "驱动程序": "Driver",
   "网络正在被容器使用，请先移除关联容器后再删除": "Bu ağ kapsayıcılar tarafından kullanılıyor. Silmeden önce bağlı kapsayıcıları kaldırın.",
+  "没有可检查的镜像": "Güncellemeleri denetlemek için kullanılabilir görüntü yok.",
 } satisfies I18nDict;

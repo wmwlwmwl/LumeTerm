@@ -878,14 +878,14 @@ func TestParseDockerImageHealthcheckOutput(t *testing.T) {
 	}
 }
 
-func TestDockerMajorVersionAtLeast(t *testing.T) {
-	if !dockerMajorVersionAtLeast("23.0.0", 23) || !dockerMajorVersionAtLeast("24.0.7+dfsg1", 23) ||
-		!dockerMajorVersionAtLeast("v23.0.1", 23) || !dockerMajorVersionAtLeast("23", 23) {
-		t.Fatal("supported Docker versions were rejected")
+func TestDockerAPIVersionAtLeast(t *testing.T) {
+	if !dockerAPIVersionAtLeast("1.42", 1, 42) || !dockerAPIVersionAtLeast("1.47", 1, 42) ||
+		!dockerAPIVersionAtLeast("v1.44", 1, 42) || !dockerAPIVersionAtLeast("2.0", 1, 42) {
+		t.Fatal("supported Docker API versions were rejected")
 	}
-	for _, version := range []string{"22.06.1", "", "dev", "v", "docker"} {
-		if dockerMajorVersionAtLeast(version, 23) {
-			t.Fatalf("unsupported version %q was accepted", version)
+	for _, version := range []string{"1.41", "1.9", "0.42", "", "dev", "v1", "docker"} {
+		if dockerAPIVersionAtLeast(version, 1, 42) {
+			t.Fatalf("unsupported API version %q was accepted", version)
 		}
 	}
 }
@@ -924,11 +924,13 @@ func TestDockerRemoteFileGuardsAndNameLockScripts(t *testing.T) {
 		}
 	}
 	lock := dockerComposeNameLockScript("demo", "token-123")
-	if !strings.Contains(lock, "mkdir \"$lock\"") || !strings.Contains(lock, "3600") || !strings.Contains(lock, "token-123") {
-		t.Fatalf("name lock script missing atomic reservation or token: %s", lock)
+	for _, want := range []string{"flock -w 10 9", `guard="$lock.guard"`, "mkdir \"$lock\"", "3600", "token-123"} {
+		if !strings.Contains(lock, want) {
+			t.Fatalf("name lock script missing %q: %s", want, lock)
+		}
 	}
 	release := dockerComposeNameLockReleaseScript("demo", "token-123")
-	if !strings.Contains(release, ".locks/demo") || !strings.Contains(release, "$lock/token") || !strings.Contains(release, "token-123") {
+	if !strings.Contains(release, ".locks/demo") || !strings.Contains(release, "$lock/token") || !strings.Contains(release, "token-123") || !strings.Contains(release, "flock -w 10 9") {
 		t.Fatalf("name lock release script missing token guard: %s", release)
 	}
 }

@@ -28,6 +28,22 @@ function emptyNetworkEndpoint(): DockerNetworkEndpointValues {
   return { staticIP: '', staticIPv6: '', networkAliases: [] };
 }
 
+function emptyNetworkEndpointMap(): Record<string, DockerNetworkEndpointValues> {
+  return Object.create(null) as Record<string, DockerNetworkEndpointValues>;
+}
+
+function networkEndpointFor(endpoints: Record<string, DockerNetworkEndpointValues>, name: string): DockerNetworkEndpointValues {
+  return Object.prototype.hasOwnProperty.call(endpoints, name) ? endpoints[name] : emptyNetworkEndpoint();
+}
+
+function cloneNetworkEndpointMap(endpoints: Record<string, DockerNetworkEndpointValues>): Record<string, DockerNetworkEndpointValues> {
+  const next = emptyNetworkEndpointMap();
+  Object.keys(endpoints).forEach((name) => {
+    next[name] = endpoints[name];
+  });
+  return next;
+}
+
 function quoteCommandArg(value: string): string {
   // 空参数必须显式写成 ""，否则回填再拆分时会被丢掉。
   if (value === '') return '""';
@@ -42,7 +58,7 @@ function networkEndpointsFromInspect(
   const networks = (info.NetworkSettings as Record<string, unknown> | undefined)?.Networks as
     Record<string, Record<string, unknown>> | undefined || {};
   const shortContainerId = containerId.slice(0, 12);
-  const endpoints: Record<string, DockerNetworkEndpointValues> = {};
+  const endpoints = emptyNetworkEndpointMap();
   Object.entries(networks).forEach(([networkName, rawEndpoint]) => {
     const endpoint = rawEndpoint || {};
     const ipam = (endpoint.IPAMConfig || {}) as Record<string, unknown>;
@@ -79,7 +95,7 @@ function formStateFromInspect(info: Record<string, unknown>): {
     : (hostNetworkMode && Object.prototype.hasOwnProperty.call(networks, hostNetworkMode)
       ? hostNetworkMode
       : Object.keys(networks)[0] || '');
-  const endpoint = endpoints[networkName] || emptyNetworkEndpoint();
+  const endpoint = networkEndpointFor(endpoints, networkName);
   const ports: DockerPortRow[] = [];
   const bindings = (host.PortBindings || {}) as Record<string, Array<Record<string, unknown>>>;
   Object.entries(bindings).forEach(([containerPort, list]) => {
@@ -179,7 +195,7 @@ export default function DockerContainerFormModal({
   const [dnsText, setDnsText] = useState('');
   const [extraHostsText, setExtraHostsText] = useState('');
   const [devicesText, setDevicesText] = useState('');
-  const [networkEndpoints, setNetworkEndpoints] = useState<Record<string, DockerNetworkEndpointValues>>({});
+  const [networkEndpoints, setNetworkEndpoints] = useState<Record<string, DockerNetworkEndpointValues>>(() => emptyNetworkEndpointMap());
   const [originalAutoRemove, setOriginalAutoRemove] = useState(false);
 
   const syncMultilineText = (next: DockerContainerSpec) => {
@@ -197,7 +213,7 @@ export default function DockerContainerFormModal({
     setSpec(initialSpec);
     syncMultilineText(initialSpec);
     setNetworks([]);
-    setNetworkEndpoints({});
+    setNetworkEndpoints(emptyNetworkEndpointMap());
     setOriginalAutoRemove(false);
     setLoadError('');
     setNetworkError('');
@@ -302,7 +318,7 @@ export default function DockerContainerFormModal({
   const sharedNetworkMode = spec.networkMode.startsWith('container:');
   const switchNetwork = (value: string) => {
     if (value === spec.network) return;
-    const nextEndpoints = { ...networkEndpoints };
+    const nextEndpoints = cloneNetworkEndpointMap(networkEndpoints);
     if (spec.network && !specialNetworkMode) {
       nextEndpoints[spec.network] = {
         staticIP: spec.staticIP,
@@ -310,7 +326,7 @@ export default function DockerContainerFormModal({
         networkAliases: spec.networkAliases,
       };
     }
-    const next = value ? nextEndpoints[value] || emptyNetworkEndpoint() : emptyNetworkEndpoint();
+    const next = value ? networkEndpointFor(nextEndpoints, value) : emptyNetworkEndpoint();
     setNetworkEndpoints(nextEndpoints);
     update({
       network: value,

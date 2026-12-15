@@ -1629,28 +1629,31 @@ func (m *SSHManager) dockerVolumeCreate(sessionID string, params map[string]inte
 	return m.runDockerAction(sessionID, args, dockerActionTimeout)
 }
 
-func dockerMajorVersionAtLeast(version string, minimum int) bool {
+func dockerAPIVersionAtLeast(version string, wantMajor int, wantMinor int) bool {
 	trimmed := strings.TrimPrefix(strings.TrimSpace(version), "v")
-	if trimmed == "" {
+	parts := strings.SplitN(trimmed, ".", 3)
+	if len(parts) < 2 {
 		return false
 	}
-	majorPart := trimmed
-	if end := strings.IndexAny(trimmed, ".-+ "); end >= 0 {
-		majorPart = trimmed[:end]
+	major, majorErr := strconv.Atoi(parts[0])
+	minor, minorErr := strconv.Atoi(parts[1])
+	if majorErr != nil || minorErr != nil {
+		return false
 	}
-	major, err := strconv.Atoi(majorPart)
-	return err == nil && major >= minimum
+	return major > wantMajor || (major == wantMajor && minor >= wantMinor)
 }
 
-// dockerVolumePrune 只清理匿名卷：Docker 23+ 的原生 prune 默认保留命名卷；
-// 更旧版本无法可靠区分匿名卷和命名卷，直接拒绝，避免按卷名猜测导致误删。
+// dockerVolumePrune 只清理匿名卷：Docker CLI 与 Engine 的实际 API 版本都达到
+// 1.42 时，原生 prune 才默认保留命名卷；旧客户端连接新服务端时 Moby 仍会按旧
+// API 语义删除命名卷，所以必须同时校验两端版本。
 func (m *SSHManager) dockerVolumePrune(sessionID string) map[string]interface{} {
-	versionOutput, versionErr := m.runDocker(sessionID, []string{"version", "--format", "{{.Server.Version}}"}, dockerListTimeout)
+	versionOutput, versionErr := m.runDocker(sessionID, []string{"version", "--format", "{{.Client.APIVersion}} {{.Server.APIVersion}}"}, dockerListTimeout)
 	if versionErr != nil {
 		return dockerResult(false, dockerErrorCode(versionOutput, versionErr), dockerErrorMessage(versionOutput, versionErr), isChannelOpenUnavailableError(versionErr))
 	}
-	if !dockerMajorVersionAtLeast(versionOutput, 23) {
-		return dockerFailure(fmt.Errorf("当前 Docker 版本不支持安全清理匿名卷，请升级 Docker 后重试"))
+	fields := strings.Fields(versionOutput)
+	if len(fields) != 2 || !dockerAPIVersionAtLeast(fields[0], 1, 42) || !dockerAPIVersionAtLeast(fields[1], 1, 42) {
+		return dockerFailure(fmt.Errorf("当前 Docker 客户端或服务端 API 版本不支持安全清理匿名卷，请升级 Docker 后重试"))
 	}
 	return m.runDockerAction(sessionID, []string{"volume", "prune", "-f"}, dockerPruneTimeout)
 }

@@ -2197,4 +2197,5 @@ export default {
   "项目详情": "Project Details",
   "驱动程序": "Driver",
   "网络正在被容器使用，请先移除关联容器后再删除": "Această rețea este folosită de containere. Deconectează containerele asociate înainte de a o șterge.",
+  "没有可检查的镜像": "Nu există imagini disponibile pentru verificarea actualizărilor.",
 } satisfies I18nDict;

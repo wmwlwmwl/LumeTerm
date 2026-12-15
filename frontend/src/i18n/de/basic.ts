@@ -2197,4 +2197,5 @@ export default {
   "项目详情": "Project Details",
   "驱动程序": "Driver",
   "网络正在被容器使用，请先移除关联容器后再删除": "Dieses Netzwerk wird von Containern verwendet. Entfernen Sie die zugeordneten Container, bevor Sie es löschen.",
+  "没有可检查的镜像": "Keine Images zur Überprüfung auf Aktualisierungen verfügbar.",
 } satisfies I18nDict;
