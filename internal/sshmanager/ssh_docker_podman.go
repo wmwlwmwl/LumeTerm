@@ -4,9 +4,12 @@ import (
 	"fmt"
 	"math"
 	"net"
+	"path"
 	"sort"
 	"strconv"
 	"strings"
+
+	"go.yaml.in/yaml/v3"
 )
 
 // Podman 的多个列表命令提供的是 JSON 数组与 snake_case/lowercase 字段，
@@ -436,7 +439,7 @@ func podmanComposeStatusFromContainers(output string) map[string]map[string]inte
 					if !strings.HasPrefix(workingDir, "/") {
 						continue
 					}
-					file = strings.TrimRight(workingDir, "/") + "/" + file
+					file = podmanComposeConfigPath(workingDir, file)
 				}
 				files = append(files, file)
 			}
@@ -456,6 +459,60 @@ func podmanComposeStatusFromContainers(output string) map[string]map[string]inte
 		}
 	}
 	return result
+}
+
+// podmanComposeConfigPath 还原 config_files 标签中的相对路径。
+// podman-compose 1.0.6 记录的是调用命令行时传入的原始 -f 值：应用自身
+// 总是在项目目录内执行，此时相对 working_dir 拼接；用户手工在父目录执行
+// `podman-compose -f sub/compose.yaml` 时，相对路径则相对于 working_dir 的父目录。
+func podmanComposeConfigPath(workingDir string, file string) string {
+	if strings.HasPrefix(file, "/") {
+		return file
+	}
+	workingDir = strings.TrimRight(workingDir, "/")
+	if !strings.HasPrefix(workingDir, "/") {
+		return ""
+	}
+	if first, _, nested := strings.Cut(file, "/"); nested && first == path.Base(workingDir) {
+		return path.Join(path.Dir(workingDir), file)
+	}
+	return path.Join(workingDir, file)
+}
+
+type podmanComposeServiceConfig struct {
+	Image string `yaml:"image"`
+}
+
+type podmanComposeConfig struct {
+	Services map[string]podmanComposeServiceConfig `yaml:"services"`
+}
+
+// podmanComposeImagesFromConfig 从 `podman-compose config` 输出的合并 YAML
+// 中提取需要拉取的镜像。podman-compose 1.x 的 pull 不检查底层 podman pull
+// 的退出码，因此强制拉取必须由后端逐个执行 podman pull 并严格判错。
+func podmanComposeImagesFromConfig(output string) ([]string, error) {
+	var config podmanComposeConfig
+	if err := yaml.Unmarshal([]byte(output), &config); err != nil {
+		return nil, fmt.Errorf("解析 Compose 配置失败: %w", err)
+	}
+	if len(config.Services) == 0 {
+		return nil, fmt.Errorf("Compose 配置中没有可识别的服务")
+	}
+	seen := make(map[string]struct{})
+	images := make([]string, 0, len(config.Services))
+	for _, service := range config.Services {
+		image := strings.TrimSpace(service.Image)
+		if image == "" {
+			continue
+		}
+		if _, exists := seen[image]; exists {
+			continue
+		}
+		seen[image] = struct{}{}
+		images = append(images, image)
+	}
+	sort.Strings(images)
+	return images, nil
 }
 
 // podmanNetworkContainers 从 `podman ps -a --format json` 的 Networks 字段

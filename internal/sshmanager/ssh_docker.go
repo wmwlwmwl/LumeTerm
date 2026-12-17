@@ -1977,6 +1977,17 @@ func (m *SSHManager) dockerComposeSave(sessionID string, params map[string]inter
 				}
 			}
 		}
+		if engine.Kind == containerEnginePodman {
+			// podman-compose 没有 `ls`（或其输出不可解析）时，继续用容器标签
+			// 检查外部同名项目，避免创建出同名项目到不同目录。
+			if output, psErr := m.runDocker(sessionID, []string{"ps", "-a", "--format", "json"}, dockerListTimeout); psErr == nil {
+				for existing := range podmanComposeStatusFromContainers(output) {
+					if existing == name {
+						return dockerFailure(fmt.Errorf("项目已存在，请换一个名称"))
+					}
+				}
+			}
+		}
 		scanOutput, scanErr := m.runDockerShell(sessionID, composeListDirectoriesCommand(), dockerListTimeout)
 		if scanErr != nil {
 			return dockerResult(false, dockerErrorCode(scanOutput, scanErr), "无法确认项目名是否已被占用: "+dockerErrorMessage(scanOutput, scanErr), isChannelOpenUnavailableError(scanErr))
@@ -2086,17 +2097,42 @@ func composeShellCommandForEngine(engine containerEngine, dirExpr string, name s
 	return "cd " + dirExpr + " && LC_ALL=C " + engine.composePrefix() + " -p " + shellQuotePath(name) + fileFlags + " " + action + extra
 }
 
-// composeForcePullPlan 返回强制拉取所需的 pull/up 附加参数。
+// composeForcePullPlan 返回强制拉取所需的前置 pull 及 up 附加参数。
 // podman-compose 1.x 的 up 不支持 --pull always，且 pull 默认跳过本地已有镜像，
-// 因此必须拆成 pull --force-local 后再 up -d；Docker Compose provider 保持原路径。
-func composeForcePullPlan(engine containerEngine, forcePull bool) (pullExtra string, upExtra string) {
+// 且不向上传递 pull 失败；旧版 docker-compose v1 也没有 up --pull，但 pull
+// 本身就强制拉取并正确返回错误；Docker Compose v2 保持 up --pull always。
+func composeForcePullPlan(engine containerEngine, forcePull bool) (pullNeeded bool, upExtra string) {
 	if !forcePull {
-		return "", ""
+		return false, ""
 	}
-	if engine.Kind == containerEnginePodman && engine.composeUsesPodmanCompose() {
-		return " --force-local", ""
+	if engine.Kind == containerEnginePodman && (engine.composeUsesPodmanCompose() || engine.ComposeKind == containerComposePodmanWrapperLegacy) {
+		return true, ""
 	}
-	return "", " --pull always"
+	return false, " --pull always"
+}
+
+// pullPodmanComposeImages 通过配置展开得到真实镜像引用，再逐个执行
+// podman pull，任何一个拉取失败都会中止，不会继续执行 up。
+func (m *SSHManager) pullPodmanComposeImages(sessionID string, engine containerEngine, dirExpr string, name string, fileFlags string) (string, error) {
+	configOutput, configErr := m.runDockerShell(sessionID, composeShellCommandForEngine(engine, dirExpr, name, "config", "", fileFlags), dockerListTimeout)
+	if configErr != nil {
+		return configOutput, configErr
+	}
+	images, parseErr := podmanComposeImagesFromConfig(configOutput)
+	if parseErr != nil {
+		return configOutput, parseErr
+	}
+	outputs := make([]string, 0, len(images))
+	for _, image := range images {
+		output, pullErr := m.runDocker(sessionID, []string{"pull", image}, dockerComposeTimeout)
+		if pullErr != nil {
+			return output, pullErr
+		}
+		if trimmed := strings.TrimSpace(output); trimmed != "" {
+			outputs = append(outputs, trimmed)
+		}
+	}
+	return strings.Join(outputs, "\n"), nil
 }
 
 func (m *SSHManager) dockerComposeUp(sessionID string, params map[string]interface{}) map[string]interface{} {
@@ -2116,14 +2152,18 @@ func (m *SSHManager) dockerComposeUp(sessionID string, params map[string]interfa
 	if engineErr != nil {
 		return dockerFailure(engineErr)
 	}
-	pullExtra, upExtra := composeForcePullPlan(engine, dockerParamBool(params, "forcePull"))
+	pullNeeded, upExtra := composeForcePullPlan(engine, dockerParamBool(params, "forcePull"))
 	pullOutput := ""
-	if pullExtra != "" {
+	if pullNeeded {
 		// 拉取失败时不继续启动，保持“强制拉取并启动”的语义。
 		var pullErr error
-		pullOutput, pullErr = m.runDockerShell(sessionID, composeShellCommandForEngine(engine, dirExpr, name, "pull", pullExtra, fileFlags), dockerComposeTimeout)
+		if engine.Kind == containerEnginePodman && engine.composeUsesPodmanCompose() {
+			pullOutput, pullErr = m.pullPodmanComposeImages(sessionID, engine, dirExpr, name, fileFlags)
+		} else {
+			pullOutput, pullErr = m.runDockerShell(sessionID, composeShellCommandForEngine(engine, dirExpr, name, "pull", "", fileFlags), dockerComposeTimeout)
+		}
 		if pullErr != nil {
-			return dockerResult(false, dockerErrorCode(pullOutput, pullErr), dockerErrorMessage(pullOutput, pullErr), isChannelOpenUnavailableError(pullErr))
+			return dockerResult(false, dockerErrorCode(pullOutput, pullErr), "强制拉取镜像失败\n"+dockerErrorMessage(pullOutput, pullErr), isChannelOpenUnavailableError(pullErr))
 		}
 	}
 	command := composeShellCommandForEngine(engine, dirExpr, name, "up", " -d"+upExtra, fileFlags)

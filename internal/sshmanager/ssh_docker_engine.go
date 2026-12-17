@@ -15,6 +15,7 @@ const (
 	containerComposeDocker               = "docker-compose"
 	containerComposePodmanWrapper        = "podman-compose-wrapper"
 	containerComposePodmanWrapperPodman  = "podman-compose-wrapper-podman"
+	containerComposePodmanWrapperLegacy  = "podman-compose-wrapper-legacy"
 	containerComposePodmanStandalone     = "podman-compose"
 	containerRegistrySettingsUnsupported = "CONTAINER_REGISTRY_SETTINGS_UNSUPPORTED"
 	containerUpdateUnsupported           = "CONTAINER_UPDATE_UNSUPPORTED"
@@ -63,7 +64,7 @@ func (e containerEngine) command(args []string) string {
 
 func (e containerEngine) composePrefix() string {
 	switch e.ComposeKind {
-	case containerComposePodmanWrapper, containerComposePodmanWrapperPodman:
+	case containerComposePodmanWrapper, containerComposePodmanWrapperPodman, containerComposePodmanWrapperLegacy:
 		return "podman compose"
 	case containerComposePodmanStandalone:
 		return "podman-compose"
@@ -100,20 +101,22 @@ func buildContainerEngineCommand(binary string, args []string) string {
 // 先用 Docker 的 .ServerVersion 探测；失败时再用 Podman 的
 // .Version.Version/.Host.Arch 探测 docker 命令，用于识别 podman-docker
 // 兼容脚本并切到原生 podman CLI，避免用 Docker 格式操作 Podman。
-const containerEngineProbeScript = `docker_installed=0
+const containerEngineProbeScript = `probe_limit() {
+  if command -v timeout >/dev/null 2>&1; then timeout 5 "$@"; else "$@"; fi
+}
+docker_installed=0
 docker_ready=0
 docker_version=''
 docker_error=''
 docker_is_podman=0
 if command -v docker >/dev/null 2>&1; then
   docker_installed=1
-  docker_out=$(docker info --format '{{.ServerVersion}}' 2>/dev/null)
+  docker_out=$(probe_limit docker info --format '{{.ServerVersion}}' 2>/dev/null)
   if [ $? -eq 0 ]; then
     docker_version=$(printf '%s' "$docker_out" | head -n 1 | tr -d '\r\n')
     docker_ready=1
   else
-    docker_error=$(docker info --format '{{.ServerVersion}}' 2>&1 | tr '\r\n' '  ')
-    docker_out=$(docker info --format '{{.Version.Version}}|{{.Host.Arch}}' 2>/dev/null)
+    docker_out=$(probe_limit docker info --format '{{.Version.Version}}|{{.Host.Arch}}' 2>&1)
     if [ $? -eq 0 ] && [ -n "$docker_out" ]; then
       docker_is_podman=1
       docker_version=${docker_out%%|*}
@@ -121,7 +124,7 @@ if command -v docker >/dev/null 2>&1; then
       docker_ready=1
       docker_error=''
     else
-      docker_error=$(docker info --format '{{.Version.Version}}|{{.Host.Arch}}' 2>&1 | tr '\r\n' '  ')
+      docker_error=$(printf '%s' "$docker_out" | tr '\r\n' '  ')
     fi
   fi
 fi
@@ -131,12 +134,12 @@ podman_version=''
 podman_error=''
 if command -v podman >/dev/null 2>&1; then
   podman_installed=1
-  podman_out=$(podman info --format '{{.Version.Version}}' 2>/dev/null)
+  podman_out=$(probe_limit podman info --format '{{.Version.Version}}' 2>/dev/null)
   if [ $? -eq 0 ]; then
     podman_version=$(printf '%s' "$podman_out" | head -n 1 | tr -d '\r\n')
     podman_ready=1
   else
-    podman_error=$(podman info --format '{{.Version.Version}}' 2>&1 | tr '\r\n' '  ')
+    podman_error=$(probe_limit podman info --format '{{.Version.Version}}' 2>&1 | tr '\r\n' '  ')
   fi
 fi
 printf 'docker_installed=%s\ndocker_ready=%s\ndocker_version=%s\ndocker_error=%s\ndocker_is_podman=%s\npodman_installed=%s\npodman_ready=%s\npodman_version=%s\npodman_error=%s\n' "$docker_installed" "$docker_ready" "$docker_version" "$docker_error" "$docker_is_podman" "$podman_installed" "$podman_ready" "$podman_version" "$podman_error"`
@@ -250,16 +253,21 @@ func selectContainerEngineFromProbe(probe containerEngineProbe, preference strin
 
 func containerEngineComposeProbeScript(kind string) string {
 	if kind == containerEnginePodman {
-		return `provider=''
+		return `probe_limit() {
+  if command -v timeout >/dev/null 2>&1; then timeout 10 "$@"; else "$@"; fi
+}
+provider=''
 list_supported=0
 if command -v podman >/dev/null 2>&1; then
-  compose_version=$(podman compose version 2>/dev/null)
+  compose_version=$(probe_limit podman compose version 2>/dev/null)
   if [ $? -eq 0 ] && [ -n "$compose_version" ]; then
     provider='` + containerComposePodmanWrapper + `'
     case "$compose_version" in
       *"podman-compose version"*) provider='` + containerComposePodmanWrapperPodman + `' ;;
+      *"Docker Compose version"*) provider='` + containerComposePodmanWrapper + `' ;;
+      *"docker-compose version"*) provider='` + containerComposePodmanWrapperLegacy + `' ;;
     esac
-    if podman compose ls --help >/dev/null 2>&1; then
+    if probe_limit podman compose ls --help >/dev/null 2>&1; then
       list_supported=1
     fi
   elif command -v podman-compose >/dev/null 2>&1; then
@@ -268,9 +276,12 @@ if command -v podman >/dev/null 2>&1; then
 fi
 printf 'provider=%s\nlist_supported=%s\n' "$provider" "$list_supported"`
 	}
-	return `provider=''
+	return `probe_limit() {
+  if command -v timeout >/dev/null 2>&1; then timeout 10 "$@"; else "$@"; fi
+}
+provider=''
 list_supported=0
-if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; then
+if command -v docker >/dev/null 2>&1 && probe_limit docker compose version >/dev/null 2>&1; then
   provider='` + containerComposeDocker + `'
   list_supported=1
 fi
@@ -434,8 +445,15 @@ func (m *SSHManager) containerEngineInfo(sessionID string) map[string]interface{
 	engine, err := m.resolveContainerEngine(sessionID, true)
 	if err != nil {
 		result := dockerResult(false, dockerErrorCode("", err), dockerErrorMessage("", err), isChannelOpenUnavailableError(err))
-		preference, _, _ := m.containerEngines.state(sessionID)
+		preference, cached, hasCached := m.containerEngines.state(sessionID)
 		result["preference"] = preference
+		if hasCached {
+			// 保留上次已知引擎类型，避免探测暂时失败时前端把 Podman 错当成
+			// Docker 生成 docker exec 等命令；success=false 仍会展示不可用状态。
+			result["engine"] = cached.Kind
+			result["engineName"] = cached.displayName()
+			result["version"] = cached.Version
+		}
 		return result
 	}
 	preference, _, _ := m.containerEngines.state(sessionID)
@@ -448,6 +466,16 @@ func (m *SSHManager) selectContainerEngine(sessionID string, requested string) m
 	if err != nil {
 		return dockerFailure(err)
 	}
+	engine, probeErr := m.detectContainerEngine(sessionID, preference)
+	if probeErr != nil {
+		// 探测命令本身失败（例如 SSH 通道异常）时不提交新偏好，避免界面仍显示
+		// 旧选项而后端已悄悄切走。引擎不存在/不可用的探测结果仍按成功返回，
+		// 由前端展示 available=false 和具体 engineError。
+		return dockerResult(false, dockerErrorCode("", probeErr), dockerErrorMessage("", probeErr), isChannelOpenUnavailableError(probeErr))
+	}
 	m.containerEngines.setPreference(sessionID, preference)
-	return m.containerEngineInfo(sessionID)
+	if !m.containerEngines.cacheIfUnchanged(sessionID, preference, engine) {
+		return m.containerEngineInfo(sessionID)
+	}
+	return containerEngineInfoPayload(preference, engine)
 }

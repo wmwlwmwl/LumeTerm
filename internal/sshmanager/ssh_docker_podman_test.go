@@ -67,20 +67,53 @@ func TestContainerEngineComposeProbeParsing(t *testing.T) {
 	if dockerComposeProvider.composeUsesPodmanCompose() || dockerComposeProvider.composePrefix() != "podman compose" {
 		t.Fatalf("docker compose provider should keep --pull always path: %#v", dockerComposeProvider)
 	}
-	if pull, up := composeForcePullPlan(podmanComposeWrapper, true); pull != " --force-local" || up != "" {
-		t.Fatalf("podman-compose force pull plan = %q %q", pull, up)
+	if needed, up := composeForcePullPlan(podmanComposeWrapper, true); !needed || up != "" {
+		t.Fatalf("podman-compose force pull plan = %v %q", needed, up)
 	}
-	if pull, up := composeForcePullPlan(containerEngine{Kind: containerEnginePodman, ComposeKind: containerComposePodmanStandalone}, true); pull != " --force-local" || up != "" {
-		t.Fatalf("standalone podman-compose force pull plan = %q %q", pull, up)
+	if needed, up := composeForcePullPlan(containerEngine{Kind: containerEnginePodman, ComposeKind: containerComposePodmanStandalone}, true); !needed || up != "" {
+		t.Fatalf("standalone podman-compose force pull plan = %v %q", needed, up)
 	}
-	if pull, up := composeForcePullPlan(dockerComposeProvider, true); pull != "" || up != " --pull always" {
-		t.Fatalf("docker-compose provider force pull plan = %q %q", pull, up)
+	if needed, up := composeForcePullPlan(dockerComposeProvider, true); needed || up != " --pull always" {
+		t.Fatalf("docker-compose v2 provider force pull plan = %v %q", needed, up)
 	}
-	if pull, up := composeForcePullPlan(containerEngine{Kind: containerEngineDocker, ComposeKind: containerComposeDocker}, true); pull != "" || up != " --pull always" {
-		t.Fatalf("docker force pull plan changed = %q %q", pull, up)
+	if needed, up := composeForcePullPlan(containerEngine{Kind: containerEnginePodman, ComposeKind: containerComposePodmanWrapperLegacy}, true); !needed || up != "" {
+		t.Fatalf("legacy docker-compose provider force pull plan = %v %q", needed, up)
 	}
-	if pull, up := composeForcePullPlan(podmanComposeWrapper, false); pull != "" || up != "" {
-		t.Fatalf("non-force pull plan should be empty = %q %q", pull, up)
+	if needed, up := composeForcePullPlan(containerEngine{Kind: containerEngineDocker, ComposeKind: containerComposeDocker}, true); needed || up != " --pull always" {
+		t.Fatalf("docker force pull plan changed = %v %q", needed, up)
+	}
+	if needed, up := composeForcePullPlan(podmanComposeWrapper, false); needed || up != "" {
+		t.Fatalf("non-force pull plan should be empty = %v %q", needed, up)
+	}
+}
+
+func TestPodmanComposeImagesFromConfig(t *testing.T) {
+	config := `name: blog
+services:
+  web:
+    image: docker.io/library/nginx:1.25
+    ports:
+      - "8080:80"
+  worker:
+    image: docker.io/library/nginx:1.25
+  builder:
+    build: .
+  api:
+    image: registry.example.com/team/api:${TAG}
+`
+	images, err := podmanComposeImagesFromConfig(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"docker.io/library/nginx:1.25", "registry.example.com/team/api:${TAG}"}
+	if !reflect.DeepEqual(images, want) {
+		t.Fatalf("compose images = %#v, want %#v", images, want)
+	}
+	if _, err := podmanComposeImagesFromConfig("not: [valid"); err == nil {
+		t.Fatal("invalid YAML should fail")
+	}
+	if _, err := podmanComposeImagesFromConfig("services: {}\n"); err == nil {
+		t.Fatal("empty services should fail")
 	}
 }
 
@@ -254,7 +287,8 @@ func TestPodmanNetworkNormalizationAndUsage(t *testing.T) {
 func TestPodmanComposeStatusFromContainers(t *testing.T) {
 	raw := `[
 	  {"Id":"c1","State":"running","Names":["blog-web-1"],"Labels":{"com.docker.compose.project":"blog","com.docker.compose.project.working_dir":"/srv/blog","com.docker.compose.project.config_files":"compose.yaml"}},
-	  {"Id":"c2","State":"exited","Names":["ext-db-1"],"Labels":{"io.podman.compose.project":"ext","com.docker.compose.project":"ext","com.docker.compose.project.working_dir":"/opt/ext","com.docker.compose.project.config_files":"docker-compose.yml,extra.yml"}}
+	  {"Id":"c2","State":"exited","Names":["ext-db-1"],"Labels":{"io.podman.compose.project":"ext","com.docker.compose.project":"ext","com.docker.compose.project.working_dir":"/opt/ext","com.docker.compose.project.config_files":"docker-compose.yml,extra.yml"}},
+	  {"Id":"c3","State":"running","Names":["nested-web-1"],"Labels":{"com.docker.compose.project":"nested","com.docker.compose.project.working_dir":"/srv/parent/nested","com.docker.compose.project.config_files":"nested/compose.yaml"}}
 	]`
 	statuses := podmanComposeStatusFromContainers(raw)
 	if statuses["blog"]["Status"] != "running(1)" || statuses["blog"]["ConfigFiles"] != "/srv/blog/compose.yaml" {
@@ -263,8 +297,11 @@ func TestPodmanComposeStatusFromContainers(t *testing.T) {
 	if statuses["ext"]["Status"] != "exited(1)" || statuses["ext"]["ConfigFiles"] != "/opt/ext/docker-compose.yml,/opt/ext/extra.yml" {
 		t.Fatalf("external project status: %#v", statuses["ext"])
 	}
+	if statuses["nested"]["ConfigFiles"] != "/srv/parent/nested/compose.yaml" {
+		t.Fatalf("nested relative config path not resolved: %#v", statuses["nested"])
+	}
 	items := buildDockerComposeItems("blog\t1700000000\t/srv/blog\n", statuses)
-	if len(items) != 2 || items[0]["Status"] == "unknown" || items[1]["Name"] != "ext" || items[1]["Managed"] != false {
+	if len(items) != 3 || items[0]["Status"] == "unknown" || items[1]["Name"] != "ext" || items[1]["Managed"] != false || items[2]["Name"] != "nested" || items[2]["Path"] != "/srv/parent/nested" {
 		t.Fatalf("compose items: %#v", items)
 	}
 }

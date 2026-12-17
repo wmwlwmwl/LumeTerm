@@ -39,11 +39,12 @@
 
 - provider 支持 `compose ls --help` 时，优先使用 `compose ls -a --format json` 获取项目状态与外部项目。
 - 独立 `podman-compose`（如 1.0.6）没有 `ls` 子命令。此时会从容器上的 `com.docker.compose.project` / `io.podman.compose.project` 等标签还原项目和配置文件路径，同时保留本应用托管目录与自定义项目记录。
-- 强制拉取并启动会按 provider 处理：Docker Compose provider 使用 `up -d --pull always`；podman-compose 1.x 不支持该参数且 `pull` 默认跳过本地已有镜像，因此先执行 `pull --force-local`，成功后再执行 `up -d`。拉取失败时不会继续启动。
+- 强制拉取并启动会按 provider 处理：Docker Compose v2 使用 `up -d --pull always`；旧版 `docker-compose` v1 先执行 `pull` 再 `up -d`；podman-compose 1.x 的 `pull` 默认跳过本地已有镜像，而且不检查底层 `podman pull` 的退出码，因此本应用会先执行 `compose config` 展开服务镜像，再逐个执行 `podman pull` 并严格检查退出码，全部成功后才执行 `up -d`。任何一个镜像拉取失败都不会继续启动。
 
 ## 使用注意
 
 - **rootless Podman 按 SSH 登录用户隔离**：每个用户只能看到自己的 rootless 容器、镜像、卷和网络。rootful Podman 需要以有权限的账号（通常为 root）登录。
+- **短镜像名可能被 Podman 拒绝**：服务器开启 `short-name-mode="enforcing"` 时，`podman pull nginx` 这类未限定仓库的名称可能无法解析。镜像仓库页在 Podman 下会自动补全为 `docker.io/library/...`；手动拉取或创建容器时请使用带仓库的完整镜像名（如 `docker.io/library/nginx:latest`）。
 - **Docker 专属设置不写入 Podman 配置**：Podman 的镜像加速源与代理应直接在服务器上通过 `registries.conf`、`containers.conf` 或运行环境配置。界面中的镜像仓库搜索仍可使用，拉取时由服务器端 Podman 自己决定加速源与代理。
 - **编辑重建限制**：Podman 的 inspect 字段（例如 `Entrypoint` 的类型）与 Docker 并不完全一致，直接复用 Docker 的重建流程有静默改配置的风险。因此在补齐 Podman 专用的无损重建逻辑前，仅禁用“编辑”操作；新建、启停、删除、终端等不受影响。
 - **旧版 Podman 的列表与清理语义**：如果 `volume prune` 不认识 `anonymous=true` 过滤器，会返回错误并保持卷不变；升级 Podman 后即可只清理匿名卷。

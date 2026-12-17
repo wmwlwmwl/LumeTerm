@@ -160,7 +160,8 @@ export default function DockerNetworksTab({ sessionId, engine = 'docker' }: { se
             const isOpen = expanded.has(key);
             const names = networkContainerNames(row);
             const containerCount = Object.keys(row.Containers || {}).length;
-            const canDelete = !BUILTIN_NETWORKS.has(String(row.Name || ''));
+            const networkName = String(row.Name || '');
+            const canDelete = !BUILTIN_NETWORKS.has(networkName) && !(engine === 'podman' && networkName === 'podman');
             const inUse = containerCount > 0;
             const deleteHint = inUse
               ? t('网络正在被容器使用，请先移除关联容器后再删除')

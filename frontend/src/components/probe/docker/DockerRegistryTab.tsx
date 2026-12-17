@@ -5,6 +5,7 @@ import { Button, Modal } from '../../ui';
 import { alertDockerError } from './dockerDialog.ts';
 import { listPopularDockerHub, runDockerOperation, searchDockerHub } from './dockerApi.ts';
 import DockerLogo from './DockerLogo.tsx';
+import { dockerHubPullReference, type DockerEngineKind } from './dockerEngine.ts';
 import { dockerPayloadMessage, type DockerPayload } from './dockerTypes.ts';
 
 interface RegistryItem {
@@ -41,9 +42,11 @@ function formatCount(value: number): string {
 
 export default function DockerRegistryTab({
   sessionId,
+  engine = 'docker',
   addToast,
 }: {
   sessionId: string;
+  engine?: DockerEngineKind;
   addToast: (message: string | Error, type?: string, duration?: number) => number;
 }) {
   const [query, setQuery] = useState(() => registryCache?.query ?? '');
@@ -170,7 +173,7 @@ export default function DockerRegistryTab({
                 className="docker-icon-btn docker-icon-btn-success"
                 title={t('拉取镜像')}
                 aria-label={t('拉取镜像')}
-                onClick={() => { setPullRef(`${item.name}:latest`); setPullOpen(true); }}
+                onClick={() => { setPullRef(dockerHubPullReference(engine, item.name, item.fullName)); setPullOpen(true); }}
               >
                 <Download size={14} />
               </button>

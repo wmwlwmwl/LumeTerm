@@ -44,6 +44,7 @@ export default function DockerPage({
   const [engineBusy, setEngineBusy] = useState(false);
   const [engineRevision, setEngineRevision] = useState(0);
   const engineKindRef = useRef('');
+  const engineSeqRef = useRef(0);
 
   const applyEngineInfo = useCallback((payload: DockerPayload) => {
     if (!payload.success) return;
@@ -58,8 +59,11 @@ export default function DockerPage({
 
   const loadEngine = useCallback(async (reloadTabs = false) => {
     if (!sessionId) return;
+    const seq = ++engineSeqRef.current;
     setEngineBusy(true);
     const payload = await fetchDockerEngine(sessionId);
+    // 会话已切换或有更新的探测请求时，丢弃旧响应，避免覆盖新会话状态。
+    if (seq !== engineSeqRef.current) return;
     setEngineBusy(false);
     if (!payload.success) {
       setEngineInfo(payload);
@@ -71,8 +75,10 @@ export default function DockerPage({
 
   const handleEngineChange = async (value: string) => {
     if (!value || value === (engineInfo?.preference || 'auto')) return;
+    const seq = ++engineSeqRef.current;
     setEngineBusy(true);
     const payload = await selectDockerEngine(sessionId, value as 'auto' | 'docker' | 'podman');
+    if (seq !== engineSeqRef.current) return;
     setEngineBusy(false);
     if (!payload.success) {
       addToast(dockerPayloadMessage(payload), 'error');
@@ -82,6 +88,7 @@ export default function DockerPage({
   };
 
   useEffect(() => {
+    engineSeqRef.current += 1;
     setActiveTab('containers');
     setSettingsOpen(false);
     engineKindRef.current = '';
@@ -180,7 +187,7 @@ export default function DockerPage({
             {activeTab === 'containers' ? <DockerContainersTab key={`${sessionId}:${engineVersion}`} sessionId={sessionId} engine={engine} onOpenContainerTerminal={onOpenContainerTerminal} addToast={addToast} /> : null}
             {activeTab === 'compose' ? <DockerComposeTab key={`${sessionId}:${engineVersion}`} sessionId={sessionId} /> : null}
             {activeTab === 'images' ? <DockerImagesTab key={`${sessionId}:${engineVersion}`} sessionId={sessionId} /> : null}
-            {activeTab === 'registry' ? <DockerRegistryTab key={`${sessionId}:${engineVersion}`} sessionId={sessionId} addToast={addToast} /> : null}
+            {activeTab === 'registry' ? <DockerRegistryTab key={`${sessionId}:${engineVersion}`} sessionId={sessionId} engine={engine} addToast={addToast} /> : null}
             {activeTab === 'networks' ? <DockerNetworksTab key={`${sessionId}:${engineVersion}`} sessionId={sessionId} engine={engine} /> : null}
             {activeTab === 'volumes' ? <DockerVolumesTab key={`${sessionId}:${engineVersion}`} sessionId={sessionId} /> : null}
           </>
