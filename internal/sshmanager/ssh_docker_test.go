@@ -440,11 +440,41 @@ func TestDockerErrorCode(t *testing.T) {
 		{"", errors.New("docker: 'compose' is not a docker command"), "DOCKER_COMPOSE_UNAVAILABLE"},
 		{"", errors.New("Error response from daemon: error while removing network: network demo id 123 has active endpoints"), "DOCKER_NETWORK_IN_USE"},
 		{"", errors.New("Error response from daemon: network demo is in use"), "DOCKER_NETWORK_IN_USE"},
+		{"", errors.New("Process exited with status 1: Error response from daemon: conflict: unable to delete 1a2b3c4d5e6f (must be forced) - image is being used by stopped container 7617678b3f5c"), "DOCKER_IMAGE_IN_USE"},
+		{"", errors.New("Error response from daemon: conflict: unable to delete 1a2b3c4d5e6f (cannot be forced) - image is being used by running container 7617678b3f5c"), "DOCKER_IMAGE_IN_USE"},
+		{"", errors.New("Error response from daemon: conflict: unable to delete 1a2b3c4d5e6f (must be forced) - image is referenced in multiple repositories"), ""},
 		{"unknown flag", nil, ""},
 	}
 	for _, tc := range cases {
 		if got := dockerErrorCode(tc.output, tc.err); got != tc.want {
 			t.Fatalf("dockerErrorCode(%q, %v) = %q, want %q", tc.output, tc.err, got, tc.want)
+		}
+	}
+}
+
+func TestDockerImagePruneArgs(t *testing.T) {
+	if got := strings.Join(dockerImagePruneArgs(false), " "); got != "image prune -f" {
+		t.Fatalf("default prune args = %q, want only dangling images", got)
+	}
+	if got := strings.Join(dockerImagePruneArgs(true), " "); got != "image prune -a -f" {
+		t.Fatalf("all prune args = %q, want unused images included", got)
+	}
+}
+
+func TestDockerImagePruneRemovedCount(t *testing.T) {
+	cases := []struct {
+		name   string
+		output string
+		want   int
+	}{
+		{"empty output means nothing removed", "", 0},
+		{"podman prints one image ID per removed image", "f3e20dc537fb04cb51672a5cb6fdf2292e61d411315549391a0d1f64e4e3097e\n324a7a3b2e0135f4226ffdd473e4099fd9e477a74230cdc35de69e84c0f9d907\n", 2},
+		{"docker counts deleted images without double counting untagged lines", "Deleted Images:\nuntagged: demo:old\ndeleted: sha256:4f4fb700ef54461cfa0100000000000000000000000000000000000000000001\ndeleted: sha256:4f4fb700ef54461cfa0100000000000000000000000000000000000000000002\nuntagged: demo:latest\ndeleted: sha256:4f4fb700ef54461cfa0100000000000000000000000000000000000000000003\n\nTotal reclaimed space: 12.5MB\n", 3},
+		{"docker output with no deletions", "Total reclaimed space: 0B\n", 0},
+	}
+	for _, tc := range cases {
+		if got := dockerImagePruneRemovedCount(tc.output); got != tc.want {
+			t.Fatalf("%s: count = %d, want %d", tc.name, got, tc.want)
 		}
 	}
 }

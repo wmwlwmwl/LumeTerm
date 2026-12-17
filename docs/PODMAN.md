@@ -45,6 +45,8 @@
 
 - **rootless Podman 按 SSH 登录用户隔离**：每个用户只能看到自己的 rootless 容器、镜像、卷和网络。rootful Podman 需要以有权限的账号（通常为 root）登录。
 - **短镜像名可能被 Podman 拒绝**：服务器开启 `short-name-mode="enforcing"` 时，`podman pull nginx` 这类未限定仓库的名称可能无法解析。镜像仓库页在 Podman 下会自动补全为 `docker.io/library/...`；手动拉取或创建容器时请使用带仓库的完整镜像名（如 `docker.io/library/nginx:latest`）。
+- **删除被容器引用的镜像会被拒绝**：镜像仍被容器（包括已停止的容器）引用时，Podman/Docker 会拒绝删除，界面会提示先删除关联容器。本应用不会自动强制删除，因为 `podman rmi --force` 会连同使用该镜像的容器一起删除。Podman 原始错误 `image used by <id>` 中的 `<id>` 是容器 ID，不是镜像 ID；如果容器列表里找不到该容器，可能是 Buildah/CRI-O 等工具创建的外部容器，可在服务器终端用 `podman ps -a --external` 查看。
+- **“清理悬空镜像”只清理没有标签的镜像**：带标签的镜像（如 `docker.io/library/alpine:3.20`）即使当前没有容器使用，也不属于悬空镜像，不会被 `image prune -f` 清理。界面会在清理前显示悬空镜像数量并说明区别，清理后提示实际清理的镜像数量。如需批量删除所有未被容器使用的镜像（包括带标签的），可在“清理镜像”弹窗中选择“清理未使用镜像”（对应 `image prune -a -f`）；该操作可能删除打算稍后使用的镜像，执行前会再次确认。
 - **Docker 专属设置不写入 Podman 配置**：Podman 的镜像加速源与代理应直接在服务器上通过 `registries.conf`、`containers.conf` 或运行环境配置。界面中的镜像仓库搜索仍可使用，拉取时由服务器端 Podman 自己决定加速源与代理。
 - **编辑重建限制**：Podman 的 inspect 字段（例如 `Entrypoint` 的类型）与 Docker 并不完全一致，直接复用 Docker 的重建流程有静默改配置的风险。因此在补齐 Podman 专用的无损重建逻辑前，仅禁用“编辑”操作；新建、启停、删除、终端等不受影响。
 - **旧版 Podman 的列表与清理语义**：如果 `volume prune` 不认识 `anonymous=true` 过滤器，会返回错误并保持卷不变；升级 Podman 后即可只清理匿名卷。

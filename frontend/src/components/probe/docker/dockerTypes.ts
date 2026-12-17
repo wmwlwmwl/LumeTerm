@@ -204,6 +204,7 @@ const ERROR_CODE_KEYS: Record<string, I18nKey> = {
   DOCKER_PERMISSION_DENIED: '无权限访问 Docker，请检查当前用户权限',
   DOCKER_COMPOSE_UNAVAILABLE: '当前服务器不支持 docker compose',
   DOCKER_NETWORK_IN_USE: '网络正在被容器使用，请先移除关联容器后再删除',
+  DOCKER_IMAGE_IN_USE: '镜像正在被容器使用，请先删除关联容器后再删除镜像',
 };
 
 export function dockerPayloadMessage(payload: DockerPayload | null | undefined): string {

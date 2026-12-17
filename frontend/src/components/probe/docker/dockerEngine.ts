@@ -39,6 +39,14 @@ export interface DockerContainerExitInfo {
   forcedKill: boolean;
 }
 
+// 悬空镜像（dangling）= 没有标签的镜像，通常 Repository 和 Tag 都显示为 <none>。
+// 带标签的镜像即使当前没有容器使用，也不属于悬空镜像。
+export function dockerImageIsDangling(row: { Repository?: unknown; Tag?: unknown } | null | undefined): boolean {
+  if (!row) return false;
+  const tag = String(row.Tag ?? '').trim();
+  return !tag || tag === '<none>';
+}
+
 // Exited (0) 属于正常退出；137 表示被 SIGKILL 强制终止，既可能是用户停止
 // 超时后的强杀，也可能是 OOM/外部强杀，界面应中性展示而不是直接标成错误。
 export function dockerContainerExitInfo(status: unknown): DockerContainerExitInfo | null {

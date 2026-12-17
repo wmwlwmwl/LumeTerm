@@ -6,6 +6,7 @@ import {
   dockerExecCommand,
   dockerExecMenuLabel,
   dockerHubPullReference,
+  dockerImageIsDangling,
   normalizeDockerEngineKind,
 } from '../src/components/probe/docker/dockerEngine.ts';
 
@@ -45,4 +46,12 @@ test('退出码解析区分正常退出、错误退出与 SIGKILL 137', () => {
   assert.deepEqual(dockerContainerExitInfo('Exited (1) 2 minutes ago'), { code: '1', forcedKill: false });
   assert.deepEqual(dockerContainerExitInfo('Exited (137) Less than a second ago'), { code: '137', forcedKill: true });
   assert.equal(dockerContainerExitInfo('Up 5 minutes'), null);
+});
+
+test('悬空镜像只认没有标签的镜像，带标签但未被使用的镜像不算', () => {
+  assert.equal(dockerImageIsDangling({ Repository: '<none>', Tag: '<none>' }), true);
+  assert.equal(dockerImageIsDangling({ Repository: '', Tag: '' }), true);
+  assert.equal(dockerImageIsDangling({ Repository: 'alpine', Tag: '<none>' }), true);
+  assert.equal(dockerImageIsDangling({ Repository: 'docker.io/library/alpine', Tag: '3.20' }), false);
+  assert.equal(dockerImageIsDangling(null), false);
 });

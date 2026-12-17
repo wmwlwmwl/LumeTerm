@@ -381,6 +381,8 @@ func TestDockerErrorCodeRecognizesPodman(t *testing.T) {
 		{"podman-compose: command not found", errors.New("exit status 127"), "DOCKER_COMPOSE_UNAVAILABLE"},
 		{"Error: looking up compose provider failed", errors.New("exit status 125"), "DOCKER_COMPOSE_UNAVAILABLE"},
 		{"Error: network appnet is being used", errors.New("exit status 2"), "DOCKER_NETWORK_IN_USE"},
+		{"Error: image used by 7617678b3f5c: image is in use by a container: consider listing external containers and force-removing image", errors.New("exit status 2"), "DOCKER_IMAGE_IN_USE"},
+		{"", errors.New("Process exited with status 2: Error: image used by 7617678b3f5c1de24aa02c96c2451a08bc0c174f0506051498d96eb8bd0a418f: image is in use by a container: consider listing external containers and force-removing image"), "DOCKER_IMAGE_IN_USE"},
 		{"time=\"...\" level=error msg=\"Unable to connect to Podman socket\"", errors.New("exit status 125"), "DOCKER_DAEMON_UNAVAILABLE"},
 		{"permission denied while trying to connect to the Podman socket", errors.New("exit status 125"), "DOCKER_PERMISSION_DENIED"},
 	}

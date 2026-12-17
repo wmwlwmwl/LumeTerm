@@ -538,6 +538,12 @@ func dockerErrorCode(output string, err error) string {
 	case strings.Contains(message, "has active endpoints") ||
 		(strings.Contains(message, "network") && (strings.Contains(message, "is in use") || strings.Contains(message, "is being used"))):
 		return "DOCKER_NETWORK_IN_USE"
+	case strings.Contains(message, "image is in use by a container") ||
+		strings.Contains(message, "image is being used by") ||
+		strings.Contains(message, "image used by"):
+		// Podman 共享存储中的容器（含已停止与 Buildah/CRI-O 创建的外部容器）
+		// 以及 Docker 的 stopped/running container 冲突都归为镜像被占用。
+		return "DOCKER_IMAGE_IN_USE"
 	}
 	return ""
 }
@@ -1051,7 +1057,11 @@ func (m *SSHManager) DockerOperation(sessionID string, action string, params map
 		}
 		return m.runDockerAction(sessionID, []string{"rmi", ref}, dockerActionTimeout), nil
 	case "image.prune":
-		return m.runDockerAction(sessionID, []string{"image", "prune", "-f"}, dockerPruneTimeout), nil
+		result := m.runDockerAction(sessionID, dockerImagePruneArgs(dockerParamBool(params, "all")), dockerPruneTimeout)
+		if success, _ := result["success"].(bool); success {
+			result["count"] = dockerImagePruneRemovedCount(toDockerString(result["output"]))
+		}
+		return result, nil
 	case "image.export":
 		return m.dockerImageExport(sessionID, params), nil
 	case "image.import":
@@ -1104,6 +1114,48 @@ func (m *SSHManager) runDockerAction(sessionID string, args []string, timeout ti
 	result := dockerResult(true, "", "", false)
 	result["output"] = strings.TrimSpace(output)
 	return result
+}
+
+// dockerImagePruneArgs 返回镜像清理参数。默认只清理无标签的悬空镜像；
+// all 为 true 时使用 -a，会同时清理未被任何容器使用的带标签镜像。
+func dockerImagePruneArgs(all bool) []string {
+	if all {
+		return []string{"image", "prune", "-a", "-f"}
+	}
+	return []string{"image", "prune", "-f"}
+}
+
+// dockerImagePruneRemovedCount 统计 prune 输出中实际删除的镜像数量。
+// Podman 每行输出一个被删除镜像的 ID；Docker 输出 `deleted: sha256:...`
+// （`untagged:` 只是移除标签，不重复计数）。
+func dockerImagePruneRemovedCount(output string) int {
+	count := 0
+	for _, rawLine := range strings.Split(output, "\n") {
+		line := strings.TrimSpace(rawLine)
+		if line == "" {
+			continue
+		}
+		if strings.HasPrefix(strings.ToLower(line), "deleted:") || isDockerImageIDLine(line) {
+			count++
+		}
+	}
+	return count
+}
+
+func isDockerImageIDLine(line string) bool {
+	if len(line) < 12 || len(line) > 64 {
+		return false
+	}
+	for _, char := range line {
+		switch {
+		case char >= '0' && char <= '9':
+		case char >= 'a' && char <= 'f':
+		case char >= 'A' && char <= 'F':
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // dockerContainerStats 返回一次性的 docker stats 快照（--no-stream，不常驻）。

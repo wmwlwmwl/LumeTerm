@@ -5,6 +5,7 @@ import { Button, ContextMenu, Modal, type MenuItem } from '../../ui';
 import { alertDockerError, confirmDockerAction } from './dockerDialog.ts';
 import { runDockerOperation } from './dockerApi.ts';
 import DockerContainerFormModal from './DockerContainerFormModal.tsx';
+import { dockerImageIsDangling } from './dockerEngine.ts';
 import { useDockerList } from './useDockerList.ts';
 import {
   dockerImageRef,
@@ -29,6 +30,7 @@ export default function DockerImagesTab({ sessionId }: { sessionId: string }) {
   const [exportDir, setExportDir] = useState('');
   const [importOpen, setImportOpen] = useState(false);
   const [importPath, setImportPath] = useState('');
+  const [pruneOpen, setPruneOpen] = useState(false);
   const [runImage, setRunImage] = useState('');
   const [menu, setMenu] = useState<{ x: number; y: number; row: DockerImageRow } | null>(null);
 
@@ -44,6 +46,10 @@ export default function DockerImagesTab({ sessionId }: { sessionId: string }) {
     () => rows
       .filter((row) => row.Repository && row.Repository !== '<none>' && row.Tag && row.Tag !== '<none>')
       .map((row) => dockerImageRef(row)),
+    [rows],
+  );
+  const danglingCount = useMemo(
+    () => rows.filter((row) => dockerImageIsDangling(row)).length,
     [rows],
   );
   const checkableRefsRef = useRef(checkableRefs);
@@ -159,6 +165,27 @@ export default function DockerImagesTab({ sessionId }: { sessionId: string }) {
     }
   };
 
+  const handlePrune = async (all: boolean) => {
+    if (all) {
+      const confirmed = await confirmDockerAction(t('清理未使用镜像会删除所有没有被容器使用的镜像（包括带标签的镜像），可能包含你打算稍后使用的镜像，确定继续吗？'));
+      if (!confirmed) return;
+    }
+    setBusy(true);
+    const payload = await runDockerOperation(sessionId, 'image.prune', { all });
+    setBusy(false);
+    if (!payload.success) {
+      await alertDockerError(dockerPayloadMessage(payload));
+      return;
+    }
+    setPruneOpen(false);
+    clearUpdateMarkers();
+    await reload();
+    const removed = Number(payload.count || 0);
+    await alertDockerError(removed > 0
+      ? t('已清理 {count} 个镜像', { count: removed })
+      : t('没有可清理的镜像（可能仍被容器使用）'));
+  };
+
   const menuItems = (row: DockerImageRow): MenuItem[] => {
     const ref = dockerImageRef(row);
     return [
@@ -270,9 +297,9 @@ export default function DockerImagesTab({ sessionId }: { sessionId: string }) {
           title={t('清理悬空镜像')}
           aria-label={t('清理悬空镜像')}
           disabled={busy || rows.length === 0}
-          onClick={() => void run('image.prune', {}, t('确定清理悬空镜像吗？'))}
+          onClick={() => setPruneOpen(true)}
         >
-          <Trash2 size={13} />
+          <Trash2 size={13} /> {t('清理悬空镜像')}
         </Button>
         <Button
           size="sm"
@@ -370,6 +397,28 @@ export default function DockerImagesTab({ sessionId }: { sessionId: string }) {
           <input id="docker-image-import-path" className="docker-input" value={importPath} placeholder="/root/image.tar" onChange={(event) => setImportPath(event.target.value)} />
         </label>
         <p className="docker-hint">{t('请先用文件管理器把镜像压缩包上传到服务器')}</p>
+      </Modal>
+      <Modal
+        open={pruneOpen}
+        onClose={() => (busy ? undefined : setPruneOpen(false))}
+        title={t('清理镜像')}
+        size="sm"
+        footer={(
+          <div className="flex w-full flex-wrap justify-end gap-2">
+            <Button size="sm" onClick={() => setPruneOpen(false)} disabled={busy}>{t('取消')}</Button>
+            <Button size="sm" variant="danger" onClick={() => void handlePrune(true)} disabled={busy}>
+              {t('清理未使用镜像')}
+            </Button>
+            <Button size="sm" variant="primary" onClick={() => void handlePrune(false)} disabled={busy || danglingCount === 0}>
+              {t('清理悬空镜像')}{danglingCount > 0 ? ` (${danglingCount})` : ''}
+            </Button>
+          </div>
+        )}
+      >
+        <p className="docker-hint">
+          {t('悬空镜像指没有标签（Tag 为 <none>）的镜像，通常是重新构建或拉取同名标签后留下的旧版本。带标签的镜像（例如 alpine:3.20）即使没有被容器使用，也不属于悬空镜像；如需删除，请使用该镜像的“删除镜像”菜单。')}
+        </p>
+        <p className="docker-hint">{t('当前有 {count} 个悬空镜像', { count: danglingCount })}</p>
       </Modal>
       <DockerContainerFormModal
         sessionId={sessionId}
