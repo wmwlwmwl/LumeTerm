@@ -5,6 +5,7 @@ import { Button, Modal, Select, Switch } from '../../ui';
 import { alertDockerError, confirmDockerAction } from './dockerDialog.ts';
 import { runDockerOperation } from './dockerApi.ts';
 import DockerKeyValueEditor from './DockerKeyValueEditor.tsx';
+import type { DockerEngineKind } from './dockerEngine.ts';
 import { useDockerList } from './useDockerList.ts';
 import {
   dockerNetworkGateway,
@@ -17,10 +18,11 @@ import {
 } from './dockerTypes.ts';
 
 const BUILTIN_NETWORKS = new Set(['bridge', 'host', 'none']);
-const DRIVER_OPTIONS = ['bridge', 'host', 'overlay', 'macvlan', 'ipvlan', 'none'].map((value) => ({ value, label: value }));
 
-export default function DockerNetworksTab({ sessionId }: { sessionId: string }) {
+export default function DockerNetworksTab({ sessionId, engine = 'docker' }: { sessionId: string; engine?: DockerEngineKind }) {
   const { rows, loading, error, reload } = useDockerList<DockerNetworkRow>(sessionId, 'networks', (items) => items as DockerNetworkRow[]);
+  const driverOptions = (engine === 'podman' ? ['bridge', 'macvlan', 'ipvlan'] : ['bridge', 'host', 'overlay', 'macvlan', 'ipvlan', 'none'])
+    .map((value) => ({ value, label: value }));
   const [busy, setBusy] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [name, setName] = useState('');
@@ -103,7 +105,7 @@ export default function DockerNetworksTab({ sessionId }: { sessionId: string }) 
       ipv6Gateway: ipv6 ? ipv6Gateway : '',
       ipv6Range: ipv6 ? ipv6Range : '',
       internal,
-      attachable,
+      attachable: engine === 'podman' ? false : attachable,
       labels,
       options,
     });
@@ -247,7 +249,7 @@ export default function DockerNetworksTab({ sessionId }: { sessionId: string }) 
         </label>
         <label className="docker-field">
           <span>{t('驱动')}</span>
-          <Select value={driver} onChange={setDriver} options={DRIVER_OPTIONS} aria-label={t('驱动')} />
+                  <Select value={driver} onChange={setDriver} options={driverOptions} aria-label={t('驱动')} />
         </label>
         <div className="docker-grid-2">
           <label className="docker-field">
@@ -288,8 +290,12 @@ export default function DockerNetworksTab({ sessionId }: { sessionId: string }) 
         <div className="docker-row docker-inline-row">
           <span>{t('内部网络')}</span>
           <Switch checked={internal} onChange={() => setInternal((value) => !value)} size="sm" aria-label={t('内部网络')} />
-          <span>{t('可连接')}</span>
-          <Switch checked={attachable} onChange={() => setAttachable((value) => !value)} size="sm" aria-label={t('可连接')} />
+          {engine !== 'podman' ? (
+            <>
+              <span>{t('可连接')}</span>
+              <Switch checked={attachable} onChange={() => setAttachable((value) => !value)} size="sm" aria-label={t('可连接')} />
+            </>
+          ) : null}
         </div>
         <div className="docker-field">
           <span>{t('标签')}</span>

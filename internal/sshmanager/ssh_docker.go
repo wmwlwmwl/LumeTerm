@@ -230,12 +230,7 @@ func splitCommandArgs(input string) ([]string, error) {
 }
 
 func buildDockerCommand(args []string) string {
-	parts := make([]string, 0, len(args)+2)
-	parts = append(parts, "LC_ALL=C", "docker")
-	for _, arg := range args {
-		parts = append(parts, shellQuotePath(arg))
-	}
-	return strings.Join(parts, " ")
+	return buildContainerEngineCommand("docker", args)
 }
 
 // buildDockerRunArgs 生成 docker run 参数；镜像之后是拆分后的用户命令。
@@ -518,17 +513,30 @@ func dockerErrorCode(output string, err error) string {
 	switch {
 	case strings.Contains(message, "permission denied"):
 		return "DOCKER_PERMISSION_DENIED"
-	case strings.Contains(message, "cannot connect to the docker daemon") || strings.Contains(message, "is the docker daemon running"):
+	case strings.Contains(message, "cannot connect to the docker daemon") ||
+		strings.Contains(message, "is the docker daemon running") ||
+		strings.Contains(message, "cannot connect to podman") ||
+		strings.Contains(message, "unable to connect to podman") ||
+		strings.Contains(message, "looking up podman socket"):
 		return "DOCKER_DAEMON_UNAVAILABLE"
-	case strings.Contains(message, "docker: not found") || strings.Contains(message, "docker: command not found") || exitStatus == 127:
-		return "DOCKER_UNAVAILABLE"
 	case strings.Contains(message, "docker: 'compose' is not a docker command") ||
 		strings.Contains(message, "unknown command: compose") ||
+		strings.Contains(message, "unknown command \"compose\"") ||
+		strings.Contains(message, "looking up compose provider failed") ||
+		strings.Contains(message, "no compose provider") ||
+		strings.Contains(message, "podman-compose: not found") ||
+		strings.Contains(message, "podman-compose: command not found") ||
 		strings.Contains(message, "docker-compose: not found") ||
 		strings.Contains(message, "docker-compose: command not found"):
 		return "DOCKER_COMPOSE_UNAVAILABLE"
+	case strings.Contains(message, "docker: not found") ||
+		strings.Contains(message, "docker: command not found") ||
+		strings.Contains(message, "podman: not found") ||
+		strings.Contains(message, "podman: command not found") ||
+		exitStatus == 127:
+		return "DOCKER_UNAVAILABLE"
 	case strings.Contains(message, "has active endpoints") ||
-		(strings.Contains(message, "network") && strings.Contains(message, "is in use")):
+		(strings.Contains(message, "network") && (strings.Contains(message, "is in use") || strings.Contains(message, "is being used"))):
 		return "DOCKER_NETWORK_IN_USE"
 	}
 	return ""
@@ -584,7 +592,19 @@ func (m *SSHManager) runDockerShell(sessionID string, command string, timeout ti
 }
 
 func (m *SSHManager) runDocker(sessionID string, args []string, timeout time.Duration) (string, error) {
-	return m.runDockerShell(sessionID, buildDockerCommand(args), timeout)
+	engine, err := m.containerEngine(sessionID)
+	if err != nil {
+		return "", err
+	}
+	return m.runDockerShell(sessionID, engine.command(args), timeout)
+}
+
+func (m *SSHManager) dockerCommandForSession(sessionID string, args []string) (string, error) {
+	engine, err := m.containerEngine(sessionID)
+	if err != nil {
+		return "", err
+	}
+	return engine.command(args), nil
 }
 
 func dockerItemsToInterface(items []map[string]interface{}) []interface{} {
@@ -618,7 +638,13 @@ func (m *SSHManager) ListDockerResources(sessionID string, kind string) (map[str
 	default:
 		return dockerFailure(fmt.Errorf("不支持的 Docker 资源类型: %s", kind)), nil
 	}
-	args := dockerListArgs(kind)
+	engine, engineErr := m.containerEngine(sessionID)
+	if engineErr != nil {
+		result := dockerResult(false, dockerErrorCode("", engineErr), dockerErrorMessage("", engineErr), isChannelOpenUnavailableError(engineErr))
+		result["items"] = []interface{}{}
+		return result, nil
+	}
+	args := dockerListArgsForEngine(engine, kind)
 	output, err := m.runDocker(sessionID, args, dockerListTimeout)
 	if err != nil {
 		result := dockerResult(false, dockerErrorCode(output, err), dockerErrorMessage(output, err), isChannelOpenUnavailableError(err))
@@ -628,9 +654,24 @@ func (m *SSHManager) ListDockerResources(sessionID string, kind string) (map[str
 	var items []map[string]interface{}
 	switch kind {
 	case "containers", "images":
-		items, err = parseDockerJSONLines(output)
+		if engine.Kind == containerEnginePodman {
+			items, err = parseDockerJSONArray(output)
+			if err == nil {
+				if kind == "containers" {
+					items = normalizePodmanContainerRows(items)
+				} else {
+					items = normalizePodmanImageRows(items)
+				}
+			}
+		} else {
+			items, err = parseDockerJSONLines(output)
+		}
 	case "networks":
 		items, err = m.inspectDockerIDs(sessionID, "network", output)
+		if err == nil && engine.Kind == containerEnginePodman {
+			items = normalizePodmanNetworkRows(items)
+			m.attachPodmanNetworkContainers(sessionID, items)
+		}
 	case "volumes":
 		items, err = m.inspectDockerIDs(sessionID, "volume", output)
 	}
@@ -665,17 +706,35 @@ func (m *SSHManager) inspectDockerIDs(sessionID string, kind string, listOutput 
 }
 
 func (m *SSHManager) listDockerCompose(sessionID string) map[string]interface{} {
-	output, err := m.runDocker(sessionID, []string{"compose", "ls", "-a", "--format", "json"}, dockerListTimeout)
-	code := dockerErrorCode(output, err)
-	statusByName := make(map[string]map[string]interface{})
-	if err == nil {
-		if items, parseErr := parseDockerJSONArray(output); parseErr == nil {
-			statusByName = indexComposeStatus(items)
-		}
-	} else if code != "DOCKER_COMPOSE_UNAVAILABLE" {
-		result := dockerResult(false, code, dockerErrorMessage(output, err), isChannelOpenUnavailableError(err))
+	engine, engineErr := m.containerEngine(sessionID)
+	if engineErr != nil {
+		result := dockerResult(false, dockerErrorCode("", engineErr), dockerErrorMessage("", engineErr), isChannelOpenUnavailableError(engineErr))
 		result["items"] = []interface{}{}
 		return result
+	}
+	if engine.Kind == containerEnginePodman && !engine.Ready {
+		result := dockerResult(false, "DOCKER_DAEMON_UNAVAILABLE", engine.Error, false)
+		result["items"] = []interface{}{}
+		return result
+	}
+	statusByName := make(map[string]map[string]interface{})
+	if engine.Kind == containerEngineDocker || engine.composeListSupported() {
+		output, err := m.runDocker(sessionID, []string{"compose", "ls", "-a", "--format", "json"}, dockerListTimeout)
+		code := dockerErrorCode(output, err)
+		if err == nil {
+			if items, parseErr := parseDockerJSONArray(output); parseErr == nil {
+				statusByName = indexComposeStatus(items)
+			}
+		} else if engine.Kind == containerEngineDocker && code != "DOCKER_COMPOSE_UNAVAILABLE" {
+			result := dockerResult(false, code, dockerErrorMessage(output, err), isChannelOpenUnavailableError(err))
+			result["items"] = []interface{}{}
+			return result
+		}
+	}
+	if engine.Kind == containerEnginePodman && len(statusByName) == 0 && engine.Ready {
+		if output, err := m.runDocker(sessionID, []string{"ps", "-a", "--format", "json"}, dockerListTimeout); err == nil {
+			statusByName = podmanComposeStatusFromContainers(output)
+		}
 	}
 
 	dirOutput, dirErr := m.runDockerShell(sessionID, composeListDirectoriesCommand(), dockerListTimeout)
@@ -955,6 +1014,10 @@ func (m *SSHManager) ReadDockerCompose(sessionID string, filePath string) (map[s
 // DockerOperation 统一执行所有修改类操作。
 func (m *SSHManager) DockerOperation(sessionID string, action string, params map[string]interface{}) (map[string]interface{}, error) {
 	switch action {
+	case "engine.info":
+		return m.containerEngineInfo(sessionID), nil
+	case "engine.select":
+		return m.selectContainerEngine(sessionID, dockerParamString(params, "engine")), nil
 	case "container.start", "container.stop", "container.restart", "container.pause", "container.unpause", "container.kill":
 		return m.dockerContainerSimpleAction(sessionID, action, params), nil
 	case "container.rename":
@@ -1045,13 +1108,19 @@ func (m *SSHManager) runDockerAction(sessionID string, args []string, timeout ti
 
 // dockerContainerStats 返回一次性的 docker stats 快照（--no-stream，不常驻）。
 func (m *SSHManager) dockerContainerStats(sessionID string) map[string]interface{} {
-	output, err := m.runDocker(sessionID, []string{"stats", "--no-stream", "--format", "{{json .}}"}, dockerListTimeout)
+	engine, engineErr := m.containerEngine(sessionID)
+	if engineErr != nil {
+		result := dockerResult(false, dockerErrorCode("", engineErr), dockerErrorMessage("", engineErr), isChannelOpenUnavailableError(engineErr))
+		result["items"] = []interface{}{}
+		return result
+	}
+	output, err := m.runDocker(sessionID, dockerStatsArgsForEngine(engine), dockerListTimeout)
 	if err != nil {
 		result := dockerResult(false, dockerErrorCode(output, err), dockerErrorMessage(output, err), isChannelOpenUnavailableError(err))
 		result["items"] = []interface{}{}
 		return result
 	}
-	items, parseErr := parseDockerJSONLines(output)
+	items, parseErr := parseDockerStatsOutput(engine, output)
 	if parseErr != nil {
 		result := dockerResult(false, "", strings.TrimSpace(parseErr.Error()), false)
 		result["items"] = []interface{}{}
@@ -1126,6 +1195,16 @@ func (m *SSHManager) dockerContainerCreate(sessionID string, params map[string]i
 // dockerContainerUpdate 重建容器：旧容器改名保留，新容器启动成功后才删除；
 // 新容器失败时恢复旧名称与运行状态，避免镜像/参数错误直接丢失容器。
 func (m *SSHManager) dockerContainerUpdate(sessionID string, params map[string]interface{}) map[string]interface{} {
+	engine, engineErr := m.containerEngine(sessionID)
+	if engineErr != nil {
+		return dockerFailure(engineErr)
+	}
+	if engine.Kind == containerEnginePodman {
+		// Podman inspect 的 Entrypoint 等字段与 Docker 类型不同，直接沿用
+		// Docker 的重建逻辑会有静默改配置风险；在补齐 Podman 专用复刻前
+		// 明确拒绝，避免停止或重命名现有容器。
+		return dockerResult(false, containerUpdateUnsupported, "当前使用 Podman，暂不支持编辑并重建容器；现有容器未做任何修改，请创建新容器替代。", false)
+	}
 	ref, err := dockerParamRef(params, "id")
 	if err != nil {
 		return dockerFailure(err)
@@ -1366,7 +1445,11 @@ func (m *SSHManager) dockerContainerLogs(sessionID string, params map[string]int
 	if tail > 5000 {
 		tail = 5000
 	}
-	command := buildDockerCommand([]string{"logs", "--tail", strconv.Itoa(tail), ref}) + " 2>&1"
+	command, commandBuildErr := m.dockerCommandForSession(sessionID, []string{"logs", "--tail", strconv.Itoa(tail), ref})
+	if commandBuildErr != nil {
+		return dockerResult(false, dockerErrorCode("", commandBuildErr), dockerErrorMessage("", commandBuildErr), isChannelOpenUnavailableError(commandBuildErr))
+	}
+	command += " 2>&1"
 	output, commandErr := m.runDockerShell(sessionID, command, dockerActionTimeout)
 	if commandErr != nil {
 		return dockerResult(false, dockerErrorCode(output, commandErr), dockerErrorMessage(output, commandErr), isChannelOpenUnavailableError(commandErr))
@@ -1475,7 +1558,11 @@ func (m *SSHManager) dockerImageExport(sessionID string, params map[string]inter
 		return dockerFailure(err)
 	}
 	target := path.Join(dir, dockerImageTarName(ref)+".tar")
-	command := "mkdir -p " + shellQuotePath(dir) + " && " + buildDockerCommand([]string{"save", "-o", target, ref})
+	saveCommand, saveBuildErr := m.dockerCommandForSession(sessionID, []string{"save", "-o", target, ref})
+	if saveBuildErr != nil {
+		return dockerResult(false, dockerErrorCode("", saveBuildErr), dockerErrorMessage("", saveBuildErr), isChannelOpenUnavailableError(saveBuildErr))
+	}
+	command := "mkdir -p " + shellQuotePath(dir) + " && " + saveCommand
 	output, commandErr := m.runDockerShell(sessionID, command, dockerTransferTimeout)
 	if commandErr != nil {
 		return dockerResult(false, dockerErrorCode(output, commandErr), dockerErrorMessage(output, commandErr), isChannelOpenUnavailableError(commandErr))
@@ -1494,61 +1581,14 @@ func (m *SSHManager) dockerImageImport(sessionID string, params map[string]inter
 }
 
 func (m *SSHManager) dockerNetworkCreate(sessionID string, params map[string]interface{}) map[string]interface{} {
-	name, err := validateDockerRef(dockerParamString(params, "name"))
+	engine, engineErr := m.containerEngine(sessionID)
+	if engineErr != nil {
+		return dockerFailure(engineErr)
+	}
+	args, err := buildDockerNetworkCreateArgs(engine, params)
 	if err != nil {
-		return dockerFailure(fmt.Errorf("网络名称非法"))
+		return dockerFailure(err)
 	}
-	driver := strings.ToLower(dockerParamString(params, "driver"))
-	if driver == "" {
-		driver = "bridge"
-	}
-	switch driver {
-	case "bridge", "host", "overlay", "macvlan", "ipvlan", "none":
-	default:
-		return dockerFailure(fmt.Errorf("网络驱动非法"))
-	}
-	args := []string{"network", "create", "--driver", driver}
-	if dockerParamBool(params, "internal") {
-		args = append(args, "--internal")
-	}
-	if dockerParamBool(params, "attachable") {
-		args = append(args, "--attachable")
-	}
-	if dockerParamBool(params, "ipv6") {
-		args = append(args, "--ipv6")
-	}
-	for _, key := range []string{"ipv4Subnet", "ipv4Gateway", "ipv4Range", "ipv6Subnet", "ipv6Gateway", "ipv6Range"} {
-		value := dockerParamString(params, key)
-		if value == "" {
-			continue
-		}
-		var flag string
-		switch {
-		case strings.HasSuffix(key, "Subnet"):
-			flag = "--subnet"
-			if _, _, err := net.ParseCIDR(value); err != nil {
-				return dockerFailure(fmt.Errorf("子网格式非法"))
-			}
-		case strings.HasSuffix(key, "Gateway"):
-			flag = "--gateway"
-			if net.ParseIP(value) == nil {
-				return dockerFailure(fmt.Errorf("网关格式非法"))
-			}
-		default:
-			flag = "--ip-range"
-			if _, _, err := net.ParseCIDR(value); err != nil {
-				return dockerFailure(fmt.Errorf("IP 范围格式非法"))
-			}
-		}
-		args = append(args, flag, value)
-	}
-	for _, item := range dockerParamKeyValues(params, "labels") {
-		args = append(args, "--label", item.Key+"="+item.Value)
-	}
-	for _, item := range dockerParamKeyValues(params, "options") {
-		args = append(args, "--opt", item.Key+"="+item.Value)
-	}
-	args = append(args, name)
 	return m.runDockerAction(sessionID, args, dockerActionTimeout)
 }
 
@@ -1647,6 +1687,13 @@ func dockerAPIVersionAtLeast(version string, wantMajor int, wantMinor int) bool 
 // 1.42 时，原生 prune 才默认保留命名卷；旧客户端连接新服务端时 Moby 仍会按旧
 // API 语义删除命名卷，所以必须同时校验两端版本。
 func (m *SSHManager) dockerVolumePrune(sessionID string) map[string]interface{} {
+	engine, engineErr := m.containerEngine(sessionID)
+	if engineErr != nil {
+		return dockerFailure(engineErr)
+	}
+	if engine.Kind == containerEnginePodman {
+		return m.runDockerAction(sessionID, podmanVolumePruneArgs(), dockerPruneTimeout)
+	}
 	versionOutput, versionErr := m.runDocker(sessionID, []string{"version", "--format", "{{.Client.APIVersion}} {{.Server.APIVersion}}"}, dockerListTimeout)
 	if versionErr != nil {
 		return dockerResult(false, dockerErrorCode(versionOutput, versionErr), dockerErrorMessage(versionOutput, versionErr), isChannelOpenUnavailableError(versionErr))
@@ -1905,19 +1952,28 @@ func (m *SSHManager) dockerComposeSave(sessionID string, params map[string]inter
 				result["message"] = lockMessage
 			}
 		}()
-		statusOutput, statusErr := m.runDocker(sessionID, []string{"compose", "ls", "-a", "--format", "json"}, dockerListTimeout)
-		if statusErr != nil {
-			if code := dockerErrorCode(statusOutput, statusErr); code != "DOCKER_COMPOSE_UNAVAILABLE" {
-				return dockerResult(false, code, "无法确认项目名是否已被占用: "+dockerErrorMessage(statusOutput, statusErr), isChannelOpenUnavailableError(statusErr))
-			}
-		} else {
-			items, parseErr := parseDockerJSONArray(statusOutput)
-			if parseErr != nil {
-				return dockerResult(false, "", "无法确认项目名是否已被占用: "+parseErr.Error(), false)
-			}
-			for _, item := range items {
-				if strings.TrimSpace(toDockerString(item["Name"])) == name {
-					return dockerFailure(fmt.Errorf("项目已存在，请换一个名称"))
+		engine, engineErr := m.containerEngine(sessionID)
+		if engineErr != nil {
+			return dockerFailure(engineErr)
+		}
+		if engine.Kind == containerEngineDocker || engine.composeListSupported() {
+			statusOutput, statusErr := m.runDocker(sessionID, []string{"compose", "ls", "-a", "--format", "json"}, dockerListTimeout)
+			if statusErr != nil {
+				if code := dockerErrorCode(statusOutput, statusErr); engine.Kind == containerEngineDocker && code != "DOCKER_COMPOSE_UNAVAILABLE" {
+					return dockerResult(false, code, "无法确认项目名是否已被占用: "+dockerErrorMessage(statusOutput, statusErr), isChannelOpenUnavailableError(statusErr))
+				}
+			} else {
+				items, parseErr := parseDockerJSONArray(statusOutput)
+				if parseErr != nil {
+					if engine.Kind == containerEngineDocker {
+						return dockerResult(false, "", "无法确认项目名是否已被占用: "+parseErr.Error(), false)
+					}
+				} else {
+					for _, item := range items {
+						if strings.TrimSpace(toDockerString(item["Name"])) == name {
+							return dockerFailure(fmt.Errorf("项目已存在，请换一个名称"))
+						}
+					}
 				}
 			}
 		}
@@ -2023,7 +2079,24 @@ func composeFileFlags(params map[string]interface{}) (string, error) {
 }
 
 func composeShellCommand(dirExpr string, name string, action string, extra string, fileFlags string) string {
-	return "cd " + dirExpr + " && LC_ALL=C docker compose -p " + shellQuotePath(name) + fileFlags + " " + action + extra
+	return composeShellCommandForEngine(containerEngine{Kind: containerEngineDocker, ComposeKind: containerComposeDocker}, dirExpr, name, action, extra, fileFlags)
+}
+
+func composeShellCommandForEngine(engine containerEngine, dirExpr string, name string, action string, extra string, fileFlags string) string {
+	return "cd " + dirExpr + " && LC_ALL=C " + engine.composePrefix() + " -p " + shellQuotePath(name) + fileFlags + " " + action + extra
+}
+
+// composeForcePullPlan 返回强制拉取所需的 pull/up 附加参数。
+// podman-compose 1.x 的 up 不支持 --pull always，且 pull 默认跳过本地已有镜像，
+// 因此必须拆成 pull --force-local 后再 up -d；Docker Compose provider 保持原路径。
+func composeForcePullPlan(engine containerEngine, forcePull bool) (pullExtra string, upExtra string) {
+	if !forcePull {
+		return "", ""
+	}
+	if engine.Kind == containerEnginePodman && engine.composeUsesPodmanCompose() {
+		return " --force-local", ""
+	}
+	return "", " --pull always"
 }
 
 func (m *SSHManager) dockerComposeUp(sessionID string, params map[string]interface{}) map[string]interface{} {
@@ -2039,17 +2112,27 @@ func (m *SSHManager) dockerComposeUp(sessionID string, params map[string]interfa
 	if err != nil {
 		return dockerFailure(err)
 	}
-	extra := ""
-	if dockerParamBool(params, "forcePull") {
-		extra = " --pull always"
+	engine, engineErr := m.containerEngine(sessionID)
+	if engineErr != nil {
+		return dockerFailure(engineErr)
 	}
-	command := composeShellCommand(dirExpr, name, "up", " -d"+extra, fileFlags)
+	pullExtra, upExtra := composeForcePullPlan(engine, dockerParamBool(params, "forcePull"))
+	pullOutput := ""
+	if pullExtra != "" {
+		// 拉取失败时不继续启动，保持“强制拉取并启动”的语义。
+		var pullErr error
+		pullOutput, pullErr = m.runDockerShell(sessionID, composeShellCommandForEngine(engine, dirExpr, name, "pull", pullExtra, fileFlags), dockerComposeTimeout)
+		if pullErr != nil {
+			return dockerResult(false, dockerErrorCode(pullOutput, pullErr), dockerErrorMessage(pullOutput, pullErr), isChannelOpenUnavailableError(pullErr))
+		}
+	}
+	command := composeShellCommandForEngine(engine, dirExpr, name, "up", " -d"+upExtra, fileFlags)
 	output, commandErr := m.runDockerShell(sessionID, command, dockerComposeTimeout)
 	if commandErr != nil {
 		return dockerResult(false, dockerErrorCode(output, commandErr), dockerErrorMessage(output, commandErr), isChannelOpenUnavailableError(commandErr))
 	}
 	result := dockerResult(true, "", "", false)
-	result["output"] = strings.TrimSpace(output)
+	result["output"] = strings.TrimSpace(strings.TrimSpace(pullOutput) + "\n" + strings.TrimSpace(output))
 	return result
 }
 
@@ -2067,7 +2150,11 @@ func (m *SSHManager) dockerComposeDown(sessionID string, params map[string]inter
 		return dockerFailure(err)
 	}
 	// “停止项目”只停止容器，不删除容器/网络；删除项目由 compose.remove 负责 down。
-	output, commandErr := m.runDockerShell(sessionID, composeShellCommand(dirExpr, name, "stop", "", fileFlags), dockerComposeTimeout)
+	engine, engineErr := m.containerEngine(sessionID)
+	if engineErr != nil {
+		return dockerFailure(engineErr)
+	}
+	output, commandErr := m.runDockerShell(sessionID, composeShellCommandForEngine(engine, dirExpr, name, "stop", "", fileFlags), dockerComposeTimeout)
 	if commandErr != nil {
 		return dockerResult(false, dockerErrorCode(output, commandErr), dockerErrorMessage(output, commandErr), isChannelOpenUnavailableError(commandErr))
 	}
@@ -2105,13 +2192,17 @@ func (m *SSHManager) dockerComposeRemove(sessionID string, params map[string]int
 			return dockerFailure(err)
 		}
 	}
-	downOutput, downErr := m.runDockerShell(sessionID, composeShellCommand(dirExpr, name, "down", "", fileFlags), dockerComposeTimeout)
+	engine, engineErr := m.containerEngine(sessionID)
+	if engineErr != nil {
+		return dockerFailure(engineErr)
+	}
+	downOutput, downErr := m.runDockerShell(sessionID, composeShellCommandForEngine(engine, dirExpr, name, "down", "", fileFlags), dockerComposeTimeout)
 	if matchedRecord == nil && !isManagedComposeDir(dir) {
 		if downErr != nil {
 			return dockerResult(false, dockerErrorCode(downOutput, downErr), dockerErrorMessage(downOutput, downErr), isChannelOpenUnavailableError(downErr))
 		}
 		result := dockerResult(true, "", "", false)
-		result["output"] = "外部项目仅执行 docker compose down，未删除文件"
+		result["output"] = "外部项目仅执行 " + engine.composePrefix() + " down，未删除文件"
 		return result
 	}
 	// down 失败可能只是守护进程不可用；此时删掉项目文件会让用户无法用原配置重试。

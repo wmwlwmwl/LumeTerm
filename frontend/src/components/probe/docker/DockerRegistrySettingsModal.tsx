@@ -4,6 +4,7 @@ import { t } from '../../../i18n.ts';
 import { Button, Modal } from '../../ui';
 import { alertDockerError, confirmDockerAction } from './dockerDialog.ts';
 import { runDockerOperation } from './dockerApi.ts';
+import type { DockerEngineKind } from './dockerEngine.ts';
 import { dockerPayloadMessage, type DockerPayload } from './dockerTypes.ts';
 
 type SettingsTab = 'mirrors' | 'proxy';
@@ -11,11 +12,13 @@ type SettingsTab = 'mirrors' | 'proxy';
 export default function DockerRegistrySettingsModal({
   sessionId,
   open,
+  engine = 'docker',
   onClose,
   addToast,
 }: {
   sessionId: string;
   open: boolean;
+  engine?: DockerEngineKind;
   onClose: () => void;
   addToast: (message: string | Error, type?: string, duration?: number) => number;
 }) {
@@ -39,7 +42,7 @@ export default function DockerRegistrySettingsModal({
   const loadSeqRef = useRef(0);
 
   const load = useCallback(async () => {
-    if (!sessionId) return;
+    if (!sessionId || engine === 'podman') return;
     const seq = ++loadSeqRef.current;
     setLoading(true);
     setError('');
@@ -62,17 +65,28 @@ export default function DockerRegistrySettingsModal({
     setProxyConfigFiles(payload.proxyConfigFiles || []);
     setIsRoot(payload.isRoot !== false);
     setLoaded(true);
-  }, [sessionId]);
+  }, [sessionId, engine]);
 
   useEffect(() => {
     if (open) {
-      void load();
+      if (engine === 'podman') {
+        loadSeqRef.current += 1;
+        setLoading(false);
+        setSaving(false);
+        setError('');
+        setLoaded(false);
+        setMirrorsDirty(false);
+        setProxyDirty({ http: false, https: false, no: false });
+      } else {
+        void load();
+      }
     } else {
       loadSeqRef.current += 1;
     }
-  }, [open, load]);
+  }, [open, engine, load]);
 
   const handleSave = async () => {
+    if (engine === 'podman') return;
     const mirrorList = mirrorsText.split('\n').map((item) => item.trim()).filter(Boolean);
     const confirmed = await confirmDockerAction(t('保存后会重启 Docker 服务，正在运行的容器可能被重启或停止，继续吗？'));
     if (!confirmed) return;
@@ -133,9 +147,11 @@ export default function DockerRegistrySettingsModal({
     <Modal
       open={open}
       onClose={handleClose}
-      title={t('Docker 设置')}
+      title={engine === 'podman' ? t('Docker 设置').replace('Docker', 'Podman') : t('Docker 设置')}
       size="lg"
-      footer={(
+      footer={engine === 'podman' ? (
+        <Button size="sm" variant="primary" onClick={onClose}>{t('关闭')}</Button>
+      ) : (
         <>
           <Button size="sm" onClick={handleClose} disabled={saving}>{t('取消')}</Button>
           <Button size="sm" variant="primary" onClick={() => void handleSave()} disabled={saving || loading || !loaded}>
@@ -144,6 +160,14 @@ export default function DockerRegistrySettingsModal({
         </>
       )}
     >
+      {engine === 'podman' ? (
+        <div className="docker-state">
+          <div className="docker-error-text">
+            {t('Podman 的镜像加速源与代理请在服务器上通过 registries.conf 与 containers.conf 配置，这里仅支持 Docker 守护进程。')}
+          </div>
+        </div>
+      ) : (
+        <>
       <div className="docker-form-tabs" role="tablist" aria-label={t('Docker 设置')}>
         <button type="button" role="tab" aria-selected={tab === 'mirrors'} className={`docker-form-tab${tab === 'mirrors' ? ' active' : ''}`} onClick={() => setTab('mirrors')}>
           {t('加速源设置')}
@@ -212,6 +236,8 @@ export default function DockerRegistrySettingsModal({
           <p className="docker-hint">
             {t('清空并保存只会移除本应用写入的 drop-in，其他文件里的旧配置会重新生效。')}
           </p>
+        </>
+      )}
         </>
       )}
     </Modal>

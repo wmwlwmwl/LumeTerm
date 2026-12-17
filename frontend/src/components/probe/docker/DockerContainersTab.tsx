@@ -10,6 +10,7 @@ import DockerContainerFormModal from './DockerContainerFormModal.tsx';
 import DockerContainerInfoModal from './DockerContainerInfoModal.tsx';
 import DockerContainerLogsModal from './DockerContainerLogsModal.tsx';
 import DockerContainerTerminalModal from './DockerContainerTerminalModal.tsx';
+import type { DockerEngineKind } from './dockerEngine.ts';
 import { useDockerList } from './useDockerList.ts';
 import {
   dockerContainerName,
@@ -26,11 +27,13 @@ const STATS_REFRESH_MS = 15000;
 
 export default function DockerContainersTab({
   sessionId,
+  engine = 'docker',
   onOpenContainerTerminal,
   addToast,
 }: {
   sessionId: string;
-  onOpenContainerTerminal?: (containerId: string, containerName: string, shell: string) => void;
+  engine?: DockerEngineKind;
+  onOpenContainerTerminal?: (containerId: string, containerName: string, shell: string, engine: DockerEngineKind) => void;
   addToast: (message: string | Error, type?: string, duration?: number) => number;
 }) {
   const { rows, loading, error, reload } = useDockerList<DockerContainerRow>(sessionId, 'containers', (items) => items as DockerContainerRow[]);
@@ -167,6 +170,7 @@ export default function DockerContainersTab({
               key={id || dockerContainerName(row)}
               row={row}
               stats={dockerStatsForContainer(row, statsIndex)}
+              engine={engine}
               busy={!id || isBusy(id)}
               onAction={run}
               onInfo={() => setInfoId(id)}
@@ -238,9 +242,10 @@ export default function DockerContainersTab({
         open={Boolean(terminalTarget)}
         containerId={terminalTarget?.id || ''}
         containerName={terminalTarget?.name || ''}
+        engine={engine}
         onOpen={(shell) => {
           if (terminalTarget) {
-            onOpenContainerTerminal?.(terminalTarget.id, terminalTarget.name, shell);
+            onOpenContainerTerminal?.(terminalTarget.id, terminalTarget.name, shell, engine);
           }
         }}
         onClose={() => setTerminalTarget(null)}
@@ -249,6 +254,7 @@ export default function DockerContainersTab({
         open={Boolean(copyTarget)}
         containerId={copyTarget?.id || ''}
         containerName={copyTarget?.name || ''}
+        engine={engine}
         onClose={() => setCopyTarget(null)}
         addToast={addToast}
       />

@@ -4,6 +4,7 @@ import ConnectingCard from '../ConnectingCard.tsx';
 import NetworkPage from '../NetworkPage.tsx';
 import ProcessPage from '../ProcessPage.tsx';
 import DockerPage from '../probe/DockerPage.tsx';
+import { dockerEngineDisplayName, dockerExecCommand } from '../probe/docker/dockerEngine.ts';
 import QuickCommands, { type QuickCommandsHandle } from '../QuickCommands.tsx';
 import SessionAuthCard from '../SessionAuthCard.tsx';
 import WorkspaceTerminalGrid from './WorkspaceTerminalGrid.tsx';
@@ -376,10 +377,10 @@ export default function WorkspaceSessionContent({
               sessionId={liveTerminalId}
               isConnected={s.status === 'connected'}
               active={contentTab === 'docker' && activeSessionId === s.id}
-              onOpenContainerTerminal={(containerId, containerName, shell) => {
+              onOpenContainerTerminal={(containerId, containerName, shell, engine) => {
                 void openNewTerminal(String(s.id || ''), {
-                  initialCommand: `docker exec -it ${containerId} ${shell}`,
-                  label: `Docker: ${containerName}`,
+                  initialCommand: dockerExecCommand(engine, containerId, shell),
+                  label: `${dockerEngineDisplayName(engine)}: ${containerName}`,
                 });
               }}
               addToast={addToast}

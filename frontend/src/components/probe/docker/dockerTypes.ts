@@ -25,6 +25,26 @@ export interface DockerPayload {
   count?: number;
   page?: number;
   pageSize?: number;
+  preference?: 'auto' | 'docker' | 'podman';
+  engine?: 'docker' | 'podman';
+  engineName?: string;
+  available?: boolean;
+  version?: string;
+  engineError?: string;
+  composeAvailable?: boolean;
+  composeProvider?: string;
+  composeListSupported?: boolean;
+  supportsRegistrySettings?: boolean;
+  supportsContainerUpdate?: boolean;
+  dockerInstalled?: boolean;
+  dockerReady?: boolean;
+  dockerVersion?: string;
+  dockerError?: string;
+  dockerIsPodman?: boolean;
+  podmanInstalled?: boolean;
+  podmanReady?: boolean;
+  podmanVersion?: string;
+  podmanError?: string;
 }
 
 export interface DockerContainerRow {

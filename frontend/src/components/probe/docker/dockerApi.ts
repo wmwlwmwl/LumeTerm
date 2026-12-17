@@ -40,3 +40,11 @@ export function listPopularDockerHub(page: number): Promise<DockerPayload> {
 export function fetchDockerStats(sessionId: string): Promise<DockerPayload> {
   return invoke(AppGo.DockerOperation(sessionId, 'container.stats', {}));
 }
+
+export function fetchDockerEngine(sessionId: string): Promise<DockerPayload> {
+  return invoke(AppGo.DockerOperation(sessionId, 'engine.info', {}));
+}
+
+export function selectDockerEngine(sessionId: string, engine: 'auto' | 'docker' | 'podman'): Promise<DockerPayload> {
+  return invoke(AppGo.DockerOperation(sessionId, 'engine.select', { engine }));
+}
