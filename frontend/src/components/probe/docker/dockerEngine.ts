@@ -33,3 +33,16 @@ export function dockerHubPullReference(engine: unknown, name: string, fullName: 
   }
   return `docker.io/${repository}:latest`;
 }
+
+export interface DockerContainerExitInfo {
+  code: string;
+  forcedKill: boolean;
+}
+
+// Exited (0) 属于正常退出；137 表示被 SIGKILL 强制终止，既可能是用户停止
+// 超时后的强杀，也可能是 OOM/外部强杀，界面应中性展示而不是直接标成错误。
+export function dockerContainerExitInfo(status: unknown): DockerContainerExitInfo | null {
+  const match = String(status || '').match(/Exited\s*\((\d+)\)/i);
+  if (!match || match[1] === '0') return null;
+  return { code: match[1], forcedKill: match[1] === '137' };
+}

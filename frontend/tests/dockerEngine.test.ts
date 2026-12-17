@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   dockerEngineDisplayName,
+  dockerContainerExitInfo,
   dockerExecCommand,
   dockerExecMenuLabel,
   dockerHubPullReference,
@@ -37,4 +38,11 @@ test('Docker Hub 镜像在 Podman 下拉取时补全 docker.io 仓库名', () =>
   assert.equal(dockerHubPullReference('podman', 'nginx', 'nginx'), 'docker.io/library/nginx:latest');
   assert.equal(dockerHubPullReference('podman', 'bitnami/nginx', 'bitnami/nginx'), 'docker.io/bitnami/nginx:latest');
   assert.equal(dockerHubPullReference('podman', 'nginx', 'docker.io/library/nginx'), 'docker.io/library/nginx:latest');
+});
+
+test('退出码解析区分正常退出、错误退出与 SIGKILL 137', () => {
+  assert.equal(dockerContainerExitInfo('Exited (0) 2 minutes ago'), null);
+  assert.deepEqual(dockerContainerExitInfo('Exited (1) 2 minutes ago'), { code: '1', forcedKill: false });
+  assert.deepEqual(dockerContainerExitInfo('Exited (137) Less than a second ago'), { code: '137', forcedKill: true });
+  assert.equal(dockerContainerExitInfo('Up 5 minutes'), null);
 });

@@ -17,7 +17,7 @@ import { useState } from 'react';
 import { t } from '../../../i18n.ts';
 import { ContextMenu, type MenuItem } from '../../ui';
 import DockerLogo from './DockerLogo.tsx';
-import { dockerExecMenuLabel, type DockerEngineKind } from './dockerEngine.ts';
+import { dockerContainerExitInfo, dockerExecMenuLabel, type DockerEngineKind } from './dockerEngine.ts';
 import {
   dockerContainerName,
   dockerContainerProject,
@@ -63,9 +63,7 @@ export default function DockerContainerCard({
   const paused = state === 'paused';
   const project = dockerContainerProject(row);
   const net = dockerStatsNetIO(stats?.NetIO);
-  const exitMatch = String(row.Status || '').match(/Exited\s*\((\d+)\)/i);
-  // Exited (0) 是正常退出，字符串 '0' 也是真值，必须显式排除。
-  const exitCode = exitMatch && exitMatch[1] !== '0' ? exitMatch[1] : '';
+  const exitInfo = dockerContainerExitInfo(row.Status);
   const supportsUpdate = engine !== 'podman';
 
   const primary = running
@@ -117,9 +115,9 @@ export default function DockerContainerCard({
               <span className="docker-net-tx">↑ {net.tx || '-'}</span>
             </>
           ) : null}
-          {!running && exitCode ? (
-            <span className="docker-container-error">
-              {t('容器错误退出')}({exitCode})
+          {!running && exitInfo ? (
+            <span className={exitInfo.forcedKill ? undefined : 'docker-container-error'}>
+              {exitInfo.forcedKill ? `${t('已停止')} (SIGKILL ${exitInfo.code})` : `${t('容器错误退出')}(${exitInfo.code})`}
               <button type="button" className="docker-link" onClick={onLogs}>{t('查看日志')}</button>
             </span>
           ) : null}
