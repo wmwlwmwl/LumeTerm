@@ -45,7 +45,7 @@
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
     "esbuild": "^0.28.2",
-    "knip": "^6.53.0",
+    "knip": "^6.56.0",
     "oxlint": "^1.96.0",
     "typescript": "^5.9.3",
     "vite": "^8.4.1"
