@@ -112,8 +112,15 @@ export default function DockerPage({
     engineKindRef.current = '';
     engineCapabilityRef.current = '';
     setEngineInfo(null);
+  }, [sessionId]);
+
+  // 工作区会挂载未显示的 DockerPage（display:none 切换），因此不能在挂载时立即
+  // 探测：引擎探测会与终端等 SSH 功能争用通道。首次激活且已连接时才探测一次，
+  // 结果保留在组件状态里，切回已探测过的页面直接复用，不重复请求。
+  useEffect(() => {
+    if (!active || !isConnected || engineInfo) return;
     void loadEngine();
-  }, [sessionId, loadEngine]);
+  }, [active, isConnected, engineInfo, loadEngine]);
 
   // 页面失活（切页签或切会话）时弹窗 portal 在 body 上，会继续覆盖并操作旧会话。
   useEffect(() => {

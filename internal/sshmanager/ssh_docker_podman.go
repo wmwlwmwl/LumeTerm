@@ -305,6 +305,11 @@ func normalizePodmanImageRows(items []map[string]interface{}) []map[string]inter
 		}
 		for _, reference := range tagReferences {
 			refRepo, refTag := splitDockerImageReference(reference)
+			// 先查重再复制 base：Podman 会把 N 个标签的镜像按标签展开成 N 个条目，
+			// 每个条目又带完整 Names，提前跳过可避免为注定丢弃的行复制映射。
+			if _, exists := seen[id+"\x00"+refRepo+"\x00"+refTag]; exists {
+				continue
+			}
 			row := make(map[string]interface{}, len(base)+2)
 			for key, value := range base {
 				row[key] = value
@@ -579,11 +584,17 @@ func normalizePodmanNetworkRows(items []map[string]interface{}) []map[string]int
 // podmanComposeStatusFromContainers 在 Compose provider 不支持 `ls` 时
 // 从容器标签还原项目列表。podman-compose 会写 com.docker.compose.project、
 // working_dir 与 config_files（可能为相对路径）。
+// 调用方需要区分“解析失败”与“确实没有项目”时，应先自行 parseDockerJSONArray
+// 再调用 podmanComposeStatusFromContainerItems。
 func podmanComposeStatusFromContainers(output string) map[string]map[string]interface{} {
 	items, err := parseDockerJSONArray(output)
 	if err != nil {
 		return map[string]map[string]interface{}{}
 	}
+	return podmanComposeStatusFromContainerItems(items)
+}
+
+func podmanComposeStatusFromContainerItems(items []map[string]interface{}) map[string]map[string]interface{} {
 	type projectState struct {
 		configFiles string
 		running     int
@@ -731,9 +742,29 @@ func podmanComposeConfigFiles(workingDir string, rawFiles string) string {
 			// 正常情况下前面的 hasRelativeTail 检查已拦截；保留防御式返回。
 			return ""
 		}
-		resolved = append(resolved, path.Join(cwd, path.Clean(file)))
+		resolved = append(resolved, joinComposeRelativePath(cwd, file))
 	}
 	return strings.Join(resolved, ",")
+}
+
+// joinComposeRelativePath 把原始相对路径拼到基准目录下，只去掉 "."/空段，
+// 保留 ".." 段：这些段可能在远端跨符号链接解析，提前折叠（path.Clean）会把
+// 路径改指向另一个恰好同名的文件，而原始语义正是当初 podman-compose 打开
+// 文件时内核使用的解析顺序。
+func joinComposeRelativePath(base string, relative string) string {
+	segments := make([]string, 0, 8)
+	for _, segment := range strings.Split(relative, "/") {
+		switch segment {
+		case "", ".":
+			continue
+		default:
+			segments = append(segments, segment)
+		}
+	}
+	if len(segments) == 0 {
+		return base
+	}
+	return base + "/" + strings.Join(segments, "/")
 }
 
 type podmanComposeServiceConfig struct {

@@ -198,6 +198,10 @@ func TestPodmanComposeConfigFilesResolveInvocationDir(t *testing.T) {
 		{"/data/releases/123", "current/compose.yaml", "/data/releases/123/compose.yaml"},
 		{"/srv/app/web", "compose.yaml,extra.yml", "/srv/app/web/compose.yaml,/srv/app/web/extra.yml"},
 		{"/srv/apps/web", "apps/web/compose.yaml,apps/web/extra.yml", "/srv/apps/web/compose.yaml,/srv/apps/web/extra.yml"},
+		// 后续相对文件带 .. 且该段可能是符号链接：保留原始语义，不提前折叠。
+		// 折叠成 /srv/app/override.yml 会指向另一个恰好同名的文件。
+		{"/srv/app", "compose.yaml,link/../override.yml", "/srv/app/compose.yaml,/srv/app/link/../override.yml"},
+		{"/srv/app", "compose.yaml,./extra.yml,/srv/abs.yml", "/srv/app/compose.yaml,/srv/app/extra.yml,/srv/abs.yml"},
 		// 首文件是绝对路径时，标签无法反推后续相对文件使用的 cwd；不能猜 /srv/config/override.yaml。
 		{"/srv/config", "/srv/config/base.yaml,override.yaml", ""},
 		// 首文件带 .. 时无法从 working_dir 反推 cwd，后续相对文件同样不能猜。
@@ -219,21 +223,38 @@ func TestManagedComposeRecordFillsExplicitConfigButExternalRecordDoesNot(t *test
 		"Name": "demo", "Path": "$HOME/.lumeterm/docker/compose/demo", "Status": "unknown",
 		"ConfigFiles": "", "Managed": true,
 	}}
+	managedRoot := "/home/alice/.lumeterm/docker/compose"
 	managed := dockerComposeProjectRecord{
 		Name: "demo", Dir: "/home/alice/.lumeterm/docker/compose/demo", FileName: "docker-compose.yml",
 	}
-	merged := applyDockerComposeProjectRecords(items, []dockerComposeProjectRecord{managed}, map[string]map[string]interface{}{})
+	merged := applyDockerComposeProjectRecords(items, []dockerComposeProjectRecord{managed}, map[string]map[string]interface{}{}, managedRoot)
 	if len(merged) != 1 || merged[0]["ConfigFiles"] != "/home/alice/.lumeterm/docker/compose/demo/docker-compose.yml" {
 		t.Fatalf("managed record should pin the created compose file before first start: %#v", merged)
 	}
-	if !dockerComposeRecordIsManaged(managed) {
+	if !dockerComposeRecordIsManagedDir(managed, managedRoot) {
 		t.Fatal("record under default managed root should be recognized as managed")
 	}
 	external := dockerComposeProjectRecord{Name: "demo", Dir: "/srv/demo", FileName: "custom.yaml"}
 	items[0]["ConfigFiles"] = ""
-	merged = applyDockerComposeProjectRecords(items, []dockerComposeProjectRecord{external}, map[string]map[string]interface{}{})
+	merged = applyDockerComposeProjectRecords(items, []dockerComposeProjectRecord{external}, map[string]map[string]interface{}{}, managedRoot)
 	if merged[0]["ConfigFiles"] != "" {
 		t.Fatalf("external record with the same name must not inject its path into a managed project: %#v", merged)
+	}
+}
+
+func TestDockerComposeRecordIsManagedDirRequiresSameManagedRoot(t *testing.T) {
+	record := dockerComposeProjectRecord{
+		Name: "demo", Dir: "/srv/archive/.lumeterm/docker/compose/demo", FileName: "docker-compose.yml",
+	}
+	// 路径后缀与托管目录同名，但不在当前会话的托管根下：不能按托管语义整目录回收。
+	if dockerComposeRecordIsManagedDir(record, "/home/alice/.lumeterm/docker/compose") {
+		t.Fatal("custom directory with the same suffix must not be treated as managed")
+	}
+	if dockerComposeRecordIsManagedDir(record, "") {
+		t.Fatal("unresolvable managed root must never mark records as managed")
+	}
+	if !dockerComposeRecordIsManagedDir(record, "/srv/archive/.lumeterm/docker/compose") {
+		t.Fatal("record matching the resolved managed root is managed")
 	}
 }
 

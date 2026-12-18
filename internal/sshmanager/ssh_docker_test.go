@@ -340,8 +340,10 @@ func TestParseDockerUnitInfo(t *testing.T) {
 
 func TestComposePathExpr(t *testing.T) {
 	valid := map[string]string{
-		"/srv/app":      "'/srv/app'",
-		"/srv/app/../x": "'/srv/x'",
+		"/srv/app": "'/srv/app'",
+		// 含 ".." 段的路径可能在远端跨符号链接解析，折叠会把 -f 指向另一个
+		// 恰好同名的文件；保留原样交给远端按原始语义解析。
+		"/srv/app/../x": "'/srv/app/../x'",
 		"~/docker":      `"$HOME/docker"`,
 		"$HOME/docker":  `"$HOME/docker"`,
 		"~":             `"$HOME"`,
@@ -375,6 +377,15 @@ func TestComposeFileFlags(t *testing.T) {
 	}
 	if _, err := composeFileFlags(map[string]interface{}{"configFiles": "relative.yml"}); err == nil {
 		t.Fatal("composeFileFlags expected error for relative path")
+	}
+	// 数组传输不做逗号拆分：单个路径本身含逗号时必须原样保留。
+	flags, err = composeFileFlags(map[string]interface{}{"configFiles": []interface{}{"/srv/a,b/docker-compose.yml"}})
+	if err != nil || flags != " -f '/srv/a,b/docker-compose.yml'" {
+		t.Fatalf("composeFileFlags array = %q, %v", flags, err)
+	}
+	flags, err = composeFileFlags(map[string]interface{}{"configFiles": []interface{}{"/srv/app/custom.yml", " /srv/app/extra.yml "}})
+	if err != nil || flags != " -f '/srv/app/custom.yml' -f '/srv/app/extra.yml'" {
+		t.Fatalf("composeFileFlags array multi = %q, %v", flags, err)
 	}
 }
 

@@ -515,41 +515,74 @@ func (m *SSHManager) detectContainerEngine(sessionID string, preference string) 
 		return containerEngine{}, fmt.Errorf("%s: %w", dockerErrorMessage(output, err), err)
 	}
 	engine := selectContainerEngineFromProbe(parseContainerEngineProbe(output), preference)
-	if engine.Ready {
-		composeOutput, composeErr := m.runDockerShell(sessionID, containerEngineComposeProbeScript(engine.Kind), dockerListTimeout)
-		if composeErr == nil {
-			var uncertain bool
-			engine.ComposeKind, engine.ComposeListSupported, uncertain = parseContainerEngineComposeProbeState(composeOutput)
-			// 命令内部 timeout 返回非零但脚本本身仍会 exit 0；这种情况保持未确定，
-			// 让缓存按重试间隔再次探测，而不是永久判成“没有 Compose”。
-			engine.ComposeProbed = !uncertain
-		}
+	return m.probeEngineComposeCapabilities(sessionID, engine), nil
+}
+
+// probeEngineComposeCapabilities 只补探测引擎的 Compose 能力，不重新选择引擎。
+// 命令内部 timeout 返回非零但脚本本身仍会 exit 0；这种情况保持未确定
+// （ComposeProbed=false），让缓存按重试间隔再次探测，而不是永久判成“没有 Compose”。
+func (m *SSHManager) probeEngineComposeCapabilities(sessionID string, engine containerEngine) containerEngine {
+	if !engine.Ready {
+		return engine
 	}
-	return engine, nil
+	composeOutput, composeErr := m.runDockerShell(sessionID, containerEngineComposeProbeScript(engine.Kind), dockerListTimeout)
+	if composeErr != nil {
+		return engine
+	}
+	updated := engine
+	var uncertain bool
+	updated.ComposeKind, updated.ComposeListSupported, uncertain = parseContainerEngineComposeProbeState(composeOutput)
+	updated.ComposeProbed = !uncertain
+	updated.DetectedAt = time.Now()
+	return updated
 }
 
 // resolveContainerEngine 返回会话当前使用的引擎。自动探测结果会缓存到
 // 连接关闭或用户重新选择引擎；refresh=true 会强制重新探测。
 func (m *SSHManager) resolveContainerEngine(sessionID string, refresh bool) (containerEngine, error) {
+	engine, _, err := m.resolveContainerEngineWithPreference(sessionID, refresh)
+	return engine, err
+}
+
+// resolveContainerEngineWithPreference 同时返回产生该引擎结果的偏好，
+// 保证调用方拿到的 preference 与 engine 来自同一次解析，而不是两次读取
+// 注册表之间被并发选择改掉的值。
+func (m *SSHManager) resolveContainerEngineWithPreference(sessionID string, refresh bool) (containerEngine, string, error) {
 	for attempt := 0; attempt < 3; attempt++ {
 		preference, cached, ok, epoch := m.containerEngines.stateWithEpoch(sessionID)
 		if !refresh && ok {
 			if cached.ComposeProbed || !cached.Ready || time.Since(cached.DetectedAt) < composeProbeRetryInterval {
-				return cached, nil
+				return cached, preference, nil
 			}
+			// Compose 能力重试只补当前引擎的探测，保持已选引擎不变：完整重探测
+			// 可能按最新状态静默换引擎，容器列表会换成另一引擎的结果，而页面
+			// 快照仍是旧引擎，后续操作全被 expectedEngine 校验拦下。引擎切换
+			// 只发生在显式 refresh（engine.info 会同步新快照）或无缓存的首探测。
+			engine := m.probeEngineComposeCapabilities(sessionID, cached)
+			if engine.ComposeProbed {
+				if m.containerEngines.cacheIfUnchanged(sessionID, preference, engine, epoch) {
+					return engine, preference, nil
+				}
+				// 探测期间用户切换了偏好或连接已断开：丢弃旧结果，按最新状态重新探测。
+				refresh = true
+				continue
+			}
+			// Compose 探测失败（传输层）：保持缓存不动，下个间隔再试。
+			return engine, preference, nil
 		}
 		engine, err := m.detectContainerEngine(sessionID, preference)
 		if err != nil {
-			return containerEngine{}, err
+			return containerEngine{}, "", err
 		}
 		if m.containerEngines.cacheIfUnchanged(sessionID, preference, engine, epoch) {
-			return engine, nil
+			return engine, preference, nil
 		}
 		// 探测期间用户切换了偏好或连接已断开：丢弃旧结果，按最新状态重新探测。
 		refresh = true
 	}
 	preference, _, _, _ := m.containerEngines.stateWithEpoch(sessionID)
-	return m.detectContainerEngine(sessionID, preference)
+	engine, err := m.detectContainerEngine(sessionID, preference)
+	return engine, preference, err
 }
 
 func (m *SSHManager) containerEngine(sessionID string) (containerEngine, error) {
@@ -583,11 +616,11 @@ func containerEngineInfoPayload(preference string, engine containerEngine) map[s
 
 // containerEngineInfo 强制重新探测并返回前端需要的引擎信息。
 func (m *SSHManager) containerEngineInfo(sessionID string) map[string]interface{} {
-	engine, err := m.resolveContainerEngine(sessionID, true)
+	engine, preference, err := m.resolveContainerEngineWithPreference(sessionID, true)
 	if err != nil {
 		result := dockerResult(false, dockerErrorCode("", err), dockerErrorMessage("", err), isChannelOpenUnavailableError(err))
-		preference, cached, hasCached := m.containerEngines.state(sessionID)
-		result["preference"] = preference
+		storedPreference, cached, hasCached := m.containerEngines.state(sessionID)
+		result["preference"] = storedPreference
 		if hasCached {
 			// 保留上次已知引擎类型，避免探测暂时失败时前端把 Podman 错当成
 			// Docker 生成 docker exec 等命令；success=false 仍会展示不可用状态。
@@ -597,7 +630,8 @@ func (m *SSHManager) containerEngineInfo(sessionID string) map[string]interface{
 		}
 		return result
 	}
-	preference, _, _ := m.containerEngines.state(sessionID)
+	// preference 与 engine 来自同一次解析；不再单独读取注册表里的偏好，
+	// 避免探测期间并发 engine.select 让响应里的下拉值和引擎指向不同对象。
 	return containerEngineInfoPayload(preference, engine)
 }
 

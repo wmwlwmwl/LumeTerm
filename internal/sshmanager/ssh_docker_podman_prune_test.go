@@ -64,6 +64,9 @@ func newScriptedSSHClient(t *testing.T, handler func(command string) scriptedSSH
 						continue
 					}
 					go func() {
+						// handler 在本 goroutine 内执行：即使其中用 t.Fatalf 报告失败
+						// （触发 Goexit），defer 也会关闭通道，调用方不必等命令超时。
+						defer channel.Close()
 						for request := range channelRequests {
 							if request.Type != "exec" {
 								if request.WantReply {
@@ -85,7 +88,6 @@ func newScriptedSSHClient(t *testing.T, handler func(command string) scriptedSSH
 								_, _ = channel.Stderr().Write([]byte(reply.stderr))
 							}
 							_, _ = channel.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{reply.status}))
-							_ = channel.Close()
 							return
 						}
 					}()
@@ -144,7 +146,7 @@ func TestPodmanUnusedImagePruneUsesExplicitIDUntagAndNeverTagNamesInRMI(t *testi
 		case strings.Contains(command, "'image' 'rm' '--ignore' '--no-prune'"):
 			return scriptedSSHReply{stdout: "Deleted: " + id + "\n"}
 		default:
-			t.Fatalf("unexpected command: %s", command)
+			t.Errorf("unexpected command: %s", command)
 			return scriptedSSHReply{status: 1}
 		}
 	})
@@ -189,7 +191,7 @@ func TestPodmanUnusedImagePruneSkipsRetargetedTagAfterRestoringOwnTags(t *testin
 		case strings.Contains(command, "'tag'"):
 			return scriptedSSHReply{}
 		default:
-			t.Fatalf("untag drift must not reach rmi or tag the moved ref: %s", command)
+			t.Errorf("untag drift must not reach rmi or tag the moved ref: %s", command)
 			return scriptedSSHReply{status: 1}
 		}
 	})
@@ -226,7 +228,7 @@ func TestPodmanUnusedImagePruneSkipsImageDeletedBeforeUntag(t *testing.T) {
 		case strings.Contains(command, "'image' 'inspect'") && strings.Contains(command, id):
 			return scriptedSSHReply{stderr: "Error: " + id + ": image not known\n", status: 125}
 		default:
-			t.Fatalf("concurrently deleted image must be skipped without tag restore or rmi: %s", command)
+			t.Errorf("concurrently deleted image must be skipped without tag restore or rmi: %s", command)
 			return scriptedSSHReply{status: 1}
 		}
 	})
@@ -276,7 +278,7 @@ func TestPodmanUnusedImagePruneRestoresTagsOnConcurrentNewTagAndGenericFailure(t
 				case strings.Contains(command, "'tag'"):
 					return scriptedSSHReply{}
 				default:
-					t.Fatalf("unexpected command: %s", command)
+					t.Errorf("unexpected command: %s", command)
 					return scriptedSSHReply{status: 1}
 				}
 			})
@@ -331,7 +333,7 @@ func TestPullPodmanComposeImagesAllowsBuildFallbackOnlyWhenEveryConsumerBuilds(t
 				case strings.Contains(command, "'pull' 'registry.example.com/team/web:dev'"):
 					return scriptedSSHReply{stdout: "pull failed stdout", stderr: "Error: manifest unknown\n", status: 125}
 				default:
-					t.Fatalf("unexpected command: %s", command)
+					t.Errorf("unexpected command: %s", command)
 					return scriptedSSHReply{status: 1}
 				}
 			})
@@ -363,7 +365,7 @@ func TestVerifyPodmanComposeConfigFilesDropsUnverifiableGuesses(t *testing.T) {
 		if command == "test -f '/srv/app/compose.yaml' && test -f '/srv/app/extra.yaml'" {
 			return scriptedSSHReply{}
 		}
-		t.Fatalf("unexpected file verification command: %s", command)
+		t.Errorf("unexpected file verification command: %s", command)
 		return scriptedSSHReply{status: 1}
 	})
 	status := map[string]map[string]interface{}{
@@ -394,7 +396,7 @@ func TestRestorePodmanImageTagsDoesNotTagOnInspectionTransportError(t *testing.T
 		case strings.Contains(command, "'image' 'inspect'"):
 			return scriptedSSHReply{stderr: "Error: dial tcp: i/o timeout\n", status: 125}
 		default:
-			t.Fatalf("transport error during inspect must not be followed by tag/untag/rmi: %s", command)
+			t.Errorf("transport error during inspect must not be followed by tag/untag/rmi: %s", command)
 			return scriptedSSHReply{status: 1}
 		}
 	})

@@ -57,6 +57,12 @@ export default function DockerComposeDetailModal({
   const [tab, setTab] = useState<DetailTab>('containers');
   const [content, setContent] = useState('');
   const [envText, setEnvText] = useState('');
+  // 加载时的文件版本：保存时随草稿一并回传，后端以它为写入校验基准。
+  // 只用草稿保存会让“保存时重读”的内容成为基准，编辑窗口内其他程序的修改
+  // 会被静默覆盖。
+  const loadedContentRef = useRef('');
+  const loadedEnvRef = useRef('');
+  const loadedEnvExistsRef = useRef(false);
   const [containers, setContainers] = useState<DockerContainerRow[]>([]);
   const [statsIndex, setStatsIndex] = useState<Map<string, DockerContainerStats>>(() => new Map());
   const [loading, setLoading] = useState(false);
@@ -100,6 +106,9 @@ export default function DockerComposeDetailModal({
     setContentLoaded(false);
     setContent('');
     setEnvText('');
+    loadedContentRef.current = '';
+    loadedEnvRef.current = '';
+    loadedEnvExistsRef.current = false;
     setContainers([]);
     setContainersKnown(false);
     setStatsIndex(new Map());
@@ -112,8 +121,13 @@ export default function DockerComposeDetailModal({
     if (!composePayload.success) {
       setError(dockerPayloadMessage(composePayload));
     } else {
-      setContent(String(composePayload.content || ''));
-      setEnvText(String(composePayload.env || ''));
+      const loadedContent = String(composePayload.content || '');
+      const loadedEnv = String(composePayload.env || '');
+      setContent(loadedContent);
+      setEnvText(loadedEnv);
+      loadedContentRef.current = loadedContent;
+      loadedEnvRef.current = loadedEnv;
+      loadedEnvExistsRef.current = composePayload.envExists === true;
       setContentLoaded(true);
       if (!containersPayload.success) {
         setError(dockerPayloadMessage(containersPayload));
@@ -266,6 +280,11 @@ export default function DockerComposeDetailModal({
         envContent: envText,
         writeEnv: true,
         keepExternal: !managed,
+        // 加载时的文件版本：后端据此校验编辑窗口内是否发生了外部修改，
+        // 冲突时报错并保留草稿，而不是以保存时重读的内容为基准静默覆盖。
+        originalContent: loadedContentRef.current,
+        originalEnv: loadedEnvRef.current,
+        originalEnvExists: loadedEnvExistsRef.current,
       }, engine);
       if (saveViewKey !== currentViewKeyRef.current) {
         if (payload.success) markDockerComposeChanged(sessionId, projectName);

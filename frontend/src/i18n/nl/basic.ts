@@ -2206,10 +2206,10 @@ export default {
   "镜像正在被容器使用，请先删除关联容器后再删除镜像": "Deze image wordt gebruikt door een container. Verwijder eerst de bijbehorende container voordat je de image verwijdert.",
   "清理镜像": "Images opschonen",
   "悬空镜像指没有标签（Tag 为 <none>）的镜像，通常是重新构建或拉取同名标签后留下的旧版本。带标签的镜像（例如 alpine:3.20）即使没有被容器使用，也不属于悬空镜像；如需删除，请使用该镜像的“删除镜像”菜单。": "Dangling-images zijn images zonder tag (Tag is <none>), meestal oudere versies die overblijven na het opnieuw bouwen of pullen van dezelfde tag. Getagde images (zoals alpine:3.20) zijn geen dangling-images, ook al gebruikt geen enkele container ze; gebruik het menu ‘Image verwijderen’ van die image om ze te verwijderen.",
-  "当前有 {count} 个悬空镜像": "Er zijn momenteel {count} dangling-images",
+  "当前有 {count} 个悬空镜像": "Dangling-images: {count}",
   "清理未使用镜像": "Ongebruikte images opschonen",
   "清理未使用镜像会删除所有没有被容器使用的镜像（包括带标签的镜像），可能包含你打算稍后使用的镜像，确定继续吗？": "Bij het opschonen van ongebruikte images worden alle images verwijderd die door geen enkele container worden gebruikt (inclusief getagde images). Dit kan images bevatten die je later wilt gebruiken. Doorgaan?",
-  "已清理 {count} 个镜像": "{count} images opgeschoond",
+  "已清理 {count} 个镜像": "Opgeschoonde images: {count}",
   "没有可清理的镜像（可能仍被容器使用）": "Geen images om op te schonen (ze worden mogelijk nog door containers gebruikt)",
   "没有可检查的镜像": "Geen images beschikbaar om te controleren op updates.",
 } satisfies I18nDict;

@@ -385,7 +385,7 @@ func TestApplyDockerComposeProjectRecords(t *testing.T) {
 		{Name: "fresh", Dir: "/srv/fresh", FileName: "docker-compose.yml"},
 		{Name: "blog", Dir: "/srv/other-blog", FileName: "docker-compose.yml"},
 	}
-	merged := applyDockerComposeProjectRecords(items, records, status)
+	merged := applyDockerComposeProjectRecords(items, records, status, "/home/alice/.lumeterm/docker/compose")
 	if len(merged) != 3 {
 		t.Fatalf("unexpected merged items: %#v", merged)
 	}
@@ -410,7 +410,7 @@ func TestApplyDockerComposeProjectRecordsDoesNotMixSameNameDir(t *testing.T) {
 	records := []dockerComposeProjectRecord{
 		{Name: "ext", Dir: "/srv/custom", FileName: "docker-compose.yml"},
 	}
-	merged := applyDockerComposeProjectRecords(items, records, status)
+	merged := applyDockerComposeProjectRecords(items, records, status, "/home/alice/.lumeterm/docker/compose")
 	if len(merged) != 2 {
 		t.Fatalf("same-name projects in different dirs must stay separate: %#v", merged)
 	}

@@ -792,10 +792,23 @@ func (m *SSHManager) listDockerCompose(sessionID string) map[string]interface{} 
 		}
 	}
 	if engine.Kind == containerEnginePodman && len(statusByName) == 0 && engine.Ready {
-		if output, err := m.runDockerWithEngine(sessionID, engine, []string{"ps", "-a", "--format", "json"}, dockerListTimeout); err == nil {
-			statusByName = podmanComposeStatusFromContainers(output)
-			statusFromContainerLabels = len(statusByName) > 0
+		// 独立 podman-compose 不支持 ls 时，容器标签是发现外部项目的唯一来源。
+		// 查询/解析失败不能把结果当成“完整的空列表”返回，否则没有应用记录的
+		// 外部项目会静默消失，用户看到的是可重试错误之外的错误列表状态。
+		output, err := m.runDockerWithEngine(sessionID, engine, []string{"ps", "-a", "--format", "json"}, dockerListTimeout)
+		if err != nil {
+			result := dockerResult(false, dockerErrorCode(output, err), dockerErrorMessage(output, err), isChannelOpenUnavailableError(err))
+			result["items"] = []interface{}{}
+			return result
 		}
+		items, parseErr := parseDockerJSONArray(output)
+		if parseErr != nil {
+			result := dockerResult(false, "", "解析容器列表失败: "+parseErr.Error(), false)
+			result["items"] = []interface{}{}
+			return result
+		}
+		statusByName = podmanComposeStatusFromContainerItems(items)
+		statusFromContainerLabels = len(statusByName) > 0
 	}
 	if statusFromContainerLabels {
 		m.verifyPodmanComposeConfigFiles(sessionID, statusByName)
@@ -814,8 +827,15 @@ func (m *SSHManager) listDockerCompose(sessionID string) map[string]interface{} 
 		return result
 	}
 	m.reconcileDockerComposeRecordPaths(sessionID, statusByName, records)
+	// 托管根物理路径只解析一次，供合并逻辑判断记录是否属于默认托管目录。
+	managedRoot := ""
+	if len(records) > 0 {
+		if root, ok := m.managedComposeRoot(sessionID); ok {
+			managedRoot = root
+		}
+	}
 	itemsRaw := buildDockerComposeItems(dirOutput, statusByName)
-	itemsRaw = applyDockerComposeProjectRecords(itemsRaw, records, statusByName)
+	itemsRaw = applyDockerComposeProjectRecords(itemsRaw, records, statusByName, managedRoot)
 	items := make([]interface{}, 0)
 	for _, item := range itemsRaw {
 		items = append(items, item)
@@ -1001,6 +1021,11 @@ func composePathExpr(value string) (string, error) {
 	case strings.HasPrefix(trimmed, "$HOME/"):
 		return `"$HOME/` + escapeDoubleQuoted(trimmed[len("$HOME/"):]) + `"`, nil
 	case strings.HasPrefix(trimmed, "/"):
+		if strings.Contains(trimmed, "/..") {
+			// ".."段可能在远端跨符号链接解析，提前折叠会把路径指向另一个恰好
+			// 同名的文件；保留原样，让远端按与原始调用一致的语义解析。
+			return shellQuotePath(trimmed), nil
+		}
 		return shellQuotePath(path.Clean(trimmed)), nil
 	default:
 		return "", fmt.Errorf("目录必须是绝对路径或以 ~ 开头")
@@ -1092,14 +1117,19 @@ func (m *SSHManager) ReadDockerCompose(sessionID string, filePath string) (map[s
 		return dockerResult(false, dockerErrorCode(envOutput, envErr), dockerErrorMessage(envOutput, envErr), isChannelOpenUnavailableError(envErr)), nil
 	}
 	env := ""
+	envExists := false
 	if strings.HasPrefix(envOutput, "E") {
 		env = envOutput[1:]
+		envExists = true
 	} else if envOutput != "M" {
 		return dockerFailure(fmt.Errorf("无法读取 .env 内容")), nil
 	}
 	result := dockerResult(true, "", "", false)
 	result["content"] = output
 	result["env"] = env
+	// .env 不存在与存在但为空是两种加载状态；保存时据此校验“加载时不存在的
+	// 文件仍不存在”，不能把空内容误当成已存在的空文件。
+	result["envExists"] = envExists
 	return result, nil
 }
 
@@ -1127,7 +1157,9 @@ func (m *SSHManager) DockerOperation(sessionID string, action string, params map
 		var engineErr error
 		engine, engineErr = m.containerEngine(sessionID)
 		if engineErr != nil {
-			return dockerFailure(engineErr), nil
+			// 探测失败也要保留错误码与通道繁忙分类，前端才能给出可重试的本地化提示，
+			// 不能降级成无码的 dockerFailure。
+			return dockerResult(false, dockerErrorCode("", engineErr), dockerErrorMessage("", engineErr), isChannelOpenUnavailableError(engineErr)), nil
 		}
 		if err := validateExpectedContainerEngine(engine, params); err != nil {
 			return dockerFailure(err), nil
@@ -2047,6 +2079,8 @@ func (m *SSHManager) dockerVolumePrune(sessionID string, engine containerEngine)
 // podmanVolumePrune 不依赖 Podman 6.0 才有的 anonymous prune filter：
 // 先列出未使用卷，再只删除 Podman 标记为 Anonymous 的卷。Podman 4.x/5.x
 // 的 `volume prune` 默认会删命名卷，因此不能降级成不带过滤器的 prune。
+// 删除与匿名核对在同一条远端命令里执行：列表与删除之间，同名命名卷可能把
+// 旧匿名卷顶掉，仅凭旧名称 rm 会误删新卷。
 func (m *SSHManager) podmanVolumePrune(sessionID string, engine containerEngine) map[string]interface{} {
 	output, err := m.runDockerWithEngine(sessionID, engine, []string{"volume", "ls", "--filter", "dangling=true", "--format", "json"}, dockerListTimeout)
 	if err != nil {
@@ -2059,12 +2093,13 @@ func (m *SSHManager) podmanVolumePrune(sessionID string, engine containerEngine)
 	removed := 0
 	outputs := make([]string, 0)
 	for _, name := range podmanAnonymousVolumeNames(items) {
-		rmOutput, rmErr := m.runDockerWithEngine(sessionID, engine, []string{"volume", "rm", name}, dockerPruneTimeout)
+		rmOutput, rmErr := m.runDockerShell(sessionID, podmanAnonymousVolumeRemoveCommand(engine, name), dockerPruneTimeout)
 		if rmErr != nil {
 			message := strings.ToLower(rmOutput + " " + rmErr.Error())
-			if strings.Contains(message, "in use") || strings.Contains(message, "being used") ||
+			if strings.Contains(rmOutput, podmanVolumeNotAnonymousMarker) ||
+				strings.Contains(message, "in use") || strings.Contains(message, "being used") ||
 				strings.Contains(message, "no such volume") || strings.Contains(message, "volume not found") {
-				// 列表后卷被并发挂载/删除：按 prune 语义跳过，继续清理其它匿名卷。
+				// 列表后卷被并发挂载/删除/改名重建：按 prune 语义跳过，继续清理其它匿名卷。
 				continue
 			}
 			return dockerResult(false, dockerErrorCode(rmOutput, rmErr),
@@ -2080,6 +2115,20 @@ func (m *SSHManager) podmanVolumePrune(sessionID string, engine containerEngine)
 	result["output"] = strings.Join(outputs, "\n")
 	result["count"] = removed
 	return result
+}
+
+// podmanVolumeNotAnonymousMarker 表示删除前的匿名核对未通过（卷已消失或已被
+// 同名命名卷替换），调用方按并发变化跳过。
+const podmanVolumeNotAnonymousMarker = "__LUMETERM_VOLUME_NOT_ANONYMOUS__"
+
+// podmanAnonymousVolumeRemoveCommand 生成“核对匿名属性并删除”的单条远端命令，
+// 核对与 rm 之间没有跨命令的并发窗口。
+func podmanAnonymousVolumeRemoveCommand(engine containerEngine, name string) string {
+	inspect := buildContainerEngineCommand(engine.binaryName(), []string{"volume", "inspect", "--format", "{{.Anonymous}}", name})
+	remove := buildContainerEngineCommand(engine.binaryName(), []string{"volume", "rm", name})
+	return "anon=$(" + inspect + " 2>/dev/null); " +
+		"if [ \"$anon\" != \"true\" ]; then echo " + podmanVolumeNotAnonymousMarker + " >&2; exit 1; fi; " +
+		remove
 }
 
 type dockerFileGuard struct {
@@ -2422,12 +2471,20 @@ func (m *SSHManager) dockerComposeSave(sessionID string, engine containerEngine,
 		}
 		if engine.Kind == containerEnginePodman {
 			// podman-compose 没有 `ls`（或其输出不可解析）时，继续用容器标签
-			// 检查外部同名项目，避免创建出同名项目到不同目录。
-			if output, psErr := m.runDockerWithEngine(sessionID, engine, []string{"ps", "-a", "--format", "json"}, dockerListTimeout); psErr == nil {
-				for existing := range podmanComposeStatusFromContainers(output) {
-					if existing == name {
-						return dockerFailure(fmt.Errorf("项目已存在，请换一个名称"))
-					}
+			// 检查外部同名项目，避免创建出同名项目到不同目录。查询或解析失败
+			// 都不能当作名称空闲继续创建，否则会在已有同名外部项目时静默创建
+			// 第二份同名配置；有效的空列表才允许继续。
+			output, psErr := m.runDockerWithEngine(sessionID, engine, []string{"ps", "-a", "--format", "json"}, dockerListTimeout)
+			if psErr != nil {
+				return dockerResult(false, dockerErrorCode(output, psErr), "无法确认项目名是否已被占用: "+dockerErrorMessage(output, psErr), isChannelOpenUnavailableError(psErr))
+			}
+			items, parseErr := parseDockerJSONArray(output)
+			if parseErr != nil {
+				return dockerResult(false, "", "无法确认项目名是否已被占用: "+parseErr.Error(), false)
+			}
+			for existing := range podmanComposeStatusFromContainerItems(items) {
+				if existing == name {
+					return dockerFailure(fmt.Errorf("项目已存在，请换一个名称"))
 				}
 			}
 		}
@@ -2461,9 +2518,37 @@ func (m *SSHManager) dockerComposeSave(sessionID string, engine containerEngine,
 			return dockerFailure(fmt.Errorf("目标目录已存在 compose 配置文件，请换一个目录或项目名"))
 		}
 	}
+	// 编辑器加载时的文件版本（前端随保存请求回传）。校验必须以加载时版本为基准：
+	// 保存时重读会把编辑窗口内其他程序的修改当成“原文”，校验通过后草稿会静默覆盖
+	// 那次修改。外部项目保存路径必须携带这两个版本。
+	loadedYaml, hasLoadedYaml := "", false
+	if raw, ok := params["originalContent"]; ok {
+		loadedYaml = toDockerString(raw)
+		hasLoadedYaml = true
+	}
+	loadedEnv, hasLoadedEnv := "", false
+	if raw, ok := params["originalEnv"]; ok {
+		loadedEnv = toDockerString(raw)
+		hasLoadedEnv = true
+	}
+	loadedEnvExists := dockerParamBool(params, "originalEnvExists")
+	if keepExternal && !createOnly && (!hasLoadedYaml || !hasLoadedEnv) {
+		return dockerFailure(fmt.Errorf("缺少编辑器加载时的文件版本，请刷新项目后重试"))
+	}
+	if hasLoadedYaml && len(loadedYaml) > dockerMaxComposeSize {
+		return dockerFailure(fmt.Errorf("加载时的 compose 文件过大，请刷新项目后重试"))
+	}
+	if hasLoadedEnv && len(loadedEnv) > dockerMaxEnvSize {
+		return dockerFailure(fmt.Errorf("加载时的 .env 文件过大，请刷新项目后重试"))
+	}
 	originalExists, originalContent, originalErr := false, "", error(nil)
 	envOriginalExists, envOriginalContent := false, ""
-	if shouldWriteEnv {
+	if hasLoadedYaml && hasLoadedEnv {
+		originalExists = true
+		originalContent = loadedYaml
+		envOriginalExists = loadedEnvExists
+		envOriginalContent = loadedEnv
+	} else if shouldWriteEnv {
 		originalExists, originalContent, originalErr = m.readDockerRemoteFileExpr(sessionID, targetExpr)
 		if originalErr != nil {
 			return dockerFailure(fmt.Errorf("读取原 compose 文件失败，已取消保存: %w", originalErr))
@@ -2486,7 +2571,7 @@ func (m *SSHManager) dockerComposeSave(sessionID string, engine containerEngine,
 	var fileErr error
 	if createOnly {
 		output, fileErr = m.createDockerRemoteFileExclusive(sessionID, dirExpr, targetExpr, ".lumeterm-compose", content, dockerActionTimeout)
-	} else if shouldWriteEnv {
+	} else if shouldWriteEnv || hasLoadedYaml {
 		guard := dockerFileGuard{expectMissing: !originalExists}
 		if originalExists {
 			guard.expectedHash = sha256Hex(originalContent)
@@ -2527,13 +2612,11 @@ func (m *SSHManager) dockerComposeSave(sessionID string, engine containerEngine,
 
 // composeFileFlags 用 docker compose ls 报告的配置文件生成 -f 参数，
 // 外部项目使用自定义文件名时也能正确操作，而不是碰运气找默认文件。
+// configFiles 允许传数组：单个路径本身可能含逗号，字符串仍按逗号拆分仅为
+// 兼容旧调用方。
 func composeFileFlags(params map[string]interface{}) (string, error) {
 	flags := ""
-	for _, item := range strings.Split(dockerParamString(params, "configFiles"), ",") {
-		item = strings.TrimSpace(item)
-		if item == "" {
-			continue
-		}
+	for _, item := range dockerParamStringList(params, "configFiles") {
 		expr, err := composePathExpr(item)
 		if err != nil {
 			return "", err
@@ -2541,6 +2624,30 @@ func composeFileFlags(params map[string]interface{}) (string, error) {
 		flags += " -f " + expr
 	}
 	return flags, nil
+}
+
+// dockerParamStringList 读取字符串列表参数。数组逐项取值（无歧义，路径含逗号也
+// 不会被拆开）；字符串按逗号拆分并去掉空项，保持旧行为。
+func dockerParamStringList(params map[string]interface{}, key string) []string {
+	if params == nil {
+		return nil
+	}
+	if list, ok := params[key].([]interface{}); ok {
+		items := make([]string, 0, len(list))
+		for _, entry := range list {
+			if value := strings.TrimSpace(toDockerString(entry)); value != "" {
+				items = append(items, value)
+			}
+		}
+		return items
+	}
+	items := make([]string, 0)
+	for _, item := range strings.Split(dockerParamString(params, key), ",") {
+		if item = strings.TrimSpace(item); item != "" {
+			items = append(items, item)
+		}
+	}
+	return items
 }
 
 func composeShellCommand(dirExpr string, name string, action string, extra string, fileFlags string) string {
@@ -2689,7 +2796,12 @@ func (m *SSHManager) dockerComposeRemove(sessionID string, engine containerEngin
 	for index := range records {
 		if dockerComposeRecordMatches(records[index], name, dir) {
 			matchedRecord = &records[index]
-			matchedManagedRecord = dockerComposeRecordIsManaged(records[index])
+			// 必须与当前会话托管根的物理路径整路径比较：路径后缀匹配会把
+			// /srv/archive/.lumeterm/docker/compose/demo 这类自定义目录误判成
+			// 托管项目，删除时把整个目录连同用户其他数据移入回收站。
+			if root, rootOk := m.managedComposeRoot(sessionID); rootOk {
+				matchedManagedRecord = dockerComposeRecordIsManagedDir(records[index], root)
+			}
 			break
 		}
 	}
@@ -2719,7 +2831,11 @@ func (m *SSHManager) dockerComposeRemove(sessionID string, engine containerEngin
 		if commandErr != nil {
 			return dockerResult(false, dockerErrorCode(output, commandErr), dockerErrorMessage(output, commandErr), isChannelOpenUnavailableError(commandErr))
 		}
-		m.removeDockerComposeProjectRecord(sessionID, name)
+		if recordErr := m.removeDockerComposeProjectRecord(sessionID, name); recordErr != nil {
+			// 配置已删但记录还在：必须让用户知道需要重试清理，不能报告删除完成，
+			// 否则残留记录会把项目重新加回列表并指向原路径。
+			return dockerResult(false, "", "已停止项目并删除 compose 配置，但项目记录清理失败: "+recordErr.Error()+"；重试删除将只清理残留记录", false)
+		}
 		result := dockerResult(true, "", "", false)
 		result["output"] = "已停止项目并删除 compose 配置，目录内其他文件保留"
 		return result
@@ -2729,9 +2845,24 @@ func (m *SSHManager) dockerComposeRemove(sessionID string, engine containerEngin
 	if commandErr != nil {
 		return dockerResult(false, dockerErrorCode(output, commandErr), dockerErrorMessage(output, commandErr), isChannelOpenUnavailableError(commandErr))
 	}
-	m.removeDockerComposeProjectRecord(sessionID, name)
+	trimmedOutput := strings.TrimSpace(output)
+	if strings.Contains(trimmedOutput, dockerComposeTrashDirGoneMarker) {
+		// 目录已不在原位置：上次删除已移动目录但记录清理失败的重试。这次只需
+		// 清理残留记录，不能因原目录消失而报错。
+		if recordErr := m.removeDockerComposeProjectRecord(sessionID, name); recordErr != nil {
+			return dockerResult(false, "", "项目目录已不在原位置，但项目记录清理失败: "+recordErr.Error()+"；请再次重试删除以清理残留记录", false)
+		}
+		result := dockerResult(true, "", "", false)
+		result["output"] = "项目目录已不在原位置，已清理残留项目记录"
+		return result
+	}
+	if recordErr := m.removeDockerComposeProjectRecord(sessionID, name); recordErr != nil {
+		// 目录已进回收站但记录没删掉：明确告知两边的状态，不能报告删除完成，
+		// 否则残留记录会把项目重新加回列表并指向原路径。
+		return dockerResult(false, "", fmt.Sprintf("目录已移入回收站: %s\n但项目记录清理失败: %s；重试删除将只清理残留记录", trimmedOutput, recordErr.Error()), false)
+	}
 	result := dockerResult(true, "", "", false)
-	result["output"] = "项目已停止，目录已移入回收站: " + strings.TrimSpace(output)
+	result["output"] = "项目已停止，目录已移入回收站: " + trimmedOutput
 	return result
 }
 

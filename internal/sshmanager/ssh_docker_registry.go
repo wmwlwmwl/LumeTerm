@@ -297,7 +297,8 @@ func parseDockerProxyDropIn(content string) map[string]string {
 func (m *SSHManager) dockerRegistryInfo(sessionID string) map[string]interface{} {
 	engine, engineErr := m.containerEngine(sessionID)
 	if engineErr != nil {
-		return dockerFailure(engineErr)
+		// 引擎探测失败同样保留错误码与通道繁忙分类，不能降级成无码失败。
+		return dockerResult(false, dockerErrorCode("", engineErr), dockerErrorMessage("", engineErr), isChannelOpenUnavailableError(engineErr))
 	}
 	if engine.Kind == containerEnginePodman {
 		return dockerResult(false, containerRegistrySettingsUnsupported, "当前使用 Podman，镜像加速源与代理请在服务器上通过 registries.conf 与 containers.conf 配置；这里仅支持 Docker 守护进程。", false)
@@ -396,7 +397,8 @@ printf '` + proxyReadOKMarker + `'`
 func (m *SSHManager) dockerImageUpdates(sessionID string) map[string]interface{} {
 	engine, engineErr := m.containerEngine(sessionID)
 	if engineErr != nil {
-		result := dockerFailure(engineErr)
+		// 引擎探测失败保留错误码与通道繁忙分类，同时保留空 items 供前端渲染。
+		result := dockerResult(false, dockerErrorCode("", engineErr), dockerErrorMessage("", engineErr), isChannelOpenUnavailableError(engineErr))
 		result["items"] = []interface{}{}
 		return result
 	}

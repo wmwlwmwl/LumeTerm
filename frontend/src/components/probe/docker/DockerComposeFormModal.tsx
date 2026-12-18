@@ -91,7 +91,8 @@ export default function DockerComposeFormModal({
         const upPayload = await runDockerOperation(sessionId, 'compose.up', {
           name: projectName,
           dir: dir.trim(),
-          configFiles: dockerComposeCreatedConfigFile(dir, name),
+          // 数组传输：路径本身可能含逗号，字符串会被后端按逗号拆成多个 -f。
+          configFiles: [dockerComposeCreatedConfigFile(dir, name)],
           forcePull: false,
         }, engine);
         if (!upPayload.success) {

@@ -2206,10 +2206,10 @@ export default {
   "镜像正在被容器使用，请先删除关联容器后再删除镜像": "Cette image est utilisée par un conteneur. Supprimez d'abord le conteneur associé avant de supprimer l'image.",
   "清理镜像": "Nettoyer les images",
   "悬空镜像指没有标签（Tag 为 <none>）的镜像，通常是重新构建或拉取同名标签后留下的旧版本。带标签的镜像（例如 alpine:3.20）即使没有被容器使用，也不属于悬空镜像；如需删除，请使用该镜像的“删除镜像”菜单。": "Les images pendantes (dangling) sont des images sans étiquette (Tag vaut <none>), généralement d’anciennes versions restées après une reconstruction ou un pull de la même étiquette. Les images étiquetées (comme alpine:3.20) ne sont pas pendantes même si aucun conteneur ne les utilise ; pour les supprimer, utilisez le menu « Supprimer l’image » de l’image concernée.",
-  "当前有 {count} 个悬空镜像": "{count} images pendantes actuellement",
+  "当前有 {count} 个悬空镜像": "Images pendantes : {count}",
   "清理未使用镜像": "Nettoyer les images inutilisées",
   "清理未使用镜像会删除所有没有被容器使用的镜像（包括带标签的镜像），可能包含你打算稍后使用的镜像，确定继续吗？": "Le nettoyage des images inutilisées supprimera toutes les images qu’aucun conteneur n’utilise (y compris les images étiquetées). Cela peut inclure des images que vous comptez utiliser plus tard. Continuer ?",
-  "已清理 {count} 个镜像": "{count} images nettoyées",
+  "已清理 {count} 个镜像": "Images nettoyées : {count}",
   "没有可清理的镜像（可能仍被容器使用）": "Aucune image à nettoyer (elles sont peut-être encore utilisées par des conteneurs)",
   "没有可检查的镜像": "Aucune image à vérifier pour les mises à jour.",
 } satisfies I18nDict;

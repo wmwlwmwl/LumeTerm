@@ -2206,10 +2206,10 @@ export default {
   "镜像正在被容器使用，请先删除关联容器后再删除镜像": "Esta imagen está en uso por un contenedor. Elimina primero el contenedor asociado antes de eliminar la imagen.",
   "清理镜像": "Limpiar imágenes",
   "悬空镜像指没有标签（Tag 为 <none>）的镜像，通常是重新构建或拉取同名标签后留下的旧版本。带标签的镜像（例如 alpine:3.20）即使没有被容器使用，也不属于悬空镜像；如需删除，请使用该镜像的“删除镜像”菜单。": "Las imágenes colgantes (dangling) son imágenes sin etiqueta (Tag es <none>), normalmente versiones antiguas que quedan tras reconstruir o descargar la misma etiqueta. Las imágenes con etiqueta (como alpine:3.20) no son colgantes aunque ningún contenedor las use; para eliminarlas, usa el menú «Eliminar imagen» de esa imagen.",
-  "当前有 {count} 个悬空镜像": "Actualmente hay {count} imágenes colgantes",
+  "当前有 {count} 个悬空镜像": "Imágenes colgantes: {count}",
   "清理未使用镜像": "Limpiar imágenes no utilizadas",
   "清理未使用镜像会删除所有没有被容器使用的镜像（包括带标签的镜像），可能包含你打算稍后使用的镜像，确定继续吗？": "Limpiar las imágenes no utilizadas eliminará todas las imágenes que no use ningún contenedor (incluidas las que tienen etiqueta). Podría incluir imágenes que piensas usar más tarde. ¿Continuar?",
-  "已清理 {count} 个镜像": "Se han limpiado {count} imágenes",
+  "已清理 {count} 个镜像": "Imágenes limpiadas: {count}",
   "没有可清理的镜像（可能仍被容器使用）": "No hay imágenes que limpiar (puede que sigan en uso por contenedores)",
   "没有可检查的镜像": "No hay imágenes disponibles para comprobar actualizaciones.",
 } satisfies I18nDict;

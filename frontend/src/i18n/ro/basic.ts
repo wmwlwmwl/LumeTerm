@@ -2206,10 +2206,10 @@ export default {
   "镜像正在被容器使用，请先删除关联容器后再删除镜像": "Această imagine este folosită de un container. Șterge containerul asociat înainte de a șterge imaginea.",
   "清理镜像": "Curăță imaginile",
   "悬空镜像指没有标签（Tag 为 <none>）的镜像，通常是重新构建或拉取同名标签后留下的旧版本。带标签的镜像（例如 alpine:3.20）即使没有被容器使用，也不属于悬空镜像；如需删除，请使用该镜像的“删除镜像”菜单。": "Imaginile suspendate (dangling) sunt imaginile fără etichetă (Tag este <none>), de obicei versiuni vechi rămase după reconstruirea sau descărcarea aceleiași etichete. Imaginile cu etichetă (cum ar fi alpine:3.20) nu sunt suspendate chiar dacă niciun container nu le folosește; pentru a le șterge, folosește meniul „Șterge imaginea” al imaginii respective.",
-  "当前有 {count} 个悬空镜像": "În prezent există {count} imagini suspendate",
+  "当前有 {count} 个悬空镜像": "Imagini suspendate: {count}",
   "清理未使用镜像": "Curăță imaginile neutilizate",
   "清理未使用镜像会删除所有没有被容器使用的镜像（包括带标签的镜像），可能包含你打算稍后使用的镜像，确定继续吗？": "Curățarea imaginilor neutilizate va șterge toate imaginile pe care nu le folosește niciun container (inclusiv imaginile cu etichetă). Pot fi incluse imagini pe care intenționezi să le folosești mai târziu. Continui?",
-  "已清理 {count} 个镜像": "S-au curățat {count} imagini",
+  "已清理 {count} 个镜像": "Imagini curățate: {count}",
   "没有可清理的镜像（可能仍被容器使用）": "Nu există imagini de curățat (este posibil să fie încă folosite de containere)",
   "没有可检查的镜像": "Nu există imagini disponibile pentru verificarea actualizărilor.",
 } satisfies I18nDict;
