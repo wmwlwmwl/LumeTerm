@@ -442,6 +442,7 @@ func TestDockerErrorCode(t *testing.T) {
 		{"", errors.New("Error response from daemon: error while removing network: network demo id 123 has active endpoints"), "DOCKER_NETWORK_IN_USE"},
 		{"", errors.New("Error response from daemon: network demo is in use"), "DOCKER_NETWORK_IN_USE"},
 		{"", errors.New("Process exited with status 1: Error response from daemon: conflict: unable to delete 1a2b3c4d5e6f (must be forced) - image is being used by stopped container 7617678b3f5c"), "DOCKER_IMAGE_IN_USE"},
+		{"", errors.New(`Process exited with status 1: Error response from daemon: conflict: unable to delete nginx:latest (must be forced) - container 9a3e69a35c27 is using its referenced image de707b1306d4`), "DOCKER_IMAGE_IN_USE"},
 		{"", errors.New("Error response from daemon: conflict: unable to delete 1a2b3c4d5e6f (cannot be forced) - image is being used by running container 7617678b3f5c"), "DOCKER_IMAGE_IN_USE"},
 		{"", errors.New("Error response from daemon: conflict: unable to delete 1a2b3c4d5e6f (must be forced) - image is referenced in multiple repositories"), ""},
 		{"unknown flag", nil, ""},

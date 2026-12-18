@@ -542,6 +542,7 @@ func dockerErrorCode(output string, err error) string {
 		return "DOCKER_NETWORK_IN_USE"
 	case strings.Contains(message, "image is in use by a container") ||
 		strings.Contains(message, "image is being used by") ||
+		strings.Contains(message, "is using its referenced image") ||
 		strings.Contains(message, "image used by"):
 		// Podman 共享存储中的容器（含已停止与 Buildah/CRI-O 创建的外部容器）
 		// 以及 Docker 的 stopped/running container 冲突都归为镜像被占用。
