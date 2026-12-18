@@ -71,6 +71,12 @@ export default function DockerComposeDetailModal({
   const viewToken = `${viewEpochRef.current}:${viewKey}`;
   const currentViewKeyRef = useRef(viewToken);
   currentViewKeyRef.current = viewToken;
+  const state = dockerComposeState(containers, status, containersKnown);
+  const loadingContainers = loading && !containersKnown;
+  const running = state === 'running' || state === 'partial';
+  const dotClass = state === 'running' ? 'running' : state === 'partial' ? 'danger' : state === 'stopped' ? 'paused' : 'idle';
+  // 本应用创建的项目始终可编辑；外部项目停止后也可编辑，运行时保持只读。
+  const canEditYaml = managed || state === 'stopped';
 
   const loadProject = useCallback(async () => {
     if (!projectName) return;
@@ -128,11 +134,6 @@ export default function DockerComposeDetailModal({
     setSaving(false);
     setDirty(false);
   }, [viewKey]);
-
-  const state = dockerComposeState(containers, status, containersKnown);
-  const loadingContainers = loading && !containersKnown;
-  const running = state === 'running' || state === 'partial';
-  const dotClass = state === 'running' ? 'running' : state === 'partial' ? 'danger' : state === 'stopped' ? 'paused' : 'idle';
 
   const runContainerAction = async (action: string, id: string) => {
     if (saving || busy) return;
@@ -199,8 +200,8 @@ export default function DockerComposeDetailModal({
 
   const handleSave = async () => {
     if (saving || busy) return;
-    if (!managed) {
-      await alertDockerError(t('外部项目的配置文件为只读'));
+    if (!canEditYaml) {
+      await alertDockerError(t('外部项目仅可在停止后编辑配置文件'));
       return;
     }
     if (!contentLoaded) {
@@ -222,6 +223,7 @@ export default function DockerComposeDetailModal({
       content,
       envContent: envText,
       writeEnv: true,
+      keepExternal: !managed,
     });
     if (saveViewKey !== currentViewKeyRef.current) return;
     setSaving(false);
@@ -364,7 +366,7 @@ export default function DockerComposeDetailModal({
               id="docker-compose-yaml"
               className="docker-input docker-textarea docker-compose-editor"
               spellCheck={false}
-              readOnly={!managed || loading || saving || Boolean(busy)}
+              readOnly={!canEditYaml || loading || saving || Boolean(busy)}
               value={content}
               onChange={(event) => { setContent(event.target.value); setDirty(true); }}
             />
@@ -375,14 +377,14 @@ export default function DockerComposeDetailModal({
               id="docker-compose-env"
               className="docker-input docker-textarea docker-env-editor"
               spellCheck={false}
-              readOnly={!managed || loading || saving || Boolean(busy)}
+              readOnly={!canEditYaml || loading || saving || Boolean(busy)}
               value={envText}
               onChange={(event) => { setEnvText(event.target.value); setDirty(true); }}
             />
           </label>
           <div className="docker-yaml-actions">
-            {!managed ? <span className="docker-hint">{t('外部项目：只读，可在项目目录直接修改')}</span> : null}
-            {managed ? (
+            {!managed ? <span className="docker-hint">{t('外部项目仅可在停止后编辑配置文件')}</span> : null}
+            {canEditYaml ? (
               <Button size="sm" variant="primary" onClick={() => void handleSave()} disabled={saving || loading || Boolean(busy) || !contentLoaded || !dirty}>
                 <Save size={13} /> {t('保存')}
               </Button>

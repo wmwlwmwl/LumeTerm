@@ -2177,7 +2177,8 @@ func (m *SSHManager) dockerComposeSave(sessionID string, params map[string]inter
 	result = dockerResult(true, "", "", false)
 	// 默认托管目录会由目录扫描发现；自定义目录必须记录位置，否则项目未启动
 	// 或 compose down 后会从列表里消失。
-	if explicitDir := strings.TrimSpace(dockerParamString(params, "dir")); explicitDir != "" && !isManagedComposeDir(explicitDir) {
+	keepExternal := dockerParamBool(params, "keepExternal")
+	if explicitDir := strings.TrimSpace(dockerParamString(params, "dir")); explicitDir != "" && !isManagedComposeDir(explicitDir) && !keepExternal {
 		if recordErr := m.saveDockerComposeProjectRecord(sessionID, name, dirExpr, targetName); recordErr != nil {
 			result["message"] = "项目已保存，但记录项目位置失败: " + recordErr.Error()
 		}
