@@ -1,4 +1,4 @@
-import { Ellipsis, Layers, Play, Square } from 'lucide-react';
+import { Ellipsis, Layers, LoaderCircle, Play, Square } from 'lucide-react';
 import { useState } from 'react';
 import { t } from '../../../i18n.ts';
 import { ContextMenu, type MenuItem } from '../../ui';
@@ -126,12 +126,12 @@ export default function DockerComposeCard({
         <button
           type="button"
           className={`docker-icon-btn${running ? ' docker-icon-btn-danger' : ' docker-icon-btn-success'}`}
-          title={running ? t('停止') : t('启动')}
-          aria-label={running ? t('停止') : t('启动')}
+          title={busy ? t('正在执行...') : running ? t('停止') : t('启动')}
+          aria-label={busy ? t('正在执行...') : running ? t('停止') : t('启动')}
           disabled={busy || !canOperate || state === 'unknown'}
           onClick={running ? onStop : onStart}
         >
-          {running ? <Square size={13} /> : <Play size={13} />}
+          {busy ? <LoaderCircle size={13} className="spin" /> : running ? <Square size={13} /> : <Play size={13} />}
         </button>
         <button
           type="button"

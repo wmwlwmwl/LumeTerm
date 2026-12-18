@@ -106,12 +106,14 @@ export default function DockerComposeTab({ sessionId }: { sessionId: string }) {
       await alertDockerError(error instanceof Error ? error.message : String(error));
       return false;
     }
-    releaseBusy(name);
     if (!payload.success) {
+      releaseBusy(name);
       await alertDockerError(dockerPayloadMessage(payload));
       return false;
     }
     await refreshAll();
+    // 刷新完成后再释放忙碌状态，避免按钮在列表反映新状态前提前恢复。
+    releaseBusy(name);
     return true;
   };
 

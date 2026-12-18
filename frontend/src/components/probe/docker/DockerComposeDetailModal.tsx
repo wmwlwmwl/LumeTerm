@@ -1,4 +1,4 @@
-import { Layers, Play, RefreshCw, Save, Square } from 'lucide-react';
+import { Layers, LoaderCircle, Play, RefreshCw, Save, Square } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { t } from '../../../i18n.ts';
 import { Button, Modal } from '../../ui';
@@ -152,13 +152,14 @@ export default function DockerComposeDetailModal({
       onChanged();
       return;
     }
-    setBusy('');
     if (!payload.success) {
+      setBusy('');
       await alertDockerError(dockerPayloadMessage(payload));
       return;
     }
     await loadProject();
     if (actionViewKey !== currentViewKeyRef.current) return;
+    setBusy('');
     onChanged();
   };
 
@@ -179,13 +180,14 @@ export default function DockerComposeDetailModal({
       onChanged();
       return;
     }
-    setBusy('');
     if (!payload.success) {
+      setBusy('');
       await alertDockerError(dockerPayloadMessage(payload));
       return;
     }
     await loadProject();
     if (actionViewKey !== currentViewKeyRef.current) return;
+    setBusy('');
     onChanged();
   };
 
@@ -294,8 +296,8 @@ export default function DockerComposeDetailModal({
           <button
             type="button"
             className={`docker-icon-btn${running ? ' docker-icon-btn-danger' : ' docker-icon-btn-success'}`}
-            title={running ? t('停止') : t('启动')}
-            aria-label={running ? t('停止') : t('启动')}
+            title={busy ? t('正在执行...') : running ? t('停止') : t('启动')}
+            aria-label={busy ? t('正在执行...') : running ? t('停止') : t('启动')}
             disabled={Boolean(busy) || loading || saving || state === 'unknown'}
             onClick={() => void runProjectAction(running ? 'compose.down' : 'compose.up', {
               name: projectName,
@@ -304,7 +306,7 @@ export default function DockerComposeDetailModal({
               forcePull: false,
             })}
           >
-            {running ? <Square size={13} /> : <Play size={13} />}
+            {busy ? <LoaderCircle size={13} className="spin" /> : running ? <Square size={13} /> : <Play size={13} />}
           </button>
         </div>
       </div>
