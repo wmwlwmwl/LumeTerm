@@ -1848,10 +1848,6 @@
 .docker-env-editor {
   min-height: 90px;
 }
-.docker-yaml-actions {
-  display: flex;
-  justify-content: flex-end;
-}
 .docker-path-preview {
   display: flex;
   align-items: center;

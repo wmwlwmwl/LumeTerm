@@ -256,6 +256,19 @@ export default function DockerComposeDetailModal({
       title={t('项目详情')}
       size="lg"
       bodyClassName="docker-form-body"
+      footer={tab === 'yaml' ? (
+        <div className="flex w-full flex-wrap items-center gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            {dirty ? <span className="docker-update-hint"><span className="docker-update-dot" />{t('未保存的修改')}</span> : null}
+            {!managed ? <span className="docker-hint">{t('外部项目仅可在停止后编辑配置文件')}</span> : null}
+          </div>
+          {canEditYaml ? (
+            <Button size="sm" variant="primary" className="ml-auto" onClick={() => void handleSave()} disabled={saving || loading || Boolean(busy) || !contentLoaded || !dirty}>
+              <Save size={13} /> {t('保存')}
+            </Button>
+          ) : null}
+        </div>
+      ) : undefined}
     >
       <div className="docker-container-card docker-compose-project-head">
         <div className="docker-container-avatar" aria-hidden="true">
@@ -382,14 +395,6 @@ export default function DockerComposeDetailModal({
               onChange={(event) => { setEnvText(event.target.value); setDirty(true); }}
             />
           </label>
-          <div className="docker-yaml-actions">
-            {!managed ? <span className="docker-hint">{t('外部项目仅可在停止后编辑配置文件')}</span> : null}
-            {canEditYaml ? (
-              <Button size="sm" variant="primary" onClick={() => void handleSave()} disabled={saving || loading || Boolean(busy) || !contentLoaded || !dirty}>
-                <Save size={13} /> {t('保存')}
-              </Button>
-            ) : null}
-          </div>
         </div>
       )}
     </Modal>
