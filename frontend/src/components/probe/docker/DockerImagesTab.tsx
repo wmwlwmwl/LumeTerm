@@ -1,11 +1,12 @@
 import { CloudDownload, Download, Ellipsis, Image as ImageIcon, LoaderCircle, Play, RefreshCw, Search, Trash2, Upload } from 'lucide-react';
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { t } from '../../../i18n.ts';
 import { Button, ContextMenu, Modal, type MenuItem } from '../../ui';
 import { alertDockerError, confirmDockerAction } from './dockerDialog.ts';
 import { runDockerOperation } from './dockerApi.ts';
 import DockerContainerFormModal from './DockerContainerFormModal.tsx';
-import { dockerImageIsDangling } from './dockerEngine.ts';
+import { dockerImageIsDangling, type DockerEngineKind } from './dockerEngine.ts';
+import { useDockerOperationPending, useDockerOperationRevision } from './dockerOperationState.ts';
 import { useDockerList } from './useDockerList.ts';
 import {
   dockerImageRef,
@@ -15,10 +16,14 @@ import {
   type DockerPayload,
 } from './dockerTypes.ts';
 
-export default function DockerImagesTab({ sessionId }: { sessionId: string }) {
+export default function DockerImagesTab({ sessionId, engine = 'docker' }: { sessionId: string; engine?: DockerEngineKind }) {
   const { rows, loading, error, reload } = useDockerList<DockerImageRow>(sessionId, 'images', (items) => items as DockerImageRow[]);
+  const mutationPending = useDockerOperationPending(sessionId);
+  const operationRevision = useDockerOperationRevision(sessionId);
+  const seenOperationRevisionRef = useRef(operationRevision);
   const [query, setQuery] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [localBusy, setBusy] = useState(false);
+  const busy = localBusy || mutationPending;
   const [checking, setChecking] = useState(false);
   const [updates, setUpdates] = useState<Record<string, 'latest' | 'update' | 'unknown'>>({});
   const [updateSummary, setUpdateSummary] = useState('');
@@ -60,12 +65,21 @@ export default function DockerImagesTab({ sessionId }: { sessionId: string }) {
     setUpdateSummary('');
   };
 
+  useEffect(() => {
+    if (seenOperationRevisionRef.current === operationRevision) return;
+    seenOperationRevisionRef.current = operationRevision;
+    setUpdates({});
+    setUpdateSummary('');
+    void reload();
+  }, [operationRevision, reload]);
+
   const run = async (action: string, params: Record<string, unknown>, confirmMessage?: string): Promise<boolean> => {
+    if (mutationPending) return false;
     if (confirmMessage && !(await confirmDockerAction(confirmMessage))) {
       return false;
     }
     setBusy(true);
-    const payload: DockerPayload = await runDockerOperation(sessionId, action, params);
+    const payload: DockerPayload = await runDockerOperation(sessionId, action, params, engine);
     setBusy(false);
     if (!payload.success) {
       await alertDockerError(dockerPayloadMessage(payload));
@@ -120,12 +134,13 @@ export default function DockerImagesTab({ sessionId }: { sessionId: string }) {
   };
 
   const handlePull = async () => {
+    if (mutationPending) return;
     if (!pullRef.trim()) {
       await alertDockerError(t('镜像名称不能为空'));
       return;
     }
     setPulling(true);
-    const payload = await runDockerOperation(sessionId, 'image.pull', { ref: pullRef.trim() });
+    const payload = await runDockerOperation(sessionId, 'image.pull', { ref: pullRef.trim() }, engine);
     setPulling(false);
     if (!payload.success) {
       await alertDockerError(dockerPayloadMessage(payload));
@@ -143,7 +158,7 @@ export default function DockerImagesTab({ sessionId }: { sessionId: string }) {
       return;
     }
     setBusy(true);
-    const payload = await runDockerOperation(sessionId, 'image.export', { ref: exportRef, dir: exportDir.trim() });
+    const payload = await runDockerOperation(sessionId, 'image.export', { ref: exportRef, dir: exportDir.trim() }, engine);
     setBusy(false);
     if (!payload.success) {
       await alertDockerError(dockerPayloadMessage(payload));
@@ -171,9 +186,12 @@ export default function DockerImagesTab({ sessionId }: { sessionId: string }) {
       if (!confirmed) return;
     }
     setBusy(true);
-    const payload = await runDockerOperation(sessionId, 'image.prune', { all });
+    const payload = await runDockerOperation(sessionId, 'image.prune', { all }, engine);
     setBusy(false);
     if (!payload.success) {
+      // Podman 逐个删除时可能已删掉一部分，失败后也必须刷新真实列表和计数。
+      clearUpdateMarkers();
+      await reload();
       await alertDockerError(dockerPayloadMessage(payload));
       return;
     }
@@ -340,14 +358,14 @@ export default function DockerImagesTab({ sessionId }: { sessionId: string }) {
       ) : null}
       <Modal
         open={pullOpen}
-        onClose={() => (pulling ? undefined : setPullOpen(false))}
+        onClose={() => (pulling || mutationPending ? undefined : setPullOpen(false))}
         title={t('拉取镜像')}
         size="sm"
         footer={(
           <>
-            <Button size="sm" onClick={() => setPullOpen(false)} disabled={pulling}>{t('取消')}</Button>
-            <Button size="sm" variant="primary" onClick={() => void handlePull()} disabled={pulling}>
-              {pulling ? t('正在执行...') : t('拉取镜像')}
+            <Button size="sm" onClick={() => setPullOpen(false)} disabled={pulling || mutationPending}>{t('取消')}</Button>
+            <Button size="sm" variant="primary" onClick={() => void handlePull()} disabled={pulling || mutationPending}>
+              {pulling || mutationPending ? t('正在执行...') : t('拉取镜像')}
             </Button>
           </>
         )}
@@ -356,7 +374,11 @@ export default function DockerImagesTab({ sessionId }: { sessionId: string }) {
           <span>{t('镜像名称')}</span>
           <input id="docker-image-pull-ref" className="docker-input" value={pullRef} placeholder="nginx:latest" onChange={(event) => setPullRef(event.target.value)} />
         </label>
-        <p className="docker-hint">{t('执行时会使用服务器上已有的 docker 登录凭据')}</p>
+        <p className="docker-hint">
+          {engine === 'podman'
+            ? t('执行时会使用服务器上已有的 docker 登录凭据').replace(/docker/gi, 'Podman')
+            : t('执行时会使用服务器上已有的 docker 登录凭据')}
+        </p>
       </Modal>
       <Modal
         open={exportOpen}
@@ -422,6 +444,7 @@ export default function DockerImagesTab({ sessionId }: { sessionId: string }) {
       </Modal>
       <DockerContainerFormModal
         sessionId={sessionId}
+        engine={engine}
         open={Boolean(runImage)}
         editId=""
         initialImage={runImage}

@@ -34,6 +34,19 @@ export function dockerHubPullReference(engine: unknown, name: string, fullName: 
   return `docker.io/${repository}:latest`;
 }
 
+// 新建项目写入固定名称；首次启动显式指定该文件，避免 Podman-compose 把目录内
+// 其它默认文件或 override 一并加载。与后端 composeDirExpr 的默认目录保持一致。
+export function dockerComposeCreatedConfigFile(dir: string, name: string): string {
+  const rawDir = dir.trim();
+  let base = rawDir;
+  if (base) {
+    base = base.replace(/\/+$/, '') || '/';
+  } else {
+    base = `$HOME/.lumeterm/docker/compose/${name.trim()}`;
+  }
+  return base === '/' ? '/docker-compose.yml' : `${base}/docker-compose.yml`;
+}
+
 export interface DockerContainerExitInfo {
   code: string;
   forcedKill: boolean;

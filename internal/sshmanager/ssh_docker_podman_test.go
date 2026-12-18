@@ -2,6 +2,7 @@ package sshmanager
 
 import (
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -58,6 +59,9 @@ func TestContainerEngineComposeProbeParsing(t *testing.T) {
 	if provider != containerComposePodmanStandalone || !list {
 		t.Fatalf("unexpected standalone compose probe: %q %v", provider, list)
 	}
+	if _, _, uncertain := parseContainerEngineComposeProbeState("provider=podman-compose\nlist_supported=1\nprobe_uncertain=1\n"); !uncertain {
+		t.Fatal("timeout-marked compose probe must be treated as uncertain")
+	}
 	provider, _ = parseContainerEngineComposeProbe("provider=podman-compose-wrapper-podman\nlist_supported=0\n")
 	podmanComposeWrapper := containerEngine{Kind: containerEnginePodman, ComposeKind: provider}
 	if podmanComposeWrapper.composePrefix() != "podman compose" || !podmanComposeWrapper.composeUsesPodmanCompose() {
@@ -99,13 +103,43 @@ services:
   builder:
     build: .
   api:
-    image: registry.example.com/team/api:${TAG}
+    image: registry.example.com/team/api:1.2
+  localapp:
+    build: .
+    image: myapp:local
+  localreuse:
+    image: myapp:local
+  localreg:
+    image: localhost/team/app:1
+  localqualified:
+    build: .
+    image: localhost/team/app:dev
+  qualifiedbuild:
+    build: .
+    image: registry.example.com/team/web:dev
+  sharedbuild:
+    build: .
+    image: registry.example.com/team/shared:dev
+  sharedrun:
+    image: registry.example.com/team/shared:dev
+  nullbuild:
+    build: null
+    image: nullbuild:local
+  inherited:
+    extends:
+      service: web
 `
 	images, err := podmanComposeImagesFromConfig(config)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"docker.io/library/nginx:1.25", "registry.example.com/team/api:${TAG}"}
+	want := []podmanComposeImagePull{
+		{Image: "docker.io/library/nginx:1.25"},
+		{Image: "registry.example.com/team/api:1.2"},
+		// 同一限定镜像只要还有一个无 build 的消费者，拉取失败也不能跳过。
+		{Image: "registry.example.com/team/shared:dev"},
+		{Image: "registry.example.com/team/web:dev", PullFailureOptional: true},
+	}
 	if !reflect.DeepEqual(images, want) {
 		t.Fatalf("compose images = %#v, want %#v", images, want)
 	}
@@ -114,6 +148,92 @@ services:
 	}
 	if _, err := podmanComposeImagesFromConfig("services: {}\n"); err == nil {
 		t.Fatal("empty services should fail")
+	}
+	if _, err := podmanComposeImagesFromConfig("services:\n  app:\n    image: redis:${TAG}\n"); err == nil {
+		t.Fatal("unresolved image variable should fail explicitly")
+	}
+
+	external := `services:
+  app:
+    extends:
+      file: base.yaml
+      service: base
+`
+	if _, err := podmanComposeImagesFromConfig(external); err == nil {
+		t.Fatal("external extends without file loader should fail explicitly")
+	}
+	images, err = podmanComposeImagesFromConfigWithLoader(external, func(file string) (string, error) {
+		if file != "base.yaml" {
+			return "", fmt.Errorf("unexpected file %s", file)
+		}
+		return "services:\n  base:\n    image: docker.io/library/redis:7\n", nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(images, []podmanComposeImagePull{{Image: "docker.io/library/redis:7"}}) {
+		t.Fatalf("external extends images = %#v", images)
+	}
+	images, err = podmanComposeImagesFromConfigWithLoader(external, func(string) (string, error) {
+		return "base:\n  image: docker.io/library/redis:7\n", nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(images, []podmanComposeImagePull{{Image: "docker.io/library/redis:7"}}) {
+		t.Fatalf("legacy external extends images = %#v", images)
+	}
+}
+
+func TestPodmanComposeConfigFilesResolveInvocationDir(t *testing.T) {
+	cases := []struct {
+		workingDir string
+		rawFiles   string
+		want       string
+	}{
+		{"/srv/app/web", "./web/compose.yaml", "/srv/app/web/compose.yaml"},
+		{"/srv/apps/web", "apps/web/compose.yaml", "/srv/apps/web/compose.yaml"},
+		{"/srv/parent/sub", "sub/compose.yaml", "/srv/parent/sub/compose.yaml"},
+		{"/srv/app", "../compose.yaml", "/srv/app/compose.yaml"},
+		{"/data/releases/123", "current/compose.yaml", "/data/releases/123/compose.yaml"},
+		{"/srv/app/web", "compose.yaml,extra.yml", "/srv/app/web/compose.yaml,/srv/app/web/extra.yml"},
+		{"/srv/apps/web", "apps/web/compose.yaml,apps/web/extra.yml", "/srv/apps/web/compose.yaml,/srv/apps/web/extra.yml"},
+		// 首文件是绝对路径时，标签无法反推后续相对文件使用的 cwd；不能猜 /srv/config/override.yaml。
+		{"/srv/config", "/srv/config/base.yaml,override.yaml", ""},
+		// 首文件带 .. 时无法从 working_dir 反推 cwd，后续相对文件同样不能猜。
+		{"/srv/app", "../compose.yaml,override.yaml", ""},
+		// 所有后续文件都是绝对路径时无需知道 cwd，可以完整保留。
+		{"/srv/config", "/srv/config/base.yaml,/srv/override.yaml", "/srv/config/base.yaml,/srv/override.yaml"},
+		{"/srv/app", "/srv/config/base.yaml,/srv/deploy/override.yaml", "/srv/config/base.yaml,/srv/deploy/override.yaml"},
+		{"/srv/app", "", ""},
+	}
+	for _, tc := range cases {
+		if got := podmanComposeConfigFiles(tc.workingDir, tc.rawFiles); got != tc.want {
+			t.Fatalf("podmanComposeConfigFiles(%q, %q) = %q, want %q", tc.workingDir, tc.rawFiles, got, tc.want)
+		}
+	}
+}
+
+func TestManagedComposeRecordFillsExplicitConfigButExternalRecordDoesNot(t *testing.T) {
+	items := []map[string]interface{}{{
+		"Name": "demo", "Path": "$HOME/.lumeterm/docker/compose/demo", "Status": "unknown",
+		"ConfigFiles": "", "Managed": true,
+	}}
+	managed := dockerComposeProjectRecord{
+		Name: "demo", Dir: "/home/alice/.lumeterm/docker/compose/demo", FileName: "docker-compose.yml",
+	}
+	merged := applyDockerComposeProjectRecords(items, []dockerComposeProjectRecord{managed}, map[string]map[string]interface{}{})
+	if len(merged) != 1 || merged[0]["ConfigFiles"] != "/home/alice/.lumeterm/docker/compose/demo/docker-compose.yml" {
+		t.Fatalf("managed record should pin the created compose file before first start: %#v", merged)
+	}
+	if !dockerComposeRecordIsManaged(managed) {
+		t.Fatal("record under default managed root should be recognized as managed")
+	}
+	external := dockerComposeProjectRecord{Name: "demo", Dir: "/srv/demo", FileName: "custom.yaml"}
+	items[0]["ConfigFiles"] = ""
+	merged = applyDockerComposeProjectRecords(items, []dockerComposeProjectRecord{external}, map[string]map[string]interface{}{})
+	if merged[0]["ConfigFiles"] != "" {
+		t.Fatalf("external record with the same name must not inject its path into a managed project: %#v", merged)
 	}
 }
 
@@ -166,9 +286,105 @@ func TestContainerEngineRegistryPreferenceAndCache(t *testing.T) {
 	if registry.cacheIfUnchanged("s1", containerEngineAuto, first) {
 		t.Fatal("stale probe must not overwrite a newer preference")
 	}
+	podman := containerEngine{Kind: containerEnginePodman, Ready: true}
+	if !registry.cacheIfUnchanged("s1", containerEnginePodman, podman) {
+		t.Fatal("expected podman cache write")
+	}
+	registry.forgetProbe("s1")
+	if preference, _, ok := registry.state("s1"); ok || preference != containerEnginePodman {
+		t.Fatalf("disconnect should clear probe cache but preserve explicit preference: %q %v", preference, ok)
+	}
 	registry.forget("s1")
 	if preference, _, ok := registry.state("s1"); ok || preference != containerEngineAuto {
 		t.Fatalf("forget should clear state: %q %v", preference, ok)
+	}
+}
+
+func TestContainerEngineRegistryRejectsStaleProbeAfterDisconnect(t *testing.T) {
+	var registry containerEngineRegistry
+	_, _, _, epoch := registry.stateWithEpoch("s1")
+	oldEngine := containerEngine{Kind: containerEngineDocker, Ready: true}
+	if !registry.cacheIfUnchanged("s1", containerEngineAuto, oldEngine, epoch) {
+		t.Fatal("current epoch probe should cache")
+	}
+	// 模拟旧连接在断开前已拿到 epoch，探测在锁外挂起；断开清缓存并递增 epoch。
+	registry.forgetProbe("s1")
+	if registry.cacheIfUnchanged("s1", containerEngineAuto, oldEngine, epoch) {
+		t.Fatal("in-flight probe from the old connection must not repopulate cache")
+	}
+	if registry.commitSelection("s1", containerEnginePodman, containerEngine{Kind: containerEnginePodman, Ready: true}, epoch) {
+		t.Fatal("stale engine selection must not overwrite state after disconnect")
+	}
+	preference, _, cached, newEpoch := registry.stateWithEpoch("s1")
+	if cached || preference != containerEngineAuto || newEpoch == epoch {
+		t.Fatalf("disconnect should clear cache and bump epoch: pref=%q cached=%v old=%d new=%d", preference, cached, epoch, newEpoch)
+	}
+	newEngine := containerEngine{Kind: containerEnginePodman, Ready: true}
+	if !registry.commitSelection("s1", containerEnginePodman, newEngine, newEpoch) {
+		t.Fatal("current epoch selection should commit")
+	}
+	if got, cachedEngine, ok := registry.state("s1"); !ok || got != containerEnginePodman || cachedEngine.Kind != containerEnginePodman {
+		t.Fatalf("committed selection missing: pref=%q engine=%#v ok=%v", got, cachedEngine, ok)
+	}
+}
+
+func TestContainerEngineExpectedGuardAndPruneVersion(t *testing.T) {
+	podman := containerEngine{Kind: containerEnginePodman, Ready: true, Version: "5.3.0"}
+	if err := validateExpectedContainerEngine(podman, nil); err != nil {
+		t.Fatalf("legacy call without expectedEngine should be allowed: %v", err)
+	}
+	if err := validateExpectedContainerEngine(podman, map[string]interface{}{"expectedEngine": "podman"}); err != nil {
+		t.Fatalf("matching engine should pass: %v", err)
+	}
+	err := validateExpectedContainerEngine(podman, map[string]interface{}{"expectedEngine": "docker"})
+	if err == nil || !strings.Contains(err.Error(), "已取消执行") {
+		t.Fatalf("mismatched engine must be rejected, got %v", err)
+	}
+	if err := validateExpectedContainerEngine(podman, map[string]interface{}{"expectedEngine": "auto"}); err == nil {
+		t.Fatal("auto must not be accepted as an expected concrete engine")
+	}
+	for _, action := range []string{"container.start", "image.prune", "compose.up", "registry.save"} {
+		if !dockerOperationMutates(action) {
+			t.Fatalf("%s should require an engine snapshot", action)
+		}
+	}
+	for _, action := range []string{"container.logs", "container.stats", "image.updates", "compose.browse", "engine.info"} {
+		if dockerOperationMutates(action) {
+			t.Fatalf("%s should remain read-only", action)
+		}
+	}
+
+	manager := NewSSHManager()
+	manager.containerEngines.setPreference("s1", containerEnginePodman)
+	if !manager.containerEngines.cacheIfUnchanged("s1", containerEnginePodman, containerEngine{
+		Kind: containerEnginePodman, Ready: true, Version: "5.3.0", ComposeProbed: true,
+	}) {
+		t.Fatal("failed to seed engine cache")
+	}
+	result, callErr := manager.DockerOperation("s1", "image.pull", map[string]interface{}{
+		"ref": "docker.io/library/alpine:latest", "expectedEngine": "docker",
+	})
+	if callErr != nil {
+		t.Fatal(callErr)
+	}
+	if success, _ := result["success"].(bool); success {
+		t.Fatalf("cross-engine mutation must be rejected before running a command: %#v", result)
+	}
+	if message := toDockerString(result["message"]); !strings.Contains(message, "容器引擎已切换") {
+		t.Fatalf("unexpected mismatch message: %q", message)
+	}
+
+	manager.containerEngines.cacheIfUnchanged("s1", containerEnginePodman, containerEngine{
+		Kind: containerEnginePodman, Ready: true, Version: "4.2.0", ComposeProbed: true,
+	})
+	result, callErr = manager.DockerOperation("s1", "image.prune", map[string]interface{}{
+		"all": true, "expectedEngine": "podman",
+	})
+	if callErr != nil {
+		t.Fatal(callErr)
+	}
+	if success, _ := result["success"].(bool); success || !strings.Contains(toDockerString(result["message"]), "Podman 4.3") {
+		t.Fatalf("old Podman prune-all should fail clearly before touching remote images: %#v", result)
 	}
 }
 
@@ -240,6 +456,105 @@ func TestPodmanListParsingNormalizesImageRows(t *testing.T) {
 	}
 }
 
+func TestPodmanDigestOnlyNamesDoNotBecomeFakeTags(t *testing.T) {
+	raw := `[
+	  {"Id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","RepoTags":null,"Names":["docker.io/library/alpine@sha256:c64c687cbea9300178b30c95835354e34c4e4febc4badfe27102879de0483b5e"],"Size":1000},
+	  {"Id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","RepoTags":null,"Names":["docker.io/library/nginx:latest","docker.io/library/nginx@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"],"Size":2000}
+	]`
+	items, err := parseDockerJSONArray(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := normalizePodmanImageRows(items)
+	if len(rows) != 2 {
+		t.Fatalf("digest-only image must expand to one dangling row and tagged image to one real tag row: %#v", rows)
+	}
+	if rows[0]["Repository"] != "docker.io/library/alpine" || rows[0]["Tag"] != "<none>" {
+		t.Fatalf("digest-only reference became a fake tag: %#v", rows[0])
+	}
+	if rows[1]["Repository"] != "docker.io/library/nginx" || rows[1]["Tag"] != "latest" {
+		t.Fatalf("real tag should be kept and digest name ignored: %#v", rows[1])
+	}
+}
+
+func TestPodmanImageRowsDeduplicateRealListJSON(t *testing.T) {
+	// Podman 4.9/5.8 的 image ls --format json 先按标签展开成 N 个元素，
+	// 每个元素的 Names 都是完整标签列表，RepoTags 为 null。
+	raw := `[
+	  {"Id":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+	   "RepoTags":null,"Names":["docker.io/library/nginx:latest","nginx:dev"],"Size":142000000,"Containers":0},
+	  {"Id":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+	   "RepoTags":null,"Names":["docker.io/library/nginx:latest","nginx:dev"],"Size":142000000,"Containers":0}
+	]`
+	items, err := parseDockerJSONArray(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := normalizePodmanImageRows(items)
+	if len(rows) != 2 {
+		t.Fatalf("multi-tag image should produce 2 rows, got %d: %#v", len(rows), rows)
+	}
+	refs := []string{
+		rows[0]["Repository"].(string) + ":" + rows[0]["Tag"].(string),
+		rows[1]["Repository"].(string) + ":" + rows[1]["Tag"].(string),
+	}
+	if refs[0] != "docker.io/library/nginx:latest" || refs[1] != "nginx:dev" {
+		t.Fatalf("unexpected refs: %#v", refs)
+	}
+}
+
+func TestPodmanUnusedImageRemovals(t *testing.T) {
+	raw := `[
+	  {"Id":"img-multi","Names":["nginx:latest","nginx:dev"],"Containers":0},
+	  {"Id":"img-multi","Names":["nginx:latest","nginx:dev"],"Containers":0},
+	  {"Id":"img-used","Names":["db:1"],"Containers":1},
+	  {"Id":"img-ro","Names":["ro:1"],"Containers":0,"ReadOnly":true},
+	  {"Id":"img-dangling","Names":[],"Containers":0}
+	]`
+	removals, err := podmanUnusedImageRemovals(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(removals) != 2 {
+		t.Fatalf("removals = %#v", removals)
+	}
+	if removals[0].ID != "img-multi" || !reflect.DeepEqual(removals[0].Refs, []string{"nginx:dev", "nginx:latest"}) {
+		t.Fatalf("multi-tag removal = %#v", removals[0])
+	}
+	if removals[1].ID != "img-dangling" || !reflect.DeepEqual(removals[1].Refs, []string{"img-dangling"}) {
+		t.Fatalf("dangling removal = %#v", removals[1])
+	}
+	refs := []string{"nginx:latest", "nginx:dev", "nginx@sha256:abc123"}
+	untagArgs := podmanUntagArgs("img-multi", refs)
+	wantUntag := []string{"untag", "img-multi", "nginx:latest", "nginx:dev"}
+	if !reflect.DeepEqual(untagArgs, wantUntag) {
+		t.Fatalf("untag args = %#v, want %#v", untagArgs, wantUntag)
+	}
+	args := podmanUnusedImageRemoveArgs("img-multi")
+	wantArgs := []string{"image", "rm", "--ignore", "--no-prune", "img-multi"}
+	if !reflect.DeepEqual(args, wantArgs) {
+		t.Fatalf("remove args = %#v, want %#v", args, wantArgs)
+	}
+	if got := podmanUnusedImageRemoveArgs(""); got != nil {
+		t.Fatalf("empty image ID should not build a remove command: %#v", got)
+	}
+	if !podmanImageDeleted("Untagged: nginx:latest\nDeleted: img-multi\n", "img-multi") {
+		t.Fatal("Deleted record should count as removed")
+	}
+	if podmanImageDeleted("Untagged: nginx:latest\n", "img-multi") {
+		t.Fatal("only untagged parent image must not count as deleted")
+	}
+	if !podmanImageConcurrentChange("", errors.New("Error: localhost/other:1: tag not known")) {
+		t.Fatal("retargeted or missing tag should be recognized as concurrent drift")
+	}
+	if !podmanImageConcurrentChange("", errors.New("Error: unable to delete image by ID with more than one tag: please force removal")) {
+		t.Fatal("new tag added to image should be recognized as concurrent drift")
+	}
+	if podmanImageConcurrentChange("", errors.New("Error: storage I/O error")) {
+		t.Fatal("unrelated removal failure must stay a hard failure")
+	}
+}
+
 func TestPodmanStatsParsing(t *testing.T) {
 	engine := containerEngine{Kind: containerEnginePodman}
 	if got := dockerStatsArgsForEngine(engine); !reflect.DeepEqual(got, []string{"stats", "--no-stream", "--format", "json"}) {
@@ -284,6 +599,29 @@ func TestPodmanNetworkNormalizationAndUsage(t *testing.T) {
 	}
 }
 
+func TestPodman5NetworkContainersNormalizeAndMerge(t *testing.T) {
+	raw := `[{"name":"podman","id":"net-5","driver":"bridge","containers":{
+	  "c1":{"name":"web","interfaces":{"eth0":{}}}
+	}}]`
+	items, err := parseDockerJSONArray(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := normalizePodmanNetworkRows(items)
+	native := rows[0]["Containers"].(map[string]interface{})
+	if native["c1"].(map[string]interface{})["Name"] != "web" {
+		t.Fatalf("Podman 5 lowercase name not normalized: %#v", native)
+	}
+	usage := podmanNetworkContainers(`[
+	  {"Id":"c1","Names":["web"],"Networks":["podman"]},
+	  {"Id":"c2","Names":["stopped-db"],"Networks":["podman"]}
+	]`)
+	attachPodmanNetworkContainers(rows, usage)
+	if len(native) != 2 || native["c2"].(map[string]interface{})["Name"] != "stopped-db" {
+		t.Fatalf("stopped container not merged into Podman 5 network: %#v", native)
+	}
+}
+
 func TestPodmanComposeStatusFromContainers(t *testing.T) {
 	raw := `[
 	  {"Id":"c1","State":"running","Names":["blog-web-1"],"Labels":{"com.docker.compose.project":"blog","com.docker.compose.project.working_dir":"/srv/blog","com.docker.compose.project.config_files":"compose.yaml"}},
@@ -303,6 +641,13 @@ func TestPodmanComposeStatusFromContainers(t *testing.T) {
 	items := buildDockerComposeItems("blog\t1700000000\t/srv/blog\n", statuses)
 	if len(items) != 3 || items[0]["Status"] == "unknown" || items[1]["Name"] != "ext" || items[1]["Managed"] != false || items[2]["Name"] != "nested" || items[2]["Path"] != "/srv/parent/nested" {
 		t.Fatalf("compose items: %#v", items)
+	}
+	configured := podmanComposeStatusFromContainers(`[{"Id":"c4","State":"configured","Names":["created-app-1"],"Labels":{"com.docker.compose.project":"created","com.docker.compose.project.working_dir":"/srv/created","com.docker.compose.project.config_files":"compose.yaml"}}]`)
+	if configured["created"]["Status"] != "exited(1)" {
+		t.Fatalf("Podman configured container must count as stopped/static: %#v", configured["created"])
+	}
+	if !dockerComposeStateIsStopped("configured") {
+		t.Fatal("configured must be accepted by server-side external project edit guard")
 	}
 }
 
@@ -353,8 +698,18 @@ func TestPodmanNetworkCreateArgs(t *testing.T) {
 }
 
 func TestPodmanSafePruneAndScripts(t *testing.T) {
-	if got := strings.Join(podmanVolumePruneArgs(), " "); got != "volume prune --force --filter anonymous=true" {
-		t.Fatalf("unsafe podman volume prune args: %s", got)
+	raw := `[
+	  {"Name":"anon-b","Anonymous":true},
+	  {"Name":"named","Anonymous":false},
+	  {"Name":"anon-a","Anonymous":true},
+	  {"Name":"anon-a","Anonymous":true}
+	]`
+	items, err := parseDockerJSONArray(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := podmanAnonymousVolumeNames(items); !reflect.DeepEqual(got, []string{"anon-a", "anon-b"}) {
+		t.Fatalf("anonymous volume selection = %#v", got)
 	}
 	podmanScript := dockerImageUpdatesScript(containerEngine{Kind: containerEnginePodman})
 	for _, needle := range []string{"podman image ls", "podman image inspect", "skopeo inspect --format '{{.Digest}}'", "has_skopeo"} {

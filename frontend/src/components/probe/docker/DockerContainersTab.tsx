@@ -11,6 +11,7 @@ import DockerContainerInfoModal from './DockerContainerInfoModal.tsx';
 import DockerContainerLogsModal from './DockerContainerLogsModal.tsx';
 import DockerContainerTerminalModal from './DockerContainerTerminalModal.tsx';
 import type { DockerEngineKind } from './dockerEngine.ts';
+import { useDockerOperationPending, useDockerOperationRevision } from './dockerOperationState.ts';
 import { useDockerList } from './useDockerList.ts';
 import {
   dockerContainerName,
@@ -37,6 +38,9 @@ export default function DockerContainersTab({
   addToast: (message: string | Error, type?: string, duration?: number) => number;
 }) {
   const { rows, loading, error, reload } = useDockerList<DockerContainerRow>(sessionId, 'containers', (items) => items as DockerContainerRow[]);
+  const mutationPending = useDockerOperationPending(sessionId);
+  const operationRevision = useDockerOperationRevision(sessionId);
+  const seenOperationRevisionRef = useRef(operationRevision);
   const [query, setQuery] = useState('');
   const [busyKeys, setBusyKeys] = useState<Set<string>>(new Set());
   const busyKeysRef = useRef<Set<string>>(new Set());
@@ -95,6 +99,15 @@ export default function DockerContainersTab({
     return () => window.clearInterval(timer);
   }, [loadStats]);
 
+  // 变更请求可能在本页签卸载期间完成；重新挂载后由共享 revision 驱动刷新，
+  // 当前仍挂载时也能在请求完成（包括部分失败）后更新列表与 stats。
+  useEffect(() => {
+    if (seenOperationRevisionRef.current === operationRevision) return;
+    seenOperationRevisionRef.current = operationRevision;
+    void reload();
+    if (!document.hidden) void loadStats();
+  }, [operationRevision, reload, loadStats]);
+
   const releaseBusy = (key: string) => {
     busyKeysRef.current.delete(key);
     setBusyKeys(new Set(busyKeysRef.current));
@@ -105,7 +118,7 @@ export default function DockerContainersTab({
     const blocked = () => key === '*'
       ? busyKeysRef.current.size > 0
       : busyKeysRef.current.has('*') || busyKeysRef.current.has(key);
-    if (blocked()) return false;
+    if (blocked() || mutationPending) return false;
     // 先占位再弹确认框，避免确认期间同一行再排队第二个操作。
     busyKeysRef.current.add(key);
     setBusyKeys(new Set(busyKeysRef.current));
@@ -115,7 +128,7 @@ export default function DockerContainersTab({
         releaseBusy(key);
         return false;
       }
-      payload = await runDockerOperation(sessionId, action, params);
+      payload = await runDockerOperation(sessionId, action, params, engine);
     } catch (error) {
       releaseBusy(key);
       await alertDockerError(error instanceof Error ? error.message : String(error));
@@ -146,7 +159,7 @@ export default function DockerContainersTab({
     if (ok) setRenameId((current) => (current === targetId ? '' : current));
   };
 
-  const isBusy = (id: string) => busyKeys.has('*') || busyKeys.has(id);
+  const isBusy = (id: string) => mutationPending || busyKeys.has('*') || busyKeys.has(id);
 
   let listContent;
   if (loading) {
@@ -193,16 +206,16 @@ export default function DockerContainersTab({
           <Search size={13} />
           <input className="docker-search-input" value={query} placeholder={t('搜索')} onChange={(event) => setQuery(event.target.value)} />
         </div>
-        <Button size="sm" variant="ghost" onClick={() => { void reload(); void loadStats(); }} disabled={loading || busyKeys.size > 0}>
+        <Button size="sm" variant="ghost" onClick={() => { void reload(); void loadStats(); }} disabled={loading || busyKeys.size > 0 || mutationPending}>
           <RefreshCw size={13} /> {t('刷新')}
         </Button>
-        <Button size="sm" variant="primary" onClick={() => { setEditId(''); setFormOpen(true); }} disabled={busyKeys.size > 0}>
+        <Button size="sm" variant="primary" onClick={() => { setEditId(''); setFormOpen(true); }} disabled={busyKeys.size > 0 || mutationPending}>
           <Plus size={13} /> {t('创建容器')}
         </Button>
         <Button
           size="sm"
           variant="danger"
-          disabled={busyKeys.size > 0 || rows.length === 0}
+        disabled={busyKeys.size > 0 || mutationPending || rows.length === 0}
           onClick={() => void run('container.prune', {}, t('确定清理已停止的容器吗？'))}
         >
           <Trash2 size={13} /> {t('已停止容器清理')}
@@ -260,6 +273,7 @@ export default function DockerContainersTab({
       />
       <DockerContainerFormModal
         sessionId={sessionId}
+        engine={engine}
         open={formOpen}
         editId={editId}
         onClose={() => setFormOpen(false)}

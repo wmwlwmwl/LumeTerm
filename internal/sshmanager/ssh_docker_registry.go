@@ -315,7 +315,7 @@ func (m *SSHManager) dockerRegistryInfo(sessionID string) map[string]interface{}
 	// 优先用 docker info 的有效值；守护进程不可用时回落到 daemon.json。
 	mirrors := []string{}
 	loaded := false
-	if output, err := m.runDocker(sessionID, []string{"info", "--format", "{{json .RegistryConfig.Mirrors}}"}, dockerListTimeout); err == nil {
+	if output, err := m.runDockerWithEngine(sessionID, engine, []string{"info", "--format", "{{json .RegistryConfig.Mirrors}}"}, dockerListTimeout); err == nil {
 		if json.Unmarshal([]byte(strings.TrimSpace(output)), &mirrors) == nil {
 			loaded = true
 		}
@@ -518,11 +518,7 @@ func dedupeDockerStrings(values []string) []string {
 
 // dockerRegistrySave 写入加速源（daemon.json）与代理（专用 drop-in），可选重启 Docker。
 // 写入前记录原文件；任一步失败（包括重启失败）都会尝试恢复原配置，避免把 Docker 留在停机状态。
-func (m *SSHManager) dockerRegistrySave(sessionID string, params map[string]interface{}) map[string]interface{} {
-	engine, engineErr := m.containerEngine(sessionID)
-	if engineErr != nil {
-		return dockerFailure(engineErr)
-	}
+func (m *SSHManager) dockerRegistrySave(sessionID string, engine containerEngine, params map[string]interface{}) map[string]interface{} {
 	if engine.Kind == containerEnginePodman {
 		return dockerResult(false, containerRegistrySettingsUnsupported, "当前使用 Podman，镜像加速源与代理请在服务器上通过 registries.conf 与 containers.conf 配置；这里仅支持 Docker 守护进程。", false)
 	}

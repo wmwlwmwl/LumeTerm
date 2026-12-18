@@ -1,11 +1,12 @@
 import { ChevronRight, Plus, RefreshCw, Trash2 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { t } from '../../../i18n.ts';
 import { Button, Modal, Select, Switch } from '../../ui';
 import { alertDockerError, confirmDockerAction } from './dockerDialog.ts';
 import { runDockerOperation } from './dockerApi.ts';
 import DockerKeyValueEditor from './DockerKeyValueEditor.tsx';
 import type { DockerEngineKind } from './dockerEngine.ts';
+import { useDockerOperationPending, useDockerOperationRevision } from './dockerOperationState.ts';
 import { useDockerList } from './useDockerList.ts';
 import {
   dockerNetworkGateway,
@@ -21,9 +22,13 @@ const BUILTIN_NETWORKS = new Set(['bridge', 'host', 'none']);
 
 export default function DockerNetworksTab({ sessionId, engine = 'docker' }: { sessionId: string; engine?: DockerEngineKind }) {
   const { rows, loading, error, reload } = useDockerList<DockerNetworkRow>(sessionId, 'networks', (items) => items as DockerNetworkRow[]);
+  const mutationPending = useDockerOperationPending(sessionId);
+  const operationRevision = useDockerOperationRevision(sessionId);
+  const seenOperationRevisionRef = useRef(operationRevision);
   const driverOptions = (engine === 'podman' ? ['bridge', 'macvlan', 'ipvlan'] : ['bridge', 'host', 'overlay', 'macvlan', 'ipvlan', 'none'])
     .map((value) => ({ value, label: value }));
-  const [busy, setBusy] = useState(false);
+  const [localBusy, setBusy] = useState(false);
+  const busy = localBusy || mutationPending;
   const [createOpen, setCreateOpen] = useState(false);
   const [name, setName] = useState('');
   const [driver, setDriver] = useState('bridge');
@@ -39,6 +44,12 @@ export default function DockerNetworksTab({ sessionId, engine = 'docker' }: { se
   const [labels, setLabels] = useState<DockerKeyValueRow[]>([]);
   const [options, setOptions] = useState<DockerKeyValueRow[]>([]);
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
+
+  useEffect(() => {
+    if (seenOperationRevisionRef.current === operationRevision) return;
+    seenOperationRevisionRef.current = operationRevision;
+    void reload();
+  }, [operationRevision, reload]);
 
   const toggleExpanded = (key: string) => {
     setExpanded((current) => {
@@ -58,11 +69,12 @@ export default function DockerNetworksTab({ sessionId, engine = 'docker' }: { se
     .sort();
 
   const run = async (action: string, params: Record<string, unknown>, confirmMessage?: string): Promise<boolean> => {
+    if (mutationPending) return false;
     if (confirmMessage && !(await confirmDockerAction(confirmMessage))) {
       return false;
     }
     setBusy(true);
-    const payload: DockerPayload = await runDockerOperation(sessionId, action, params);
+    const payload: DockerPayload = await runDockerOperation(sessionId, action, params, engine);
     setBusy(false);
     if (!payload.success) {
       await alertDockerError(dockerPayloadMessage(payload));

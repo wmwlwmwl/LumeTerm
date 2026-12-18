@@ -393,6 +393,8 @@ func TestComposeFileExistsProbe(t *testing.T) {
 	for _, name := range []string{
 		"docker-compose.yml", "docker-compose.yaml", "docker-compose.override.yml", "docker-compose.override.yaml",
 		"compose.yaml", "compose.yml", "compose.override.yaml", "compose.override.yml",
+		"podman-compose.yaml", "podman-compose.yml", "podman-compose.override.yaml", "podman-compose.override.yml",
+		"container-compose.yml", "container-compose.yaml", "container-compose.override.yml", "container-compose.override.yaml",
 	} {
 		if !strings.Contains(probe, `"$HOME/app"/`+name) {
 			t.Fatalf("composeFileExistsProbe 缺少 %s: %s", name, probe)
@@ -435,6 +437,9 @@ func TestDockerErrorCode(t *testing.T) {
 	}{
 		{"", errors.New("permission denied while trying to connect to the Docker daemon socket"), "DOCKER_PERMISSION_DENIED"},
 		{"", errors.New(`Process exited with status 1: Error response from daemon: failed to resolve reference "docker.io/library/hello-world:latest": failed to authorize: failed to fetch anonymous token: Get "https://auth.docker.io/token?scope=repository%3Alibrary%2Fhello-world%3Apull&service=registry.docker.io": EOF`), "DOCKER_REGISTRY_AUTH_NETWORK"},
+		{"", errors.New(`Error response from daemon: failed to authorize: failed to fetch oauth token: unexpected status from GET request to https://auth.docker.io/token?scope=repository%3Aprivate%2Frepo%3Apull: 401 Unauthorized`), ""},
+		{"", errors.New(`Error response from daemon: failed to authorize: failed to fetch oauth token: unexpected status from GET request to https://auth.docker.io/token: 429 Too Many Requests`), ""},
+		{"", errors.New(`Error response from daemon: Get "https://auth.docker.io/token": dial tcp: lookup auth.docker.io on 127.0.0.53:53: server misbehaving`), "DOCKER_REGISTRY_AUTH_NETWORK"},
 		{"", errors.New("Cannot connect to the Docker daemon at unix:///var/run/docker.sock"), "DOCKER_DAEMON_UNAVAILABLE"},
 		{"", errors.New("exec: \"docker\": executable file not found in $PATH"), ""},
 		{"", errors.New("/bin/sh: docker: not found"), "DOCKER_UNAVAILABLE"},

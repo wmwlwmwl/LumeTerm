@@ -4,11 +4,12 @@ import { t } from '../../i18n.ts';
 import { Select } from '../ui';
 import { fetchDockerEngine, selectDockerEngine } from './docker/dockerApi.ts';
 import DockerComposeTab from './docker/DockerComposeTab.tsx';
-import { clearDockerComposeActions } from './docker/dockerComposeActions.ts';
+import { useDockerComposeActionNames } from './docker/dockerComposeActions.ts';
 import DockerContainersTab from './docker/DockerContainersTab.tsx';
 import { dockerEngineDisplayName, normalizeDockerEngineKind, type DockerEngineKind } from './docker/dockerEngine.ts';
 import DockerImagesTab from './docker/DockerImagesTab.tsx';
 import DockerNetworksTab from './docker/DockerNetworksTab.tsx';
+import { useDockerOperationPending } from './docker/dockerOperationState.ts';
 import DockerRegistrySettingsModal from './docker/DockerRegistrySettingsModal.tsx';
 import DockerRegistryTab from './docker/DockerRegistryTab.tsx';
 import DockerVolumesTab from './docker/DockerVolumesTab.tsx';
@@ -45,20 +46,33 @@ export default function DockerPage({
   const [engineBusy, setEngineBusy] = useState(false);
   const [engineRevision, setEngineRevision] = useState(0);
   const engineKindRef = useRef('');
+  const engineCapabilityRef = useRef('');
   const engineSeqRef = useRef(0);
+  const composeBusyNames = useDockerComposeActionNames(sessionId);
+  const hasPendingMutations = useDockerOperationPending(sessionId);
+  const hasComposeActions = composeBusyNames.size > 0;
+  const hasPendingActions = hasPendingMutations || hasComposeActions;
 
   const applyEngineInfo = useCallback((payload: DockerPayload) => {
     if (!payload.success) return;
     const nextKind = normalizeDockerEngineKind(payload.engine);
-    // 自动探测或手动切换后若实际引擎变了，重新挂载页签，避免旧引擎数据残留。
-    if (engineKindRef.current && engineKindRef.current !== nextKind) {
+    const capabilityKey = [
+      nextKind,
+      String(payload.available ?? ''),
+      String(payload.composeProvider ?? ''),
+      String(payload.composeListSupported ?? ''),
+      String(payload.version ?? ''),
+    ].join('|');
+    // 引擎类型、可用性或 Compose 能力变化时重新挂载页签，避免旧能力/旧引擎数据残留。
+    if (engineKindRef.current && engineCapabilityRef.current !== capabilityKey) {
       setEngineRevision((value) => value + 1);
     }
     engineKindRef.current = nextKind;
+    engineCapabilityRef.current = capabilityKey;
     setEngineInfo(payload);
   }, []);
 
-  const loadEngine = useCallback(async (reloadTabs = false) => {
+  const loadEngine = useCallback(async () => {
     if (!sessionId) return;
     const seq = ++engineSeqRef.current;
     setEngineBusy(true);
@@ -71,17 +85,20 @@ export default function DockerPage({
       return;
     }
     applyEngineInfo(payload);
-    if (reloadTabs) setEngineRevision((value) => value + 1);
   }, [sessionId, applyEngineInfo]);
 
   const handleEngineChange = async (value: string) => {
-    if (!value || value === (engineInfo?.preference || 'auto')) return;
+    if (!value || value === (engineInfo?.preference || 'auto') || hasPendingActions) return;
+    const previousInfo = engineInfo;
     const seq = ++engineSeqRef.current;
     setEngineBusy(true);
+    // 切换探测期间卸载旧页签，阻止用户在引擎尚未确定时发起 Compose/容器变更。
+    setEngineInfo(null);
     const payload = await selectDockerEngine(sessionId, value as 'auto' | 'docker' | 'podman');
     if (seq !== engineSeqRef.current) return;
     setEngineBusy(false);
     if (!payload.success) {
+      setEngineInfo(previousInfo);
       addToast(dockerPayloadMessage(payload), 'error');
       return;
     }
@@ -90,10 +107,10 @@ export default function DockerPage({
 
   useEffect(() => {
     engineSeqRef.current += 1;
-    clearDockerComposeActions(sessionId);
     setActiveTab('containers');
     setSettingsOpen(false);
     engineKindRef.current = '';
+    engineCapabilityRef.current = '';
     setEngineInfo(null);
     void loadEngine();
   }, [sessionId, loadEngine]);
@@ -105,13 +122,15 @@ export default function DockerPage({
 
   const engine = normalizeDockerEngineKind(engineInfo?.engine);
   const preference = engineInfo?.preference || 'auto';
-  const engineAvailable = engineInfo?.success !== false && engineInfo?.available !== false;
+  const engineReady = engineInfo?.success === true && engineInfo?.available !== false;
+  const engineAvailable = !engineInfo || engineReady;
   const engineStatus = !engineInfo
     ? t('加载中...')
     : !engineAvailable
       ? t('容器引擎不可用')
       : `${engineInfo.engineName || dockerEngineDisplayName(engine)} ${engineInfo.version || ''}`.trim();
   const engineTitle = String(engineInfo?.engineError || engineInfo?.message || '');
+  const engineErrorText = engineTitle.trim() || t('容器引擎不可用');
   const engineVersion = engineRevision;
 
   return (
@@ -158,7 +177,7 @@ export default function DockerPage({
             { value: 'docker', label: 'Docker' },
             { value: 'podman', label: 'Podman' },
           ]}
-          disabled={engineBusy}
+          disabled={engineBusy || hasPendingActions}
           size="sm"
           width={136}
           aria-label={t('容器引擎')}
@@ -175,8 +194,8 @@ export default function DockerPage({
           className="docker-icon-btn docker-engine-refresh"
           title={t('刷新')}
           aria-label={t('刷新')}
-          disabled={engineBusy}
-          onClick={() => { void loadEngine(true); }}
+          disabled={engineBusy || hasPendingActions}
+          onClick={() => { void loadEngine(); }}
         >
           <RefreshCw size={13} className={engineBusy ? 'spin' : undefined} />
         </button>
@@ -184,14 +203,20 @@ export default function DockerPage({
       <div className="docker-panel-content">
         {!isConnected ? (
           <div className="docker-state">{t('连接已断开')}</div>
+        ) : !engineInfo ? (
+          <div className="docker-state">{t('加载中...')}</div>
+        ) : !engineReady ? (
+          <div className="docker-state docker-state-error">
+            <div className="docker-error-text">{engineErrorText}</div>
+          </div>
         ) : active ? (
           <>
             {activeTab === 'containers' ? <DockerContainersTab key={`${sessionId}:${engineVersion}`} sessionId={sessionId} engine={engine} onOpenContainerTerminal={onOpenContainerTerminal} addToast={addToast} /> : null}
-            {activeTab === 'compose' ? <DockerComposeTab key={`${sessionId}:${engineVersion}`} sessionId={sessionId} /> : null}
-            {activeTab === 'images' ? <DockerImagesTab key={`${sessionId}:${engineVersion}`} sessionId={sessionId} /> : null}
+            {activeTab === 'compose' ? <DockerComposeTab key={`${sessionId}:${engineVersion}`} sessionId={sessionId} engine={engine} /> : null}
+            {activeTab === 'images' ? <DockerImagesTab key={`${sessionId}:${engineVersion}`} sessionId={sessionId} engine={engine} /> : null}
             {activeTab === 'registry' ? <DockerRegistryTab key={`${sessionId}:${engineVersion}`} sessionId={sessionId} engine={engine} addToast={addToast} /> : null}
             {activeTab === 'networks' ? <DockerNetworksTab key={`${sessionId}:${engineVersion}`} sessionId={sessionId} engine={engine} /> : null}
-            {activeTab === 'volumes' ? <DockerVolumesTab key={`${sessionId}:${engineVersion}`} sessionId={sessionId} /> : null}
+            {activeTab === 'volumes' ? <DockerVolumesTab key={`${sessionId}:${engineVersion}`} sessionId={sessionId} engine={engine} /> : null}
           </>
         ) : null}
       </div>

@@ -235,7 +235,9 @@ export function dockerContainerName(row: DockerContainerRow): string {
 // compose 项目名来自 docker ps 的 Labels（逗号分隔的 key=value）。
 export function dockerContainerProject(row: DockerContainerRow): string {
   const labels = String(row.Labels || '');
-  const match = labels.match(/(?:^|,)com\.docker\.compose\.project=([^,]+)/);
+  // podman-compose 通常同时写 com.docker.compose.project 与
+  // io.podman.compose.project；后者是仅原生 Podman 项目可能保留的兼容标签。
+  const match = labels.match(/(?:^|,)(?:com\.docker\.compose\.project|io\.podman\.compose\.project)=([^,]+)/);
   return match ? match[1] : '';
 }
 

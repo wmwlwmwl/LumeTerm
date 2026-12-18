@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  dockerComposeCreatedConfigFile,
   dockerEngineDisplayName,
   dockerContainerExitInfo,
   dockerExecCommand,
@@ -54,4 +55,11 @@ test('悬空镜像只认没有标签的镜像，带标签但未被使用的镜�
   assert.equal(dockerImageIsDangling({ Repository: 'alpine', Tag: '<none>' }), true);
   assert.equal(dockerImageIsDangling({ Repository: 'docker.io/library/alpine', Tag: '3.20' }), false);
   assert.equal(dockerImageIsDangling(null), false);
+});
+
+test('新建项目首次启动显式传入刚创建的 compose 文件', () => {
+  assert.equal(dockerComposeCreatedConfigFile('', 'blog'), '$HOME/.lumeterm/docker/compose/blog/docker-compose.yml');
+  assert.equal(dockerComposeCreatedConfigFile('~/stacks/blog/', 'blog'), '~/stacks/blog/docker-compose.yml');
+  assert.equal(dockerComposeCreatedConfigFile('/srv/blog///', 'blog'), '/srv/blog/docker-compose.yml');
+  assert.equal(dockerComposeCreatedConfigFile('/', 'blog'), '/docker-compose.yml');
 });

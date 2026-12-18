@@ -3,9 +3,16 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { t } from '../../../i18n.ts';
 import { Button, Modal } from '../../ui';
 import { alertDockerError, confirmDockerAction } from './dockerDialog.ts';
-import { beginDockerComposeAction, useDockerComposeActionNames } from './dockerComposeActions.ts';
+import {
+  beginDockerComposeAction,
+  markDockerComposeChanged,
+  useDockerComposeActionNames,
+  useDockerComposeProjectRevision,
+} from './dockerComposeActions.ts';
 import { fetchDockerStats, listDockerResources, readDockerCompose, runDockerOperation } from './dockerApi.ts';
 import { dockerComposeState, dockerComposeStateLabel, shortDockerPath } from './DockerComposeCard.tsx';
+import type { DockerEngineKind } from './dockerEngine.ts';
+import { dockerComposeStoppedForEdit } from './dockerComposeState.ts';
 import DockerLogo from './DockerLogo.tsx';
 import {
   dockerContainerName,
@@ -24,6 +31,7 @@ type DetailTab = 'containers' | 'yaml';
 
 export default function DockerComposeDetailModal({
   sessionId,
+  engine = 'docker',
   projectName,
   path,
   configFile,
@@ -33,9 +41,9 @@ export default function DockerComposeDetailModal({
   open,
   initialTab = 'containers',
   onClose,
-  onChanged,
 }: {
   sessionId: string;
+  engine?: DockerEngineKind;
   projectName: string;
   path?: string;
   configFile?: string;
@@ -45,7 +53,6 @@ export default function DockerComposeDetailModal({
   open: boolean;
   initialTab?: DetailTab;
   onClose: () => void;
-  onChanged: () => void;
 }) {
   const [tab, setTab] = useState<DetailTab>('containers');
   const [content, setContent] = useState('');
@@ -71,14 +78,17 @@ export default function DockerComposeDetailModal({
   const viewToken = `${viewEpochRef.current}:${viewKey}`;
   const currentViewKeyRef = useRef(viewToken);
   currentViewKeyRef.current = viewToken;
+  const mountedRef = useRef(true);
   const busyNames = useDockerComposeActionNames(sessionId);
+  const projectRevision = useDockerComposeProjectRevision(sessionId, projectName);
   const busy = busyNames.has(projectName) ? 'project' : '';
   const state = dockerComposeState(containers, status, containersKnown);
   const loadingContainers = loading && !containersKnown;
-  const running = state === 'running' || state === 'partial';
-  const dotClass = state === 'running' ? 'running' : state === 'partial' ? 'danger' : state === 'stopped' ? 'paused' : 'idle';
-  // 本应用创建的项目始终可编辑；外部项目停止后也可编辑，运行时保持只读。
-  const canEditYaml = managed || state === 'stopped';
+  const active = state === 'running' || state === 'partial' || state === 'paused' || state === 'restarting' || state === 'transitioning';
+  const dotClass = state === 'running' ? 'running' : state === 'partial' ? 'danger' : state === 'stopped' || active ? 'paused' : 'idle';
+  // 本应用创建的项目始终可编辑；外部项目只有容器全部静止时才可编辑，
+  // paused/restarting 等状态同样保持只读。
+  const canEditYaml = managed || dockerComposeStoppedForEdit(containers, status, containersKnown);
 
   const loadProject = useCallback(async () => {
     if (!projectName) return;
@@ -131,6 +141,30 @@ export default function DockerComposeDetailModal({
   }, [open, initialTab, loadProject]);
 
   useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const revisionProjectKey = `${sessionId}\u0000${projectName}`;
+  const revisionProjectKeyRef = useRef(revisionProjectKey);
+  const seenProjectRevisionRef = useRef(projectRevision);
+  useEffect(() => {
+    if (revisionProjectKeyRef.current !== revisionProjectKey) {
+      // 关闭时父组件把 projectName 置空、重开原项目时 revision 会从 0 跳回旧值；
+      // 这是视图切换而不是一次操作变更，由 open effect 完成一次加载即可。
+      revisionProjectKeyRef.current = revisionProjectKey;
+      seenProjectRevisionRef.current = projectRevision;
+      return;
+    }
+    if (seenProjectRevisionRef.current === projectRevision) return;
+    seenProjectRevisionRef.current = projectRevision;
+    // 只刷新同一项目且处于干净状态的详情；不覆盖正在编辑或保存中的草稿。
+    if (open && !dirty && !saving) void loadProject();
+  }, [revisionProjectKey, projectRevision, open, dirty, saving, loadProject]);
+
+  useEffect(() => {
     // 关闭或切换项目后，旧项目的 busy/saving/dirty 不应留在新项目上。
     setSaving(false);
     setDirty(false);
@@ -141,36 +175,28 @@ export default function DockerComposeDetailModal({
     const actionViewKey = viewToken;
     const releaseBusy = beginDockerComposeAction(sessionId, projectName);
     if (!releaseBusy) return;
-    if (dirty) {
-      const confirmed = await confirmDockerAction(`${t('未保存的修改')} - ${t('放弃更改')}？`);
-      if (!confirmed) {
-        releaseBusy();
-        return;
+    try {
+      if (dirty) {
+        const confirmed = await confirmDockerAction(`${t('未保存的修改')} - ${t('放弃更改')}？`);
+        if (!confirmed || actionViewKey !== currentViewKeyRef.current) return;
       }
-    }
-    if (actionViewKey !== currentViewKeyRef.current) {
+      if (actionViewKey !== currentViewKeyRef.current) return;
+      const payload: DockerPayload = await runDockerOperation(sessionId, action, { id }, engine);
+      // 容器操作可能已部分生效后报错（如已停止但后续状态查询失败）；无论成败都刷新详情和列表。
+      if (actionViewKey === currentViewKeyRef.current && mountedRef.current) {
+        await loadProject();
+      }
       releaseBusy();
-      return;
-    }
-    const payload: DockerPayload = await runDockerOperation(sessionId, action, { id });
-    if (actionViewKey !== currentViewKeyRef.current) {
+      const revisions = markDockerComposeChanged(sessionId, projectName);
+      if (actionViewKey === currentViewKeyRef.current) {
+        seenProjectRevisionRef.current = revisions.projectRevision;
+      }
+      if (!payload.success) {
+        await alertDockerError(dockerPayloadMessage(payload));
+      }
+    } finally {
       releaseBusy();
-      onChanged();
-      return;
     }
-    if (!payload.success) {
-      releaseBusy();
-      await alertDockerError(dockerPayloadMessage(payload));
-      return;
-    }
-    await loadProject();
-    if (actionViewKey !== currentViewKeyRef.current) {
-      releaseBusy();
-      onChanged();
-      return;
-    }
-    releaseBusy();
-    onChanged();
   };
 
   const runProjectAction = async (action: string, params: Record<string, unknown>) => {
@@ -178,36 +204,28 @@ export default function DockerComposeDetailModal({
     const actionViewKey = viewToken;
     const releaseBusy = beginDockerComposeAction(sessionId, projectName);
     if (!releaseBusy) return;
-    if (dirty) {
-      const confirmed = await confirmDockerAction(`${t('未保存的修改')} - ${t('放弃更改')}？`);
-      if (!confirmed) {
-        releaseBusy();
-        return;
+    try {
+      if (dirty) {
+        const confirmed = await confirmDockerAction(`${t('未保存的修改')} - ${t('放弃更改')}？`);
+        if (!confirmed || actionViewKey !== currentViewKeyRef.current) return;
       }
-    }
-    if (actionViewKey !== currentViewKeyRef.current) {
+      if (actionViewKey !== currentViewKeyRef.current) return;
+      const payload: DockerPayload = await runDockerOperation(sessionId, action, params, engine);
+      // compose.up/down 等可能先启动/停止部分容器再返回非零，失败后同样刷新。
+      if (actionViewKey === currentViewKeyRef.current && mountedRef.current) {
+        await loadProject();
+      }
       releaseBusy();
-      return;
-    }
-    const payload: DockerPayload = await runDockerOperation(sessionId, action, params);
-    if (actionViewKey !== currentViewKeyRef.current) {
+      const revisions = markDockerComposeChanged(sessionId, projectName);
+      if (actionViewKey === currentViewKeyRef.current) {
+        seenProjectRevisionRef.current = revisions.projectRevision;
+      }
+      if (!payload.success) {
+        await alertDockerError(dockerPayloadMessage(payload));
+      }
+    } finally {
       releaseBusy();
-      onChanged();
-      return;
     }
-    if (!payload.success) {
-      releaseBusy();
-      await alertDockerError(dockerPayloadMessage(payload));
-      return;
-    }
-    await loadProject();
-    if (actionViewKey !== currentViewKeyRef.current) {
-      releaseBusy();
-      onChanged();
-      return;
-    }
-    releaseBusy();
-    onChanged();
   };
 
   const handleRefresh = async () => {
@@ -235,28 +253,38 @@ export default function DockerComposeDetailModal({
       return;
     }
     const fileName = (configFile || 'docker-compose.yml').split('/').pop() || 'docker-compose.yml';
+    const releaseBusy = beginDockerComposeAction(sessionId, projectName);
+    if (!releaseBusy) return;
     setSaving(true);
     const saveViewKey = viewToken;
-    const payload: DockerPayload = await runDockerOperation(sessionId, 'compose.save', {
-      name: projectName,
-      dir: path || '',
-      fileName,
-      content,
-      envContent: envText,
-      writeEnv: true,
-      keepExternal: !managed,
-    });
-    if (saveViewKey !== currentViewKeyRef.current) return;
-    setSaving(false);
-    if (!payload.success) {
-      await alertDockerError(dockerPayloadMessage(payload));
-      return;
+    try {
+      const payload: DockerPayload = await runDockerOperation(sessionId, 'compose.save', {
+        name: projectName,
+        dir: path || '',
+        fileName,
+        content,
+        envContent: envText,
+        writeEnv: true,
+        keepExternal: !managed,
+      }, engine);
+      if (saveViewKey !== currentViewKeyRef.current) {
+        if (payload.success) markDockerComposeChanged(sessionId, projectName);
+        return;
+      }
+      if (!payload.success) {
+        await alertDockerError(dockerPayloadMessage(payload));
+        return;
+      }
+      setDirty(false);
+      const revisions = markDockerComposeChanged(sessionId, projectName);
+      seenProjectRevisionRef.current = revisions.projectRevision;
+      if (payload.message) {
+        await alertDockerError(String(payload.message));
+      }
+    } finally {
+      if (saveViewKey === currentViewKeyRef.current) setSaving(false);
+      releaseBusy();
     }
-    setDirty(false);
-    if (payload.message) {
-      await alertDockerError(String(payload.message));
-    }
-    onChanged();
   };
 
   const handleClose = () => {
@@ -299,7 +327,7 @@ export default function DockerComposeDetailModal({
         <div className="docker-container-body">
           <div className="docker-container-head">
             <strong className="docker-container-name">{projectName}</strong>
-            <span className={`docker-badge${loadingContainers ? '' : state === 'running' ? ' docker-badge-running' : state === 'partial' ? ' docker-badge-danger' : state === 'stopped' ? ' docker-badge-warning' : ''}`}>
+            <span className={`docker-badge${loadingContainers ? '' : state === 'running' ? ' docker-badge-running' : state === 'partial' ? ' docker-badge-danger' : state === 'stopped' || state === 'paused' || state === 'restarting' || state === 'transitioning' ? ' docker-badge-warning' : ''}`}>
               {loadingContainers ? t('加载中...') : dockerComposeStateLabel(state)}
             </span>
           </div>
@@ -314,18 +342,18 @@ export default function DockerComposeDetailModal({
           </Button>
           <button
             type="button"
-            className={`docker-icon-btn${running ? ' docker-icon-btn-danger' : ' docker-icon-btn-success'}`}
-            title={busy ? t('正在执行...') : running ? t('停止') : t('启动')}
-            aria-label={busy ? t('正在执行...') : running ? t('停止') : t('启动')}
+            className={`docker-icon-btn${active ? ' docker-icon-btn-danger' : ' docker-icon-btn-success'}`}
+            title={busy ? t('正在执行...') : active ? t('停止') : t('启动')}
+            aria-label={busy ? t('正在执行...') : active ? t('停止') : t('启动')}
             disabled={Boolean(busy) || loading || saving || state === 'unknown'}
-            onClick={() => void runProjectAction(running ? 'compose.down' : 'compose.up', {
+            onClick={() => void runProjectAction(active ? 'compose.down' : 'compose.up', {
               name: projectName,
               dir: path || '',
               configFiles: configFiles || configFile || '',
               forcePull: false,
             })}
           >
-            {busy ? <LoaderCircle size={13} className="spin" /> : running ? <Square size={13} /> : <Play size={13} />}
+            {busy ? <LoaderCircle size={13} className="spin" /> : active ? <Square size={13} /> : <Play size={13} />}
           </button>
         </div>
       </div>

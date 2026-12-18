@@ -12,6 +12,10 @@ const (
 	containerEngineDocker = "docker"
 	containerEnginePodman = "podman"
 
+	// Compose 探测瞬时失败后，避免每个容器操作都重复触发整套引擎探测。
+	// 缓存里的 Compose 结论超过这个间隔后才在普通操作中重试；显式刷新不受限。
+	composeProbeRetryInterval = 30 * time.Second
+
 	containerComposeDocker               = "docker-compose"
 	containerComposePodmanWrapper        = "podman-compose-wrapper"
 	containerComposePodmanWrapperPodman  = "podman-compose-wrapper-podman"
@@ -47,8 +51,11 @@ type containerEngine struct {
 	Error                string
 	ComposeKind          string
 	ComposeListSupported bool
-	Probe                containerEngineProbe
-	DetectedAt           time.Time
+	// ComposeProbed 表示本次探测拿到了 Compose 探测命令的确定结果。传输失败时
+	// 保持 false，避免把“探测失败”永久缓存成“没有 Compose”。
+	ComposeProbed bool
+	Probe         containerEngineProbe
+	DetectedAt    time.Time
 }
 
 func (e containerEngine) binaryName() string {
@@ -111,21 +118,26 @@ docker_error=''
 docker_is_podman=0
 if command -v docker >/dev/null 2>&1; then
   docker_installed=1
-  docker_out=$(probe_limit docker info --format '{{.ServerVersion}}' 2>/dev/null)
-  if [ $? -eq 0 ]; then
-    docker_version=$(printf '%s' "$docker_out" | head -n 1 | tr -d '\r\n')
-    docker_ready=1
-  else
-    docker_out=$(probe_limit docker info --format '{{.Version.Version}}|{{.Host.Arch}}' 2>&1)
-    if [ $? -eq 0 ] && [ -n "$docker_out" ]; then
+docker_out=$(probe_limit docker info --format '{{.ServerVersion}}' 2>/dev/null)
+if [ $? -eq 0 ]; then
+  docker_version=$(printf '%s' "$docker_out" | head -n 1 | tr -d '\r\n')
+  docker_ready=1
+else
+  docker_out=$(probe_limit docker info --format '{{.Version.Version}}|{{.Host.Arch}}' 2>&1)
+  if [ $? -eq 0 ] && [ -n "$docker_out" ]; then
+    docker_line=$(printf '%s\n' "$docker_out" | grep -E '^[0-9]+\.[0-9]+[^|]*\|' | tail -n 1)
+    if [ -n "$docker_line" ]; then
       docker_is_podman=1
-      docker_version=${docker_out%%|*}
+      docker_version=${docker_line%%|*}
       docker_version=$(printf '%s' "$docker_version" | tr -d '\r\n')
       docker_ready=1
       docker_error=''
     else
       docker_error=$(printf '%s' "$docker_out" | tr '\r\n' '  ')
     fi
+  else
+    docker_error=$(printf '%s' "$docker_out" | tr '\r\n' '  ')
+  fi
   fi
 fi
 podman_installed=0
@@ -134,12 +146,16 @@ podman_version=''
 podman_error=''
 if command -v podman >/dev/null 2>&1; then
   podman_installed=1
-  podman_out=$(probe_limit podman info --format '{{.Version.Version}}' 2>/dev/null)
+  podman_out=$(probe_limit podman info --format '{{.Version.Version}}' 2>&1)
   if [ $? -eq 0 ]; then
-    podman_version=$(printf '%s' "$podman_out" | head -n 1 | tr -d '\r\n')
-    podman_ready=1
+    podman_version=$(printf '%s\n' "$podman_out" | grep -E '^[0-9]+\.[0-9]+' | tail -n 1 | tr -d '\r\n')
+    if [ -n "$podman_version" ]; then
+      podman_ready=1
+    else
+      podman_error=$(printf '%s' "$podman_out" | tr '\r\n' '  ')
+    fi
   else
-    podman_error=$(probe_limit podman info --format '{{.Version.Version}}' 2>&1 | tr '\r\n' '  ')
+    podman_error=$(printf '%s' "$podman_out" | tr '\r\n' '  ')
   fi
 fi
 printf 'docker_installed=%s\ndocker_ready=%s\ndocker_version=%s\ndocker_error=%s\ndocker_is_podman=%s\npodman_installed=%s\npodman_ready=%s\npodman_version=%s\npodman_error=%s\n' "$docker_installed" "$docker_ready" "$docker_version" "$docker_error" "$docker_is_podman" "$podman_installed" "$podman_ready" "$podman_version" "$podman_error"`
@@ -154,6 +170,35 @@ func normalizeContainerEnginePreference(value string) (string, error) {
 	default:
 		return "", fmt.Errorf("不支持的容器引擎选项: %s", value)
 	}
+}
+
+// expectedContainerEngineFromParams 读取前端发起变更操作时携带的期望引擎。
+// 旧调用方没有携带该字段时保持兼容，由后端在执行开始时解析一次并锁定。
+func expectedContainerEngineFromParams(params map[string]interface{}) (string, error) {
+	expected := strings.ToLower(strings.TrimSpace(dockerParamString(params, "expectedEngine")))
+	switch expected {
+	case "":
+		return "", nil
+	case containerEngineDocker, containerEnginePodman:
+		return expected, nil
+	default:
+		return "", fmt.Errorf("期望的容器引擎参数非法: %s", expected)
+	}
+}
+
+func validateExpectedContainerEngine(engine containerEngine, params map[string]interface{}) error {
+	expected, err := expectedContainerEngineFromParams(params)
+	if err != nil {
+		return err
+	}
+	if expected == "" || engine.Kind == expected {
+		return nil
+	}
+	expectedName := "Docker"
+	if expected == containerEnginePodman {
+		expectedName = "Podman"
+	}
+	return fmt.Errorf("容器引擎已切换：该操作来自 %s，当前引擎为 %s，已取消执行", expectedName, engine.displayName())
 }
 
 func truncateContainerEngineError(value string) string {
@@ -256,41 +301,71 @@ func containerEngineComposeProbeScript(kind string) string {
 		return `probe_limit() {
   if command -v timeout >/dev/null 2>&1; then timeout 10 "$@"; else "$@"; fi
 }
+probe_timed_out() {
+  [ "$1" = "124" ] || [ "$1" = "137" ] || [ "$1" = "143" ]
+}
 provider=''
 list_supported=0
+probe_uncertain=0
 if command -v podman >/dev/null 2>&1; then
   compose_version=$(probe_limit podman compose version 2>/dev/null)
-  if [ $? -eq 0 ] && [ -n "$compose_version" ]; then
+  compose_rc=$?
+  if [ $compose_rc -eq 0 ] && [ -n "$compose_version" ]; then
     provider='` + containerComposePodmanWrapper + `'
     case "$compose_version" in
       *"podman-compose version"*) provider='` + containerComposePodmanWrapperPodman + `' ;;
       *"Docker Compose version"*) provider='` + containerComposePodmanWrapper + `' ;;
       *"docker-compose version"*) provider='` + containerComposePodmanWrapperLegacy + `' ;;
     esac
-    if probe_limit podman compose ls --help >/dev/null 2>&1; then
+    probe_limit podman compose ls --help >/dev/null 2>&1
+    ls_rc=$?
+    if [ $ls_rc -eq 0 ]; then
       list_supported=1
+    elif probe_timed_out $ls_rc; then
+      probe_uncertain=1
+    fi
+  elif probe_timed_out $compose_rc; then
+    probe_uncertain=1
+    if command -v podman-compose >/dev/null 2>&1; then
+      provider='` + containerComposePodmanStandalone + `'
     fi
   elif command -v podman-compose >/dev/null 2>&1; then
     provider='` + containerComposePodmanStandalone + `'
   fi
 fi
-printf 'provider=%s\nlist_supported=%s\n' "$provider" "$list_supported"`
+printf 'provider=%s\nlist_supported=%s\nprobe_uncertain=%s\n' "$provider" "$list_supported" "$probe_uncertain"`
 	}
 	return `probe_limit() {
   if command -v timeout >/dev/null 2>&1; then timeout 10 "$@"; else "$@"; fi
 }
+probe_timed_out() {
+  [ "$1" = "124" ] || [ "$1" = "137" ] || [ "$1" = "143" ]
+}
 provider=''
 list_supported=0
-if command -v docker >/dev/null 2>&1 && probe_limit docker compose version >/dev/null 2>&1; then
-  provider='` + containerComposeDocker + `'
-  list_supported=1
+probe_uncertain=0
+if command -v docker >/dev/null 2>&1; then
+  probe_limit docker compose version >/dev/null 2>&1
+  compose_rc=$?
+  if [ $compose_rc -eq 0 ]; then
+    provider='` + containerComposeDocker + `'
+    list_supported=1
+  elif probe_timed_out $compose_rc; then
+    probe_uncertain=1
+  fi
 fi
-printf 'provider=%s\nlist_supported=%s\n' "$provider" "$list_supported"`
+printf 'provider=%s\nlist_supported=%s\nprobe_uncertain=%s\n' "$provider" "$list_supported" "$probe_uncertain"`
 }
 
 func parseContainerEngineComposeProbe(output string) (string, bool) {
+	provider, listSupported, _ := parseContainerEngineComposeProbeState(output)
+	return provider, listSupported
+}
+
+func parseContainerEngineComposeProbeState(output string) (string, bool, bool) {
 	provider := ""
 	listSupported := false
+	uncertain := false
 	for _, line := range strings.Split(output, "\n") {
 		line = strings.TrimRight(line, "\r")
 		key, value, ok := strings.Cut(line, "=")
@@ -302,20 +377,39 @@ func parseContainerEngineComposeProbe(output string) (string, bool) {
 			provider = strings.TrimSpace(value)
 		case "list_supported":
 			listSupported = strings.TrimSpace(value) == "1"
+		case "probe_uncertain":
+			uncertain = strings.TrimSpace(value) == "1"
 		}
 	}
-	return provider, listSupported
+	return provider, listSupported, uncertain
 }
 
 // containerEngineRegistry 保存每个会话的引擎偏好与探测缓存。
 // 零值可直接使用，避免测试中手工构造 SSHManager 时漏初始化 map。
 type containerEngineRegistry struct {
-	mu    sync.Mutex
-	prefs map[string]string
-	cache map[string]containerEngine
+	mu     sync.Mutex
+	prefs  map[string]string
+	cache  map[string]containerEngine
+	epochs map[string]uint64
 }
 
-func (r *containerEngineRegistry) state(sessionID string) (string, containerEngine, bool) {
+// epoch 在连接断开/彻底遗忘或手动提交新选择时递增。探测在锁外执行，仅比较
+// preference 不足以阻止旧连接或旧探测的在途结果写回缓存，因此缓存提交也必须校验 epoch。
+func (r *containerEngineRegistry) epochLocked(sessionID string) uint64 {
+	if r.epochs == nil {
+		return 0
+	}
+	return r.epochs[sessionID]
+}
+
+func (r *containerEngineRegistry) bumpEpochLocked(sessionID string) {
+	if r.epochs == nil {
+		r.epochs = make(map[string]uint64)
+	}
+	r.epochs[sessionID]++
+}
+
+func (r *containerEngineRegistry) stateWithEpoch(sessionID string) (string, containerEngine, bool, uint64) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	preference := containerEngineAuto
@@ -324,12 +418,18 @@ func (r *containerEngineRegistry) state(sessionID string) (string, containerEngi
 			preference = stored
 		}
 	}
+	epoch := r.epochLocked(sessionID)
 	if r.cache != nil {
 		if engine, ok := r.cache[sessionID]; ok {
-			return preference, engine, true
+			return preference, engine, true, epoch
 		}
 	}
-	return preference, containerEngine{}, false
+	return preference, containerEngine{}, false, epoch
+}
+
+func (r *containerEngineRegistry) state(sessionID string) (string, containerEngine, bool) {
+	preference, engine, ok, _ := r.stateWithEpoch(sessionID)
+	return preference, engine, ok
 }
 
 func (r *containerEngineRegistry) setPreference(sessionID string, preference string) {
@@ -344,7 +444,7 @@ func (r *containerEngineRegistry) setPreference(sessionID string, preference str
 	}
 }
 
-func (r *containerEngineRegistry) cacheIfUnchanged(sessionID string, preference string, engine containerEngine) bool {
+func (r *containerEngineRegistry) cacheIfUnchanged(sessionID string, preference string, engine containerEngine, expectedEpoch ...uint64) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	current := containerEngineAuto
@@ -356,10 +456,33 @@ func (r *containerEngineRegistry) cacheIfUnchanged(sessionID string, preference 
 	if current != preference {
 		return false
 	}
+	if len(expectedEpoch) > 0 && r.epochLocked(sessionID) != expectedEpoch[0] {
+		return false
+	}
 	if r.cache == nil {
 		r.cache = make(map[string]containerEngine)
 	}
 	r.cache[sessionID] = engine
+	return true
+}
+
+// commitSelection 原子提交手动选择的偏好与探测结果；如果探测期间连接已断开
+// （epoch 变化），丢弃这次选择，不能让旧连接的偏好重新出现在注册表里。
+func (r *containerEngineRegistry) commitSelection(sessionID string, preference string, engine containerEngine, expectedEpoch uint64) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.epochLocked(sessionID) != expectedEpoch {
+		return false
+	}
+	if r.prefs == nil {
+		r.prefs = make(map[string]string)
+	}
+	if r.cache == nil {
+		r.cache = make(map[string]containerEngine)
+	}
+	r.prefs[sessionID] = preference
+	r.cache[sessionID] = engine
+	r.bumpEpochLocked(sessionID)
 	return true
 }
 
@@ -372,6 +495,18 @@ func (r *containerEngineRegistry) forget(sessionID string) {
 	if r.cache != nil {
 		delete(r.cache, sessionID)
 	}
+	r.bumpEpochLocked(sessionID)
+}
+
+// forgetProbe 只清掉探测缓存，保留用户明确选择的引擎偏好。
+// 用于连接断开：同一 sessionId 重连后仍按原偏好重新探测，而不会回到 auto。
+func (r *containerEngineRegistry) forgetProbe(sessionID string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.cache != nil {
+		delete(r.cache, sessionID)
+	}
+	r.bumpEpochLocked(sessionID)
 }
 
 func (m *SSHManager) detectContainerEngine(sessionID string, preference string) (containerEngine, error) {
@@ -383,7 +518,11 @@ func (m *SSHManager) detectContainerEngine(sessionID string, preference string) 
 	if engine.Ready {
 		composeOutput, composeErr := m.runDockerShell(sessionID, containerEngineComposeProbeScript(engine.Kind), dockerListTimeout)
 		if composeErr == nil {
-			engine.ComposeKind, engine.ComposeListSupported = parseContainerEngineComposeProbe(composeOutput)
+			var uncertain bool
+			engine.ComposeKind, engine.ComposeListSupported, uncertain = parseContainerEngineComposeProbeState(composeOutput)
+			// 命令内部 timeout 返回非零但脚本本身仍会 exit 0；这种情况保持未确定，
+			// 让缓存按重试间隔再次探测，而不是永久判成“没有 Compose”。
+			engine.ComposeProbed = !uncertain
 		}
 	}
 	return engine, nil
@@ -393,21 +532,23 @@ func (m *SSHManager) detectContainerEngine(sessionID string, preference string) 
 // 连接关闭或用户重新选择引擎；refresh=true 会强制重新探测。
 func (m *SSHManager) resolveContainerEngine(sessionID string, refresh bool) (containerEngine, error) {
 	for attempt := 0; attempt < 3; attempt++ {
-		preference, cached, ok := m.containerEngines.state(sessionID)
+		preference, cached, ok, epoch := m.containerEngines.stateWithEpoch(sessionID)
 		if !refresh && ok {
-			return cached, nil
+			if cached.ComposeProbed || !cached.Ready || time.Since(cached.DetectedAt) < composeProbeRetryInterval {
+				return cached, nil
+			}
 		}
 		engine, err := m.detectContainerEngine(sessionID, preference)
 		if err != nil {
 			return containerEngine{}, err
 		}
-		if m.containerEngines.cacheIfUnchanged(sessionID, preference, engine) {
+		if m.containerEngines.cacheIfUnchanged(sessionID, preference, engine, epoch) {
 			return engine, nil
 		}
-		// 探测期间用户切换了偏好：丢弃旧结果，按新偏好重新探测。
+		// 探测期间用户切换了偏好或连接已断开：丢弃旧结果，按最新状态重新探测。
 		refresh = true
 	}
-	preference, _, _ := m.containerEngines.state(sessionID)
+	preference, _, _, _ := m.containerEngines.stateWithEpoch(sessionID)
 	return m.detectContainerEngine(sessionID, preference)
 }
 
@@ -466,6 +607,7 @@ func (m *SSHManager) selectContainerEngine(sessionID string, requested string) m
 	if err != nil {
 		return dockerFailure(err)
 	}
+	_, _, _, epoch := m.containerEngines.stateWithEpoch(sessionID)
 	engine, probeErr := m.detectContainerEngine(sessionID, preference)
 	if probeErr != nil {
 		// 探测命令本身失败（例如 SSH 通道异常）时不提交新偏好，避免界面仍显示
@@ -473,9 +615,8 @@ func (m *SSHManager) selectContainerEngine(sessionID string, requested string) m
 		// 由前端展示 available=false 和具体 engineError。
 		return dockerResult(false, dockerErrorCode("", probeErr), dockerErrorMessage("", probeErr), isChannelOpenUnavailableError(probeErr))
 	}
-	m.containerEngines.setPreference(sessionID, preference)
-	if !m.containerEngines.cacheIfUnchanged(sessionID, preference, engine) {
-		return m.containerEngineInfo(sessionID)
+	if !m.containerEngines.commitSelection(sessionID, preference, engine, epoch) {
+		return dockerFailure(fmt.Errorf("会话连接已变更，引擎选择未保存，请重试"))
 	}
 	return containerEngineInfoPayload(preference, engine)
 }

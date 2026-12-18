@@ -199,6 +199,18 @@ func formatPodmanImageSize(size int64) string {
 
 func normalizePodmanImageRows(items []map[string]interface{}) []map[string]interface{} {
 	rows := make([]map[string]interface{}, 0, len(items))
+	// Podman 4.x/5.x 的 `image ls --format json` 会先按标签展开数组，每个元素
+	// 都带着完整的 Names，同时 RepoTags 被置空。逐个元素再展开 Names 会把
+	// N 个标签的镜像变成 N*N 行；这里按 (ID, Repository, Tag) 全局去重。
+	seen := make(map[string]struct{})
+	appendUnique := func(row map[string]interface{}, repository string, tag string) {
+		key := mapStringValue(row, "ID") + "\x00" + repository + "\x00" + tag
+		if _, exists := seen[key]; exists {
+			return
+		}
+		seen[key] = struct{}{}
+		rows = append(rows, row)
+	}
 	for _, item := range items {
 		base := make(map[string]interface{}, len(item)+5)
 		for key, value := range item {
@@ -242,7 +254,7 @@ func normalizePodmanImageRows(items []map[string]interface{}) []map[string]inter
 			}
 			row["Repository"] = repository
 			row["Tag"] = tag
-			rows = append(rows, row)
+			appendUnique(row, repository, tag)
 			continue
 		}
 
@@ -257,10 +269,41 @@ func normalizePodmanImageRows(items []map[string]interface{}) []map[string]inter
 			}
 			row["Repository"] = "<none>"
 			row["Tag"] = "<none>"
-			rows = append(rows, row)
+			appendUnique(row, "<none>", "<none>")
 			continue
 		}
+		tagReferences := make([]string, 0, len(references))
+		digestRepository := ""
 		for _, reference := range references {
+			if at := strings.IndexByte(reference, '@'); at >= 0 {
+				// Podman 的 Names 可以包含 digest-only 引用（例如直接 pull repo@sha256:...）。
+				// sha256: 后面的冒号不是 tag 分隔符；只保留 @ 前可能存在的真实 tag，
+				// 纯 digest 名称最终显示为 repo:<none>，不能被前端当成可操作的真实标签。
+				namePart := strings.TrimSpace(reference[:at])
+				repo, refTag := splitDockerImageReference(namePart)
+				if refTag != "<none>" {
+					tagReferences = append(tagReferences, namePart)
+				} else if digestRepository == "" {
+					digestRepository = repo
+				}
+				continue
+			}
+			tagReferences = append(tagReferences, reference)
+		}
+		if len(tagReferences) == 0 {
+			if digestRepository == "" {
+				digestRepository = "<none>"
+			}
+			row := make(map[string]interface{}, len(base)+2)
+			for key, value := range base {
+				row[key] = value
+			}
+			row["Repository"] = digestRepository
+			row["Tag"] = "<none>"
+			appendUnique(row, digestRepository, "<none>")
+			continue
+		}
+		for _, reference := range tagReferences {
 			refRepo, refTag := splitDockerImageReference(reference)
 			row := make(map[string]interface{}, len(base)+2)
 			for key, value := range base {
@@ -268,10 +311,144 @@ func normalizePodmanImageRows(items []map[string]interface{}) []map[string]inter
 			}
 			row["Repository"] = refRepo
 			row["Tag"] = refTag
-			rows = append(rows, row)
+			appendUnique(row, refRepo, refTag)
 		}
 	}
 	return rows
+}
+
+type podmanImageRemoval struct {
+	ID   string
+	Refs []string
+}
+
+// podmanUnusedImageRemoveArgs 只按镜像 ID 删除，绝不把可能被其它进程改指向的
+// 标签名传给 rmi。调用方先通过 podmanUntagArgs 对指定 ID 摘掉快照中的标签，
+// 这样标签漂移只可能使 untag 报 “tag not known”，不会误删或误摘其它镜像。
+// --no-prune 防止 libimage 删除该镜像后顺带清理其它悬空父镜像；--ignore 允许
+// 并发清理时目标已消失。禁止使用 --force，避免误删仍被容器引用的镜像。
+func podmanUnusedImageRemoveArgs(id string) []string {
+	if id == "" {
+		return nil
+	}
+	return []string{"image", "rm", "--ignore", "--no-prune", id}
+}
+
+// podmanUntagArgs 使用明确的镜像 ID 作为主语，只移除确实属于该 ID 的标签。
+// 即使参数里的某个标签已被并发迁移到另一个镜像，Podman 也会拒绝该标签，
+// 而不会像把标签直接传给 rmi 那样摘掉其它镜像的标签。
+func podmanUntagArgs(id string, refs []string) []string {
+	tags := podmanImageTagRefs(id, refs)
+	if id == "" || len(tags) == 0 {
+		return nil
+	}
+	return append([]string{"untag", id}, tags...)
+}
+
+// podmanImageConcurrentChange 判断失败是否来自列表之后的标签并发变化：
+// 标签已不再属于目标 ID，或目标 ID 又多了新标签导致无 --force 无法按 ID 删除。
+func podmanImageConcurrentChange(output string, err error) bool {
+	message := strings.ToLower(output)
+	if err != nil {
+		message += " " + strings.ToLower(err.Error())
+	}
+	return strings.Contains(message, "tag not known") ||
+		strings.Contains(message, "image not known") ||
+		strings.Contains(message, "by id with more than one tag")
+}
+
+func podmanImageTagRefs(id string, refs []string) []string {
+	tags := make([]string, 0, len(refs))
+	for _, ref := range refs {
+		if ref == "" || strings.Contains(ref, "@") || strings.HasPrefix(ref, "sha256:") || ref == id {
+			continue
+		}
+		tags = append(tags, ref)
+	}
+	return tags
+}
+
+// podmanImageDeleted 判断 image rm 输出里是否真的出现了目标镜像的 Deleted 记录。
+// 带标签父镜像仍被其它镜像依赖时，Podman 可能只 Untagged 并返回成功，不能算已删除。
+func podmanImageDeleted(output string, id string) bool {
+	want := normalizeDockerImageID(id)
+	if want == "" {
+		return false
+	}
+	for _, rawLine := range strings.Split(output, "\n") {
+		line := strings.TrimSpace(rawLine)
+		if len(line) < 8 || !strings.EqualFold(line[:8], "deleted:") {
+			continue
+		}
+		got := normalizeDockerImageID(line[8:])
+		if got == want || (isDockerImageID(got) && strings.HasPrefix(want, got)) {
+			return true
+		}
+	}
+	return false
+}
+
+// podmanUnusedImageRemovals 从 `podman image ls --format json` 提取未被容器
+// 使用的可删镜像。这里不直接调用 `podman image prune -a`：Podman 5.3+ 的
+// prune --all 会顺带 CleanCacheMount() 删除 --mount=type=cache 的构建缓存，
+// 而本应用的确认文案只承诺删除镜像。逐个镜像按全部标签 untag/删除不会触发
+// 该副作用；真正被容器（包括列表未统计的外部容器）占用的镜像会在 rmi 时被
+// 拒绝，由调用方跳过。
+func podmanUnusedImageRemovals(output string) ([]podmanImageRemoval, error) {
+	items, err := parseDockerJSONArray(output)
+	if err != nil {
+		return nil, err
+	}
+	type imageRecord struct {
+		id       string
+		names    map[string]struct{}
+		used     bool
+		readOnly bool
+	}
+	records := make(map[string]*imageRecord)
+	order := make([]string, 0, len(items))
+	for _, item := range items {
+		id := mapStringValue(item, "Id", "ID", "id")
+		if id == "" {
+			continue
+		}
+		record := records[id]
+		if record == nil {
+			record = &imageRecord{id: id, names: make(map[string]struct{})}
+			records[id] = record
+			order = append(order, id)
+		}
+		for _, name := range mapStringSlice(item, "Names", "RepoTags") {
+			if name != "" && !strings.HasPrefix(name, "-") {
+				record.names[name] = struct{}{}
+			}
+		}
+		if raw, ok := item["Containers"]; ok {
+			if count, parseErr := dockerParseIntValue(raw, true); parseErr == nil && count > 0 {
+				record.used = true
+			}
+		}
+		if readOnly, ok := item["ReadOnly"].(bool); ok && readOnly {
+			record.readOnly = true
+		}
+	}
+	removals := make([]podmanImageRemoval, 0, len(order))
+	for _, id := range order {
+		record := records[id]
+		if record.used || record.readOnly {
+			continue
+		}
+		refs := make([]string, 0, len(record.names))
+		for name := range record.names {
+			refs = append(refs, name)
+		}
+		sort.Strings(refs)
+		if len(refs) == 0 {
+			refs = []string{id}
+		}
+		removals = append(removals, podmanImageRemoval{ID: id, Refs: refs})
+	}
+	return removals, nil
 }
 
 func normalizePodmanStatsRow(item map[string]interface{}) map[string]interface{} {
@@ -367,7 +544,24 @@ func normalizePodmanNetworkRow(item map[string]interface{}) map[string]interface
 		row["IPAM"] = map[string]interface{}{"Config": configs}
 	}
 	if containers, ok := item["containers"].(map[string]interface{}); ok {
-		row["Containers"] = containers
+		normalized := make(map[string]interface{}, len(containers))
+		for containerID, raw := range containers {
+			entry, ok := raw.(map[string]interface{})
+			if !ok {
+				continue
+			}
+			attachment := make(map[string]interface{}, len(entry)+1)
+			for key, value := range entry {
+				attachment[key] = value
+			}
+			// Podman 5 原生 network inspect 的容器名称字段是小写 name；
+			// 前端网络详情读取的是 Docker 兼容的 Name。
+			if name := mapStringValue(entry, "Name", "name"); name != "" {
+				attachment["Name"] = name
+			}
+			normalized[containerID] = attachment
+		}
+		row["Containers"] = normalized
 	} else if row["Containers"] == nil {
 		row["Containers"] = map[string]interface{}{}
 	}
@@ -393,8 +587,9 @@ func podmanComposeStatusFromContainers(output string) map[string]map[string]inte
 	type projectState struct {
 		configFiles string
 		running     int
-		exited      int
-		total       int
+		stopped     int
+		active      int
+		activeState string
 	}
 	projects := map[string]*projectState{}
 	for _, item := range items {
@@ -420,37 +615,35 @@ func podmanComposeStatusFromContainers(output string) map[string]map[string]inte
 			state = &projectState{}
 			projects[name] = state
 		}
-		state.total++
-		if strings.EqualFold(mapStringValue(item, "State"), "running") {
+		containerState := strings.ToLower(mapStringValue(item, "State"))
+		switch containerState {
+		case "running":
 			state.running++
-		} else {
-			state.exited++
+		case "exited", "dead", "created", "configured", "stopped":
+			state.stopped++
+		default:
+			state.active++
+			if state.activeState == "" {
+				state.activeState = containerState
+				if state.activeState == "" {
+					state.activeState = "unknown"
+				}
+			}
 		}
 		if state.configFiles == "" {
 			workingDir := label("com.docker.compose.project.working_dir")
 			rawFiles := label("com.docker.compose.project.config_files")
-			files := make([]string, 0)
-			for _, file := range strings.Split(rawFiles, ",") {
-				file = strings.TrimSpace(file)
-				if file == "" {
-					continue
-				}
-				if !strings.HasPrefix(file, "/") {
-					if !strings.HasPrefix(workingDir, "/") {
-						continue
-					}
-					file = podmanComposeConfigPath(workingDir, file)
-				}
-				files = append(files, file)
-			}
-			state.configFiles = strings.Join(files, ",")
+			state.configFiles = podmanComposeConfigFiles(workingDir, rawFiles)
 		}
 	}
 	result := make(map[string]map[string]interface{}, len(projects))
 	for name, state := range projects {
-		status := fmt.Sprintf("exited(%d)", state.exited)
+		status := fmt.Sprintf("exited(%d)", state.stopped)
 		if state.running > 0 {
 			status = fmt.Sprintf("running(%d)", state.running)
+		} else if state.active > 0 {
+			// paused/restarting 等不能伪装成 exited，否则零容器回退会被误判为可编辑。
+			status = fmt.Sprintf("%s(%d)", state.activeState, state.active)
 		}
 		result[name] = map[string]interface{}{
 			"Name":        name,
@@ -461,36 +654,99 @@ func podmanComposeStatusFromContainers(output string) map[string]map[string]inte
 	return result
 }
 
-// podmanComposeConfigPath 还原 config_files 标签中的相对路径。
-// podman-compose 1.0.6 记录的是调用命令行时传入的原始 -f 值：应用自身
-// 总是在项目目录内执行，此时相对 working_dir 拼接；用户手工在父目录执行
-// `podman-compose -f sub/compose.yaml` 时，相对路径则相对于 working_dir 的父目录。
-func podmanComposeConfigPath(workingDir string, file string) string {
-	if strings.HasPrefix(file, "/") {
-		return file
-	}
-	workingDir = strings.TrimRight(workingDir, "/")
-	if !strings.HasPrefix(workingDir, "/") {
+// podmanComposeInvocationDir 从首个配置文件的原始 -f 值和 working_dir 反推
+// podman-compose 启动时的 cwd。podman-compose 1.x 写入的 working_dir 是首个
+// 配置文件的 realpath 目录，而 config_files 保留调用命令行时传入的原始值。
+func podmanComposeInvocationDir(workingDir string, firstFile string) string {
+	rawWorkingDir := strings.TrimSpace(workingDir)
+	if !strings.HasPrefix(rawWorkingDir, "/") {
 		return ""
 	}
-	if first, _, nested := strings.Cut(file, "/"); nested && first == path.Base(workingDir) {
-		return path.Join(path.Dir(workingDir), file)
+	workingDir = strings.TrimRight(rawWorkingDir, "/")
+	if workingDir == "" {
+		workingDir = "/"
 	}
-	return path.Join(workingDir, file)
+	clean := path.Clean(strings.TrimSpace(firstFile))
+	if strings.HasPrefix(clean, "/") || clean == "." || clean == ".." || strings.HasPrefix(clean, "../") {
+		return ""
+	}
+	dirPart := path.Dir(clean)
+	if dirPart == "." {
+		return workingDir
+	}
+	suffix := "/" + dirPart
+	if strings.HasSuffix(workingDir, suffix) {
+		root := strings.TrimSuffix(workingDir, suffix)
+		if root == "" {
+			return "/"
+		}
+		return root
+	}
+	return ""
+}
+
+// podmanComposeConfigFiles 还原整组 config_files：用第一个文件恢复原始调用 cwd，
+// 其余相对文件都相对于同一个 cwd 解析。标签并不总能唯一确定原始 cwd，例如首个 -f
+// 是绝对路径或带 ..，而后续文件仍是相对路径；此时宁可返回空串并禁用该项目操作，
+// 也不能猜出一个可能存在的错误 -f 路径交给 Compose 执行。
+func podmanComposeConfigFiles(workingDir string, rawFiles string) string {
+	parts := make([]string, 0)
+	for _, file := range strings.Split(rawFiles, ",") {
+		if file = strings.TrimSpace(file); file != "" {
+			parts = append(parts, file)
+		}
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	firstAbsolute := strings.HasPrefix(parts[0], "/")
+	hasRelativeTail := false
+	for _, file := range parts[1:] {
+		if !strings.HasPrefix(file, "/") {
+			hasRelativeTail = true
+			break
+		}
+	}
+	cwd := podmanComposeInvocationDir(workingDir, parts[0])
+	if hasRelativeTail && cwd == "" {
+		return ""
+	}
+	rawWorkingDir := strings.TrimSpace(workingDir)
+	if !firstAbsolute && !strings.HasPrefix(rawWorkingDir, "/") {
+		return ""
+	}
+	resolved := make([]string, 0, len(parts))
+	for index, file := range parts {
+		if strings.HasPrefix(file, "/") {
+			resolved = append(resolved, file)
+			continue
+		}
+		if index == 0 {
+			// working_dir 是首个配置文件 realpath 的目录；首个文件的真实路径
+			// = working_dir + 原始 basename。能覆盖 ../、目录符号链接等 cwd 后缀猜不准的情况。
+			resolved = append(resolved, path.Join(rawWorkingDir, path.Base(path.Clean(file))))
+			continue
+		}
+		if cwd == "" {
+			// 正常情况下前面的 hasRelativeTail 检查已拦截；保留防御式返回。
+			return ""
+		}
+		resolved = append(resolved, path.Join(cwd, path.Clean(file)))
+	}
+	return strings.Join(resolved, ",")
 }
 
 type podmanComposeServiceConfig struct {
-	Image string `yaml:"image"`
+	Image   string    `yaml:"image"`
+	Build   yaml.Node `yaml:"build"`
+	Extends yaml.Node `yaml:"extends"`
 }
 
 type podmanComposeConfig struct {
 	Services map[string]podmanComposeServiceConfig `yaml:"services"`
 }
 
-// podmanComposeImagesFromConfig 从 `podman-compose config` 输出的合并 YAML
-// 中提取需要拉取的镜像。podman-compose 1.x 的 pull 不检查底层 podman pull
-// 的退出码，因此强制拉取必须由后端逐个执行 podman pull 并严格判错。
-func podmanComposeImagesFromConfig(output string) ([]string, error) {
+func parsePodmanComposeServices(output string) (map[string]podmanComposeServiceConfig, error) {
 	var config podmanComposeConfig
 	if err := yaml.Unmarshal([]byte(output), &config); err != nil {
 		return nil, fmt.Errorf("解析 Compose 配置失败: %w", err)
@@ -498,21 +754,189 @@ func podmanComposeImagesFromConfig(output string) ([]string, error) {
 	if len(config.Services) == 0 {
 		return nil, fmt.Errorf("Compose 配置中没有可识别的服务")
 	}
-	seen := make(map[string]struct{})
-	images := make([]string, 0, len(config.Services))
-	for _, service := range config.Services {
+	return config.Services, nil
+}
+
+// parsePodmanComposeExternalServices 外部 extends 文件既可以是带 services
+// 顶层的 Compose 文件，也可以是顶层直接以服务名为键的旧格式。
+func parsePodmanComposeExternalServices(output string) (map[string]podmanComposeServiceConfig, error) {
+	services, err := parsePodmanComposeServices(output)
+	if err == nil {
+		return services, nil
+	}
+	var legacy map[string]podmanComposeServiceConfig
+	if legacyErr := yaml.Unmarshal([]byte(output), &legacy); legacyErr == nil && len(legacy) > 0 {
+		return legacy, nil
+	}
+	return nil, err
+}
+
+func parsePodmanComposeExtends(node yaml.Node) (file string, service string, ok bool, err error) {
+	if node.Kind == 0 {
+		return "", "", false, nil
+	}
+	switch node.Kind {
+	case yaml.ScalarNode:
+		var name string
+		if decodeErr := node.Decode(&name); decodeErr != nil {
+			return "", "", false, fmt.Errorf("解析 Compose extends 失败: %w", decodeErr)
+		}
+		return "", strings.TrimSpace(name), true, nil
+	case yaml.MappingNode:
+		var raw struct {
+			File    string `yaml:"file"`
+			Service string `yaml:"service"`
+		}
+		if decodeErr := node.Decode(&raw); decodeErr != nil {
+			return "", "", false, fmt.Errorf("解析 Compose extends 失败: %w", decodeErr)
+		}
+		return strings.TrimSpace(raw.File), strings.TrimSpace(raw.Service), true, nil
+	default:
+		return "", "", false, fmt.Errorf("Compose extends 格式非法")
+	}
+}
+
+type podmanComposeResolver struct {
+	services map[string]podmanComposeServiceConfig
+	load     func(file string) (string, error)
+}
+
+func (r *podmanComposeResolver) resolveService(name string, depth int) (podmanComposeServiceConfig, error) {
+	if depth > 16 {
+		return podmanComposeServiceConfig{}, fmt.Errorf("Compose extends 嵌套过深")
+	}
+	service, ok := r.services[name]
+	if !ok {
+		return podmanComposeServiceConfig{}, fmt.Errorf("extends 引用的服务不存在: %s", name)
+	}
+	file, parent, hasExtends, err := parsePodmanComposeExtends(service.Extends)
+	if err != nil {
+		return podmanComposeServiceConfig{}, err
+	}
+	if !hasExtends || parent == "" {
+		return service, nil
+	}
+	if service.Image != "" && podmanComposeServiceHasBuild(service) {
+		// image/build 都已在当前服务显式定义，继承不会改变镜像选择。
+		return service, nil
+	}
+	var base podmanComposeServiceConfig
+	if file != "" {
+		if r.load == nil {
+			return podmanComposeServiceConfig{}, fmt.Errorf("服务 %s 通过外部文件 %s 继承配置，无法展开镜像", name, file)
+		}
+		content, loadErr := r.load(file)
+		if loadErr != nil {
+			return podmanComposeServiceConfig{}, fmt.Errorf("读取 extends 文件 %s 失败: %w", file, loadErr)
+		}
+		services, parseErr := parsePodmanComposeExternalServices(content)
+		if parseErr != nil {
+			return podmanComposeServiceConfig{}, fmt.Errorf("解析 extends 文件 %s 失败: %w", file, parseErr)
+		}
+		sub := &podmanComposeResolver{services: services, load: r.load}
+		base, err = sub.resolveService(parent, depth+1)
+	} else {
+		base, err = r.resolveService(parent, depth+1)
+	}
+	if err != nil {
+		return podmanComposeServiceConfig{}, err
+	}
+	if strings.TrimSpace(service.Image) == "" {
+		service.Image = base.Image
+	}
+	if !podmanComposeServiceHasBuild(service) {
+		service.Build = base.Build
+	}
+	return service, nil
+}
+
+func podmanComposeServiceHasBuild(service podmanComposeServiceConfig) bool {
+	// yaml.Node.Kind 在键缺失时为 0；显式 `build: null` 仍是非零节点，
+	// 与 podman-compose 用 `"build" in service` 判断键存在保持一致。
+	return service.Build.Kind != 0
+}
+
+// podmanComposeServiceImageIsLocal 与 podman-compose 的 is_local 保持同一语义：
+// 带 build 且未限定仓库的镜像，以及 localhost/ 下的镜像都属于本地构建/本地仓库，
+// 强制拉取应跳过而不是向远端 registry 请求。
+func podmanComposeServiceImageIsLocal(service podmanComposeServiceConfig) bool {
+	image := strings.TrimSpace(service.Image)
+	if image == "" {
+		return false
+	}
+	if strings.Contains(image, "$") {
+		// 外部 extends 文件是原始 YAML，可能含有尚未展开的 ${VAR}；
+		// 这时不能按字面量判断成本地镜像，交给 podman pull 明确报错更安全。
+		return false
+	}
+	if podmanComposeServiceHasBuild(service) && !strings.Contains(image, "/") {
+		return true
+	}
+	return strings.HasPrefix(image, "localhost/")
+}
+
+type podmanComposeImagePull struct {
+	Image string
+	// PullFailureOptional 为 true 表示使用该镜像的服务都定义了 build。
+	// 按 Compose build+image 语义先尝试 pull，失败后仍允许 up 进行本地构建；
+	// 只要有任一消费者没有 build，拉取失败就必须中止。
+	PullFailureOptional bool
+}
+
+// podmanComposeImagesFromConfig 从 `podman-compose config` 输出的合并 YAML
+// 中提取需要拉取的镜像。podman-compose 1.x 的 pull 不检查底层 podman pull
+// 的退出码，因此需要后端逐个执行 podman pull 并自行判定能否回退到本地构建。
+func podmanComposeImagesFromConfig(output string) ([]podmanComposeImagePull, error) {
+	return podmanComposeImagesFromConfigWithLoader(output, nil)
+}
+
+func podmanComposeImagesFromConfigWithLoader(output string, load func(file string) (string, error)) ([]podmanComposeImagePull, error) {
+	services, err := parsePodmanComposeServices(output)
+	if err != nil {
+		return nil, err
+	}
+	resolver := &podmanComposeResolver{services: services, load: load}
+	seenImage := make(map[string]struct{})
+	localImages := make(map[string]struct{})
+	requiredRemoteImages := make(map[string]struct{})
+	images := make([]string, 0, len(services))
+	for name := range services {
+		service, resolveErr := resolver.resolveService(name, 0)
+		if resolveErr != nil {
+			return nil, fmt.Errorf("解析服务 %s 的 extends 失败: %w", name, resolveErr)
+		}
 		image := strings.TrimSpace(service.Image)
 		if image == "" {
 			continue
 		}
-		if _, exists := seen[image]; exists {
-			continue
+		if strings.Contains(image, "$") {
+			return nil, fmt.Errorf("服务 %s 的镜像引用 %q 包含未展开的变量，无法安全强制拉取", name, image)
 		}
-		seen[image] = struct{}{}
-		images = append(images, image)
+		if _, exists := seenImage[image]; !exists {
+			seenImage[image] = struct{}{}
+			images = append(images, image)
+		}
+		// 与 podman-compose 的集合语义一致：同一镜像只要被任一本地构建/
+		// localhost 服务使用，就整体跳过拉取，供所有复用它的服务使用。
+		if podmanComposeServiceImageIsLocal(service) {
+			localImages[image] = struct{}{}
+		}
+		if !podmanComposeServiceHasBuild(service) {
+			requiredRemoteImages[image] = struct{}{}
+		}
 	}
-	sort.Strings(images)
-	return images, nil
+	remoteImages := make([]podmanComposeImagePull, 0, len(images))
+	for _, image := range images {
+		if _, local := localImages[image]; !local {
+			_, required := requiredRemoteImages[image]
+			remoteImages = append(remoteImages, podmanComposeImagePull{
+				Image:               image,
+				PullFailureOptional: !required,
+			})
+		}
+	}
+	sort.Slice(remoteImages, func(i, j int) bool { return remoteImages[i].Image < remoteImages[j].Image })
+	return remoteImages, nil
 }
 
 // podmanNetworkContainers 从 `podman ps -a --format json` 的 Networks 字段
@@ -551,8 +975,8 @@ func podmanNetworkContainers(output string) map[string]map[string]interface{} {
 func attachPodmanNetworkContainers(networks []map[string]interface{}, usage map[string]map[string]interface{}) {
 	for _, network := range networks {
 		existing, _ := network["Containers"].(map[string]interface{})
-		if len(existing) > 0 {
-			continue
+		if existing == nil {
+			existing = make(map[string]interface{})
 		}
 		name := mapStringValue(network, "Name")
 		id := mapStringValue(network, "Id", "ID")
@@ -560,25 +984,60 @@ func attachPodmanNetworkContainers(networks []map[string]interface{}, usage map[
 		if len(containers) == 0 {
 			containers = usage[id]
 		}
-		if len(containers) > 0 {
-			network["Containers"] = containers
+		// Podman 5 的 inspect 只带仍有网络状态的容器，不能因为非空就跳过
+		// ps -a 的补全；这里按容器 ID 合并，保留已有信息并补上停止的容器。
+		for containerID, info := range containers {
+			current, ok := existing[containerID].(map[string]interface{})
+			if !ok || current == nil {
+				existing[containerID] = info
+				continue
+			}
+			if mapStringValue(current, "Name") == "" {
+				if infoMap, ok := info.(map[string]interface{}); ok {
+					if containerName := mapStringValue(infoMap, "Name"); containerName != "" {
+						current["Name"] = containerName
+					}
+				}
+			}
+		}
+		if len(existing) > 0 {
+			network["Containers"] = existing
 		}
 	}
 }
 
-func (m *SSHManager) attachPodmanNetworkContainers(sessionID string, networks []map[string]interface{}) {
+func (m *SSHManager) attachPodmanNetworkContainers(sessionID string, engine containerEngine, networks []map[string]interface{}) {
 	// 列表本身已经成功；补充关联容器失败不应让整个网络页签失效。
-	output, err := m.runDocker(sessionID, []string{"ps", "-a", "--format", "json"}, dockerListTimeout)
+	output, err := m.runDockerWithEngine(sessionID, engine, []string{"ps", "-a", "--format", "json"}, dockerListTimeout)
 	if err != nil {
 		return
 	}
 	attachPodmanNetworkContainers(networks, podmanNetworkContainers(output))
 }
 
-func podmanVolumePruneArgs() []string {
-	// 老版本 Podman 的 volume prune 默认会删除命名卷；显式限定 anonymous=true，
-	// 不支持该过滤器的版本会直接报错而不会执行删除。
-	return []string{"volume", "prune", "--force", "--filter", "anonymous=true"}
+// podmanAnonymousVolumeNames 从 `podman volume ls --filter dangling=true --format json`
+// 的结果中提取匿名卷名称。Podman 4.x/5.x 不认识 prune 的 anonymous 过滤器，
+// 所以由调用方逐个删除，避免降到不带过滤器的 prune 后误删命名卷。
+func podmanAnonymousVolumeNames(items []map[string]interface{}) []string {
+	seen := make(map[string]struct{})
+	names := make([]string, 0)
+	for _, item := range items {
+		anonymous, _ := item["Anonymous"].(bool)
+		if !anonymous {
+			continue
+		}
+		name := mapStringValue(item, "Name", "name")
+		if name == "" {
+			continue
+		}
+		if _, exists := seen[name]; exists {
+			continue
+		}
+		seen[name] = struct{}{}
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
 }
 
 func podmanNetworkDriver(driver string) bool {

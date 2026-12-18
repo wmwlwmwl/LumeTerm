@@ -2075,6 +2075,7 @@ export default {
   "确定强制停止该容器吗？": "Force stop this container?",
   "确定清理已停止的容器吗？": "Prune stopped containers?",
   "确定清理未使用的卷吗？": "Prune unused volumes?",
+  "确定清理未使用的匿名卷吗？": "Prune unused anonymous volumes?",
   "确定清理未使用的网络吗？": "Prune unused networks?",
   "确认": "Confirm",
   "类型": "Type",

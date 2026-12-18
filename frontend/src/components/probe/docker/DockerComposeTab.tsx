@@ -5,9 +5,15 @@ import { Button } from '../../ui';
 import { alertDockerError, confirmDockerAction } from './dockerDialog.ts';
 import { listDockerResources, runDockerOperation } from './dockerApi.ts';
 import DockerComposeCard from './DockerComposeCard.tsx';
-import { beginDockerComposeAction, useDockerComposeActionNames } from './dockerComposeActions.ts';
+import {
+  beginDockerComposeAction,
+  markDockerComposeChanged,
+  useDockerComposeActionNames,
+  useDockerComposeRevision,
+} from './dockerComposeActions.ts';
 import DockerComposeDetailModal from './DockerComposeDetailModal.tsx';
 import DockerComposeFormModal from './DockerComposeFormModal.tsx';
+import type { DockerEngineKind } from './dockerEngine.ts';
 import { useDockerList } from './useDockerList.ts';
 import {
   dockerComposeConfigFile,
@@ -20,14 +26,16 @@ import {
   type DockerPayload,
 } from './dockerTypes.ts';
 
-export default function DockerComposeTab({ sessionId }: { sessionId: string }) {
+export default function DockerComposeTab({ sessionId, engine = 'docker' }: { sessionId: string; engine?: DockerEngineKind }) {
   const { rows, loading, error, reload } = useDockerList<DockerComposeRow>(sessionId, 'compose', (items) => items as DockerComposeRow[]);
   const [containers, setContainers] = useState<DockerContainerRow[]>([]);
   const [containersKnown, setContainersKnown] = useState(false);
   const [containersLoading, setContainersLoading] = useState(true);
   const [containersError, setContainersError] = useState('');
+  const mountedRef = useRef(true);
   const [query, setQuery] = useState('');
   const busyNames = useDockerComposeActionNames(sessionId);
+  const composeRevision = useDockerComposeRevision(sessionId);
   const [formOpen, setFormOpen] = useState(false);
   const [detail, setDetail] = useState<{ name: string; path: string; configFile: string; configFiles: string; managed: boolean; status: string; tab: 'containers' | 'yaml' } | null>(null);
   const containersSeqRef = useRef(0);
@@ -56,6 +64,21 @@ export default function DockerComposeTab({ sessionId }: { sessionId: string }) {
   useEffect(() => {
     void loadContainers();
   }, [loadContainers]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const seenComposeRevisionRef = useRef(composeRevision);
+  useEffect(() => {
+    if (seenComposeRevisionRef.current === composeRevision) return;
+    seenComposeRevisionRef.current = composeRevision;
+    // 操作由旧组件/已卸载组件发起时也能让当前挂载的列表重新拉取最新状态。
+    void Promise.all([reload(), loadContainers()]);
+  }, [composeRevision, reload, loadContainers]);
 
   const containersByProject = useMemo(() => {
     const map = new Map<string, DockerContainerRow[]>();
@@ -95,20 +118,36 @@ export default function DockerComposeTab({ sessionId }: { sessionId: string }) {
         releaseBusy();
         return false;
       }
-      payload = await runDockerOperation(sessionId, action, params);
+      payload = await runDockerOperation(sessionId, action, params, engine);
     } catch (error) {
       releaseBusy();
       await alertDockerError(error instanceof Error ? error.message : String(error));
       return false;
     }
     if (!payload.success) {
+      // up/down/remove 可能已部分改变容器状态后才失败，失败也必须刷新真实项目状态。
+      if (mountedRef.current) {
+        await refreshAll();
+      }
       releaseBusy();
+      const revisions = markDockerComposeChanged(sessionId, name);
+      if (mountedRef.current) {
+        seenComposeRevisionRef.current = revisions.listRevision;
+      }
       await alertDockerError(dockerPayloadMessage(payload));
       return false;
     }
-    await refreshAll();
-    // 刷新完成后再释放忙碌状态，避免按钮在列表反映新状态前提前恢复。
+    // 仍挂载时先把当前实例刷新完再放开 busy；若已切走卸载，则由
+    // markDockerComposeChanged 通知当前挂载的新实例重新拉取。
+    if (mountedRef.current) {
+      await refreshAll();
+    }
     releaseBusy();
+    const revisions = markDockerComposeChanged(sessionId, name);
+    if (mountedRef.current) {
+      // 本实例已自行刷新完成，同步 seen 避免 revision effect 再发一轮重复请求。
+      seenComposeRevisionRef.current = revisions.listRevision;
+    }
     return true;
   };
 
@@ -190,13 +229,14 @@ export default function DockerComposeTab({ sessionId }: { sessionId: string }) {
       </div>
       <DockerComposeFormModal
         sessionId={sessionId}
+        engine={engine}
         open={formOpen}
         existingNames={rows.map((row) => String(row.Name || ''))}
         onClose={() => setFormOpen(false)}
-        onCreated={() => { void refreshAll(); }}
       />
       <DockerComposeDetailModal
         sessionId={sessionId}
+        engine={engine}
         projectName={detail?.name || ''}
         path={detail?.path}
         configFile={detail?.configFile}
@@ -206,7 +246,6 @@ export default function DockerComposeTab({ sessionId }: { sessionId: string }) {
         open={Boolean(detail)}
         initialTab={detail?.tab || 'containers'}
         onClose={() => setDetail(null)}
-        onChanged={() => { void refreshAll(); }}
       />
     </div>
   );

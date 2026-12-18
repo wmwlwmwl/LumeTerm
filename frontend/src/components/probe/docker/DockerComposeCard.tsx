@@ -14,6 +14,12 @@ export function dockerComposeStateLabel(state: DockerComposeState): string {
       return t('正在运行');
     case 'partial':
       return t('部分运行');
+    case 'paused':
+      return t('暂停');
+    case 'restarting':
+      return t('重启');
+    case 'transitioning':
+      return t('正在执行...');
     case 'stopped':
       return t('已停止');
     case 'unknown':
@@ -29,6 +35,9 @@ function composeBadgeClass(state: DockerComposeState): string {
       return 'docker-badge docker-badge-running';
     case 'partial':
       return 'docker-badge docker-badge-danger';
+    case 'paused':
+    case 'restarting':
+    case 'transitioning':
     case 'stopped':
       return 'docker-badge docker-badge-warning';
     case 'unknown':
@@ -74,17 +83,17 @@ export default function DockerComposeCard({
   const name = String(row.Name || '');
   const state = dockerComposeState(containers, row.Status, containersKnown);
   const loadingContainers = containersLoading && !containersKnown;
-  const running = state === 'running' || state === 'partial';
+  const active = state === 'running' || state === 'partial' || state === 'paused' || state === 'restarting' || state === 'transitioning';
   const managed = isManagedDockerCompose(row);
   const canOperate = managed || Boolean(row.Path);
-  const dotClass = state === 'running' ? 'running' : state === 'partial' ? 'danger' : state === 'stopped' ? 'paused' : 'idle';
+  const dotClass = state === 'running' ? 'running' : state === 'partial' ? 'danger' : state === 'stopped' || active ? 'paused' : 'idle';
 
   const menuItems: MenuItem[] = [
-    { label: t('详情'), onSelect: onOpen, disabled: busy },
-    { label: t('编辑 YAML'), onSelect: onEdit, disabled: busy },
+    { label: t('详情'), onSelect: onOpen, disabled: busy || !canOperate },
+    { label: t('编辑 YAML'), onSelect: onEdit, disabled: busy || !canOperate },
     { label: t('强制拉取并启动'), onSelect: onForcePull, disabled: busy || !canOperate || state === 'unknown' },
     'separator',
-    ...(running ? [{ label: t('停止'), danger: true, onSelect: onStop, disabled: busy || !canOperate }] : []),
+    ...(active ? [{ label: t('停止'), danger: true, onSelect: onStop, disabled: busy || !canOperate }] : []),
     { label: t('删除'), danger: true, onSelect: onDelete, disabled: busy || !canOperate || state === 'unknown' },
   ];
 
@@ -94,13 +103,13 @@ export default function DockerComposeCard({
         className="docker-container-card docker-compose-card"
         role="button"
         tabIndex={0}
-        onClick={() => { if (!busy) onOpen(); }}
+        onClick={() => { if (!busy && canOperate) onOpen(); }}
         onKeyDown={(event) => {
           // 只处理卡片自身获得焦点时的按键，子按钮的 Enter/Space 不再冒泡触发详情。
           if (event.target !== event.currentTarget) return;
           if (event.key === 'Enter' || event.key === ' ') {
             event.preventDefault();
-            if (!busy) onOpen();
+            if (!busy && canOperate) onOpen();
           }
         }}
       >
@@ -125,13 +134,13 @@ export default function DockerComposeCard({
       <div className="docker-container-actions" onClick={(event) => event.stopPropagation()}>
         <button
           type="button"
-          className={`docker-icon-btn${running ? ' docker-icon-btn-danger' : ' docker-icon-btn-success'}`}
-          title={busy ? t('正在执行...') : running ? t('停止') : t('启动')}
-          aria-label={busy ? t('正在执行...') : running ? t('停止') : t('启动')}
+          className={`docker-icon-btn${active ? ' docker-icon-btn-danger' : ' docker-icon-btn-success'}`}
+          title={busy ? t('正在执行...') : active ? t('停止') : t('启动')}
+          aria-label={busy ? t('正在执行...') : active ? t('停止') : t('启动')}
           disabled={busy || !canOperate || state === 'unknown'}
-          onClick={running ? onStop : onStart}
+          onClick={active ? onStop : onStart}
         >
-          {busy ? <LoaderCircle size={13} className="spin" /> : running ? <Square size={13} /> : <Play size={13} />}
+          {busy ? <LoaderCircle size={13} className="spin" /> : active ? <Square size={13} /> : <Play size={13} />}
         </button>
         <button
           type="button"

@@ -23,6 +23,14 @@ type dockerComposeProjectRecord struct {
 	FileName string
 }
 
+// dockerComposeRecordIsManaged 判断项目记录是否对应应用默认托管根下的同名目录。
+// 新项目即使位于默认目录也会保存记录，以便首次启动/停止时固定使用刚创建的配置文件；
+// 删除时仍需沿用“整目录移入回收站”的托管语义，而不是只删配置文件。
+func dockerComposeRecordIsManaged(record dockerComposeProjectRecord) bool {
+	dir := strings.TrimRight(strings.TrimSpace(record.Dir), "/")
+	return strings.HasSuffix(dir, "/.lumeterm/docker/compose/"+record.Name)
+}
+
 func dockerComposeRecordPathExpr(name string) string {
 	return `"` + dockerComposeProjectsRoot + "/" + name + `"`
 }
@@ -312,7 +320,12 @@ func applyDockerComposeProjectRecords(items []map[string]interface{}, records []
 				continue
 			}
 			if managed, _ := item["Managed"].(bool); managed {
-				// 同名托管目录优先，避免记录冲突制造重复卡片。
+				// 同名托管目录优先，避免记录冲突制造重复卡片。若记录本身就是默认托管目录
+				// 中由应用创建的项目，则用记录补上明确的配置文件（容器尚未创建时列表状态
+				// 里没有 ConfigFiles，卡片仍能显式传 -f，避免加载目录里后来出现的其它文件）。
+				if dockerComposeRecordIsManaged(record) && toDockerString(item["ConfigFiles"]) == "" {
+					item["ConfigFiles"] = recordConfigFile
+				}
 				skipRecord = true
 				break
 			}

@@ -1,4 +1,6 @@
 import * as AppGo from '../../../../wailsjs/go/wailsapp/App.js';
+import type { DockerEngineKind } from './dockerEngine.ts';
+import { withDockerOperationPending } from './dockerOperationState.ts';
 import type { DockerPayload } from './dockerTypes.ts';
 
 async function invoke(call: Promise<unknown>): Promise<DockerPayload> {
@@ -17,8 +19,18 @@ export function inspectDockerResource(sessionId: string, kind: string, ref: stri
   return invoke(AppGo.InspectDockerResource(sessionId, kind, ref));
 }
 
-export function runDockerOperation(sessionId: string, action: string, params: Record<string, unknown>): Promise<DockerPayload> {
-  return invoke(AppGo.DockerOperation(sessionId, action, params));
+export function runDockerOperation(
+  sessionId: string,
+  action: string,
+  params: Record<string, unknown>,
+  expectedEngine?: DockerEngineKind,
+): Promise<DockerPayload> {
+  const requestParams = expectedEngine ? { ...params, expectedEngine } : params;
+  return withDockerOperationPending(
+    sessionId,
+    action,
+    () => invoke(AppGo.DockerOperation(sessionId, action, requestParams)),
+  );
 }
 
 export function readDockerCompose(sessionId: string, filePath: string): Promise<DockerPayload> {

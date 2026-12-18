@@ -1451,10 +1451,10 @@ func (m *SSHManager) disconnect(sessionId string, expected *SessionData) bool {
 		// stopPortForwardsForConnKey 幂等，和 cleanupClientTransport 重复调用无害。
 		stopForwardsConnKey = connKey
 	}
+	// 只清当前连接的探测缓存，保留用户明确选择的引擎偏好；必须仍在 m.mu 内，
+	// 否则释放锁后同 sessionId 的新连接已完成探测时，旧连接会清掉新连接的缓存。
+	m.containerEngines.forgetProbe(sessionId)
 	m.mu.Unlock() // 尽早释放锁，避免 Close 阻塞影响其他操作
-	// 只有确认断开的是当前会话后才清理引擎偏好与探测缓存，旧会话的迟到
-	// Wait 不能清掉复用同一 sessionId 的新连接状态。
-	m.containerEngines.forget(sessionId)
 	if forgetChannelUsage {
 		// 连接已销毁：清掉通道占用与 MaxSessions 探测缓存，
 		// 下次重连按服务器最新 sshd_config 重新探测（否则改了配置重连仍用旧值）。

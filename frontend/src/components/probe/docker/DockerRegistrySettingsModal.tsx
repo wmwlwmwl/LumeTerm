@@ -107,7 +107,7 @@ export default function DockerRegistrySettingsModal({
     if (proxyDirty.http) params.httpProxy = httpProxy.trim();
     if (proxyDirty.https) params.httpsProxy = httpsProxy.trim();
     if (proxyDirty.no) params.noProxy = noProxy.trim();
-    const payload: DockerPayload = await runDockerOperation(sessionId, 'registry.save', params);
+    const payload: DockerPayload = await runDockerOperation(sessionId, 'registry.save', params, engine);
     setSaving(false);
     if (!payload.success) {
       await alertDockerError(dockerPayloadMessage(payload));

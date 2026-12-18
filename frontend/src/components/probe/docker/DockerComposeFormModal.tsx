@@ -5,22 +5,24 @@ import { Button, Modal } from '../../ui';
 import { alertDockerError } from './dockerDialog.ts';
 import DockerPathPickerModal from './DockerPathPickerModal.tsx';
 import { runDockerOperation } from './dockerApi.ts';
+import { beginDockerComposeAction, markDockerComposeChanged } from './dockerComposeActions.ts';
+import { dockerComposeCreatedConfigFile, type DockerEngineKind } from './dockerEngine.ts';
 import { dockerPayloadMessage, type DockerPayload } from './dockerTypes.ts';
 
 const DEFAULT_COMPOSE = 'services:\n  app:\n    image: nginx:latest\n    restart: unless-stopped\n    ports:\n      - "8080:80"\n';
 
 export default function DockerComposeFormModal({
   sessionId,
+  engine = 'docker',
   open,
   existingNames = [],
   onClose,
-  onCreated,
 }: {
   sessionId: string;
+  engine?: DockerEngineKind;
   open: boolean;
   existingNames?: string[];
   onClose: () => void;
-  onCreated: () => void;
 }) {
   const [name, setName] = useState('');
   const [dir, setDir] = useState('');
@@ -68,32 +70,47 @@ export default function DockerComposeFormModal({
       await alertDockerError(t('compose 文件内容不能为空'));
       return;
     }
+    const projectName = name.trim();
+    // 新建/启动可能耗时较长，且用户切走 Compose 子页签会卸载本弹窗。
+    // 使用模块级项目 busy + revision，让返回后的新实例仍能刷新出项目真实状态。
+    const releaseBusy = beginDockerComposeAction(sessionId, projectName);
+    if (!releaseBusy) return;
     setBusy(true);
-    const payload: DockerPayload = await runDockerOperation(sessionId, 'compose.save', { name: name.trim(), dir: dir.trim(), content, envs: [], createOnly: true });
-    if (!payload.success) {
-      setBusy(false);
-      await alertDockerError(dockerPayloadMessage(payload));
-      return;
-    }
-    if (payload.message) {
-      await alertDockerError(String(payload.message));
-    }
-    if (startAfter) {
-      const upPayload = await runDockerOperation(sessionId, 'compose.up', { name: name.trim(), dir: dir.trim(), forcePull: false });
-      if (!upPayload.success) {
-        // 项目文件已保存，关闭表单让用户从卡片重试启动，避免被“项目已存在”拦住。
-        setBusy(false);
-        reset();
-        onCreated();
-        onClose();
-        await alertDockerError(dockerPayloadMessage(upPayload));
+    try {
+      const payload: DockerPayload = await runDockerOperation(sessionId, 'compose.save', { name: projectName, dir: dir.trim(), content, envs: [], createOnly: true }, engine);
+      if (!payload.success) {
+        await alertDockerError(dockerPayloadMessage(payload));
         return;
       }
+      // 文件已写入就必须通知列表；即使当前实例已卸载，新挂载的 ComposeTab 也会重新拉取。
+      markDockerComposeChanged(sessionId, projectName);
+      if (payload.message) {
+        await alertDockerError(String(payload.message));
+      }
+      if (startAfter) {
+        const upPayload = await runDockerOperation(sessionId, 'compose.up', {
+          name: projectName,
+          dir: dir.trim(),
+          configFiles: dockerComposeCreatedConfigFile(dir, name),
+          forcePull: false,
+        }, engine);
+        if (!upPayload.success) {
+          // up 可能已启动部分服务后失败；保存时的 mark 发生在 up 之前，这里再通知一次。
+          markDockerComposeChanged(sessionId, projectName);
+          // 项目文件已保存，关闭表单让用户从卡片重试启动，避免被“项目已存在”拦住。
+          reset();
+          onClose();
+          await alertDockerError(dockerPayloadMessage(upPayload));
+          return;
+        }
+        markDockerComposeChanged(sessionId, projectName);
+      }
+      reset();
+      onClose();
+    } finally {
+      setBusy(false);
+      releaseBusy();
     }
-    setBusy(false);
-    reset();
-    onCreated();
-    onClose();
   };
 
   const defaultDir = `~/.lumeterm/docker/compose/${name.trim() || '<name>'}`;
