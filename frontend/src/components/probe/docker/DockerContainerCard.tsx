@@ -17,6 +17,7 @@ import { useState } from 'react';
 import { t } from '../../../i18n.ts';
 import { ContextMenu, type MenuItem } from '../../ui';
 import DockerLogo from './DockerLogo.tsx';
+import { dockerContainerExitInfo, dockerExecMenuLabel, type DockerEngineKind } from './dockerEngine.ts';
 import {
   dockerContainerName,
   dockerContainerProject,
@@ -30,6 +31,7 @@ import {
 export interface DockerContainerCardProps {
   row: DockerContainerRow;
   stats?: DockerContainerStats;
+  engine?: DockerEngineKind;
   busy: boolean;
   onAction: (action: string, params: Record<string, unknown>, confirmMessage?: string) => Promise<boolean>;
   onInfo: () => void;
@@ -43,6 +45,7 @@ export interface DockerContainerCardProps {
 export default function DockerContainerCard({
   row,
   stats,
+  engine = 'docker',
   busy,
   onAction,
   onInfo,
@@ -60,9 +63,8 @@ export default function DockerContainerCard({
   const paused = state === 'paused';
   const project = dockerContainerProject(row);
   const net = dockerStatsNetIO(stats?.NetIO);
-  const exitMatch = String(row.Status || '').match(/Exited\s*\((\d+)\)/i);
-  // Exited (0) 是正常退出，字符串 '0' 也是真值，必须显式排除。
-  const exitCode = exitMatch && exitMatch[1] !== '0' ? exitMatch[1] : '';
+  const exitInfo = dockerContainerExitInfo(row.Status);
+  const supportsUpdate = engine !== 'podman';
 
   const primary = running
     ? { label: t('停止'), icon: <Square size={13} />, action: 'container.stop', danger: true }
@@ -72,9 +74,9 @@ export default function DockerContainerCard({
 
   const menuItems: MenuItem[] = [
     { label: t('详情'), icon: <Info size={14} />, onSelect: onInfo, disabled: busy },
-    { label: t('复制 docker exec 命令'), icon: <Copy size={14} />, onSelect: onCopyCommand, disabled: busy },
+    { label: dockerExecMenuLabel(t('复制 docker exec 命令'), engine), icon: <Copy size={14} />, onSelect: onCopyCommand, disabled: busy },
     { label: t('重命名'), icon: <Pencil size={14} />, onSelect: onRename, disabled: busy },
-    { label: t('编辑'), icon: <Pencil size={14} />, onSelect: onEdit, disabled: busy },
+    ...(supportsUpdate ? [{ label: t('编辑'), icon: <Pencil size={14} />, onSelect: onEdit, disabled: busy }] : []),
     'separator',
     ...(running
       ? [
@@ -113,9 +115,9 @@ export default function DockerContainerCard({
               <span className="docker-net-tx">↑ {net.tx || '-'}</span>
             </>
           ) : null}
-          {!running && exitCode ? (
-            <span className="docker-container-error">
-              {t('容器错误退出')}({exitCode})
+          {!running && exitInfo ? (
+            <span className={exitInfo.forcedKill ? undefined : 'docker-container-error'}>
+              {exitInfo.forcedKill ? `${t('已停止')} (SIGKILL ${exitInfo.code})` : `${t('容器错误退出')}(${exitInfo.code})`}
               <button type="button" className="docker-link" onClick={onLogs}>{t('查看日志')}</button>
             </span>
           ) : null}

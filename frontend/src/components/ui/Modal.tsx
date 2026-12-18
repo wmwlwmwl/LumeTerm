@@ -101,7 +101,7 @@ export function Modal({
         style={panelStyle}
       >
         {hasHeader && (
-          <div className="flex items-center justify-between gap-2 px-5 pt-4">
+          <div className="sticky top-0 z-10 flex items-center justify-between gap-2 bg-raised px-5 pt-4 pb-3">
             <div className="flex items-center gap-2 min-w-0 text-md font-semibold text-primary [&>svg]:shrink-0">
               {icon}
               {title}
@@ -120,7 +120,7 @@ export function Modal({
         )}
         <div className={`flex flex-col gap-3 px-5 py-4 ${bodyClassName}`}>{children}</div>
         {footer != null && (
-          <div className="flex justify-end gap-2 px-5 pt-3 pb-4 border-t border-line">{footer}</div>
+          <div className="sticky bottom-0 z-10 flex justify-end gap-2 border-t border-line bg-raised px-5 pt-3 pb-4">{footer}</div>
         )}
       </div>
     </div>

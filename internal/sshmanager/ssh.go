@@ -317,6 +317,8 @@ type SSHManager struct {
 	// fileOps 是「右键压缩/解压/预览、递归 chmod、删除大目录」等同步等待型
 	// 远端长操作的取消注册表（opID → cancel），由 Wails binding 传入 opID。
 	fileOps *fileOperationRegistry
+	// containerEngines 保存每个会话的容器引擎偏好与探测缓存，零值可用。
+	containerEngines containerEngineRegistry
 }
 
 // dialAddr 拼接 host:port，自动处理 IPv6 地址
@@ -1449,6 +1451,9 @@ func (m *SSHManager) disconnect(sessionId string, expected *SessionData) bool {
 		// stopPortForwardsForConnKey 幂等，和 cleanupClientTransport 重复调用无害。
 		stopForwardsConnKey = connKey
 	}
+	// 只清当前连接的探测缓存，保留用户明确选择的引擎偏好；必须仍在 m.mu 内，
+	// 否则释放锁后同 sessionId 的新连接已完成探测时，旧连接会清掉新连接的缓存。
+	m.containerEngines.forgetProbe(sessionId)
 	m.mu.Unlock() // 尽早释放锁，避免 Close 阻塞影响其他操作
 	if forgetChannelUsage {
 		// 连接已销毁：清掉通道占用与 MaxSessions 探测缓存，

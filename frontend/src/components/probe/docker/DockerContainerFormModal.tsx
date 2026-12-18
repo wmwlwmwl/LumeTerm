@@ -4,6 +4,7 @@ import { t } from '../../../i18n.ts';
 import { Button, Modal, Select, Switch } from '../../ui';
 import { alertDockerError, confirmDockerAction } from './dockerDialog.ts';
 import { inspectDockerResource, listDockerResources, runDockerOperation } from './dockerApi.ts';
+import type { DockerEngineKind } from './dockerEngine.ts';
 import DockerKeyValueEditor from './DockerKeyValueEditor.tsx';
 import {
   dockerPayloadMessage,
@@ -170,6 +171,7 @@ function formStateFromInspect(info: Record<string, unknown>): {
 
 export default function DockerContainerFormModal({
   sessionId,
+  engine = 'docker',
   open,
   editId,
   initialImage = '',
@@ -177,6 +179,7 @@ export default function DockerContainerFormModal({
   onSaved,
 }: {
   sessionId: string;
+  engine?: DockerEngineKind;
   open: boolean;
   editId: string;
   initialImage?: string;
@@ -284,7 +287,7 @@ export default function DockerContainerFormModal({
     const payload = await runDockerOperation(sessionId, editId ? 'container.update' : 'container.create', {
       ...(editId ? { id: editId } : {}),
       spec: cleanedSpec,
-    });
+    }, engine);
     setSaving(false);
     if (!payload.success) {
       await alertDockerError(dockerPayloadMessage(payload));

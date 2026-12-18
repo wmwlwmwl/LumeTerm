@@ -1,10 +1,12 @@
 import { ChevronRight, Plus, RefreshCw, Trash2 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { t } from '../../../i18n.ts';
 import { Button, Modal, Select, Switch } from '../../ui';
 import { alertDockerError, confirmDockerAction } from './dockerDialog.ts';
 import { runDockerOperation } from './dockerApi.ts';
 import DockerKeyValueEditor from './DockerKeyValueEditor.tsx';
+import type { DockerEngineKind } from './dockerEngine.ts';
+import { useDockerOperationPending, useDockerOperationRevision } from './dockerOperationState.ts';
 import { useDockerList } from './useDockerList.ts';
 import {
   dockerNetworkGateway,
@@ -17,11 +19,16 @@ import {
 } from './dockerTypes.ts';
 
 const BUILTIN_NETWORKS = new Set(['bridge', 'host', 'none']);
-const DRIVER_OPTIONS = ['bridge', 'host', 'overlay', 'macvlan', 'ipvlan', 'none'].map((value) => ({ value, label: value }));
 
-export default function DockerNetworksTab({ sessionId }: { sessionId: string }) {
+export default function DockerNetworksTab({ sessionId, engine = 'docker' }: { sessionId: string; engine?: DockerEngineKind }) {
   const { rows, loading, error, reload } = useDockerList<DockerNetworkRow>(sessionId, 'networks', (items) => items as DockerNetworkRow[]);
-  const [busy, setBusy] = useState(false);
+  const mutationPending = useDockerOperationPending(sessionId);
+  const operationRevision = useDockerOperationRevision(sessionId);
+  const seenOperationRevisionRef = useRef(operationRevision);
+  const driverOptions = (engine === 'podman' ? ['bridge', 'macvlan', 'ipvlan'] : ['bridge', 'host', 'overlay', 'macvlan', 'ipvlan', 'none'])
+    .map((value) => ({ value, label: value }));
+  const [localBusy, setBusy] = useState(false);
+  const busy = localBusy || mutationPending;
   const [createOpen, setCreateOpen] = useState(false);
   const [name, setName] = useState('');
   const [driver, setDriver] = useState('bridge');
@@ -37,6 +44,12 @@ export default function DockerNetworksTab({ sessionId }: { sessionId: string }) 
   const [labels, setLabels] = useState<DockerKeyValueRow[]>([]);
   const [options, setOptions] = useState<DockerKeyValueRow[]>([]);
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
+
+  useEffect(() => {
+    if (seenOperationRevisionRef.current === operationRevision) return;
+    seenOperationRevisionRef.current = operationRevision;
+    void reload();
+  }, [operationRevision, reload]);
 
   const toggleExpanded = (key: string) => {
     setExpanded((current) => {
@@ -56,11 +69,12 @@ export default function DockerNetworksTab({ sessionId }: { sessionId: string }) 
     .sort();
 
   const run = async (action: string, params: Record<string, unknown>, confirmMessage?: string): Promise<boolean> => {
+    if (mutationPending) return false;
     if (confirmMessage && !(await confirmDockerAction(confirmMessage))) {
       return false;
     }
     setBusy(true);
-    const payload: DockerPayload = await runDockerOperation(sessionId, action, params);
+    const payload: DockerPayload = await runDockerOperation(sessionId, action, params, engine);
     setBusy(false);
     if (!payload.success) {
       await alertDockerError(dockerPayloadMessage(payload));
@@ -103,7 +117,7 @@ export default function DockerNetworksTab({ sessionId }: { sessionId: string }) 
       ipv6Gateway: ipv6 ? ipv6Gateway : '',
       ipv6Range: ipv6 ? ipv6Range : '',
       internal,
-      attachable,
+      attachable: engine === 'podman' ? false : attachable,
       labels,
       options,
     });
@@ -158,7 +172,8 @@ export default function DockerNetworksTab({ sessionId }: { sessionId: string }) 
             const isOpen = expanded.has(key);
             const names = networkContainerNames(row);
             const containerCount = Object.keys(row.Containers || {}).length;
-            const canDelete = !BUILTIN_NETWORKS.has(String(row.Name || ''));
+            const networkName = String(row.Name || '');
+            const canDelete = !BUILTIN_NETWORKS.has(networkName) && !(engine === 'podman' && networkName === 'podman');
             const inUse = containerCount > 0;
             const deleteHint = inUse
               ? t('网络正在被容器使用，请先移除关联容器后再删除')
@@ -247,7 +262,7 @@ export default function DockerNetworksTab({ sessionId }: { sessionId: string }) 
         </label>
         <label className="docker-field">
           <span>{t('驱动')}</span>
-          <Select value={driver} onChange={setDriver} options={DRIVER_OPTIONS} aria-label={t('驱动')} />
+                  <Select value={driver} onChange={setDriver} options={driverOptions} aria-label={t('驱动')} />
         </label>
         <div className="docker-grid-2">
           <label className="docker-field">
@@ -288,8 +303,12 @@ export default function DockerNetworksTab({ sessionId }: { sessionId: string }) 
         <div className="docker-row docker-inline-row">
           <span>{t('内部网络')}</span>
           <Switch checked={internal} onChange={() => setInternal((value) => !value)} size="sm" aria-label={t('内部网络')} />
-          <span>{t('可连接')}</span>
-          <Switch checked={attachable} onChange={() => setAttachable((value) => !value)} size="sm" aria-label={t('可连接')} />
+          {engine !== 'podman' ? (
+            <>
+              <span>{t('可连接')}</span>
+              <Switch checked={attachable} onChange={() => setAttachable((value) => !value)} size="sm" aria-label={t('可连接')} />
+            </>
+          ) : null}
         </div>
         <div className="docker-field">
           <span>{t('标签')}</span>

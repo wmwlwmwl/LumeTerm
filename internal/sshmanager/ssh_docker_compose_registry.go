@@ -23,6 +23,31 @@ type dockerComposeProjectRecord struct {
 	FileName string
 }
 
+// dockerComposeTrashDirGoneMarker 表示待移动的项目目录已不存在（例如上次删除
+// 已移入回收站但记录清理失败后的重试），本次调用直接按成功返回。
+const dockerComposeTrashDirGoneMarker = "__LUMETERM_COMPOSE_DIR_GONE__"
+
+// dockerComposeRecordIsManagedDir 判断项目记录是否就是当前会话默认托管根下的
+// 同名目录。必须用远端解析出的托管根物理路径做整路径比较：路径后缀匹配会把
+// /srv/archive/.lumeterm/docker/compose/demo 这类同名自定义目录误判成托管项目，
+// 删除时错误地把整个目录移入回收站，而自定义项目只应删除配置文件。
+// 新项目即使位于默认目录也会保存记录，以便首次启动/停止时固定使用刚创建的
+// 配置文件；删除时仍需沿用“整目录移入回收站”的托管语义。
+func dockerComposeRecordIsManagedDir(record dockerComposeProjectRecord, managedRoot string) bool {
+	root := strings.TrimRight(strings.TrimSpace(managedRoot), "/")
+	if root == "" {
+		return false
+	}
+	dir := strings.TrimRight(strings.TrimSpace(record.Dir), "/")
+	return dir == root+"/"+record.Name
+}
+
+// managedComposeRoot 解析当前会话默认托管根的物理路径（pwd -P）。
+// 托管根不存在或无法解析时返回 false，此时任何记录都不能按托管语义删除。
+func (m *SSHManager) managedComposeRoot(sessionID string) (string, bool) {
+	return m.canonicalDockerComposeDir(sessionID, dockerComposeRoot)
+}
+
 func dockerComposeRecordPathExpr(name string) string {
 	return `"` + dockerComposeProjectsRoot + "/" + name + `"`
 }
@@ -154,8 +179,13 @@ func (m *SSHManager) saveDockerComposeProjectRecord(sessionID string, name strin
 	return nil
 }
 
-func (m *SSHManager) removeDockerComposeProjectRecord(sessionID string, name string) {
-	_, _ = m.runDockerShell(sessionID, "rm -f "+dockerComposeRecordPathExpr(name), dockerListTimeout)
+// removeDockerComposeProjectRecord 删除项目的位置记录。记录清理失败必须返回
+// 错误：残留记录会把已删除的项目重新加回列表，不能静默当成删除完成。
+func (m *SSHManager) removeDockerComposeProjectRecord(sessionID string, name string) error {
+	if _, err := m.runDockerShell(sessionID, "rm -f "+dockerComposeRecordPathExpr(name), dockerListTimeout); err != nil {
+		return fmt.Errorf("%s", dockerErrorMessage("", err))
+	}
+	return nil
 }
 
 func (m *SSHManager) readDockerComposeProjectRecords(sessionID string) ([]dockerComposeProjectRecord, error) {
@@ -286,7 +316,9 @@ func (m *SSHManager) reconcileDockerComposeRecordPaths(sessionID string, statusB
 // applyDockerComposeProjectRecords 合并本应用记录的项目：
 // - 已运行的外部项目升级为 Managed，路径改为记录目录；
 // - 未运行的记录项目补一条 Managed 卡片。
-func applyDockerComposeProjectRecords(items []map[string]interface{}, records []dockerComposeProjectRecord, statusByName map[string]map[string]interface{}) []map[string]interface{} {
+// managedRoot 是当前会话托管根的物理路径（可为空表示无法解析），仅用于判断
+// 记录是否属于默认托管目录，绝不能按路径后缀猜测。
+func applyDockerComposeProjectRecords(items []map[string]interface{}, records []dockerComposeProjectRecord, statusByName map[string]map[string]interface{}, managedRoot string) []map[string]interface{} {
 	for _, record := range records {
 		status := statusByName[record.Name]
 		recordConfigFile := record.Dir + "/" + record.FileName
@@ -312,7 +344,12 @@ func applyDockerComposeProjectRecords(items []map[string]interface{}, records []
 				continue
 			}
 			if managed, _ := item["Managed"].(bool); managed {
-				// 同名托管目录优先，避免记录冲突制造重复卡片。
+				// 同名托管目录优先，避免记录冲突制造重复卡片。若记录本身就是默认托管目录
+				// 中由应用创建的项目，则用记录补上明确的配置文件（容器尚未创建时列表状态
+				// 里没有 ConfigFiles，卡片仍能显式传 -f，避免加载目录里后来出现的其它文件）。
+				if dockerComposeRecordIsManagedDir(record, managedRoot) && toDockerString(item["ConfigFiles"]) == "" {
+					item["ConfigFiles"] = recordConfigFile
+				}
 				skipRecord = true
 				break
 			}
@@ -354,8 +391,12 @@ func applyDockerComposeProjectRecords(items []map[string]interface{}, records []
 	return items
 }
 
+// dockerComposeTrashMoveCommand 把托管项目目录移入回收站。目录已不存在时按
+// 成功返回并输出 dockerComposeTrashDirGoneMarker：上次删除可能已移动目录但
+// 记录清理失败，重试必须能只清理残留记录，不能因为原目录消失而失败。
 func dockerComposeTrashMoveCommand(dirExpr string, name string) string {
-	return `mkdir -p "` + dockerComposeTrashRoot + `"` +
+	return `if [ ! -e ` + dirExpr + ` ] && [ ! -L ` + dirExpr + ` ]; then printf '%s' "` + dockerComposeTrashDirGoneMarker + `"; exit 0; fi` +
+		` && mkdir -p "` + dockerComposeTrashRoot + `"` +
 		` && dest="` + dockerComposeTrashRoot + `/` + name + `-$(date +%Y%m%d%H%M%S)"` +
 		` && if [ -e "$dest" ]; then dest="$dest-$$"; fi` +
 		" && mv " + dirExpr + " \"$dest\" && printf '%s' \"$dest\""

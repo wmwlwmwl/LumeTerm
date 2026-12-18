@@ -1,0 +1,454 @@
+package sshmanager
+
+import (
+	"crypto/ed25519"
+	"crypto/rand"
+	"net"
+	"strings"
+	"testing"
+	"time"
+
+	"golang.org/x/crypto/ssh"
+)
+
+type scriptedSSHReply struct {
+	stdout string
+	stderr string
+	status uint32
+}
+
+// newScriptedSSHClient 提供一个只服务单条 exec 的假 SSH 服务端，用于验证
+// Podman 镜像清理的多命令编排（ls -> untag -> rmi -> 失败恢复），而不是只测参数拼接。
+func newScriptedSSHClient(t *testing.T, handler func(command string) scriptedSSHReply) (*ssh.Client, *recordedExec) {
+	t.Helper()
+
+	_, privateKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer, err := ssh.NewSignerFromKey(privateKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	serverConfig := &ssh.ServerConfig{NoClientAuth: true}
+	serverConfig.AddHostKey(signer)
+
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	recorder := &recordedExec{}
+	serverDone := make(chan struct{})
+	go func() {
+		defer close(serverDone)
+		for {
+			conn, acceptErr := listener.Accept()
+			if acceptErr != nil {
+				return
+			}
+			go func(conn net.Conn) {
+				server, channels, requests, handshakeErr := ssh.NewServerConn(conn, serverConfig)
+				if handshakeErr != nil {
+					_ = conn.Close()
+					return
+				}
+				defer server.Close()
+				go ssh.DiscardRequests(requests)
+				for newChannel := range channels {
+					if newChannel.ChannelType() != "session" {
+						_ = newChannel.Reject(ssh.UnknownChannelType, "only session")
+						continue
+					}
+					channel, channelRequests, acceptErr := newChannel.Accept()
+					if acceptErr != nil {
+						continue
+					}
+					go func() {
+						// handler 在本 goroutine 内执行：即使其中用 t.Fatalf 报告失败
+						// （触发 Goexit），defer 也会关闭通道，调用方不必等命令超时。
+						defer channel.Close()
+						for request := range channelRequests {
+							if request.Type != "exec" {
+								if request.WantReply {
+									_ = request.Reply(false, nil)
+								}
+								continue
+							}
+							var payload struct{ Command string }
+							_ = ssh.Unmarshal(request.Payload, &payload)
+							recorder.add(payload.Command)
+							if request.WantReply {
+								_ = request.Reply(true, nil)
+							}
+							reply := handler(payload.Command)
+							if reply.stdout != "" {
+								_, _ = channel.Write([]byte(reply.stdout))
+							}
+							if reply.stderr != "" {
+								_, _ = channel.Stderr().Write([]byte(reply.stderr))
+							}
+							_, _ = channel.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{reply.status}))
+							return
+						}
+					}()
+				}
+			}(conn)
+		}
+	}()
+
+	dialer := net.Dialer{Timeout: 2 * time.Second}
+	clientConn, err := dialer.Dial("tcp", listener.Addr().String())
+	if err != nil {
+		_ = listener.Close()
+		t.Fatal(err)
+	}
+	sshConn, channels, requests, err := ssh.NewClientConn(clientConn, listener.Addr().String(), &ssh.ClientConfig{
+		User: "test", HostKeyCallback: ssh.InsecureIgnoreHostKey(), Timeout: 2 * time.Second,
+	})
+	if err != nil {
+		_ = clientConn.Close()
+		_ = listener.Close()
+		t.Fatal(err)
+	}
+	client := ssh.NewClient(sshConn, channels, requests)
+	t.Cleanup(func() {
+		_ = client.Close()
+		_ = clientConn.Close()
+		_ = listener.Close()
+		select {
+		case <-serverDone:
+		case <-time.After(2 * time.Second):
+			t.Error("假 SSH 服务端未退出")
+		}
+	})
+	return client, recorder
+}
+
+func newPodmanPruneTestManager(t *testing.T, handler func(string) scriptedSSHReply) (*SSHManager, *recordedExec) {
+	t.Helper()
+	client, recorder := newScriptedSSHClient(t, handler)
+	manager := NewSSHManager()
+	manager.clients["conn-prune"] = &sshClientEntry{Client: client}
+	manager.sessions["session-prune"] = &SessionData{ConnKey: "conn-prune"}
+	return manager, recorder
+}
+
+func TestPodmanUnusedImagePruneUsesExplicitIDUntagAndNeverTagNamesInRMI(t *testing.T) {
+	id := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	engine := containerEngine{Kind: containerEnginePodman}
+	list := `[{"Id":"` + id + `","Names":["localhost/app:two","localhost/app:one"],"Containers":0}]`
+	manager, recorder := newPodmanPruneTestManager(t, func(command string) scriptedSSHReply {
+		switch {
+		case strings.Contains(command, "'image' 'ls' '--format' 'json'"):
+			return scriptedSSHReply{stdout: list}
+		case strings.Contains(command, "'untag'"):
+			return scriptedSSHReply{}
+		case strings.Contains(command, "'image' 'rm' '--ignore' '--no-prune'"):
+			return scriptedSSHReply{stdout: "Deleted: " + id + "\n"}
+		default:
+			t.Errorf("unexpected command: %s", command)
+			return scriptedSSHReply{status: 1}
+		}
+	})
+
+	result := manager.podmanUnusedImagePrune("session-prune", engine)
+	if success, _ := result["success"].(bool); !success || result["count"] != 1 {
+		t.Fatalf("normal prune should delete one image: %#v", result)
+	}
+	commands := recorder.all()
+	if len(commands) != 3 {
+		t.Fatalf("expected ls + untag + rmi, got %d: %#v", len(commands), commands)
+	}
+	if !strings.Contains(commands[1], `'untag' '`+id+`' 'localhost/app:one' 'localhost/app:two'`) {
+		t.Fatalf("untag must be scoped by image ID and sorted snapshot tags: %s", commands[1])
+	}
+	if !strings.HasSuffix(commands[2], `'image' 'rm' '--ignore' '--no-prune' '`+id+`'`) {
+		t.Fatalf("rmi must receive only the image ID: %s", commands[2])
+	}
+	if strings.Contains(commands[2], "localhost/app:") {
+		t.Fatalf("rmi must never contain mutable tag names: %s", commands[2])
+	}
+}
+
+func TestPodmanUnusedImagePruneSkipsRetargetedTagAfterRestoringOwnTags(t *testing.T) {
+	id := "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	otherID := "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+	engine := containerEngine{Kind: containerEnginePodman}
+	list := `[{"Id":"` + id + `","Names":["localhost/app:one","localhost/app:two"],"Containers":0}]`
+	manager, recorder := newPodmanPruneTestManager(t, func(command string) scriptedSSHReply {
+		switch {
+		case strings.Contains(command, "'image' 'ls' '--format' 'json'"):
+			return scriptedSSHReply{stdout: list}
+		case strings.Contains(command, "'untag'"):
+			// Podman 对显式 ID 校验每个标签；第二个标签已指向其它镜像，整条命令报错。
+			return scriptedSSHReply{stderr: "Error: localhost/app:two: tag not known\n", status: 125}
+		case strings.Contains(command, "'image' 'inspect' '--format' '{{.Id}}'"):
+			return scriptedSSHReply{stdout: id + "\n"}
+		case strings.Contains(command, "'image' 'inspect'") && strings.Contains(command, "localhost/app:one"):
+			return scriptedSSHReply{stderr: "Error: localhost/app:one: image not known\n", status: 125}
+		case strings.Contains(command, "'image' 'inspect'") && strings.Contains(command, "localhost/app:two"):
+			return scriptedSSHReply{stdout: otherID + "\n"}
+		case strings.Contains(command, "'tag'"):
+			return scriptedSSHReply{}
+		default:
+			t.Errorf("untag drift must not reach rmi or tag the moved ref: %s", command)
+			return scriptedSSHReply{status: 1}
+		}
+	})
+
+	result := manager.podmanUnusedImagePrune("session-prune", engine)
+	if success, _ := result["success"].(bool); !success || result["count"] != 0 {
+		t.Fatalf("concurrently retargeted tag should be skipped safely: %#v", result)
+	}
+	commands := recorder.all()
+	var restored []string
+	for _, command := range commands {
+		if strings.Contains(command, "'image' 'rm'") {
+			t.Fatalf("rmi must not run after tag drift: %s", command)
+		}
+		if strings.Contains(command, "'tag'") {
+			restored = append(restored, command)
+		}
+	}
+	if len(restored) != 1 || !strings.Contains(restored[0], `'tag' '`+id+`' 'localhost/app:one'`) {
+		t.Fatalf("only the tag that still belongs to this image should be restored: %#v", restored)
+	}
+}
+
+func TestPodmanUnusedImagePruneSkipsImageDeletedBeforeUntag(t *testing.T) {
+	id := "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+	engine := containerEngine{Kind: containerEnginePodman}
+	list := `[{"Id":"` + id + `","Names":["localhost/gone:1"],"Containers":0}]`
+	manager, recorder := newPodmanPruneTestManager(t, func(command string) scriptedSSHReply {
+		switch {
+		case strings.Contains(command, "'image' 'ls' '--format' 'json'"):
+			return scriptedSSHReply{stdout: list}
+		case strings.Contains(command, "'untag'"):
+			return scriptedSSHReply{stderr: "Error: " + id + ": image not known\n", status: 125}
+		case strings.Contains(command, "'image' 'inspect'") && strings.Contains(command, id):
+			return scriptedSSHReply{stderr: "Error: " + id + ": image not known\n", status: 125}
+		default:
+			t.Errorf("concurrently deleted image must be skipped without tag restore or rmi: %s", command)
+			return scriptedSSHReply{status: 1}
+		}
+	})
+	result := manager.podmanUnusedImagePrune("session-prune", engine)
+	if success, _ := result["success"].(bool); !success || result["count"] != 0 {
+		t.Fatalf("already deleted target should be treated as concurrent skip: %#v", result)
+	}
+	commands := recorder.all()
+	if len(commands) != 3 {
+		t.Fatalf("expected ls + untag + existence check, got %#v", commands)
+	}
+	for _, command := range commands {
+		if strings.Contains(command, "'tag'") || strings.Contains(command, "'image' 'rm'") {
+			t.Fatalf("no tag restore or rmi should run for vanished target: %s", command)
+		}
+	}
+}
+
+func TestPodmanUnusedImagePruneRestoresTagsOnConcurrentNewTagAndGenericFailure(t *testing.T) {
+	id := "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+	engine := containerEngine{Kind: containerEnginePodman}
+	list := `[{"Id":"` + id + `","Names":["localhost/app:one","localhost/app:two"],"Containers":0}]`
+
+	for _, tc := range []struct {
+		name       string
+		rmErr      string
+		wantOK     bool
+		wantErrMsg string
+	}{
+		{name: "new tag added during prune", rmErr: "Error: unable to delete image by ID with more than one tag: please force removal\n", wantOK: true},
+		{name: "generic storage failure", rmErr: "Error: write storage: input/output error\n", wantOK: false, wantErrMsg: "已恢复"},
+		{name: "container started during prune", rmErr: "Error: image used by ccccc: image is in use by a container\n", wantOK: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			manager, recorder := newPodmanPruneTestManager(t, func(command string) scriptedSSHReply {
+				switch {
+				case strings.Contains(command, "'image' 'ls' '--format' 'json'"):
+					return scriptedSSHReply{stdout: list}
+				case strings.Contains(command, "'untag'"):
+					return scriptedSSHReply{}
+				case strings.Contains(command, "'image' 'rm' '--ignore' '--no-prune'"):
+					return scriptedSSHReply{stderr: tc.rmErr, status: 125}
+				case strings.Contains(command, "'image' 'inspect' '--format' '{{.Id}}'"):
+					return scriptedSSHReply{stdout: id + "\n"}
+				case strings.Contains(command, "'image' 'inspect'"):
+					return scriptedSSHReply{stderr: "image not known\n", status: 125}
+				case strings.Contains(command, "'tag'"):
+					return scriptedSSHReply{}
+				default:
+					t.Errorf("unexpected command: %s", command)
+					return scriptedSSHReply{status: 1}
+				}
+			})
+			result := manager.podmanUnusedImagePrune("session-prune", engine)
+			success, _ := result["success"].(bool)
+			if success != tc.wantOK {
+				t.Fatalf("success=%v want %v: %#v", success, tc.wantOK, result)
+			}
+			if tc.wantErrMsg != "" && !strings.Contains(toDockerString(result["message"]), tc.wantErrMsg) {
+				t.Fatalf("error should say tags restored, got %q", toDockerString(result["message"]))
+			}
+			commands := recorder.all()
+			var restored []string
+			for _, command := range commands {
+				if strings.Contains(command, "'tag'") {
+					restored = append(restored, command)
+				}
+			}
+			if len(restored) != 2 ||
+				!strings.Contains(restored[0], "localhost/app:one") ||
+				!strings.Contains(restored[1], "localhost/app:two") {
+				t.Fatalf("every snapshot tag must be restored after rmi failure: %#v", restored)
+			}
+		})
+	}
+}
+
+func TestPullPodmanComposeImagesAllowsBuildFallbackOnlyWhenEveryConsumerBuilds(t *testing.T) {
+	engine := containerEngine{Kind: containerEnginePodman, ComposeKind: containerComposePodmanStandalone}
+	for _, tc := range []struct {
+		name       string
+		config     string
+		wantErr    bool
+		wantOutput string
+	}{
+		{
+			name:       "qualified image with build may fall back",
+			config:     "services:\n  web:\n    build: .\n    image: registry.example.com/team/web:dev\n",
+			wantOutput: "警告",
+		},
+		{
+			name:    "same image also used without build must fail",
+			config:  "services:\n  web:\n    build: .\n    image: registry.example.com/team/web:dev\n  worker:\n    image: registry.example.com/team/web:dev\n",
+			wantErr: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			manager, recorder := newPodmanPruneTestManager(t, func(command string) scriptedSSHReply {
+				switch {
+				case strings.Contains(command, "podman-compose") && strings.HasSuffix(command, " config"):
+					return scriptedSSHReply{stdout: tc.config}
+				case strings.Contains(command, "'pull' 'registry.example.com/team/web:dev'"):
+					return scriptedSSHReply{stdout: "pull failed stdout", stderr: "Error: manifest unknown\n", status: 125}
+				default:
+					t.Errorf("unexpected command: %s", command)
+					return scriptedSSHReply{status: 1}
+				}
+			})
+			output, err := manager.pullPodmanComposeImages("session-prune", engine, `"/srv/app"`, "demo", "")
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("err=%v wantErr=%v, output=%s", err, tc.wantErr, output)
+			}
+			if tc.wantOutput != "" && !strings.Contains(output, tc.wantOutput) {
+				t.Fatalf("optional pull failure should produce a warning, got %q", output)
+			}
+			pullCalls := 0
+			for _, command := range recorder.all() {
+				if strings.Contains(command, "'pull'") {
+					pullCalls++
+				}
+			}
+			if pullCalls != 1 {
+				t.Fatalf("expected exactly one pull attempt, got %d", pullCalls)
+			}
+		})
+	}
+}
+
+func TestVerifyPodmanComposeConfigFilesDropsUnverifiableGuesses(t *testing.T) {
+	manager, recorder := newPodmanPruneTestManager(t, func(command string) scriptedSSHReply {
+		if command == "test -f '/srv/config/current.yaml'" {
+			return scriptedSSHReply{status: 1}
+		}
+		if command == "test -f '/srv/app/compose.yaml' && test -f '/srv/app/extra.yaml'" {
+			return scriptedSSHReply{}
+		}
+		t.Errorf("unexpected file verification command: %s", command)
+		return scriptedSSHReply{status: 1}
+	})
+	status := map[string]map[string]interface{}{
+		// 首文件是 current.yaml -> /srv/config/demo.compose.yaml 的软链接时，
+		// 标签反推的 /srv/config/current.yaml 不存在，必须降级为路径未知。
+		"symlinked": {"ConfigFiles": "/srv/config/current.yaml"},
+		"normal":    {"ConfigFiles": "/srv/app/compose.yaml,/srv/app/extra.yaml"},
+		"unknown":   {"ConfigFiles": ""},
+	}
+	manager.verifyPodmanComposeConfigFiles("session-prune", status)
+	if got := toDockerString(status["symlinked"]["ConfigFiles"]); got != "" {
+		t.Fatalf("missing guessed config path should be cleared: %q", got)
+	}
+	if got := toDockerString(status["normal"]["ConfigFiles"]); got != "/srv/app/compose.yaml,/srv/app/extra.yaml" {
+		t.Fatalf("existing config paths should be kept: %q", got)
+	}
+	if len(recorder.all()) != 2 {
+		t.Fatalf("empty config should not trigger remote check: %#v", recorder.all())
+	}
+}
+
+func TestRestorePodmanImageTagsDoesNotTagOnInspectionTransportError(t *testing.T) {
+	id := "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+	manager, recorder := newPodmanPruneTestManager(t, func(command string) scriptedSSHReply {
+		switch {
+		case strings.Contains(command, "'image' 'inspect' '--format' '{{.Id}}'"):
+			return scriptedSSHReply{stdout: id + "\n"}
+		case strings.Contains(command, "'image' 'inspect'"):
+			return scriptedSSHReply{stderr: "Error: dial tcp: i/o timeout\n", status: 125}
+		default:
+			t.Errorf("transport error during inspect must not be followed by tag/untag/rmi: %s", command)
+			return scriptedSSHReply{status: 1}
+		}
+	})
+	err := manager.restorePodmanImageTags("session-prune", containerEngine{Kind: containerEnginePodman}, podmanImageRemoval{
+		ID: id, Refs: []string{"localhost/app:one"},
+	})
+	if err == nil || !strings.Contains(err.Error(), "检查标签") {
+		t.Fatalf("restore should fail clearly instead of treating inspect error as missing tag: %v", err)
+	}
+	for _, command := range recorder.all() {
+		if strings.Contains(command, "'tag'") {
+			t.Fatalf("podman tag must not run after ambiguous inspect failure: %s", command)
+		}
+	}
+}
+
+func TestDockerOperationExecutesWithResolvedEngineSnapshot(t *testing.T) {
+	manager, recorder := newPodmanPruneTestManager(t, func(command string) scriptedSSHReply {
+		return scriptedSSHReply{}
+	})
+	manager.containerEngines.setPreference("session-prune", containerEnginePodman)
+	if !manager.containerEngines.cacheIfUnchanged("session-prune", containerEnginePodman, containerEngine{
+		Kind: containerEnginePodman, Ready: true, Version: "5.3.0", ComposeProbed: true,
+	}) {
+		t.Fatal("failed to seed engine snapshot")
+	}
+	result, err := manager.DockerOperation("session-prune", "container.remove", map[string]interface{}{
+		"id": "c1", "expectedEngine": "podman",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if success, _ := result["success"].(bool); !success {
+		t.Fatalf("matching expected engine should execute: %#v", result)
+	}
+	commands := recorder.all()
+	if len(commands) != 1 || commands[0] != "LC_ALL=C podman 'rm' '-f' 'c1'" {
+		t.Fatalf("operation did not use resolved podman snapshot: %#v", commands)
+	}
+	// 切到 Docker 后，旧页面携带 expectedEngine=podman 的请求应在解析阶段被拒绝。
+	manager.containerEngines.setPreference("session-prune", containerEngineDocker)
+	manager.containerEngines.cacheIfUnchanged("session-prune", containerEngineDocker, containerEngine{
+		Kind: containerEngineDocker, Ready: true, Version: "27.1.1", ComposeProbed: true,
+	})
+	before := len(recorder.all())
+	result, err = manager.DockerOperation("session-prune", "container.remove", map[string]interface{}{
+		"id": "c1", "expectedEngine": "podman",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if success, _ := result["success"].(bool); success || len(recorder.all()) != before {
+		t.Fatalf("requests bound to the old engine must not reach the new engine: %#v", result)
+	}
+}

@@ -1,0 +1,61 @@
+# Podman 兼容说明
+
+本分支在现有 Docker 管理功能之上增加 Podman 支持，Docker 的行为保持不变。Podman 支持范围为 **4.3+ / 5.x**（安全清理未使用镜像用到 Podman 4.3 才加入的 `--no-prune`；更低版本会明确提示升级且不会执行清理）。
+
+## 引擎选择
+
+- 打开 Docker/容器页签时自动探测 `docker` 与 `podman`。
+- **自动检测**：优先使用可用的 Docker；如果 Docker CLI 存在但守护进程不可用，则回退到可用的 Podman。
+- 也可以通过页签上方的下拉框明确选择 `Docker`、`Podman` 或恢复 `自动检测`。探测结果按 SSH 会话缓存，点击刷新或切换选项会重新探测；同一会话重连后仍按用户上次明确选择的偏好重新探测，不会自动切回 Docker。
+- 变更请求会携带发起操作时的引擎类型；后端在执行前校验并在整个操作期间使用同一引擎快照。变更操作进行中、或 Compose 操作确认/保存期间，引擎切换与顶部刷新会被禁用，避免旧页面请求落到另一个引擎。
+- 如果 `docker` 命令实际是 `podman-docker` 兼容脚本，并且原生 `podman` 可用，会自动改用原生 `podman` CLI，避免用 Docker 的模板和配置格式操作 Podman。
+- 自动检测在 Docker 与 Podman 都可用时选择 Docker；需要管理 Podman 时请手动选择 `Podman`。
+
+## 支持范围
+
+| 功能 | Docker | Podman | 说明 |
+| --- | --- | --- | --- |
+| 容器列表、详情、启停、重启、暂停/恢复、强杀、重命名、删除、清理 | 支持 | 支持 | Podman 的 JSON 数组字段会归一化为现有 UI 使用的结构 |
+| 容器创建 | 支持 | 支持 | 使用 `podman create/run` 兼容参数；rootless 下静态 IP、部分设备/网络能力仍受 Podman 本身限制 |
+| 容器日志、Web 终端、复制 exec 命令 | 支持 | 支持 | 自动使用当前引擎生成 `docker exec` 或 `podman exec` |
+| 容器资源占用 | 支持 | 支持 | 使用 `podman stats --no-stream --format json` |
+| 编辑并重建容器 | 支持 | 暂不支持 | 会明确提示且不会停止/重命名现有容器；界面中隐藏“编辑”入口 |
+| 镜像列表、拉取、删除、清理、导出、导入 | 支持 | 支持 | Podman 镜像按标签展开为多个列表行；真实 CLI 会对多标签镜像重复输出，列表会按镜像 ID + 仓库 + 标签去重 |
+| 本地镜像更新检查 | 支持（`docker buildx`） | 支持（需安装 `skopeo`） | 未安装 `skopeo` 或无法取得远程摘要时标记为 `unknown`，不会误报为有新版本 |
+| 网络列表、创建、删除、清理 | 支持 | 支持 | Podman 驱动仅开放 `bridge`、`macvlan`、`ipvlan`，不显示 `attachable` 选项 |
+| 网络关联容器数量 | 支持 | 支持 | Podman 4.x 的 `network inspect` 缺少容器映射，会结合 `podman ps -a --format json` 补齐；Podman 5.x 的原生映射会归一化小写 `name` 并与 `ps -a` 合并，补上已停止容器 |
+| 卷列表、创建、删除、清理 | 支持 | 支持 | Podman 清理时先筛选未使用的匿名卷再逐个删除，兼容 Podman 4.x/5.x，不调用默认会删除命名卷的旧版 `volume prune` |
+| Compose 项目的新建、编辑、启动、停止、删除、强制拉取启动 | 支持 | 支持 | 自动探测 `podman compose`（外部 provider）或独立 `podman-compose` |
+| 镜像加速源与代理设置 | 支持 | 暂不支持 | Podman 不使用 `docker.service` / `daemon.json`，页面会展示说明，不会写入 Docker 配置 |
+
+## Podman Compose
+
+探测顺序：
+
+1. `podman compose version` 可用：使用 `podman compose`（provider 可以是 Docker Compose 或 podman-compose）。
+2. 否则如果 `podman-compose` 存在：直接使用独立的 `podman-compose`。
+3. 两者都不可用：列表仍展示本应用管理的项目，启动等操作会提示 Compose 不可用。
+
+补充行为：
+
+- provider 支持 `compose ls --help` 时，优先使用 `compose ls -a --format json` 获取项目状态与外部项目。
+- 独立 `podman-compose`（如 1.0.6）没有 `ls` 子命令。此时会从容器上的 `com.docker.compose.project` / `io.podman.compose.project` 等标签还原项目和配置文件路径，同时保留本应用托管目录与自定义项目记录。
+- 新建项目会预检 `podman-compose.yaml` / `podman-compose.yml`、`container-compose.yaml` / `container-compose.yml` 及其 override 文件，避免与已有栈合并；新建项目（包括默认托管目录）会记录刚创建的明确配置文件路径，首次启动以及之后的启动/停止都通过 `-f` 固定使用该文件，不依赖自动发现或 `COMPOSE_FILE` 环境变量。
+- 外部项目的容器标签无法唯一还原多文件 `-f` 的原始调用目录时（例如首文件为绝对路径或包含 `..`、后续仍有相对文件），应用会保留项目展示但将其标记为不可操作，避免猜测出错误路径后把无关 Compose 文件传给 `up/down/remove`。此时可继续用命令行管理，或在需要纳入界面管理时用绝对 `-f` 路径重新创建项目容器以生成完整绝对 `config_files` 标签。
+- 强制拉取并启动会按 provider 处理：Docker Compose v2 使用 `up -d --pull always`；旧版 `docker-compose` v1 先执行 `pull` 再 `up -d`；podman-compose 1.x 的 `pull` 默认跳过本地已有镜像，而且旧版本不检查底层 `podman pull` 的退出码，因此本应用会先执行 `compose config` 展开服务镜像（包括解析内联/外部 `extends` 继承的镜像），跳过本地构建/`localhost/` 镜像，再逐个执行 `podman pull` 并严格检查退出码，全部成功后才执行 `up -d`。任何一个镜像拉取失败都不会继续启动。外部 `extends` 文件目前不展开 `${VAR}` 环境变量：检测到未展开的镜像变量时会明确报错并要求改用已解析的镜像引用。
+
+## 使用注意
+
+- **rootless Podman 按 SSH 登录用户隔离**：每个用户只能看到自己的 rootless 容器、镜像、卷和网络。rootful Podman 需要以有权限的账号（通常为 root）登录。
+- **短镜像名可能被 Podman 拒绝**：服务器开启 `short-name-mode="enforcing"` 时，`podman pull nginx` 这类未限定仓库的名称可能无法解析。镜像仓库页在 Podman 下会自动补全为 `docker.io/library/...`；手动拉取或创建容器时请使用带仓库的完整镜像名（如 `docker.io/library/nginx:latest`）。
+- **删除被容器引用的镜像会被拒绝**：镜像仍被容器（包括已停止的容器）引用时，Podman/Docker 会拒绝删除，界面会提示先删除关联容器。本应用不会自动强制删除，因为 `podman rmi --force` 会连同使用该镜像的容器一起删除。Podman 原始错误 `image used by <id>` 中的 `<id>` 是容器 ID，不是镜像 ID；如果容器列表里找不到该容器，可能是 Buildah/CRI-O 等工具创建的外部容器，可在服务器终端用 `podman ps -a --external` 查看。
+- **“清理镜像”按钮默认只清理悬空镜像**：带标签的镜像（如 `docker.io/library/alpine:3.20`）即使当前没有容器使用，也不属于悬空镜像，不会被 `image prune -f` 清理。界面会在清理前显示悬空镜像数量并说明区别，清理后按镜像 ID 统计实际删除的镜像，避免把 Docker 输出中的镜像层删除记录重复计数。如需批量删除所有未被容器使用的镜像（包括带标签的），可在“清理镜像”弹窗中选择“清理未使用镜像”；该操作可能删除打算稍后使用的镜像，执行前会再次确认。Podman 下该操作按未使用镜像逐个删除（不使用 `podman image prune --all`），避免 Podman 5.3+ 顺带清空 `--mount=type=cache` 的持久构建缓存。删除前先用显式镜像 ID 执行 `podman untag <id> <快照标签...>`，再用 `podman image rm --ignore --no-prune <id>` 只按 ID 删除：并发 `pull/tag` 迁移标签时 Podman 会拒绝不属于该 ID 的标签，不会误摘其它镜像；若删除期间被容器占用、出现新标签或其它错误，会恢复仍属于该镜像的快照标签后跳过或报错。
+- **Docker 专属设置不写入 Podman 配置**：Podman 的镜像加速源与代理应直接在服务器上通过 `registries.conf`、`containers.conf` 或运行环境配置。界面中的镜像仓库搜索仍可使用，拉取时由服务器端 Podman 自己决定加速源与代理。
+- **编辑重建限制**：Podman 的 inspect 字段（例如 `Entrypoint` 的类型）与 Docker 并不完全一致，直接复用 Docker 的重建流程有静默改配置的风险。因此在补齐 Podman 专用的无损重建逻辑前，仅禁用“编辑”操作；新建、启停、删除、终端等不受影响。
+- **旧版 Podman 的卷清理语义**：Podman 4.x/5.x 的 `volume prune --filter anonymous=true` 会直接报错（该过滤器到 Podman 6.0 才加入），且不带过滤器的 `volume prune` 旧版默认会删除命名卷。本应用因此不依赖该过滤器，而是先查询 dangling 卷并只删除 `Anonymous=true` 的卷。
+
+## 验证
+
+后端单元测试位于 `internal/sshmanager/ssh_docker_podman_test.go`，覆盖引擎探测/偏好、缓存、命令构造、Podman JSON 解析（含真实多标签镜像字段和 Podman 5 网络映射）、网络参数约束、Compose 路径与 `extends` 解析、安全清理选择、镜像更新脚本与错误码。前端单元测试位于 `frontend/tests/dockerEngine.test.ts` 等，覆盖引擎类型归一化、`exec` 命令生成、Compose 忙碌状态与外部项目编辑状态。
+
+上述测试使用构造的 Podman CLI 输出与命令参数验证兼容逻辑；当前开发环境没有可用的真实 Podman 主机，尚未做端到端实机验证。

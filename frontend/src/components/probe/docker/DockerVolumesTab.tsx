@@ -1,11 +1,13 @@
 import { Database, Ellipsis, Plus, RefreshCw, Search, Trash2 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { t } from '../../../i18n.ts';
 import { ContextMenu, Modal, Button, type MenuItem } from '../../ui';
 import { writeClipboardText } from '../../../utils/terminalHelpers.ts';
 import { alertDockerError, confirmDockerAction } from './dockerDialog.ts';
 import { runDockerOperation } from './dockerApi.ts';
+import type { DockerEngineKind } from './dockerEngine.ts';
 import DockerKeyValueEditor from './DockerKeyValueEditor.tsx';
+import { useDockerOperationPending, useDockerOperationRevision } from './dockerOperationState.ts';
 import { useDockerList } from './useDockerList.ts';
 import {
   dockerPayloadMessage,
@@ -15,16 +17,26 @@ import {
   type DockerVolumeRow,
 } from './dockerTypes.ts';
 
-export default function DockerVolumesTab({ sessionId }: { sessionId: string }) {
+export default function DockerVolumesTab({ sessionId, engine = 'docker' }: { sessionId: string; engine?: DockerEngineKind }) {
   const { rows, loading, error, reload } = useDockerList<DockerVolumeRow>(sessionId, 'volumes', (items) => items as DockerVolumeRow[]);
+  const mutationPending = useDockerOperationPending(sessionId);
+  const operationRevision = useDockerOperationRevision(sessionId);
+  const seenOperationRevisionRef = useRef(operationRevision);
   const [query, setQuery] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [localBusy, setBusy] = useState(false);
+  const busy = localBusy || mutationPending;
   const [createOpen, setCreateOpen] = useState(false);
   const [name, setName] = useState('');
   const [driver, setDriver] = useState('local');
   const [labels, setLabels] = useState<DockerKeyValueRow[]>([]);
   const [options, setOptions] = useState<DockerKeyValueRow[]>([]);
   const [menu, setMenu] = useState<{ x: number; y: number; row: DockerVolumeRow } | null>(null);
+
+  useEffect(() => {
+    if (seenOperationRevisionRef.current === operationRevision) return;
+    seenOperationRevisionRef.current = operationRevision;
+    void reload();
+  }, [operationRevision, reload]);
 
   const filteredRows = useMemo(() => {
     const keyword = query.trim().toLowerCase();
@@ -34,11 +46,12 @@ export default function DockerVolumesTab({ sessionId }: { sessionId: string }) {
   }, [rows, query]);
 
   const run = async (action: string, params: Record<string, unknown>, confirmMessage?: string): Promise<boolean> => {
+    if (mutationPending) return false;
     if (confirmMessage && !(await confirmDockerAction(confirmMessage))) {
       return false;
     }
     setBusy(true);
-    const payload: DockerPayload = await runDockerOperation(sessionId, action, params);
+    const payload: DockerPayload = await runDockerOperation(sessionId, action, params, engine);
     setBusy(false);
     if (!payload.success) {
       // 清理脚本可能已删除一部分卷后失败，刷新以显示真实剩余列表。
@@ -167,7 +180,9 @@ export default function DockerVolumesTab({ sessionId }: { sessionId: string }) {
           title={t('清理卷')}
           aria-label={t('清理卷')}
           disabled={busy || rows.length === 0}
-          onClick={() => void run('volume.prune', {}, t('确定清理未使用的卷吗？'))}
+          onClick={() => void run('volume.prune', {}, engine === 'podman'
+            ? t('确定清理未使用的匿名卷吗？')
+            : t('确定清理未使用的卷吗？'))}
         >
           <Trash2 size={13} />
         </Button>

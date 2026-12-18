@@ -340,8 +340,10 @@ func TestParseDockerUnitInfo(t *testing.T) {
 
 func TestComposePathExpr(t *testing.T) {
 	valid := map[string]string{
-		"/srv/app":      "'/srv/app'",
-		"/srv/app/../x": "'/srv/x'",
+		"/srv/app": "'/srv/app'",
+		// 含 ".." 段的路径可能在远端跨符号链接解析，折叠会把 -f 指向另一个
+		// 恰好同名的文件；保留原样交给远端按原始语义解析。
+		"/srv/app/../x": "'/srv/app/../x'",
 		"~/docker":      `"$HOME/docker"`,
 		"$HOME/docker":  `"$HOME/docker"`,
 		"~":             `"$HOME"`,
@@ -376,6 +378,15 @@ func TestComposeFileFlags(t *testing.T) {
 	if _, err := composeFileFlags(map[string]interface{}{"configFiles": "relative.yml"}); err == nil {
 		t.Fatal("composeFileFlags expected error for relative path")
 	}
+	// 数组传输不做逗号拆分：单个路径本身含逗号时必须原样保留。
+	flags, err = composeFileFlags(map[string]interface{}{"configFiles": []interface{}{"/srv/a,b/docker-compose.yml"}})
+	if err != nil || flags != " -f '/srv/a,b/docker-compose.yml'" {
+		t.Fatalf("composeFileFlags array = %q, %v", flags, err)
+	}
+	flags, err = composeFileFlags(map[string]interface{}{"configFiles": []interface{}{"/srv/app/custom.yml", " /srv/app/extra.yml "}})
+	if err != nil || flags != " -f '/srv/app/custom.yml' -f '/srv/app/extra.yml'" {
+		t.Fatalf("composeFileFlags array multi = %q, %v", flags, err)
+	}
 }
 
 func TestLastDockerContainerID(t *testing.T) {
@@ -393,6 +404,8 @@ func TestComposeFileExistsProbe(t *testing.T) {
 	for _, name := range []string{
 		"docker-compose.yml", "docker-compose.yaml", "docker-compose.override.yml", "docker-compose.override.yaml",
 		"compose.yaml", "compose.yml", "compose.override.yaml", "compose.override.yml",
+		"podman-compose.yaml", "podman-compose.yml", "podman-compose.override.yaml", "podman-compose.override.yml",
+		"container-compose.yml", "container-compose.yaml", "container-compose.override.yml", "container-compose.override.yaml",
 	} {
 		if !strings.Contains(probe, `"$HOME/app"/`+name) {
 			t.Fatalf("composeFileExistsProbe 缺少 %s: %s", name, probe)
@@ -434,17 +447,80 @@ func TestDockerErrorCode(t *testing.T) {
 		want   string
 	}{
 		{"", errors.New("permission denied while trying to connect to the Docker daemon socket"), "DOCKER_PERMISSION_DENIED"},
+		{"", errors.New(`Process exited with status 1: Error response from daemon: failed to resolve reference "docker.io/library/hello-world:latest": failed to authorize: failed to fetch anonymous token: Get "https://auth.docker.io/token?scope=repository%3Alibrary%2Fhello-world%3Apull&service=registry.docker.io": EOF`), "DOCKER_REGISTRY_AUTH_NETWORK"},
+		{"", errors.New(`Error response from daemon: failed to authorize: failed to fetch oauth token: unexpected status from GET request to https://auth.docker.io/token?scope=repository%3Aprivate%2Frepo%3Apull: 401 Unauthorized`), ""},
+		{"", errors.New(`Error response from daemon: failed to authorize: failed to fetch oauth token: unexpected status from GET request to https://auth.docker.io/token: 429 Too Many Requests`), ""},
+		{"", errors.New(`Error response from daemon: Get "https://auth.docker.io/token": dial tcp: lookup auth.docker.io on 127.0.0.53:53: server misbehaving`), "DOCKER_REGISTRY_AUTH_NETWORK"},
 		{"", errors.New("Cannot connect to the Docker daemon at unix:///var/run/docker.sock"), "DOCKER_DAEMON_UNAVAILABLE"},
 		{"", errors.New("exec: \"docker\": executable file not found in $PATH"), ""},
 		{"", errors.New("/bin/sh: docker: not found"), "DOCKER_UNAVAILABLE"},
 		{"", errors.New("docker: 'compose' is not a docker command"), "DOCKER_COMPOSE_UNAVAILABLE"},
 		{"", errors.New("Error response from daemon: error while removing network: network demo id 123 has active endpoints"), "DOCKER_NETWORK_IN_USE"},
 		{"", errors.New("Error response from daemon: network demo is in use"), "DOCKER_NETWORK_IN_USE"},
+		{"", errors.New("Process exited with status 1: Error response from daemon: conflict: unable to delete 1a2b3c4d5e6f (must be forced) - image is being used by stopped container 7617678b3f5c"), "DOCKER_IMAGE_IN_USE"},
+		{"", errors.New(`Process exited with status 1: Error response from daemon: conflict: unable to delete nginx:latest (must be forced) - container 9a3e69a35c27 is using its referenced image de707b1306d4`), "DOCKER_IMAGE_IN_USE"},
+		{"", errors.New("Error response from daemon: conflict: unable to delete 1a2b3c4d5e6f (cannot be forced) - image is being used by running container 7617678b3f5c"), "DOCKER_IMAGE_IN_USE"},
+		{"", errors.New("Error response from daemon: conflict: unable to delete 1a2b3c4d5e6f (must be forced) - image is referenced in multiple repositories"), ""},
 		{"unknown flag", nil, ""},
 	}
 	for _, tc := range cases {
 		if got := dockerErrorCode(tc.output, tc.err); got != tc.want {
 			t.Fatalf("dockerErrorCode(%q, %v) = %q, want %q", tc.output, tc.err, got, tc.want)
+		}
+	}
+}
+
+func TestDockerImagePruneArgs(t *testing.T) {
+	if got := strings.Join(dockerImagePruneArgs(false), " "); got != "image prune -f" {
+		t.Fatalf("default prune args = %q, want only dangling images", got)
+	}
+	if got := strings.Join(dockerImagePruneArgs(true), " "); got != "image prune -a -f" {
+		t.Fatalf("all prune args = %q, want unused images included", got)
+	}
+}
+
+func TestDockerImagePruneRemovedCount(t *testing.T) {
+	ids := func(values ...string) map[string]struct{} {
+		result := make(map[string]struct{}, len(values))
+		for _, value := range values {
+			result[normalizeDockerImageID(value)] = struct{}{}
+		}
+		return result
+	}
+	cases := []struct {
+		name        string
+		output      string
+		existingIDs map[string]struct{}
+		want        int
+	}{
+		{"empty output means nothing removed", "", ids(), 0},
+		{
+			"podman prints one image ID per removed image",
+			"f3e20dc537fb04cb51672a5cb6fdf2292e61d411315549391a0d1f64e4e3097e\n324a7a3b2e0135f4226ffdd473e4099fd9e477a74230cdc35de69e84c0f9d907\n",
+			ids("f3e20dc537fb04cb51672a5cb6fdf2292e61d411315549391a0d1f64e4e3097e", "324a7a3b2e0135f4226ffdd473e4099fd9e477a74230cdc35de69e84c0f9d907"),
+			2,
+		},
+		{
+			"docker counts deleted images without double counting untagged lines or layers",
+			"Deleted Images:\nuntagged: demo:old\ndeleted: sha256:4f4fb700ef54461cfa0100000000000000000000000000000000000000000001\ndeleted: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nuntagged: demo:latest\ndeleted: sha256:4f4fb700ef54461cfa0100000000000000000000000000000000000000000002\ndeleted: sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\nuntagged: demo:new\ndeleted: sha256:4f4fb700ef54461cfa0100000000000000000000000000000000000000000003\n\nTotal reclaimed space: 12.5MB\n",
+			ids(
+				"4f4fb700ef54461cfa0100000000000000000000000000000000000000000001",
+				"4f4fb700ef54461cfa0100000000000000000000000000000000000000000002",
+				"4f4fb700ef54461cfa0100000000000000000000000000000000000000000003",
+			),
+			3,
+		},
+		{
+			"docker counts one dangling image instead of its deleted layers",
+			"Deleted Images:\ndeleted: sha256:4f4fb700ef54461cfa0100000000000000000000000000000000000000000001\ndeleted: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\ndeleted: sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n\nTotal reclaimed space: 12.5MB\n",
+			ids("4f4fb700ef54461cfa0100000000000000000000000000000000000000000001"),
+			1,
+		},
+		{"docker output with no deletions", "Total reclaimed space: 0B\n", ids(), 0},
+	}
+	for _, tc := range cases {
+		if got := dockerImagePruneRemovedCount(tc.output, tc.existingIDs); got != tc.want {
+			t.Fatalf("%s: count = %d, want %d", tc.name, got, tc.want)
 		}
 	}
 }
