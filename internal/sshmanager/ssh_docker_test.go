@@ -434,6 +434,7 @@ func TestDockerErrorCode(t *testing.T) {
 		want   string
 	}{
 		{"", errors.New("permission denied while trying to connect to the Docker daemon socket"), "DOCKER_PERMISSION_DENIED"},
+		{"", errors.New(`Process exited with status 1: Error response from daemon: failed to resolve reference "docker.io/library/hello-world:latest": failed to authorize: failed to fetch anonymous token: Get "https://auth.docker.io/token?scope=repository%3Alibrary%2Fhello-world%3Apull&service=registry.docker.io": EOF`), "DOCKER_REGISTRY_AUTH_NETWORK"},
 		{"", errors.New("Cannot connect to the Docker daemon at unix:///var/run/docker.sock"), "DOCKER_DAEMON_UNAVAILABLE"},
 		{"", errors.New("exec: \"docker\": executable file not found in $PATH"), ""},
 		{"", errors.New("/bin/sh: docker: not found"), "DOCKER_UNAVAILABLE"},
@@ -462,18 +463,46 @@ func TestDockerImagePruneArgs(t *testing.T) {
 }
 
 func TestDockerImagePruneRemovedCount(t *testing.T) {
+	ids := func(values ...string) map[string]struct{} {
+		result := make(map[string]struct{}, len(values))
+		for _, value := range values {
+			result[normalizeDockerImageID(value)] = struct{}{}
+		}
+		return result
+	}
 	cases := []struct {
-		name   string
-		output string
-		want   int
+		name        string
+		output      string
+		existingIDs map[string]struct{}
+		want        int
 	}{
-		{"empty output means nothing removed", "", 0},
-		{"podman prints one image ID per removed image", "f3e20dc537fb04cb51672a5cb6fdf2292e61d411315549391a0d1f64e4e3097e\n324a7a3b2e0135f4226ffdd473e4099fd9e477a74230cdc35de69e84c0f9d907\n", 2},
-		{"docker counts deleted images without double counting untagged lines", "Deleted Images:\nuntagged: demo:old\ndeleted: sha256:4f4fb700ef54461cfa0100000000000000000000000000000000000000000001\ndeleted: sha256:4f4fb700ef54461cfa0100000000000000000000000000000000000000000002\nuntagged: demo:latest\ndeleted: sha256:4f4fb700ef54461cfa0100000000000000000000000000000000000000000003\n\nTotal reclaimed space: 12.5MB\n", 3},
-		{"docker output with no deletions", "Total reclaimed space: 0B\n", 0},
+		{"empty output means nothing removed", "", ids(), 0},
+		{
+			"podman prints one image ID per removed image",
+			"f3e20dc537fb04cb51672a5cb6fdf2292e61d411315549391a0d1f64e4e3097e\n324a7a3b2e0135f4226ffdd473e4099fd9e477a74230cdc35de69e84c0f9d907\n",
+			ids("f3e20dc537fb04cb51672a5cb6fdf2292e61d411315549391a0d1f64e4e3097e", "324a7a3b2e0135f4226ffdd473e4099fd9e477a74230cdc35de69e84c0f9d907"),
+			2,
+		},
+		{
+			"docker counts deleted images without double counting untagged lines or layers",
+			"Deleted Images:\nuntagged: demo:old\ndeleted: sha256:4f4fb700ef54461cfa0100000000000000000000000000000000000000000001\ndeleted: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nuntagged: demo:latest\ndeleted: sha256:4f4fb700ef54461cfa0100000000000000000000000000000000000000000002\ndeleted: sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\nuntagged: demo:new\ndeleted: sha256:4f4fb700ef54461cfa0100000000000000000000000000000000000000000003\n\nTotal reclaimed space: 12.5MB\n",
+			ids(
+				"4f4fb700ef54461cfa0100000000000000000000000000000000000000000001",
+				"4f4fb700ef54461cfa0100000000000000000000000000000000000000000002",
+				"4f4fb700ef54461cfa0100000000000000000000000000000000000000000003",
+			),
+			3,
+		},
+		{
+			"docker counts one dangling image instead of its deleted layers",
+			"Deleted Images:\ndeleted: sha256:4f4fb700ef54461cfa0100000000000000000000000000000000000000000001\ndeleted: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\ndeleted: sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n\nTotal reclaimed space: 12.5MB\n",
+			ids("4f4fb700ef54461cfa0100000000000000000000000000000000000000000001"),
+			1,
+		},
+		{"docker output with no deletions", "Total reclaimed space: 0B\n", ids(), 0},
 	}
 	for _, tc := range cases {
-		if got := dockerImagePruneRemovedCount(tc.output); got != tc.want {
+		if got := dockerImagePruneRemovedCount(tc.output, tc.existingIDs); got != tc.want {
 			t.Fatalf("%s: count = %d, want %d", tc.name, got, tc.want)
 		}
 	}

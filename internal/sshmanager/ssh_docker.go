@@ -513,6 +513,8 @@ func dockerErrorCode(output string, err error) string {
 	switch {
 	case strings.Contains(message, "permission denied"):
 		return "DOCKER_PERMISSION_DENIED"
+	case isDockerHubAuthNetworkError(message):
+		return "DOCKER_REGISTRY_AUTH_NETWORK"
 	case strings.Contains(message, "cannot connect to the docker daemon") ||
 		strings.Contains(message, "is the docker daemon running") ||
 		strings.Contains(message, "cannot connect to podman") ||
@@ -546,6 +548,23 @@ func dockerErrorCode(output string, err error) string {
 		return "DOCKER_IMAGE_IN_USE"
 	}
 	return ""
+}
+
+// isDockerHubAuthNetworkError 识别 Docker Hub 匿名 token 请求阶段的连接失败。
+// 公共镜像也需要向 auth.docker.io 获取匿名 token；EOF/超时通常表示服务器端
+// 网络、代理或镜像加速配置异常，而不是账号密码错误。
+func isDockerHubAuthNetworkError(message string) bool {
+	if !strings.Contains(message, "auth.docker.io") && !strings.Contains(message, "registry-1.docker.io") {
+		return false
+	}
+	return strings.Contains(message, "failed to fetch anonymous token") ||
+		strings.Contains(message, "failed to authorize") ||
+		strings.Contains(message, "eof") ||
+		strings.Contains(message, "timeout") ||
+		strings.Contains(message, "timed out") ||
+		strings.Contains(message, "no such host") ||
+		strings.Contains(message, "connection refused") ||
+		strings.Contains(message, "connection reset")
 }
 
 func dockerErrorMessage(output string, err error) string {
@@ -1057,11 +1076,7 @@ func (m *SSHManager) DockerOperation(sessionID string, action string, params map
 		}
 		return m.runDockerAction(sessionID, []string{"rmi", ref}, dockerActionTimeout), nil
 	case "image.prune":
-		result := m.runDockerAction(sessionID, dockerImagePruneArgs(dockerParamBool(params, "all")), dockerPruneTimeout)
-		if success, _ := result["success"].(bool); success {
-			result["count"] = dockerImagePruneRemovedCount(toDockerString(result["output"]))
-		}
-		return result, nil
+		return m.dockerImagePrune(sessionID, dockerParamBool(params, "all")), nil
 	case "image.export":
 		return m.dockerImageExport(sessionID, params), nil
 	case "image.import":
@@ -1125,32 +1140,79 @@ func dockerImagePruneArgs(all bool) []string {
 	return []string{"image", "prune", "-f"}
 }
 
-// dockerImagePruneRemovedCount 统计 prune 输出中实际删除的镜像数量。
-// Podman 每行输出一个被删除镜像的 ID；Docker 输出 `deleted: sha256:...`
-// （`untagged:` 只是移除标签，不重复计数）。
-func dockerImagePruneRemovedCount(output string) int {
-	count := 0
+// dockerImagePrune 先记录清理前的镜像 ID，再按输出中真正消失的镜像 ID 统计数量。
+// Docker 的 prune 输出会为同一个镜像打印多条 `deleted:`（镜像本体与被删除的层），
+// 直接按行数统计会把 1 个镜像误报成多个。
+func (m *SSHManager) dockerImagePrune(sessionID string, all bool) map[string]interface{} {
+	existingIDs, err := m.dockerImageIDsForPrune(sessionID)
+	if err != nil {
+		return dockerResult(false, dockerErrorCode("", err), dockerErrorMessage("", err), isChannelOpenUnavailableError(err))
+	}
+	result := m.runDockerAction(sessionID, dockerImagePruneArgs(all), dockerPruneTimeout)
+	if success, _ := result["success"].(bool); success {
+		result["count"] = dockerImagePruneRemovedCount(toDockerString(result["output"]), existingIDs)
+	}
+	return result
+}
+
+// dockerImageIDsForPrune 读取当前可见镜像的完整 ID，用于区分镜像本体与镜像层。
+func (m *SSHManager) dockerImageIDsForPrune(sessionID string) (map[string]struct{}, error) {
+	output, err := m.runDocker(sessionID, []string{"image", "ls", "--no-trunc", "-q"}, dockerListTimeout)
+	if err != nil {
+		return nil, err
+	}
+	ids := make(map[string]struct{})
 	for _, rawLine := range strings.Split(output, "\n") {
 		line := strings.TrimSpace(rawLine)
-		if line == "" {
-			continue
+		if id := normalizeDockerImageID(line); isDockerImageID(id) {
+			ids[id] = struct{}{}
 		}
-		if strings.HasPrefix(strings.ToLower(line), "deleted:") || isDockerImageIDLine(line) {
+	}
+	return ids, nil
+}
+
+// dockerImagePruneRemovedCount 统计 prune 输出中实际删除的镜像数量。
+// Podman 每行输出一个被删除镜像的 ID；Docker 用 `deleted: sha256:...` 输出镜像本体
+// 和镜像层，只有出现在清理前镜像列表里的 ID 才是真正被删除的镜像。
+// `untagged:` 只是移除标签，不单独计数。
+func dockerImagePruneRemovedCount(output string, existingIDs map[string]struct{}) int {
+	removedIDs := dockerImagePruneRemovedIDs(output)
+	count := 0
+	for id := range removedIDs {
+		if _, ok := existingIDs[id]; ok {
 			count++
 		}
 	}
 	return count
 }
 
-func isDockerImageIDLine(line string) bool {
-	if len(line) < 12 || len(line) > 64 {
+func dockerImagePruneRemovedIDs(output string) map[string]struct{} {
+	ids := make(map[string]struct{})
+	for _, rawLine := range strings.Split(output, "\n") {
+		line := strings.TrimSpace(rawLine)
+		if len(line) >= 8 && strings.EqualFold(line[:8], "deleted:") {
+			line = strings.TrimSpace(line[8:])
+		}
+		if id := normalizeDockerImageID(line); isDockerImageID(id) {
+			ids[id] = struct{}{}
+		}
+	}
+	return ids
+}
+
+func normalizeDockerImageID(value string) string {
+	id := strings.TrimPrefix(strings.TrimSpace(value), "sha256:")
+	return strings.ToLower(id)
+}
+
+func isDockerImageID(id string) bool {
+	if len(id) < 12 || len(id) > 64 {
 		return false
 	}
-	for _, char := range line {
+	for _, char := range id {
 		switch {
 		case char >= '0' && char <= '9':
 		case char >= 'a' && char <= 'f':
-		case char >= 'A' && char <= 'F':
 		default:
 			return false
 		}

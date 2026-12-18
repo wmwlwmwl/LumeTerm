@@ -294,12 +294,12 @@ export default function DockerImagesTab({ sessionId }: { sessionId: string }) {
         <Button
           size="sm"
           variant="ghost"
-          title={t('清理悬空镜像')}
-          aria-label={t('清理悬空镜像')}
+          title={t('清理镜像')}
+          aria-label={t('清理镜像')}
           disabled={busy || rows.length === 0}
           onClick={() => setPruneOpen(true)}
         >
-          <Trash2 size={13} /> {t('清理悬空镜像')}
+          <Trash2 size={13} /> {t('清理镜像')}
         </Button>
         <Button
           size="sm"

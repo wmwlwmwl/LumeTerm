@@ -2059,6 +2059,7 @@ export default {
   "暂停": "Pause",
   "更新会删除并重建容器，继续吗？": "Updating will delete and recreate the container. Continue?",
   "服务器连接通道已满，请稍后重试": "Server connection channels are full. Please try again later.",
+  "无法连接 Docker Hub 认证服务，请检查服务器网络、代理或镜像加速配置后重试": "Cannot connect to Docker Hub authentication service. Check the server network, proxy, or registry mirror settings and try again.",
   "标签": "Labels",
   "正在执行...": "Running...",
   "清理卷": "Prune Volumes",

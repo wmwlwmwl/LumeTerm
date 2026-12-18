@@ -202,6 +202,7 @@ const ERROR_CODE_KEYS: Record<string, I18nKey> = {
   DOCKER_UNAVAILABLE: 'Docker 未安装或不可用',
   DOCKER_DAEMON_UNAVAILABLE: '无法连接 Docker 守护进程',
   DOCKER_PERMISSION_DENIED: '无权限访问 Docker，请检查当前用户权限',
+  DOCKER_REGISTRY_AUTH_NETWORK: '无法连接 Docker Hub 认证服务，请检查服务器网络、代理或镜像加速配置后重试',
   DOCKER_COMPOSE_UNAVAILABLE: '当前服务器不支持 docker compose',
   DOCKER_NETWORK_IN_USE: '网络正在被容器使用，请先移除关联容器后再删除',
   DOCKER_IMAGE_IN_USE: '镜像正在被容器使用，请先删除关联容器后再删除镜像',
