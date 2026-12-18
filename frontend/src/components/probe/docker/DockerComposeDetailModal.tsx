@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { t } from '../../../i18n.ts';
 import { Button, Modal } from '../../ui';
 import { alertDockerError, confirmDockerAction } from './dockerDialog.ts';
+import { beginDockerComposeAction, useDockerComposeActionNames } from './dockerComposeActions.ts';
 import { fetchDockerStats, listDockerResources, readDockerCompose, runDockerOperation } from './dockerApi.ts';
 import { dockerComposeState, dockerComposeStateLabel, shortDockerPath } from './DockerComposeCard.tsx';
 import DockerLogo from './DockerLogo.tsx';
@@ -54,7 +55,6 @@ export default function DockerComposeDetailModal({
   const [loading, setLoading] = useState(false);
   const [contentLoaded, setContentLoaded] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [busy, setBusy] = useState('');
   const [dirty, setDirty] = useState(false);
   const [containersKnown, setContainersKnown] = useState(false);
   const [error, setError] = useState('');
@@ -71,6 +71,8 @@ export default function DockerComposeDetailModal({
   const viewToken = `${viewEpochRef.current}:${viewKey}`;
   const currentViewKeyRef = useRef(viewToken);
   currentViewKeyRef.current = viewToken;
+  const busyNames = useDockerComposeActionNames(sessionId);
+  const busy = busyNames.has(projectName) ? 'project' : '';
   const state = dockerComposeState(containers, status, containersKnown);
   const loadingContainers = loading && !containersKnown;
   const running = state === 'running' || state === 'partial';
@@ -130,7 +132,6 @@ export default function DockerComposeDetailModal({
 
   useEffect(() => {
     // 关闭或切换项目后，旧项目的 busy/saving/dirty 不应留在新项目上。
-    setBusy('');
     setSaving(false);
     setDirty(false);
   }, [viewKey]);
@@ -138,56 +139,74 @@ export default function DockerComposeDetailModal({
   const runContainerAction = async (action: string, id: string) => {
     if (saving || busy) return;
     const actionViewKey = viewToken;
-    setBusy(action + id);
+    const releaseBusy = beginDockerComposeAction(sessionId, projectName);
+    if (!releaseBusy) return;
     if (dirty) {
       const confirmed = await confirmDockerAction(`${t('未保存的修改')} - ${t('放弃更改')}？`);
       if (!confirmed) {
-        if (actionViewKey === currentViewKeyRef.current) setBusy('');
+        releaseBusy();
         return;
       }
     }
-    if (actionViewKey !== currentViewKeyRef.current) return;
+    if (actionViewKey !== currentViewKeyRef.current) {
+      releaseBusy();
+      return;
+    }
     const payload: DockerPayload = await runDockerOperation(sessionId, action, { id });
     if (actionViewKey !== currentViewKeyRef.current) {
+      releaseBusy();
       onChanged();
       return;
     }
     if (!payload.success) {
-      setBusy('');
+      releaseBusy();
       await alertDockerError(dockerPayloadMessage(payload));
       return;
     }
     await loadProject();
-    if (actionViewKey !== currentViewKeyRef.current) return;
-    setBusy('');
+    if (actionViewKey !== currentViewKeyRef.current) {
+      releaseBusy();
+      onChanged();
+      return;
+    }
+    releaseBusy();
     onChanged();
   };
 
   const runProjectAction = async (action: string, params: Record<string, unknown>) => {
     if (saving || busy) return;
     const actionViewKey = viewToken;
-    setBusy(action);
+    const releaseBusy = beginDockerComposeAction(sessionId, projectName);
+    if (!releaseBusy) return;
     if (dirty) {
       const confirmed = await confirmDockerAction(`${t('未保存的修改')} - ${t('放弃更改')}？`);
       if (!confirmed) {
-        if (actionViewKey === currentViewKeyRef.current) setBusy('');
+        releaseBusy();
         return;
       }
     }
-    if (actionViewKey !== currentViewKeyRef.current) return;
+    if (actionViewKey !== currentViewKeyRef.current) {
+      releaseBusy();
+      return;
+    }
     const payload: DockerPayload = await runDockerOperation(sessionId, action, params);
     if (actionViewKey !== currentViewKeyRef.current) {
+      releaseBusy();
       onChanged();
       return;
     }
     if (!payload.success) {
-      setBusy('');
+      releaseBusy();
       await alertDockerError(dockerPayloadMessage(payload));
       return;
     }
     await loadProject();
-    if (actionViewKey !== currentViewKeyRef.current) return;
-    setBusy('');
+    if (actionViewKey !== currentViewKeyRef.current) {
+      releaseBusy();
+      onChanged();
+      return;
+    }
+    releaseBusy();
     onChanged();
   };
 

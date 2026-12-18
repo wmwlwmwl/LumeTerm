@@ -4,6 +4,7 @@ import { t } from '../../i18n.ts';
 import { Select } from '../ui';
 import { fetchDockerEngine, selectDockerEngine } from './docker/dockerApi.ts';
 import DockerComposeTab from './docker/DockerComposeTab.tsx';
+import { clearDockerComposeActions } from './docker/dockerComposeActions.ts';
 import DockerContainersTab from './docker/DockerContainersTab.tsx';
 import { dockerEngineDisplayName, normalizeDockerEngineKind, type DockerEngineKind } from './docker/dockerEngine.ts';
 import DockerImagesTab from './docker/DockerImagesTab.tsx';
@@ -89,6 +90,7 @@ export default function DockerPage({
 
   useEffect(() => {
     engineSeqRef.current += 1;
+    clearDockerComposeActions(sessionId);
     setActiveTab('containers');
     setSettingsOpen(false);
     engineKindRef.current = '';

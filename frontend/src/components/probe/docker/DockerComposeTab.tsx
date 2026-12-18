@@ -5,6 +5,7 @@ import { Button } from '../../ui';
 import { alertDockerError, confirmDockerAction } from './dockerDialog.ts';
 import { listDockerResources, runDockerOperation } from './dockerApi.ts';
 import DockerComposeCard from './DockerComposeCard.tsx';
+import { beginDockerComposeAction, useDockerComposeActionNames } from './dockerComposeActions.ts';
 import DockerComposeDetailModal from './DockerComposeDetailModal.tsx';
 import DockerComposeFormModal from './DockerComposeFormModal.tsx';
 import { useDockerList } from './useDockerList.ts';
@@ -26,8 +27,7 @@ export default function DockerComposeTab({ sessionId }: { sessionId: string }) {
   const [containersLoading, setContainersLoading] = useState(true);
   const [containersError, setContainersError] = useState('');
   const [query, setQuery] = useState('');
-  const [busyNames, setBusyNames] = useState<Set<string>>(new Set());
-  const busyNamesRef = useRef<Set<string>>(new Set());
+  const busyNames = useDockerComposeActionNames(sessionId);
   const [formOpen, setFormOpen] = useState(false);
   const [detail, setDetail] = useState<{ name: string; path: string; configFile: string; configFiles: string; managed: boolean; status: string; tab: 'containers' | 'yaml' } | null>(null);
   const containersSeqRef = useRef(0);
@@ -83,37 +83,32 @@ export default function DockerComposeTab({ sessionId }: { sessionId: string }) {
     await Promise.all([reload(), loadContainers()]);
   };
 
-  const releaseBusy = (name: string) => {
-    busyNamesRef.current.delete(name);
-    setBusyNames(new Set(busyNamesRef.current));
-  };
-
   const run = async (action: string, params: Record<string, unknown>, confirmMessage?: string): Promise<boolean> => {
     const name = String(params.name || '');
-    if (busyNamesRef.current.has(name)) return false;
     // 先占位再弹确认框，避免确认期间同一个项目再排队第二个操作。
-    busyNamesRef.current.add(name);
-    setBusyNames(new Set(busyNamesRef.current));
+    // 状态存在模块级，切走 Compose 页签后返回仍能看到转圈。
+    const releaseBusy = beginDockerComposeAction(sessionId, name);
+    if (!releaseBusy) return false;
     let payload: DockerPayload;
     try {
       if (confirmMessage && !(await confirmDockerAction(confirmMessage))) {
-        releaseBusy(name);
+        releaseBusy();
         return false;
       }
       payload = await runDockerOperation(sessionId, action, params);
     } catch (error) {
-      releaseBusy(name);
+      releaseBusy();
       await alertDockerError(error instanceof Error ? error.message : String(error));
       return false;
     }
     if (!payload.success) {
-      releaseBusy(name);
+      releaseBusy();
       await alertDockerError(dockerPayloadMessage(payload));
       return false;
     }
     await refreshAll();
     // 刷新完成后再释放忙碌状态，避免按钮在列表反映新状态前提前恢复。
-    releaseBusy(name);
+    releaseBusy();
     return true;
   };
 

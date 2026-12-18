@@ -111,8 +111,8 @@ export default function DockerComposeCard({
       <div className="docker-container-body">
         <div className="docker-container-head">
           <strong className="docker-container-name" title={name}>{name}</strong>
-          <span className={loadingContainers ? 'docker-badge' : composeBadgeClass(state)}>
-            {loadingContainers ? t('加载中...') : dockerComposeStateLabel(state)}
+          <span className={loadingContainers || busy ? 'docker-badge docker-badge-running' : composeBadgeClass(state)}>
+            {loadingContainers ? t('加载中...') : busy ? t('正在执行...') : dockerComposeStateLabel(state)}
           </span>
           {!managed ? <span className="docker-badge">{t('外部项目')}</span> : null}
         </div>
