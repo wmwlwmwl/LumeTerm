@@ -9,6 +9,18 @@ export function dockerEngineDisplayName(value: unknown): string {
   return normalizeDockerEngineKind(value) === 'podman' ? 'Podman' : 'Docker';
 }
 
+// 自动探测只在页面首次激活且已连接、尚无引擎快照时发起。手动切换引擎期间
+// engineInfo 会被暂时清空，必须显式排除，否则 effect 会把空状态当成“尚未探测”
+// 再发一次 engine.info，递增请求序号并丢弃手动选择的结果。
+export function shouldAutoProbeDockerEngine(state: {
+  active: boolean;
+  isConnected: boolean;
+  hasEngineInfo: boolean;
+  selecting: boolean;
+}): boolean {
+  return state.active && state.isConnected && !state.hasEngineInfo && !state.selecting;
+}
+
 // 容器内终端、复制命令与提示文本共用，避免 Podman 会话仍复制 docker exec。
 export function dockerExecCommand(engine: unknown, containerId: string, shell: string): string {
   return `${normalizeDockerEngineKind(engine)} exec -it ${containerId} ${shell || '/bin/sh'}`;

@@ -814,7 +814,8 @@ func (a *App) DisconnectSSHConnection(sessionId string, terminalIds []string) {
 }
 
 func (a *App) DisconnectSSH(sessionId string) {
-	a.sshManager.Disconnect(sessionId)
+	// 前端关闭单个终端：该 sessionId 不会复用，同时回收容器引擎偏好/探测缓存。
+	a.sshManager.DisconnectAndForget(sessionId)
 }
 
 // OpenRemoteFileInSystemEditor downloads a remote file to a local temp path and opens it

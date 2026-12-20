@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { dockerComposeState, dockerComposeStoppedForEdit } from '../src/components/probe/docker/dockerComposeState.ts';
+import { dockerComposeDetailStatus, dockerComposeState, dockerComposeStoppedForEdit } from '../src/components/probe/docker/dockerComposeState.ts';
 
 test('compose 容器列表不可用时状态为 unknown，避免把运行中项目当成未构建', () => {
   assert.equal(dockerComposeState([], 'running(2)', false), 'unknown');
@@ -30,4 +30,20 @@ test('外部项目只有全部容器静止时才允许编辑配置', () => {
   assert.equal(dockerComposeStoppedForEdit([], 'paused(1), exited(1)', true), false);
   assert.equal(dockerComposeStoppedForEdit([], 'unexpected status', true), false);
   assert.equal(dockerComposeStoppedForEdit([], 'exited(0)', true), true);
+});
+
+test('详情弹窗优先使用列表刷新后的项目状态，避免停止后仍按旧快照保持只读', () => {
+  const detail = { name: 'ext', path: '/opt/ext', status: 'running(1)' };
+  // 在弹窗内停止项目后列表刷新为 exited(1)，应允许编辑。
+  assert.equal(dockerComposeDetailStatus([{ Name: 'ext', Path: '/opt/ext', Status: 'exited(1)' }], detail), 'exited(1)');
+  assert.equal(dockerComposeStoppedForEdit([], dockerComposeDetailStatus([{ Name: 'ext', Path: '/opt/ext/', Status: 'exited(1)' }], detail), true), true);
+  // 同名但不同目录的行不能被当作这个项目的状态。
+  assert.equal(dockerComposeDetailStatus([{ Name: 'ext', Path: '/srv/other', Status: 'exited(1)' }], detail), 'running(1)');
+  // 列表刷新失败/为空时退回原快照，运行中的快照仍然保持只读。
+  assert.equal(dockerComposeDetailStatus([], detail), 'running(1)');
+  assert.equal(dockerComposeStoppedForEdit([], dockerComposeDetailStatus([], detail), true), false);
+  // 列表里的行没有状态时返回空串，不误用旧快照放行。
+  assert.equal(dockerComposeDetailStatus([{ Name: 'ext', Path: '/opt/ext' }], detail), '');
+  assert.equal(dockerComposeStoppedForEdit([], dockerComposeDetailStatus([{ Name: 'ext', Path: '/opt/ext' }], detail), true), false);
+  assert.equal(dockerComposeDetailStatus([], null), undefined);
 });

@@ -1318,10 +1318,12 @@ func (m *SSHManager) DisconnectConnection(sessionId string, terminalIds []string
 		// 该 session 与共享 client 永久泄漏（通道占用虚高）。Disconnect 的
 		// expected=nil 会取消 pendingCancels[sessionId]，使 Connect 在检查点
 		// 提前退出、不再登记。terminalIds 里的子终端仍逐个兜底清理。
-		m.Disconnect(sessionId)
+		// 这是前端关闭整条连接的永久关闭路径，同时回收这些终端的引擎状态，
+		// 避免已关闭的 sessionId 在引擎注册表里累积偏好/世代记录。
+		m.DisconnectAndForget(sessionId)
 		for _, id := range terminalIds {
 			if id != "" && id != sessionId {
-				m.Disconnect(id)
+				m.DisconnectAndForget(id)
 			}
 		}
 		return
@@ -1352,7 +1354,7 @@ func (m *SSHManager) DisconnectConnection(sessionId string, terminalIds []string
 		m.clearDisconnectedRecordsForSession(sessionId)
 	}
 	for id, expected := range targets {
-		m.disconnect(id, expected)
+		m.disconnectWithEngineCleanup(id, expected, true)
 	}
 }
 
@@ -1361,6 +1363,15 @@ func (m *SSHManager) Disconnect(sessionId string) bool {
 	// 避免 MCP reconnect_server 之后误重连一个用户已放弃的会话。
 	m.clearDisconnectedRecordsForSession(sessionId)
 	return m.disconnect(sessionId, nil)
+}
+
+// DisconnectAndForget 用于终端永久关闭：在 Disconnect 的基础上回收该 sessionId
+// 的容器引擎偏好、探测缓存，并递增世代使在途探测的令牌失效。sessionId 不会复用，
+// 所以在阈值/缓存里留着它只会随终端数量增长。
+// 可重连的断开（MCP 重连、换密码重连、断线保活清理）不调用它，保留用户选择。
+func (m *SSHManager) DisconnectAndForget(sessionId string) bool {
+	m.clearDisconnectedRecordsForSession(sessionId)
+	return m.disconnectWithEngineCleanup(sessionId, nil, true)
 }
 
 func (m *SSHManager) cancelPendingConnect(sessionId string) {
@@ -1373,6 +1384,13 @@ func (m *SSHManager) cancelPendingConnect(sessionId string) {
 }
 
 func (m *SSHManager) disconnect(sessionId string, expected *SessionData) bool {
+	return m.disconnectWithEngineCleanup(sessionId, expected, false)
+}
+
+// disconnectWithEngineCleanup 断开并移除终端。releaseEngineState 为 true 表示该
+// sessionId 永久关闭，同时回收容器引擎偏好/缓存；false 只清当前连接的探测缓存并
+// 保留偏好，供同 sessionId 重连后继续使用。
+func (m *SSHManager) disconnectWithEngineCleanup(sessionId string, expected *SessionData, releaseEngineState bool) bool {
 	disconnected := false
 	defer func() {
 		if r := recover(); r != nil {
@@ -1396,6 +1414,10 @@ func (m *SSHManager) disconnect(sessionId string, expected *SessionData) bool {
 	delete(m.tempAcceptedKeys, sessionId)
 	delete(m.pendingHostKeys, sessionId)
 	if !ok {
+		if releaseEngineState {
+			// 会话可能已被自动断线清理移除；永久关闭仍要回收其引擎状态。
+			m.containerEngines.forget(sessionId)
+		}
 		m.mu.Unlock()
 		return false
 	}
@@ -1451,9 +1473,14 @@ func (m *SSHManager) disconnect(sessionId string, expected *SessionData) bool {
 		// stopPortForwardsForConnKey 幂等，和 cleanupClientTransport 重复调用无害。
 		stopForwardsConnKey = connKey
 	}
-	// 只清当前连接的探测缓存，保留用户明确选择的引擎偏好；必须仍在 m.mu 内，
-	// 否则释放锁后同 sessionId 的新连接已完成探测时，旧连接会清掉新连接的缓存。
-	m.containerEngines.forgetProbe(sessionId)
+	// 必须仍在 m.mu 内处理引擎状态，否则释放锁后同 sessionId 的新连接已完成探测时，
+	// 旧连接会清掉新连接的缓存。永久关闭时连偏好一起回收并递增世代（不复位世代），
+	// 使旧探测令牌失效；否则只清当前连接的探测缓存，保留用户明确选择的引擎偏好。
+	if releaseEngineState {
+		m.containerEngines.forget(sessionId)
+	} else {
+		m.containerEngines.forgetProbe(sessionId)
+	}
 	m.mu.Unlock() // 尽早释放锁，避免 Close 阻塞影响其他操作
 	if forgetChannelUsage {
 		// 连接已销毁：清掉通道占用与 MaxSessions 探测缓存，

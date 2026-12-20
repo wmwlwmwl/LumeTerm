@@ -6,7 +6,7 @@ import { fetchDockerEngine, selectDockerEngine } from './docker/dockerApi.ts';
 import DockerComposeTab from './docker/DockerComposeTab.tsx';
 import { useDockerComposeActionNames } from './docker/dockerComposeActions.ts';
 import DockerContainersTab from './docker/DockerContainersTab.tsx';
-import { dockerEngineDisplayName, normalizeDockerEngineKind, type DockerEngineKind } from './docker/dockerEngine.ts';
+import { dockerEngineDisplayName, normalizeDockerEngineKind, shouldAutoProbeDockerEngine, type DockerEngineKind } from './docker/dockerEngine.ts';
 import DockerImagesTab from './docker/DockerImagesTab.tsx';
 import DockerNetworksTab from './docker/DockerNetworksTab.tsx';
 import { useDockerOperationPending } from './docker/dockerOperationState.ts';
@@ -44,6 +44,8 @@ export default function DockerPage({
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [engineInfo, setEngineInfo] = useState<DockerPayload | null>(null);
   const [engineBusy, setEngineBusy] = useState(false);
+  // 手动切换引擎的探测在途标记：期间 engineInfo 为空，自动 effect 不能把它当成首次探测。
+  const [engineSelecting, setEngineSelecting] = useState(false);
   const [engineRevision, setEngineRevision] = useState(0);
   const engineKindRef = useRef('');
   const engineCapabilityRef = useRef('');
@@ -88,21 +90,29 @@ export default function DockerPage({
   }, [sessionId, applyEngineInfo]);
 
   const handleEngineChange = async (value: string) => {
-    if (!value || value === (engineInfo?.preference || 'auto') || hasPendingActions) return;
+    if (!value || value === (engineInfo?.preference || 'auto') || hasPendingActions || engineBusy || engineSelecting) return;
     const previousInfo = engineInfo;
     const seq = ++engineSeqRef.current;
     setEngineBusy(true);
+    setEngineSelecting(true);
     // 切换探测期间卸载旧页签，阻止用户在引擎尚未确定时发起 Compose/容器变更。
     setEngineInfo(null);
-    const payload = await selectDockerEngine(sessionId, value as 'auto' | 'docker' | 'podman');
-    if (seq !== engineSeqRef.current) return;
-    setEngineBusy(false);
-    if (!payload.success) {
-      setEngineInfo(previousInfo);
-      addToast(dockerPayloadMessage(payload), 'error');
-      return;
+    try {
+      const payload = await selectDockerEngine(sessionId, value as 'auto' | 'docker' | 'podman');
+      if (seq !== engineSeqRef.current) return;
+      if (!payload.success) {
+        setEngineInfo(previousInfo);
+        addToast(dockerPayloadMessage(payload), 'error');
+        return;
+      }
+      applyEngineInfo(payload);
+    } finally {
+      // 被更新的请求或会话切换取代时由新流程负责收尾，旧响应不能清掉新流程的状态。
+      if (seq === engineSeqRef.current) {
+        setEngineSelecting(false);
+        setEngineBusy(false);
+      }
     }
-    applyEngineInfo(payload);
   };
 
   useEffect(() => {
@@ -112,15 +122,22 @@ export default function DockerPage({
     engineKindRef.current = '';
     engineCapabilityRef.current = '';
     setEngineInfo(null);
+    setEngineSelecting(false);
+    setEngineBusy(false);
   }, [sessionId]);
 
   // 工作区会挂载未显示的 DockerPage（display:none 切换），因此不能在挂载时立即
   // 探测：引擎探测会与终端等 SSH 功能争用通道。首次激活且已连接时才探测一次，
   // 结果保留在组件状态里，切回已探测过的页面直接复用，不重复请求。
   useEffect(() => {
-    if (!active || !isConnected || engineInfo) return;
+    if (!shouldAutoProbeDockerEngine({
+      active,
+      isConnected,
+      hasEngineInfo: Boolean(engineInfo),
+      selecting: engineSelecting,
+    })) return;
     void loadEngine();
-  }, [active, isConnected, engineInfo, loadEngine]);
+  }, [active, isConnected, engineInfo, engineSelecting, loadEngine]);
 
   // 页面失活（切页签或切会话）时弹窗 portal 在 body 上，会继续覆盖并操作旧会话。
   useEffect(() => {

@@ -23,6 +23,15 @@ type dockerComposeProjectRecord struct {
 	FileName string
 }
 
+// dockerComposeProjectRecordState 是一个原始项目记录及其目录/配置文件当前是否存在。
+// 列表只展示仍然存在的记录；删除重试需要先识别目录或配置已被删掉的残留记录，
+// 才能进入清理分支而不是再次尝试 stop/down。
+type dockerComposeProjectRecordState struct {
+	Record     dockerComposeProjectRecord
+	DirExists  bool
+	FileExists bool
+}
+
 // dockerComposeTrashDirGoneMarker 表示待移动的项目目录已不存在（例如上次删除
 // 已移入回收站但记录清理失败后的重试），本次调用直接按成功返回。
 const dockerComposeTrashDirGoneMarker = "__LUMETERM_COMPOSE_DIR_GONE__"
@@ -188,7 +197,9 @@ func (m *SSHManager) removeDockerComposeProjectRecord(sessionID string, name str
 	return nil
 }
 
-func (m *SSHManager) readDockerComposeProjectRecords(sessionID string) ([]dockerComposeProjectRecord, error) {
+// readDockerComposeProjectRecordStates 读取全部项目记录（不过滤目录/配置已不存在的残留记录），
+// 并在同一次远端命令里带上目录与配置文件是否存在，供删除重试识别残留状态。
+func (m *SSHManager) readDockerComposeProjectRecordStates(sessionID string) ([]dockerComposeProjectRecordState, error) {
 	script := `root="` + dockerComposeProjectsRoot + `"
 [ -d "$root" ] || exit 0
 for f in "$root"/*; do
@@ -199,18 +210,18 @@ for f in "$root"/*; do
   d=$(printf '%s' "$c" | cut -f1)
   fn=$(printf '%s' "$c" | cut -f2)
   [ -n "$d" ] && [ -n "$fn" ] || continue
-  [ -d "$d" ] || continue
-  [ -f "$d/$fn" ] || continue
-  printf '%s\t%s\n' "$n" "$b"
+  hasd=0; [ -d "$d" ] && hasd=1
+  hasf=0; [ -f "$d/$fn" ] && hasf=1
+  printf '%s\t%s\t%s\t%s\n' "$n" "$b" "$hasd" "$hasf"
 done`
 	output, err := m.runDockerShell(sessionID, script, dockerListTimeout)
 	if err != nil {
 		return nil, err
 	}
-	records := make([]dockerComposeProjectRecord, 0)
+	states := make([]dockerComposeProjectRecordState, 0)
 	for _, line := range strings.Split(output, "\n") {
-		parts := strings.SplitN(strings.TrimSpace(line), "\t", 2)
-		if len(parts) != 2 {
+		parts := strings.SplitN(strings.TrimSpace(line), "\t", 4)
+		if len(parts) != 4 {
 			continue
 		}
 		name := strings.TrimSpace(parts[0])
@@ -230,10 +241,32 @@ done`
 		if !strings.HasPrefix(dir, "/") || !dockerComposeFilePat.MatchString(fileName) {
 			continue
 		}
-		records = append(records, dockerComposeProjectRecord{Name: name, Dir: dir, FileName: fileName})
+		states = append(states, dockerComposeProjectRecordState{
+			Record:     dockerComposeProjectRecord{Name: name, Dir: dir, FileName: fileName},
+			DirExists:  strings.TrimSpace(parts[2]) == "1",
+			FileExists: strings.TrimSpace(parts[3]) == "1",
+		})
 	}
-	sort.Slice(records, func(left, right int) bool { return records[left].Name < records[right].Name })
-	return records, nil
+	sort.Slice(states, func(left, right int) bool { return states[left].Record.Name < states[right].Record.Name })
+	return states, nil
+}
+
+func readDockerComposeProjectRecordsFromStates(states []dockerComposeProjectRecordState) []dockerComposeProjectRecord {
+	records := make([]dockerComposeProjectRecord, 0, len(states))
+	for _, state := range states {
+		if state.DirExists && state.FileExists {
+			records = append(records, state.Record)
+		}
+	}
+	return records
+}
+
+func (m *SSHManager) readDockerComposeProjectRecords(sessionID string) ([]dockerComposeProjectRecord, error) {
+	states, err := m.readDockerComposeProjectRecordStates(sessionID)
+	if err != nil {
+		return nil, err
+	}
+	return readDockerComposeProjectRecordsFromStates(states), nil
 }
 
 // rewriteDockerComposeConfigDirs 对每个 Compose 配置文件目录应用 resolve；

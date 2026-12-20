@@ -1,11 +1,13 @@
 package sshmanager
 
 import (
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestParseContainerEngineProbeAndSelection(t *testing.T) {
@@ -346,6 +348,60 @@ func TestContainerEngineRegistryRejectsStaleProbeAfterDisconnect(t *testing.T) {
 	}
 	if got, cachedEngine, ok := registry.state("s1"); !ok || got != containerEnginePodman || cachedEngine.Kind != containerEnginePodman {
 		t.Fatalf("committed selection missing: pref=%q engine=%#v ok=%v", got, cachedEngine, ok)
+	}
+}
+
+func TestComposeProbeRetryPersistsAttemptTimeEvenWhenInconclusive(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		reply scriptedSSHReply
+	}{
+		{name: "provider probe timed out", reply: scriptedSSHReply{stdout: "provider=\nlist_supported=0\nprobe_uncertain=1\n"}},
+		{name: "transport failure", reply: scriptedSSHReply{stderr: "Error: dial tcp: i/o timeout\n", status: 1}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			manager, recorder := newPodmanPruneTestManager(t, func(command string) scriptedSSHReply {
+				if strings.Contains(command, "podman compose version") {
+					return tc.reply
+				}
+				t.Errorf("unexpected command: %s", command)
+				return scriptedSSHReply{status: 1}
+			})
+			stale := time.Now().Add(-2 * composeProbeRetryInterval)
+			manager.containerEngines.setPreference("session-prune", containerEnginePodman)
+			if !manager.containerEngines.cacheIfUnchanged("session-prune", containerEnginePodman, containerEngine{
+				Kind: containerEnginePodman, Ready: true, Version: "5.3.0", ComposeProbed: false,
+				DetectedAt: stale,
+			}) {
+				t.Fatal("failed to seed engine cache")
+			}
+
+			for i := 0; i < 2; i++ {
+				engine, err := manager.resolveContainerEngine("session-prune", false)
+				if err != nil {
+					t.Fatalf("resolve %d: unexpected error: %v", i, err)
+				}
+				if engine.Kind != containerEnginePodman || !engine.Ready {
+					t.Fatalf("resolve %d changed engine snapshot: %#v", i, engine)
+				}
+			}
+			probes := 0
+			for _, command := range recorder.all() {
+				if strings.Contains(command, "podman compose version") {
+					probes++
+				}
+			}
+			if probes != 1 {
+				t.Fatalf("inconclusive compose probe must be throttled for the retry interval, got %d probes in two resolves", probes)
+			}
+			_, cached, ok := manager.containerEngines.state("session-prune")
+			if !ok || !cached.DetectedAt.After(stale) || cached.Kind != containerEnginePodman {
+				t.Fatalf("attempt time was not persisted while keeping selected engine: cached=%#v ok=%v", cached, ok)
+			}
+			if cached.ComposeProbed {
+				t.Fatalf("inconclusive probe must not be cached as a definitive compose result: %#v", cached)
+			}
+		})
 	}
 }
 
@@ -744,6 +800,234 @@ func TestPodmanSafePruneAndScripts(t *testing.T) {
 	dockerScript := dockerImageUpdatesScript(containerEngine{Kind: containerEngineDocker})
 	if !strings.Contains(dockerScript, "docker buildx imagetools inspect") || !strings.Contains(dockerScript, "docker image ls") {
 		t.Fatalf("docker image update script changed:\n%s", dockerScript)
+	}
+}
+
+func TestPodmanVolumePruneDistinguishesNamedReplacementFromInspectErrors(t *testing.T) {
+	engine := containerEngine{Kind: containerEnginePodman, Ready: true}
+	cases := []struct {
+		name        string
+		pruneReply  scriptedSSHReply
+		wantSuccess bool
+		wantMessage string
+	}{
+		{name: "volume replaced by named volume is skipped", pruneReply: scriptedSSHReply{stdout: podmanVolumeNotAnonymousMarker + "\n", status: 1}, wantSuccess: true},
+		{name: "vanished volume is skipped", pruneReply: scriptedSSHReply{stderr: "Error: no such volume anon-a\n", status: 125}, wantSuccess: true},
+		{name: "storage error is reported", pruneReply: scriptedSSHReply{stderr: "Error: write storage: input/output error\n", status: 125}, wantSuccess: false, wantMessage: "input/output error"},
+		{name: "permission error is reported", pruneReply: scriptedSSHReply{stderr: "Error: permission denied\n", status: 125}, wantSuccess: false, wantMessage: "permission denied"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			manager, recorder := newPodmanPruneTestManager(t, func(command string) scriptedSSHReply {
+				switch {
+				case strings.Contains(command, "'volume' 'ls' '--filter' 'dangling=true'"):
+					return scriptedSSHReply{stdout: `[{"Name":"anon-a","Anonymous":true}]`}
+				case strings.Contains(command, "'volume' 'rm' 'anon-a'"):
+					return tc.pruneReply
+				default:
+					t.Errorf("unexpected command: %s", command)
+					return scriptedSSHReply{status: 1}
+				}
+			})
+			result := manager.podmanVolumePrune("session-prune", engine)
+			success, _ := result["success"].(bool)
+			if success != tc.wantSuccess {
+				t.Fatalf("success=%v want %v: %#v", success, tc.wantSuccess, result)
+			}
+			if tc.wantSuccess && result["count"] != 0 {
+				t.Fatalf("skipped volume must not be counted as removed: %#v", result)
+			}
+			if tc.wantMessage != "" && !strings.Contains(toDockerString(result["message"]), tc.wantMessage) {
+				t.Fatalf("inspect failure must be surfaced to the caller, got %#v", result)
+			}
+			pruneCommands := 0
+			for _, command := range recorder.all() {
+				if !strings.Contains(command, "'volume' 'rm' 'anon-a'") {
+					continue
+				}
+				pruneCommands++
+				for _, needle := range []string{
+					"inspect_rc=$?",
+					"if [ $inspect_rc -ne 0 ]; then exit $inspect_rc; fi;",
+					`if [ "$inspect_out" = "true" ]; then`,
+					`if [ "$inspect_out" = "false" ]; then`,
+				} {
+					if !strings.Contains(command, needle) {
+						t.Fatalf("prune command missing %q: %s", needle, command)
+					}
+				}
+				if strings.Contains(command, "2>/dev/null") {
+					t.Fatalf("inspect stderr must not be discarded: %s", command)
+				}
+			}
+			if pruneCommands != 1 {
+				t.Fatalf("expected exactly one inspect+remove command per volume, got %d", pruneCommands)
+			}
+		})
+	}
+}
+
+func TestDockerComposeRemoveRetryCleansResidualRecords(t *testing.T) {
+	const managedRoot = "/home/alice/.lumeterm/docker/compose"
+	recordLine := func(name, dir, fileName string, hasDir, hasFile int) string {
+		payload := base64.StdEncoding.EncodeToString([]byte(dir + "\t" + fileName))
+		return fmt.Sprintf("%s\t%s\t%d\t%d\n", name, payload, hasDir, hasFile)
+	}
+	dockerEngine := containerEngine{Kind: containerEngineDocker, ComposeKind: containerComposeDocker}
+
+	t.Run("managed directory already moved to trash", func(t *testing.T) {
+		dir := managedRoot + "/demo"
+		manager, recorder := newPodmanPruneTestManager(t, func(command string) scriptedSSHReply {
+			switch {
+			case strings.Contains(command, "base64 < \"$f\""):
+				return scriptedSSHReply{stdout: recordLine("demo", dir, "docker-compose.yml", 0, 0)}
+			case strings.Contains(command, "pwd -P") && strings.Contains(command, ".lumeterm/docker/compose"):
+				return scriptedSSHReply{stdout: managedRoot + "\n"}
+			case strings.Contains(command, " down"):
+				// 远端守卫发现目录已不存在：不执行 cd/down，输出目录消失标记并成功返回。
+				return scriptedSSHReply{stdout: dockerComposeTrashDirGoneMarker}
+			case strings.Contains(command, "compose-trash"):
+				return scriptedSSHReply{stdout: dockerComposeTrashDirGoneMarker}
+			case strings.Contains(command, "rm -f") && strings.Contains(command, "docker/projects/demo"):
+				return scriptedSSHReply{}
+			default:
+				t.Errorf("unexpected command: %s", command)
+				return scriptedSSHReply{status: 1}
+			}
+		})
+		result := manager.dockerComposeRemove("session-prune", dockerEngine, map[string]interface{}{
+			"name": "demo", "dir": dir, "configFiles": dir + "/docker-compose.yml",
+		})
+		if success, _ := result["success"].(bool); !success {
+			t.Fatalf("retry should clean the residual record: %#v", result)
+		}
+		if output := toDockerString(result["output"]); !strings.Contains(output, "已清理残留项目记录") {
+			t.Fatalf("unexpected success output: %q", output)
+		}
+		for _, command := range recorder.all() {
+			if strings.Contains(command, " down") && !strings.Contains(command, "if [ ! -e ") {
+				t.Fatalf("down must be guarded by the directory existence check: %s", command)
+			}
+		}
+	})
+
+	t.Run("custom project config already deleted and record cleanup failed", func(t *testing.T) {
+		manager, recorder := newPodmanPruneTestManager(t, func(command string) scriptedSSHReply {
+			switch {
+			case strings.Contains(command, "base64 < \"$f\""):
+				return scriptedSSHReply{stdout: recordLine("ext", "/srv/ext", "compose.yaml", 1, 0)}
+			case strings.Contains(command, "pwd -P") && strings.Contains(command, ".lumeterm/docker/compose"):
+				return scriptedSSHReply{stdout: managedRoot + "\n"}
+			case strings.Contains(command, "rm -f") && strings.Contains(command, "/srv/ext") && strings.Contains(command, "compose.yaml"):
+				return scriptedSSHReply{}
+			case strings.Contains(command, "rm -f") && strings.Contains(command, "docker/projects/ext"):
+				return scriptedSSHReply{}
+			default:
+				t.Errorf("unexpected command: %s", command)
+				return scriptedSSHReply{status: 1}
+			}
+		})
+		result := manager.dockerComposeRemove("session-prune", dockerEngine, map[string]interface{}{
+			"name": "ext", "dir": "/srv/ext", "configFiles": "/srv/ext/compose.yaml",
+		})
+		if success, _ := result["success"].(bool); !success || !strings.Contains(toDockerString(result["output"]), "已清理残留项目记录") {
+			t.Fatalf("custom residual record should be cleaned without re-running down: %#v", result)
+		}
+		for _, command := range recorder.all() {
+			if strings.Contains(command, " down") {
+				t.Fatalf("down must not run when the custom record's config file is already gone: %s", command)
+			}
+		}
+	})
+
+	t.Run("normal down failure still keeps project files", func(t *testing.T) {
+		dir := "$HOME/.lumeterm/docker/compose/demo"
+		manager, recorder := newPodmanPruneTestManager(t, func(command string) scriptedSSHReply {
+			switch {
+			case strings.Contains(command, "base64 < \"$f\""):
+				return scriptedSSHReply{}
+			case strings.Contains(command, " down"):
+				return scriptedSSHReply{stderr: "Cannot connect to the Docker daemon\n", status: 1}
+			default:
+				t.Errorf("unexpected command after down failure: %s", command)
+				return scriptedSSHReply{status: 1}
+			}
+		})
+		result := manager.dockerComposeRemove("session-prune", dockerEngine, map[string]interface{}{
+			"name": "demo", "dir": dir, "configFiles": dir + "/docker-compose.yml",
+		})
+		if success, _ := result["success"].(bool); success || !strings.Contains(toDockerString(result["message"]), "已保留项目文件") {
+			t.Fatalf("normal down failure must keep files and report failure: %#v", result)
+		}
+		for _, command := range recorder.all() {
+			if strings.Contains(command, "rm -f") || strings.Contains(command, "compose-trash") {
+				t.Fatalf("down failure must not delete files or records: %s", command)
+			}
+		}
+	})
+}
+
+func TestDockerComposeRecordListStillFiltersMissingEntries(t *testing.T) {
+	states := []dockerComposeProjectRecordState{
+		{Record: dockerComposeProjectRecord{Name: "alive", Dir: "/srv/alive", FileName: "compose.yaml"}, DirExists: true, FileExists: true},
+		{Record: dockerComposeProjectRecord{Name: "missing-file", Dir: "/srv/missing-file", FileName: "compose.yaml"}, DirExists: true, FileExists: false},
+		{Record: dockerComposeProjectRecord{Name: "missing-dir", Dir: "/srv/missing-dir", FileName: "compose.yaml"}, DirExists: false, FileExists: false},
+	}
+	records := readDockerComposeProjectRecordsFromStates(states)
+	if len(records) != 1 || records[0].Name != "alive" {
+		t.Fatalf("only existing records should be listed: %#v", records)
+	}
+}
+
+func TestPermanentTerminalCloseReclaimsContainerEngineState(t *testing.T) {
+	seed := func(manager *SSHManager, sessionID string) uint64 {
+		manager.sessions[sessionID] = &SessionData{ConnKey: "conn-gone"}
+		manager.containerEngines.setPreference(sessionID, containerEnginePodman)
+		if !manager.containerEngines.cacheIfUnchanged(sessionID, containerEnginePodman, containerEngine{Kind: containerEnginePodman, Ready: true, ComposeProbed: true}) {
+			t.Fatal("failed to seed engine cache")
+		}
+		_, _, _, epoch := manager.containerEngines.stateWithEpoch(sessionID)
+		return epoch
+	}
+
+	manager := NewSSHManager()
+	epoch := seed(manager, "term-permanent")
+	if !manager.DisconnectAndForget("term-permanent") {
+		t.Fatal("closing an existing terminal should succeed")
+	}
+	if preference, _, ok := manager.containerEngines.state("term-permanent"); ok || preference != containerEngineAuto {
+		t.Fatalf("permanent close should drop preference and cache: pref=%q cached=%v", preference, ok)
+	}
+	_, _, _, newEpoch := manager.containerEngines.stateWithEpoch("term-permanent")
+	if newEpoch <= epoch {
+		t.Fatalf("permanent close must advance epoch so stale probes stay invalid: old=%d new=%d", epoch, newEpoch)
+	}
+	if manager.containerEngines.cacheIfUnchanged("term-permanent", containerEnginePodman, containerEngine{Kind: containerEnginePodman, Ready: true}, epoch) {
+		t.Fatal("in-flight probe from the closed terminal must not repopulate engine cache")
+	}
+
+	// 已经自动断线、不在 sessions 里的终端也要回收残留状态。
+	manager2 := NewSSHManager()
+	epoch2 := seed(manager2, "term-already-gone")
+	delete(manager2.sessions, "term-already-gone")
+	if manager2.DisconnectAndForget("term-already-gone") {
+		t.Fatal("missing session should not report disconnected")
+	}
+	if preference, _, ok := manager2.containerEngines.state("term-already-gone"); ok || preference != containerEngineAuto {
+		t.Fatalf("permanent close should reclaim state even when session is already gone: pref=%q cached=%v", preference, ok)
+	}
+	if _, _, _, goneEpoch := manager2.containerEngines.stateWithEpoch("term-already-gone"); goneEpoch <= epoch2 {
+		t.Fatalf("forgotten session epoch must advance: old=%d new=%d", epoch2, goneEpoch)
+	}
+
+	// 可重连的普通 Disconnect 必须保留用户明确选择的引擎偏好，只清探测缓存。
+	manager3 := NewSSHManager()
+	seed(manager3, "term-reconnect")
+	if !manager3.Disconnect("term-reconnect") {
+		t.Fatal("reconnectable disconnect should succeed")
+	}
+	if preference, _, ok := manager3.containerEngines.state("term-reconnect"); ok || preference != containerEnginePodman {
+		t.Fatalf("reconnectable disconnect should keep explicit preference and clear cache: pref=%q cached=%v", preference, ok)
 	}
 }
 

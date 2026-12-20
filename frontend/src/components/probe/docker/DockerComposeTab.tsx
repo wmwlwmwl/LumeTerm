@@ -13,6 +13,7 @@ import {
 } from './dockerComposeActions.ts';
 import DockerComposeDetailModal from './DockerComposeDetailModal.tsx';
 import DockerComposeFormModal from './DockerComposeFormModal.tsx';
+import { dockerComposeDetailStatus } from './dockerComposeState.ts';
 import type { DockerEngineKind } from './dockerEngine.ts';
 import { useDockerList } from './useDockerList.ts';
 import {
@@ -242,7 +243,7 @@ export default function DockerComposeTab({ sessionId, engine = 'docker' }: { ses
         configFile={detail?.configFile}
         configFiles={detail?.configFiles}
         managed={detail?.managed}
-        status={detail?.status}
+        status={dockerComposeDetailStatus(rows, detail)}
         open={Boolean(detail)}
         initialTab={detail?.tab || 'containers'}
         onClose={() => setDetail(null)}

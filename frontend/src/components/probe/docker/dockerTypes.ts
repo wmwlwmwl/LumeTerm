@@ -11,6 +11,8 @@ export interface DockerPayload {
   output?: string;
   content?: string;
   env?: string;
+  // 读取 compose 时 .env 是否存在（与“存在但为空”区分），保存时用作缺失校验基线。
+  envExists?: boolean;
   path?: string;
   mirrors?: string[];
   mirrorsKnown?: boolean;

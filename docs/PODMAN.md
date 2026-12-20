@@ -6,7 +6,7 @@
 
 - 打开 Docker/容器页签时自动探测 `docker` 与 `podman`。
 - **自动检测**：优先使用可用的 Docker；如果 Docker CLI 存在但守护进程不可用，则回退到可用的 Podman。
-- 也可以通过页签上方的下拉框明确选择 `Docker`、`Podman` 或恢复 `自动检测`。探测结果按 SSH 会话缓存，点击刷新或切换选项会重新探测；同一会话重连后仍按用户上次明确选择的偏好重新探测，不会自动切回 Docker。
+- 也可以通过页签上方的下拉框明确选择 `Docker`、`Podman` 或恢复 `自动检测`。探测结果按 SSH 会话缓存，点击刷新或切换选项会重新探测；断线重连（含 MCP 重连、换密码重连）保留用户上次明确选择的偏好，不会自动切回 Docker；用户关闭终端后该终端的引擎偏好与探测缓存会一并回收，不会在进程生命周期内累积。
 - 变更请求会携带发起操作时的引擎类型；后端在执行前校验并在整个操作期间使用同一引擎快照。变更操作进行中、或 Compose 操作确认/保存期间，引擎切换与顶部刷新会被禁用，避免旧页面请求落到另一个引擎。
 - 如果 `docker` 命令实际是 `podman-docker` 兼容脚本，并且原生 `podman` 可用，会自动改用原生 `podman` CLI，避免用 Docker 的模板和配置格式操作 Podman。
 - 自动检测在 Docker 与 Podman 都可用时选择 Docker；需要管理 Podman 时请手动选择 `Podman`。
@@ -24,7 +24,7 @@
 | 本地镜像更新检查 | 支持（`docker buildx`） | 支持（需安装 `skopeo`） | 未安装 `skopeo` 或无法取得远程摘要时标记为 `unknown`，不会误报为有新版本 |
 | 网络列表、创建、删除、清理 | 支持 | 支持 | Podman 驱动仅开放 `bridge`、`macvlan`、`ipvlan`，不显示 `attachable` 选项 |
 | 网络关联容器数量 | 支持 | 支持 | Podman 4.x 的 `network inspect` 缺少容器映射，会结合 `podman ps -a --format json` 补齐；Podman 5.x 的原生映射会归一化小写 `name` 并与 `ps -a` 合并，补上已停止容器 |
-| 卷列表、创建、删除、清理 | 支持 | 支持 | Podman 清理时先筛选未使用的匿名卷再逐个删除，兼容 Podman 4.x/5.x，不调用默认会删除命名卷的旧版 `volume prune` |
+| 卷列表、创建、删除、清理 | 支持 | 支持 | Podman 清理时先筛选未使用的匿名卷，再在同一条远端命令里 `volume inspect` 核对 `Anonymous` 后立即 `volume rm`，兼容 Podman 4.x/5.x，不调用默认会删除命名卷的旧版 `volume prune`。`inspect` 的退出状态会保留：只有明确非匿名或卷已不存在才跳过，权限/存储/连接错误会如实上报，不会静默当成清理成功 |
 | Compose 项目的新建、编辑、启动、停止、删除、强制拉取启动 | 支持 | 支持 | 自动探测 `podman compose`（外部 provider）或独立 `podman-compose` |
 | 镜像加速源与代理设置 | 支持 | 暂不支持 | Podman 不使用 `docker.service` / `daemon.json`，页面会展示说明，不会写入 Docker 配置 |
 
@@ -53,6 +53,14 @@
 - **Docker 专属设置不写入 Podman 配置**：Podman 的镜像加速源与代理应直接在服务器上通过 `registries.conf`、`containers.conf` 或运行环境配置。界面中的镜像仓库搜索仍可使用，拉取时由服务器端 Podman 自己决定加速源与代理。
 - **编辑重建限制**：Podman 的 inspect 字段（例如 `Entrypoint` 的类型）与 Docker 并不完全一致，直接复用 Docker 的重建流程有静默改配置的风险。因此在补齐 Podman 专用的无损重建逻辑前，仅禁用“编辑”操作；新建、启停、删除、终端等不受影响。
 - **旧版 Podman 的卷清理语义**：Podman 4.x/5.x 的 `volume prune --filter anonymous=true` 会直接报错（该过滤器到 Podman 6.0 才加入），且不带过滤器的 `volume prune` 旧版默认会删除命名卷。本应用因此不依赖该过滤器，而是先查询 dangling 卷并只删除 `Anonymous=true` 的卷。
+
+## 已知并发限制
+
+Podman CLI 没有条件写/条件删除原语，以下两处是 CLI 能力边界内的残余窗口。应用已把核对与操作尽量放进同一条远端命令，并在失败时给出明确提示，但无法做到数学意义上的原子：
+
+- **清理未使用镜像**：先 `podman untag <id> <快照标签...>`，成功后再 `podman image rm --ignore --no-prune <id>`。两步之间如果其它进程恰好只给该镜像新增了一个标签，不带 `--force` 的按 ID 删除仍会把这个新标签连同镜像一起删除（多标签时 Podman 会拒绝，恰好一个标签时不适用）。不使用 `podman image prune --all` 是为了避开 Podman 5.3+ 清理构建缓存的副作用。
+- **清理失败后的标签恢复**：只有在 `image inspect` 明确确认引用不存在时才 `podman tag` 补回标签；如果其它进程恰好在 inspect 与 tag 之间把同名引用指向了别的镜像，`tag` 会把它重新指回旧镜像。该路径只在清理失败后的恢复阶段触发，不会删除镜像数据。
+- **匿名卷清理**：`volume inspect`（确认 `Anonymous=true`）与 `volume rm` 已合并为同一条远端命令，消除了跨 SSH 往返的窗口；同一主机上恰好在两次 Podman 调用之间用同名命名卷替换旧匿名卷的极窄窗口仍然存在。
 
 ## 验证
 

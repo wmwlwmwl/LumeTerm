@@ -367,6 +367,60 @@ func TestComposePathExpr(t *testing.T) {
 	}
 }
 
+func TestComposeAdjacentFilePathPreservesRawDirectory(t *testing.T) {
+	cases := map[string]string{
+		"/srv/app/link/../compose.yaml": "/srv/app/link/../.env",
+		"/srv/app/compose.yaml":         "/srv/app/.env",
+		"/compose.yaml":                 "/.env",
+		"~/stacks/compose.yaml":         "~/stacks/.env",
+		"$HOME/compose.yaml":            "$HOME/.env",
+	}
+	for input, want := range cases {
+		if got := composeAdjacentFilePath(input, ".env"); got != want {
+			t.Fatalf("composeAdjacentFilePath(%q) = %q, want %q", input, got, want)
+		}
+	}
+	// 跨符号链接的 ".." 段必须保留，交给远端按与 YAML 相同的语义解析。
+	envExpr, err := composePathExpr(composeAdjacentFilePath("/srv/app/link/../compose.yaml", ".env"))
+	if err != nil || envExpr != "'/srv/app/link/../.env'" {
+		t.Fatalf("raw env path expr = %q, %v", envExpr, err)
+	}
+	envExpr, err = composePathExpr(composeAdjacentFilePath("/srv/app/compose.yaml", ".env"))
+	if err != nil || envExpr != "'/srv/app/.env'" {
+		t.Fatalf("normal env path expr = %q, %v", envExpr, err)
+	}
+}
+
+func TestReadDockerComposeReadsEnvFromSameRawDirectory(t *testing.T) {
+	yamlPath := "/srv/app/link/../compose.yaml"
+	manager, recorder := newPodmanPruneTestManager(t, func(command string) scriptedSSHReply {
+		switch {
+		case strings.Contains(command, "cat '/srv/app/link/../compose.yaml'"):
+			return scriptedSSHReply{stdout: "services:\n  app:\n    image: nginx\n"}
+		case strings.Contains(command, "if [ -f '/srv/app/link/../.env' ]"):
+			return scriptedSSHReply{stdout: "EFOO=bar"}
+		default:
+			t.Errorf("unexpected command: %s", command)
+			return scriptedSSHReply{status: 1}
+		}
+	})
+	result, callErr := manager.ReadDockerCompose("session-prune", yamlPath)
+	if callErr != nil {
+		t.Fatal(callErr)
+	}
+	if success, _ := result["success"].(bool); !success {
+		t.Fatalf("read should succeed: %#v", result)
+	}
+	if got := toDockerString(result["env"]); got != "FOO=bar" || result["envExists"] != true {
+		t.Fatalf("adjacent .env not read from raw path: env=%q exists=%v", got, result["envExists"])
+	}
+	for _, command := range recorder.all() {
+		if strings.Contains(command, "'/srv/app/.env'") {
+			t.Fatalf("lexically cleaned .env path must not be used: %s", command)
+		}
+	}
+}
+
 func TestComposeFileFlags(t *testing.T) {
 	flags, err := composeFileFlags(map[string]interface{}{"configFiles": "/srv/app/custom.yml, /srv/app/extra.yml"})
 	if err != nil || flags != " -f '/srv/app/custom.yml' -f '/srv/app/extra.yml'" {

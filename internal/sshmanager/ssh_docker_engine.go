@@ -527,7 +527,11 @@ func (m *SSHManager) probeEngineComposeCapabilities(sessionID string, engine con
 	}
 	composeOutput, composeErr := m.runDockerShell(sessionID, containerEngineComposeProbeScript(engine.Kind), dockerListTimeout)
 	if composeErr != nil {
-		return engine
+		// 传输失败不能把上次的结论当作本次结果，但要把本次尝试时间带回去，
+		// 让调用方按重试间隔节流，而不是每个请求都立即再等一次超时。
+		attempted := engine
+		attempted.DetectedAt = time.Now()
+		return attempted
 	}
 	updated := engine
 	var uncertain bool
@@ -559,16 +563,16 @@ func (m *SSHManager) resolveContainerEngineWithPreference(sessionID string, refr
 			// 快照仍是旧引擎，后续操作全被 expectedEngine 校验拦下。引擎切换
 			// 只发生在显式 refresh（engine.info 会同步新快照）或无缓存的首探测。
 			engine := m.probeEngineComposeCapabilities(sessionID, cached)
-			if engine.ComposeProbed {
-				if m.containerEngines.cacheIfUnchanged(sessionID, preference, engine, epoch) {
-					return engine, preference, nil
-				}
-				// 探测期间用户切换了偏好或连接已断开：丢弃旧结果，按最新状态重新探测。
-				refresh = true
-				continue
+			// 不论这次拿到确定结论还是仍然超时/传输失败，都写入本次尝试时间：
+			// ComposeProbed 仍为 false 时会在 30 秒后重试；不写的话旧 DetectedAt
+			// 永远过期，之后每个列表/统计/变更请求都会立即重试并再等一次超时。
+			// 只更新 Compose 能力与尝试时间，并用偏好 + epoch 校验防止旧探测覆盖新选择。
+			if m.containerEngines.cacheIfUnchanged(sessionID, preference, engine, epoch) {
+				return engine, preference, nil
 			}
-			// Compose 探测失败（传输层）：保持缓存不动，下个间隔再试。
-			return engine, preference, nil
+			// 探测期间用户切换了偏好或连接已断开：丢弃旧结果，按最新状态重新探测。
+			refresh = true
+			continue
 		}
 		engine, err := m.detectContainerEngine(sessionID, preference)
 		if err != nil {

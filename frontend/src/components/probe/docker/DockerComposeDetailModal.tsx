@@ -271,13 +271,17 @@ export default function DockerComposeDetailModal({
     if (!releaseBusy) return;
     setSaving(true);
     const saveViewKey = viewToken;
+    // 保存成功后基线要推进到这次提交的内容，而不是继续停留在首次加载的版本；
+    // 否则连续第二次保存仍会提交旧基线，被后端当成外部修改拒绝。
+    const submittedContent = content;
+    const submittedEnv = envText;
     try {
       const payload: DockerPayload = await runDockerOperation(sessionId, 'compose.save', {
         name: projectName,
         dir: path || '',
         fileName,
-        content,
-        envContent: envText,
+        content: submittedContent,
+        envContent: submittedEnv,
         writeEnv: true,
         keepExternal: !managed,
         // 加载时的文件版本：后端据此校验编辑窗口内是否发生了外部修改，
@@ -294,6 +298,10 @@ export default function DockerComposeDetailModal({
         await alertDockerError(dockerPayloadMessage(payload));
         return;
       }
+      // writeEnv 为 true 时后端保存成功即已写入 .env（含空内容），所以存在标记推进为 true。
+      loadedContentRef.current = submittedContent;
+      loadedEnvRef.current = submittedEnv;
+      loadedEnvExistsRef.current = true;
       setDirty(false);
       const revisions = markDockerComposeChanged(sessionId, projectName);
       seenProjectRevisionRef.current = revisions.projectRevision;

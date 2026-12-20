@@ -62,3 +62,19 @@ export function dockerComposeStoppedForEdit(
   }
   return entries.length > 0;
 }
+
+type ComposeStatusRow = { Name?: string; Path?: string; Status?: string };
+
+// 详情弹窗打开时保存的状态是快照：在弹窗内停止项目后容器列表会刷新，但快照不会。
+// 列表刷新出同名同目录的最新行时以列表状态为准，让“停止后编辑外部项目”立即生效；
+// 列表里找不到该行或列表刷新失败时保留原快照，未知状态仍由 dockerComposeStoppedForEdit 拒绝。
+export function dockerComposeDetailStatus(
+  rows: ComposeStatusRow[],
+  detail: { name: string; path: string; status?: string } | null,
+): string | undefined {
+  if (!detail) return undefined;
+  const trimDir = (value: unknown) => String(value || '').replace(/\/+$/, '');
+  const path = trimDir(detail.path);
+  const row = rows.find((item) => String(item.Name || '') === detail.name && trimDir(item.Path) === path);
+  return row ? String(row.Status || '') : detail.status;
+}

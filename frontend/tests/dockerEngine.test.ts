@@ -9,6 +9,7 @@ import {
   dockerHubPullReference,
   dockerImageIsDangling,
   normalizeDockerEngineKind,
+  shouldAutoProbeDockerEngine,
 } from '../src/components/probe/docker/dockerEngine.ts';
 
 test('容器引擎类型缺省与未知值回落到 docker', () => {
@@ -62,4 +63,16 @@ test('新建项目首次启动显式传入刚创建的 compose 文件', () => {
   assert.equal(dockerComposeCreatedConfigFile('~/stacks/blog/', 'blog'), '~/stacks/blog/docker-compose.yml');
   assert.equal(dockerComposeCreatedConfigFile('/srv/blog///', 'blog'), '/srv/blog/docker-compose.yml');
   assert.equal(dockerComposeCreatedConfigFile('/', 'blog'), '/docker-compose.yml');
+});
+
+test('自动探测只在首次激活且已连接时触发，手动切换期间的空状态不会触发第二次探测', () => {
+  const base = { active: false, isConnected: false, hasEngineInfo: false, selecting: false };
+  assert.equal(shouldAutoProbeDockerEngine(base), false);
+  assert.equal(shouldAutoProbeDockerEngine({ ...base, active: true, isConnected: true }), true);
+  // 已有引擎快照（含错误结果）时切回页面复用结果，不重复请求。
+  assert.equal(shouldAutoProbeDockerEngine({ ...base, active: true, isConnected: true, hasEngineInfo: true }), false);
+  // 手动切换期间 engineInfo 被清空，但正在选择，不能自动探测。
+  assert.equal(shouldAutoProbeDockerEngine({ ...base, active: true, isConnected: true, selecting: true }), false);
+  assert.equal(shouldAutoProbeDockerEngine({ ...base, active: false, isConnected: true }), false);
+  assert.equal(shouldAutoProbeDockerEngine({ ...base, active: true, isConnected: false }), false);
 });

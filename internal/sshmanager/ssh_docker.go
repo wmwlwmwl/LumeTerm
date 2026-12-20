@@ -1032,6 +1032,18 @@ func composePathExpr(value string) (string, error) {
 	}
 }
 
+// composeAdjacentFilePath 取 Compose 文件同目录相邻文件（如 .env）的原始路径。
+// 不能用 path.Dir 先生成目录：path.Dir 会词法清理 "link/.."，而 Compose 文件本身
+// 保留原始路径交给远端按符号链接语义解析，两者会落到不同目录。这里只去掉最后的
+// 文件名段，其余原样交给 composePathExpr。
+func composeAdjacentFilePath(filePath string, name string) string {
+	trimmed := strings.TrimSpace(filePath)
+	if slash := strings.LastIndex(trimmed, "/"); slash >= 0 {
+		return trimmed[:slash] + "/" + name
+	}
+	return name
+}
+
 // composeDirExpr 取参数里的项目目录；缺省回落到托管目录。
 func composeDirExpr(params map[string]interface{}, name string) (string, error) {
 	dir := dockerParamString(params, "dir")
@@ -1102,7 +1114,7 @@ func (m *SSHManager) ReadDockerCompose(sessionID string, filePath string) (map[s
 	if err != nil {
 		return dockerFailure(err), nil
 	}
-	envExpr, err := composePathExpr(path.Dir(cleaned) + "/.env")
+	envExpr, err := composePathExpr(composeAdjacentFilePath(cleaned, ".env"))
 	if err != nil {
 		return dockerFailure(err), nil
 	}
@@ -1248,16 +1260,6 @@ func (m *SSHManager) DockerOperation(sessionID string, action string, params map
 	return dockerFailure(fmt.Errorf("不支持的操作: %s", action)), nil
 }
 
-func (m *SSHManager) runDockerAction(sessionID string, args []string, timeout time.Duration) map[string]interface{} {
-	output, err := m.runDocker(sessionID, args, timeout)
-	if err != nil {
-		return dockerResult(false, dockerErrorCode(output, err), dockerErrorMessage(output, err), isChannelOpenUnavailableError(err))
-	}
-	result := dockerResult(true, "", "", false)
-	result["output"] = strings.TrimSpace(output)
-	return result
-}
-
 // dockerImagePruneArgs 返回镜像清理参数。默认只清理无标签的悬空镜像；
 // all 为 true 时使用 -a，会同时清理未被任何容器使用的带标签镜像。
 func dockerImagePruneArgs(all bool) []string {
@@ -1290,6 +1292,10 @@ func (m *SSHManager) dockerImagePrune(sessionID string, engine containerEngine, 
 
 // podmanUnusedImagePrune 逐个删除未被容器使用的镜像。
 // 不使用 `podman image prune --all`，避免 Podman 5.3+ 的 CleanCacheMount 副作用。
+// 已知并发限制：Podman CLI 没有“摘掉快照标签 + 确认镜像已无标签 + 按 ID 删除”的
+// 原子操作。untag 成功后、image rm 开始前，如果其它进程恰好只给该镜像新增了一个
+// 标签，不带 --force 的 rm 仍会把这个新标签连同镜像一起删除。窗口只存在于并发
+// 修改同一镜像时，是缺少条件删除原语的固有限制（见 docs/PODMAN.md）。
 func (m *SSHManager) podmanUnusedImagePrune(sessionID string, engine containerEngine) map[string]interface{} {
 	output, err := m.runDockerWithEngine(sessionID, engine, []string{"image", "ls", "--format", "json"}, dockerListTimeout)
 	if err != nil {
@@ -1384,6 +1390,12 @@ func (m *SSHManager) podmanImageExists(sessionID string, engine containerEngine,
 	return false, err
 }
 
+// restorePodmanImageTags 在清理失败后把仍缺失的快照标签补回目标镜像。
+// 已知并发限制：Podman CLI 没有“仅当引用不存在时才打标签”的条件写原语，
+// 下面的 image inspect → podman tag 之间仍有极窄窗口：若其它进程恰好在这期间
+// 新建同名引用，podman tag 会把它重指回本镜像。inspect 只用于区分“引用确定不存在”
+// 与“检查失败”，不能当作原子冲突保护；打标签后再检查也无法撤销已发生的覆盖。
+// 该路径只在清理失败后的恢复阶段触发，不删除镜像数据（见 docs/PODMAN.md）。
 func (m *SSHManager) restorePodmanImageTags(sessionID string, engine containerEngine, removal podmanImageRemoval) error {
 	refs := podmanImageTagRefs(removal.ID, removal.Refs)
 	if len(refs) == 0 {
@@ -2095,8 +2107,9 @@ func (m *SSHManager) podmanVolumePrune(sessionID string, engine containerEngine)
 	for _, name := range podmanAnonymousVolumeNames(items) {
 		rmOutput, rmErr := m.runDockerShell(sessionID, podmanAnonymousVolumeRemoveCommand(engine, name), dockerPruneTimeout)
 		if rmErr != nil {
-			message := strings.ToLower(rmOutput + " " + rmErr.Error())
-			if strings.Contains(rmOutput, podmanVolumeNotAnonymousMarker) ||
+			rawMessage := rmOutput + " " + rmErr.Error()
+			message := strings.ToLower(rawMessage)
+			if strings.Contains(rawMessage, podmanVolumeNotAnonymousMarker) ||
 				strings.Contains(message, "in use") || strings.Contains(message, "being used") ||
 				strings.Contains(message, "no such volume") || strings.Contains(message, "volume not found") {
 				// 列表后卷被并发挂载/删除/改名重建：按 prune 语义跳过，继续清理其它匿名卷。
@@ -2123,12 +2136,17 @@ const podmanVolumeNotAnonymousMarker = "__LUMETERM_VOLUME_NOT_ANONYMOUS__"
 
 // podmanAnonymousVolumeRemoveCommand 生成“核对匿名属性并删除”的单条远端命令，
 // 核对与 rm 之间没有跨命令的并发窗口。
+// inspect 的退出码必须保留：只有明确确认为匿名卷（输出 true）才删除；明确输出
+// false（已被同名命名卷替换）才输出可跳过标记；inspect 失败时原样退出并透传
+// stderr，由调用方区分“卷已不存在”（跳过）与权限、存储、连接等错误（上报失败）。
 func podmanAnonymousVolumeRemoveCommand(engine containerEngine, name string) string {
 	inspect := buildContainerEngineCommand(engine.binaryName(), []string{"volume", "inspect", "--format", "{{.Anonymous}}", name})
 	remove := buildContainerEngineCommand(engine.binaryName(), []string{"volume", "rm", name})
-	return "anon=$(" + inspect + " 2>/dev/null); " +
-		"if [ \"$anon\" != \"true\" ]; then echo " + podmanVolumeNotAnonymousMarker + " >&2; exit 1; fi; " +
-		remove
+	return "inspect_out=$(" + inspect + "); inspect_rc=$?; " +
+		"if [ $inspect_rc -ne 0 ]; then exit $inspect_rc; fi; " +
+		"if [ \"$inspect_out\" = \"true\" ]; then " + remove + "; exit $?; fi; " +
+		"if [ \"$inspect_out\" = \"false\" ]; then printf '%s\\n' " + podmanVolumeNotAnonymousMarker + "; exit 1; fi; " +
+		"printf '%s\\n' \"volume inspect returned unexpected result: $inspect_out\" >&2; exit 1"
 }
 
 type dockerFileGuard struct {
@@ -2650,10 +2668,6 @@ func dockerParamStringList(params map[string]interface{}, key string) []string {
 	return items
 }
 
-func composeShellCommand(dirExpr string, name string, action string, extra string, fileFlags string) string {
-	return composeShellCommandForEngine(containerEngine{Kind: containerEngineDocker, ComposeKind: containerComposeDocker}, dirExpr, name, action, extra, fileFlags)
-}
-
 func composeShellCommandForEngine(engine containerEngine, dirExpr string, name string, action string, extra string, fileFlags string) string {
 	return "cd " + dirExpr + " && LC_ALL=C " + engine.composePrefix() + " -p " + shellQuotePath(name) + fileFlags + " " + action + extra
 }
@@ -2790,17 +2804,24 @@ func (m *SSHManager) dockerComposeRemove(sessionID string, engine containerEngin
 	if err != nil {
 		return dockerFailure(err)
 	}
-	records, _ := m.readDockerComposeProjectRecords(sessionID)
+	// 删除重试要能识别“目录/配置已被上次删除移除、只剩记录没删掉”的残留记录：
+	// readDockerComposeProjectRecords 会过滤掉这类记录，所以这里读取带存在状态的原始记录。
+	states, stateErr := m.readDockerComposeProjectRecordStates(sessionID)
+	if stateErr != nil {
+		return dockerResult(false, dockerErrorCode("", stateErr), "读取自定义项目记录失败，已取消删除: "+stateErr.Error(), isChannelOpenUnavailableError(stateErr))
+	}
 	var matchedRecord *dockerComposeProjectRecord
+	var matchedState *dockerComposeProjectRecordState
 	matchedManagedRecord := false
-	for index := range records {
-		if dockerComposeRecordMatches(records[index], name, dir) {
-			matchedRecord = &records[index]
+	for index := range states {
+		if dockerComposeRecordMatches(states[index].Record, name, dir) {
+			matchedRecord = &states[index].Record
+			matchedState = &states[index]
 			// 必须与当前会话托管根的物理路径整路径比较：路径后缀匹配会把
 			// /srv/archive/.lumeterm/docker/compose/demo 这类自定义目录误判成
 			// 托管项目，删除时把整个目录连同用户其他数据移入回收站。
 			if root, rootOk := m.managedComposeRoot(sessionID); rootOk {
-				matchedManagedRecord = dockerComposeRecordIsManagedDir(records[index], root)
+				matchedManagedRecord = dockerComposeRecordIsManagedDir(states[index].Record, root)
 			}
 			break
 		}
@@ -2812,7 +2833,19 @@ func (m *SSHManager) dockerComposeRemove(sessionID string, engine containerEngin
 			return dockerFailure(err)
 		}
 	}
-	downOutput, downErr := m.runDockerShell(sessionID, composeShellCommandForEngine(engine, dirExpr, name, "down", "", fileFlags), dockerComposeTimeout)
+	// 自定义项目在上次删除中已删掉配置文件、只剩记录清理失败时，没有可停止的
+	// 资源，也没有配置文件可再执行 down，直接进入记录清理分支。
+	skipDown := matchedState != nil && !matchedManagedRecord && !matchedState.FileExists
+	var downOutput string
+	var downErr error
+	if !skipDown {
+		// 目录已经不在原位置时（例如上次已把托管目录移入回收站，只是记录清理失败），
+		// `cd` 失败会让每次重试都停在 down 失败分支，永远到不了残留记录清理。
+		// 这里只在目录确实不存在时跳过 down；正常的 down 失败仍保留项目文件并报错。
+		downScript := "if [ ! -e " + dirExpr + " ] && [ ! -L " + dirExpr + " ]; then printf '%s' '" + dockerComposeTrashDirGoneMarker + "'; exit 0; fi; " +
+			composeShellCommandForEngine(engine, dirExpr, name, "down", "", fileFlags)
+		downOutput, downErr = m.runDockerShell(sessionID, downScript, dockerComposeTimeout)
+	}
 	if matchedRecord == nil && !isManagedComposeDir(dir) {
 		if downErr != nil {
 			return dockerResult(false, dockerErrorCode(downOutput, downErr), dockerErrorMessage(downOutput, downErr), isChannelOpenUnavailableError(downErr))
@@ -2837,7 +2870,14 @@ func (m *SSHManager) dockerComposeRemove(sessionID string, engine containerEngin
 			return dockerResult(false, "", "已停止项目并删除 compose 配置，但项目记录清理失败: "+recordErr.Error()+"；重试删除将只清理残留记录", false)
 		}
 		result := dockerResult(true, "", "", false)
-		result["output"] = "已停止项目并删除 compose 配置，目录内其他文件保留"
+		switch {
+		case matchedState != nil && !matchedState.DirExists:
+			result["output"] = "项目目录已不在原位置，已清理残留项目记录"
+		case matchedState != nil && !matchedState.FileExists:
+			result["output"] = "项目配置已不存在，已清理残留项目记录"
+		default:
+			result["output"] = "已停止项目并删除 compose 配置，目录内其他文件保留"
+		}
 		return result
 	}
 	// 默认托管目录：移动到回收站而不是 rm -rf，避免连带删除相对挂载数据。
