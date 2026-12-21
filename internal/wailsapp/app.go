@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -1307,6 +1308,29 @@ func (a *App) SelectUploadFiles() ([]string, error) {
 	return runtime.OpenMultipleFilesDialog(a.ctx, runtime.OpenDialogOptions{
 		Title: "Select Files to Upload",
 	})
+}
+
+// SelectAIComposerImages 通过系统对话框选择本地图片并返回 data URL。
+// 不走 WebView2 内置文件选择器：其关闭时的焦点恢复会让 Wails 直接退出进程。
+func (a *App) SelectAIComposerImages() ([]string, error) {
+	paths, err := runtime.OpenMultipleFilesDialog(a.ctx, runtime.OpenDialogOptions{
+		Title: "Select Images",
+		Filters: []runtime.FileFilter{
+			{DisplayName: "Images", Pattern: "*.png;*.jpg;*.jpeg;*.gif;*.webp;*.bmp"},
+		},
+	})
+	if err != nil {
+		return nil, err
+	}
+	images := make([]string, 0, len(paths))
+	for _, path := range paths {
+		content, readErr := os.ReadFile(path)
+		if readErr != nil {
+			continue
+		}
+		images = append(images, "data:"+http.DetectContentType(content)+";base64,"+base64.StdEncoding.EncodeToString(content))
+	}
+	return images, nil
 }
 
 func (a *App) SelectUploadDirectory() (string, error) {

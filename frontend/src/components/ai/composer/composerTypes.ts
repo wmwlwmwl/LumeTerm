@@ -114,7 +114,13 @@ export function readFileAsDataUrl(file: File) {
 }
 
 export async function readAndCompressImageFile(file: File) {
-  const originalData = await readFileAsDataUrl(file);
+  return compressImageDataUrl(await readFileAsDataUrl(file));
+}
+
+export async function compressImageDataUrl(originalData: string) {
+  if (!originalData) {
+    return '';
+  }
   try {
     const result = await compressImage(originalData);
     if (result.compressedSize >= result.originalSize) {

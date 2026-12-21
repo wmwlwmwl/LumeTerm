@@ -126,7 +126,6 @@ export default function AIComposer({
     setValue: _setValue,
     textareaRef,
     highlightLayerRef,
-    fileInputRef,
     mentionMenuListRef,
     terminalAssignmentRef,
     collaborationToggleRef,
@@ -172,7 +171,6 @@ export default function AIComposer({
     handleMentionItemSelect,
     handleToggleAssistantCollaboration,
     handleSelectImages,
-    handleImageInputChange,
     handleInsertRemotePathFromClipboard,
     handleRemoveImage,
     handlePaste,
@@ -306,17 +304,6 @@ export default function AIComposer({
         ) : null}
 
         <div className="rounded-[var(--radius-md)] border border-line bg-overlay">
-          <input
-            name="ai-composer-file-input"
-            autoComplete="off"
-            ref={fileInputRef}
-            type="file"
-            accept="image/*"
-            multiple={true}
-            onChange={handleImageInputChange}
-            className="hidden"
-          />
-
           <AIComposerInputZone
             isDraggingOver={isDraggingOver}
             handleDragEnter={handleDragEnter}
