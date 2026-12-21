@@ -1015,3 +1015,85 @@ func TestExecuteCommandInTerminalKeepsTerminalBusyAfterTimeout(t *testing.T) {
 		t.Fatal("第二条命令未在首条命令结束后执行")
 	}
 }
+
+// 手动输入即接管：结束标记永远不来时，用户一旦在终端里操作，就要释放令牌，
+// 否则该终端会永久卡在「无法确认终端已空闲」。
+func TestControlledCommandManualInputReleasesUnconfirmedTerminal(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		manager, stdins := newExecTestManager("t1")
+		session, stdin := manager.sessions["t1"], stdins["t1"]
+		defer manager.Disconnect("t1")
+		session.RemoteHistoryActive, session.PromptReady = true, true
+		control := make(chan aitypes.ToolExecutionAction, 1)
+		first := make(chan execTestCallResult, 1)
+		go func() {
+			result, action, err := manager.ExecuteCommandInTerminalControlled("t1", "ping -c 100 example.com", "", false, "", "cmd", 5*time.Minute, control, nil, nil, nil, func(string) {
+				control <- aitypes.ToolExecutionActionContinue
+			})
+			first <- execTestCallResult{result: result, action: action, err: err}
+		}()
+		_ = extractExecTestEndMarker(t, waitForExecTestWrite(t, stdin.writes))
+		manager.emitSessionOutput("t1", session, []byte("PING example.com\n"))
+		if got := <-first; got.err != nil || got.action != aitypes.ToolExecutionActionContinue {
+			t.Fatalf("首条命令未转入后台: %+v", got)
+		}
+
+		manager.WriteBytes("t1", []byte("\r"))
+		if data := waitForExecTestWrite(t, stdin.writes); data != "\r" {
+			t.Fatalf("手动输入应写入终端，实际 %q", data)
+		}
+		time.Sleep(interactiveIdlePollInterval * 2)
+		synctest.Wait()
+
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		_, release, _, _, err := manager.acquireTerminalExecGate(ctx, "t1", nil, nil, nil)
+		if err != nil {
+			t.Fatalf("手动接管后应释放终端: %v", err)
+		}
+		release()
+	})
+}
+
+// 用户主动终止后结束标记可能随 Ctrl+C 丢失：shell 打出新提示符即证明前台命令已结束，
+// 必须释放令牌，不能要求用户重连。
+func TestControlledCommandTerminationReleasesWhenPromptReturns(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		manager, stdins := newExecTestManager("t1")
+		session, stdin := manager.sessions["t1"], stdins["t1"]
+		defer manager.Disconnect("t1")
+		session.RemoteHistoryActive, session.PromptReady = true, true
+		control := make(chan aitypes.ToolExecutionAction, 1)
+		first := make(chan execTestCallResult, 1)
+		go func() {
+			result, action, err := manager.ExecuteCommandInTerminalControlled("t1", "ping -c 100 example.com", "", false, "", "cmd", 5*time.Minute, control, nil, nil, nil, nil)
+			first <- execTestCallResult{result: result, action: action, err: err}
+		}()
+		_ = extractExecTestEndMarker(t, waitForExecTestWrite(t, stdin.writes))
+		manager.emitSessionOutput("t1", session, []byte("PING example.com\n"))
+		control <- aitypes.ToolExecutionActionTerminate
+		if data := waitForExecTestWrite(t, stdin.writes); data != "\x03" {
+			t.Fatalf("终止应写入 Ctrl+C，实际写入 %q", data)
+		}
+		time.Sleep(4 * time.Second)
+		synctest.Wait()
+		if got := <-first; got.action != aitypes.ToolExecutionActionTerminateUnconfirmed {
+			t.Fatalf("终止未确认时应收尾为 TerminateUnconfirmed: %+v", got)
+		}
+
+		// 结束标记不会再出现，只有 shell 回到提示符
+		manager.mu.Lock()
+		session.PromptReady = true
+		manager.mu.Unlock()
+		time.Sleep(interactiveIdlePollInterval * 2)
+		synctest.Wait()
+
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		_, release, _, _, err := manager.acquireTerminalExecGate(ctx, "t1", nil, nil, nil)
+		if err != nil {
+			t.Fatalf("提示符回归后应释放终端: %v", err)
+		}
+		release()
+	})
+}

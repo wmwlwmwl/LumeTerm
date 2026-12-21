@@ -327,6 +327,19 @@ export function useTerminalSession(deps: {
       },
     });
     term.open(containerRef.current);
+    // xterm 6 的 DOM 渲染器在选区清空时不会同步自己的 _selectionRenderModel：应用侧
+    // clearSelection 之后一旦再 resize（展开/收起 AI 面板会触发 fit），渲染器会拿这份
+    // 过期模型把旧选区重新画出来，而选区服务里已经没有内容，表现为「高亮还在但复制 /
+    // 添加到 AI 助手全变灰」。这里让应用侧清选区时同步清掉渲染器的选区模型。
+    // ponytail: 直接改渲染器内部字段（App 已固定 @xterm/xterm 6.0.0），升级 xterm 时需复核该字段名。
+    const clearSelectionOriginal = term.clearSelection.bind(term);
+    term.clearSelection = () => {
+      clearSelectionOriginal();
+      const rendererSelectionModel = (term as unknown as {
+        _core?: { _renderService?: { _renderer?: { value?: { _selectionRenderModel?: { clear?: () => void } } } } };
+      })._core?._renderService?._renderer?.value?._selectionRenderModel;
+      rendererSelectionModel?.clear?.();
+    };
     // 备用屏（tmux/vim/less 等）的滚轮处理，与 Windows Terminal 对齐：
     // 1) 未开鼠标上报时由 xterm 的 alt-scroll 翻译成 ↑/↓ 发给远端（tmux copy-mode
     //    里滚轮即移动光标），不做本地视口滚动，否则会和 tmux 自己的滚动打架；

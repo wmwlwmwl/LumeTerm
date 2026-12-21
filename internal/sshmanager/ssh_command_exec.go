@@ -188,7 +188,9 @@ type terminalExecWriteResult struct {
 }
 
 // 等待期限只控制后续请求的反馈，不是归还执行令牌的依据。
-func (m *SSHManager) watchTerminalExecutionUntilDone(sessionID string, sessionData *SessionData, manualInputSeq uint64, release func(), outputChannel <-chan []byte, cancelTap func(), markerDone <-chan struct{}, pendingWrite <-chan terminalExecWriteResult, commandWritten bool, interrupt func() <-chan terminalExecWriteResult, cancelInterrupt context.CancelFunc, unconfirmedAt time.Time) {
+// userTerminated 表示本次收尾源于用户主动终止：结束标记可能随脚本被 Ctrl+C 打断而永远丢失，
+// 此时允许用「shell 回到提示符」作为命令确实结束的依据，避免终端被永久锁在无法确认状态。
+func (m *SSHManager) watchTerminalExecutionUntilDone(sessionID string, sessionData *SessionData, manualInputSeq uint64, release func(), outputChannel <-chan []byte, cancelTap func(), markerDone <-chan struct{}, pendingWrite <-chan terminalExecWriteResult, commandWritten bool, interrupt func() <-chan terminalExecWriteResult, cancelInterrupt context.CancelFunc, unconfirmedAt time.Time, userTerminated bool) {
 	m.mu.Lock()
 	sessionData.execUnconfirmedAt = unconfirmedAt
 	m.mu.Unlock()
@@ -204,13 +206,19 @@ func (m *SSHManager) watchTerminalExecutionUntilDone(sessionID string, sessionDa
 		ticker := time.NewTicker(interactiveIdlePollInterval)
 		defer ticker.Stop()
 		completed := false
+		abandoned := false
 		for {
 			if terminalEndMarkerSeen(markerDone) {
 				completed, markerDone = true, nil
 				cancelInterrupt()
 			}
+			if abandoned && interrupt != nil {
+				// 终端已被用户接管或已回到提示符：不能再补发 Ctrl+C，否则会打断后续输入。
+				cancelInterrupt()
+				interrupt = nil
+			}
 			if pendingWrite == nil {
-				if completed || !commandWritten {
+				if completed || abandoned || !commandWritten {
 					break
 				}
 				if interrupt != nil {
@@ -229,9 +237,17 @@ func (m *SSHManager) watchTerminalExecutionUntilDone(sessionID string, sessionDa
 			case <-ticker.C:
 				m.mu.RLock()
 				current := m.sessions[sessionID]
+				manualSeq := sessionData.manualInputSeq
+				promptReady := sessionData.RemoteHistoryActive && sessionData.PromptReady
 				m.mu.RUnlock()
 				if current != sessionData {
 					return
+				}
+				// 手动输入 = 用户接管终端；主动终止后 shell 已回到提示符 = 前台命令确实结束。
+				// 两种情况都放弃跟踪并释放令牌，否则该终端会永久卡在「无法确认终端已空闲」。
+				if manualSeq != manualInputSeq || (userTerminated && promptReady) {
+					abandoned = true
+					cancelInterrupt()
 				}
 			}
 		}
@@ -537,18 +553,18 @@ acquireLoop:
 	cleanupUnstartedScript = nil
 	commandWritten := false
 	var interrupt func() <-chan terminalExecWriteResult
+	var terminateTimer *time.Timer
+	var terminateDeadline <-chan time.Time
 	handOffExecution := func(unconfirmedAt time.Time) {
 		if pendingWrite != nil || commandWritten {
 			if grace := time.Now().Add(interactiveIdleGraceDuration); unconfirmedAt.Before(grace) {
 				unconfirmedAt = grace
 			}
-			m.watchTerminalExecutionUntilDone(currentSessionID, sessionData, manualInputSeq, releaseExec, outputChannel, cancelTap, terminalMarker.done, pendingWrite, commandWritten, interrupt, cancelInterrupt, unconfirmedAt)
+			m.watchTerminalExecutionUntilDone(currentSessionID, sessionData, manualInputSeq, releaseExec, outputChannel, cancelTap, terminalMarker.done, pendingWrite, commandWritten, interrupt, cancelInterrupt, unconfirmedAt, terminateTimer != nil)
 			releaseExec, cancelTap = nil, nil
 		}
 	}
 
-	var terminateTimer *time.Timer
-	var terminateDeadline <-chan time.Time
 	requestTermination := func() {
 		if terminateTimer == nil {
 			cancelCommandWrite()
