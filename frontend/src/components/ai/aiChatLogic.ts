@@ -71,6 +71,8 @@ export interface AIPanelProps {
   isHomeView?: boolean
   isPanelVisible?: boolean
   isWorkspaceTabActive?: boolean
+  /** 面板内当前选中的工作区标签（忽略面板是否展开），外部内容追加以它为目标 */
+  isActiveTab?: boolean
   showComposer?: boolean
   initialConversationId?: string
   tabBar?: React.ReactNode

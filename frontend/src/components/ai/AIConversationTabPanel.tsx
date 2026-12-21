@@ -27,7 +27,7 @@ import type { ConversationSummary } from './aiConversationSummary.ts'
 // ============================================================
 // ============================================================
 
-export function AIConversationTabPanel({ width, side, terminalId = 'global', sessionId = '', sessionTerminals = [], workspaceTabId = '', isHomeView = false, isWorkspaceTabActive = true, showComposer = true, initialConversationId = '', tabBar = null, onGoHomeRequested, onOpenConversationRequested, onWorkspaceTabDisplaySettingsChange, onWorkspaceTabStateChange, addToast }: AIPanelProps) {
+export function AIConversationTabPanel({ width, side, terminalId = 'global', sessionId = '', sessionTerminals = [], workspaceTabId = '', isHomeView = false, isWorkspaceTabActive = true, isActiveTab = true, showComposer = true, initialConversationId = '', tabBar = null, onGoHomeRequested, onOpenConversationRequested, onWorkspaceTabDisplaySettingsChange, onWorkspaceTabStateChange, addToast }: AIPanelProps) {
   const { t } = useTranslation()
   const [conversationList, setConversationList] = useState<ConversationSummary[]>([])
   useEffect(() => subscribeAIWorkspaceTabGroups(() => setConversationList((current) => [...current])), [])
@@ -44,7 +44,7 @@ export function AIConversationTabPanel({ width, side, terminalId = 'global', ses
     isAwaitingCommandAction, isAwaitingTerminalAssignment, isQueueBlocked,
     setPanelState, truncateConversationAfterMessage, rebuildAIConversationTokenLedger,
     saveConversationSnapshot,
-  } = useAIPanelCoreState({ terminalId, sessionId, workspaceTabId, initialConversationId, isWorkspaceTabActive, onWorkspaceTabStateChange, setConversationList })
+  } = useAIPanelCoreState({ terminalId, sessionId, workspaceTabId, initialConversationId, isActiveTab, onWorkspaceTabStateChange, setConversationList })
 
   const {
     globalSearchOpen, globalSearchQuery, setGlobalSearchQuery, globalSearchLoading,
