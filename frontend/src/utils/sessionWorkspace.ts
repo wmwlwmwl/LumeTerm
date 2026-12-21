@@ -70,6 +70,69 @@ export function finishSessionConnect(sessions: SessionLike[], sessionId: string,
   return sessions.map((s) => s === session ? next[0] : s);
 }
 
+/**
+ * 重连时作为根终端的标签页：终端列表里 id 等于会话 id 的那个；根标签页已被关闭或自己
+ * 结束时，由第一个标签页顶替——它会改用根 id（见 resolveRootTakeoverTerminalId）。
+ */
+export function resolveRestoreRootTerminal(
+  terminals: Array<{ id?: string; label?: string }> | null | undefined,
+  sessionId: string,
+  fallbackLabel: string,
+): { id: string; label?: string } {
+  if (!terminals || terminals.length === 0) {
+    return { id: sessionId, label: fallbackLabel };
+  }
+  const root = terminals.find((term) => term?.id === sessionId) || terminals[0];
+  if (!root?.id) {
+    return { id: sessionId, label: fallbackLabel };
+  }
+  return { id: root.id, label: root.label };
+}
+
+/**
+ * 重连后顶替根 id 的标签页原来的 id：它选过的容器引擎偏好要从旧 id 转到根 id（没选过
+ * 则沿用根 id 上已有的偏好）。根标签页仍在（或没有标签页可顶替）时返回空串。
+ */
+export function resolveRootTakeoverTerminalId(rootTerminalId: string | undefined, sessionId: string | undefined): string {
+  const root = typeof rootTerminalId === 'string' ? rootTerminalId : '';
+  return root && sessionId && root !== sessionId ? root : '';
+}
+
+/**
+ * 单个终端的通道结束（ssh-disconnected，reason=session_end）后要回收引擎状态的终端 id：
+ * 结束的不是根终端时就回收它。根终端不回收：它的 id 会被之后的重连复用，或者由别的
+ * 标签页顶替（见 resolveRootTakeoverTerminalId），偏好要留着。
+ */
+export function resolveRetiredTerminalIdsOnEnd(endedTerminalIds: string[], parentSessionId: string): string[] {
+  return endedTerminalIds.filter((terminalId) => typeof terminalId === 'string' && terminalId !== '' && terminalId !== parentSessionId);
+}
+
+/** 延迟回收终端的引擎状态时，到点后的决定：回收 / 不动 / 稍后再看。 */
+export type RetiredTerminalAction = 'forget' | 'keep' | 'later';
+
+/**
+ * 终端结束一段时间后，它的引擎偏好要不要回收。不能在结束事件里立刻回收：紧接着发起的
+ * 重连可能还拿着旧的终端列表，按同一个 id 把它重开（restoreSessionTerminals）；整机断线
+ * 时整条连接的断开事件也可能先到，标签页并不会移除。所以到点后按当时的列表与连接状态决定：
+ * - 终端又回到了列表里（被重连重开）：不动；
+ * - 会话正在重连：它可能还会被重开，等连完再看；
+ * - 其余（包括会话已经不在）：回收。会话不在时尤其要回收——关闭整条连接的名单里只有
+ *   仍登记着的终端，这个早已结束的终端不在其中，没有别的路径会回收它。万一这个 id 已经
+ *   被别的会话重建，后端的回收带登记检查，会自动跳过。
+ */
+export function resolveRetiredTerminalAction(
+  session: { id?: string; status?: unknown; terminals?: Array<{ id?: string }> } | null | undefined,
+  terminalId: string,
+): RetiredTerminalAction {
+  if (session?.terminals?.some((term) => term?.id === terminalId)) {
+    return 'keep';
+  }
+  if (session?.status === 'connecting') {
+    return 'later';
+  }
+  return 'forget';
+}
+
 /** 会话级后端接口（监控/进程/网络/端口转发/Git）可接受的最小会话形状 */
 interface LiveTerminalSessionLike {
   id?: string;

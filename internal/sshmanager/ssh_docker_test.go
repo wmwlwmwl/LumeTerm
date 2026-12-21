@@ -225,6 +225,58 @@ func TestBuildDockerComposeItemsSameNameExternal(t *testing.T) {
 	}
 }
 
+func TestDockerComposeConfigFilesWithCommaDirectory(t *testing.T) {
+	// 目录名本身含逗号：项目记录提供准确目录，状态里的 ConfigFiles 不能被逗号拆错。
+	if got := dockerComposeConfigFileListInDir("/srv/a,b/docker-compose.yml", "/srv/a,b"); !reflect.DeepEqual(got, []string{"/srv/a,b/docker-compose.yml"}) {
+		t.Fatalf("single config file with comma dir = %#v", got)
+	}
+	multi := dockerComposeConfigFileListInDir("/srv/a,b/compose.yaml,/srv/a,b/override.yaml", "/srv/a,b")
+	if !reflect.DeepEqual(multi, []string{"/srv/a,b/compose.yaml", "/srv/a,b/override.yaml"}) {
+		t.Fatalf("multi config files with comma dir = %#v", multi)
+	}
+	commaName := dockerComposeConfigFileListInDir("/srv/a,b/my,file.yaml,/srv/a,b/override.yaml", "/srv/a,b")
+	if !reflect.DeepEqual(commaName, []string{"/srv/a,b/my,file.yaml", "/srv/a,b/override.yaml"}) {
+		t.Fatalf("comma in file name and dir = %#v", commaName)
+	}
+	if !dockerComposeConfigFilesInDir("/srv/a,b/docker-compose.yml", "/srv/a,b") {
+		t.Fatal("comma directory config must match its record dir")
+	}
+	if dockerComposeConfigFilesInDir("/srv/a,b/docker-compose.yml", "/srv/a") {
+		t.Fatal("plain prefix dir must not match a sibling directory containing a comma")
+	}
+	if dockerComposeConfigFilesInDir("/srv/a/../b/compose.yaml", "/srv/a") {
+		t.Fatal("parent traversal must not count as inside the record dir")
+	}
+
+	items := []map[string]interface{}{
+		{"Name": "demo", "Path": "/srv/a", "Managed": false, "Status": "running(1)", "ConfigFiles": "/srv/a,b/docker-compose.yml"},
+	}
+	status := indexComposeStatus([]map[string]interface{}{
+		{"Name": "demo", "Status": "running(1)", "ConfigFiles": "/srv/a,b/docker-compose.yml"},
+	})
+	records := []dockerComposeProjectRecord{{Name: "demo", Dir: "/srv/a,b", FileName: "docker-compose.yml"}}
+	merged := applyDockerComposeProjectRecords(items, records, status, "/home/alice/.lumeterm/docker/compose")
+	if len(merged) != 1 {
+		t.Fatalf("comma dir project must merge into one item, got %#v", merged)
+	}
+	row := merged[0]
+	if row["Path"] != "/srv/a,b" || row["Managed"] != true || row["Status"] != "running(1)" || row["ConfigFiles"] != "/srv/a,b/docker-compose.yml" {
+		t.Fatalf("unexpected merged comma dir item: %#v", row)
+	}
+	if list, ok := row["ConfigFileList"].([]string); !ok || len(list) != 1 || list[0] != "/srv/a,b/docker-compose.yml" {
+		t.Fatalf("ConfigFileList must preserve the comma path: %#v", row["ConfigFileList"])
+	}
+
+	// 没有项目记录时只能沿用 Compose 输出按逗号拆分；这里只确认该回退不会 panic/丢字段。
+	built := buildDockerComposeItems("", status)
+	if len(built) != 1 {
+		t.Fatalf("unexpected external items: %#v", built)
+	}
+	if list, ok := built[0]["ConfigFileList"].([]string); !ok || len(list) != 2 || list[0] != "/srv/a" || list[1] != "b/docker-compose.yml" {
+		t.Fatalf("legacy external ConfigFileList fallback unexpected: %#v", built[0]["ConfigFileList"])
+	}
+}
+
 func TestIsManagedComposeDir(t *testing.T) {
 	managed := []string{
 		"$HOME/.lumeterm/docker/compose/blog",
@@ -389,6 +441,120 @@ func TestComposeAdjacentFilePathPreservesRawDirectory(t *testing.T) {
 	if err != nil || envExpr != "'/srv/app/.env'" {
 		t.Fatalf("normal env path expr = %q, %v", envExpr, err)
 	}
+	// 保存时用同一规则取原始目录段，临时文件与 .env 才会落在目标文件真正所在的目录。
+	rawDirs := map[string]string{
+		"/srv/app/link/../compose.yaml": "/srv/app/link/..",
+		"/srv/app/compose.yaml":         "/srv/app",
+		"/compose.yaml":                 "/",
+		"~/stacks/compose.yaml":         "~/stacks",
+		"compose.yaml":                  "",
+	}
+	for input, want := range rawDirs {
+		if got := composeRawDirPath(input); got != want {
+			t.Fatalf("composeRawDirPath(%q) = %q, want %q", input, got, want)
+		}
+	}
+}
+
+// 保存必须写回编辑器实际读取的那组文件：配置路径带 link/.. 段时，列表给出的 dir 是
+// 词法清理后的目录，按 dir/fileName 写入会落到另一个文件，也对不上同目录的 .env。
+// configPath 与 dir/fileName 对不上时必须忽略，不能把写入范围扩大到别处。
+func TestDockerComposeSaveFollowsEditorConfigPath(t *testing.T) {
+	engine := containerEngine{Kind: containerEngineDocker, ComposeKind: containerComposeDocker}
+	save := func(t *testing.T, extra map[string]interface{}) string {
+		manager, recorder := newPodmanPruneTestManager(t, func(command string) scriptedSSHReply {
+			if strings.Contains(command, "mktemp") {
+				return scriptedSSHReply{stdout: "/opt/releases/.lumeterm.tmp.1"}
+			}
+			return scriptedSSHReply{}
+		})
+		params := map[string]interface{}{
+			"name": "ext", "dir": "/srv/app", "fileName": "compose.yaml",
+			"content": "services: {}\n", "envContent": "A=1\n", "writeEnv": true, "keepExternal": true,
+			"originalContent": "services: {}\n", "originalEnv": "A=1\n", "originalEnvExists": true,
+		}
+		for key, value := range extra {
+			params[key] = value
+		}
+		result := manager.dockerComposeSave("session-prune", engine, params)
+		if success, _ := result["success"].(bool); !success {
+			t.Fatalf("save should succeed: %#v", result)
+		}
+		return strings.Join(recorder.all(), "\n")
+	}
+
+	commands := save(t, map[string]interface{}{"configPath": "/srv/app/link/../compose.yaml"})
+	// 目标表达式必须与 ReadDockerCompose 读取时使用的完全相同，读写才落在同一组文件。
+	for _, needle := range []string{
+		`hash_file '/srv/app/link/../compose.yaml'`,
+		`hash_file '/srv/app/link/../.env'`,
+		`mktemp '/srv/app/link/..'/.lumeterm-compose.XXXXXX`,
+		`mktemp '/srv/app/link/..'/.lumeterm-env.XXXXXX`,
+	} {
+		if !strings.Contains(commands, needle) {
+			t.Fatalf("save must target the files the editor read, missing %q in:\n%s", needle, commands)
+		}
+	}
+	for _, forbidden := range []string{`'/srv/app'/compose.yaml`, `'/srv/app'/compose.yaml'`, `'/srv/app/.env'`, `'/srv/app'/.env`} {
+		if strings.Contains(commands, forbidden) {
+			t.Fatalf("save must not fall back to the lexically cleaned directory, found %q", forbidden)
+		}
+	}
+
+	cases := map[string]map[string]interface{}{
+		"without configPath":                nil,
+		"configPath in another directory":   {"configPath": "/etc/other/compose.yaml"},
+		"configPath with another file name": {"configPath": "/srv/app/override.yaml"},
+	}
+	for name, extra := range cases {
+		commands := save(t, extra)
+		if !strings.Contains(commands, `hash_file '/srv/app'/compose.yaml`) || !strings.Contains(commands, `hash_file '/srv/app'/.env`) {
+			t.Fatalf("%s: save should keep writing dir/fileName:\n%s", name, commands)
+		}
+		if strings.Contains(commands, "link/..") {
+			t.Fatalf("%s: an unrelated configPath must not redirect the write", name)
+		}
+	}
+
+	// dir 为空时回落到默认托管目录，configPath 不得把写入重定向到别的目录。
+	commands = save(t, map[string]interface{}{"configPath": "/srv/app/compose.yaml", "dir": ""})
+	if !strings.Contains(commands, `hash_file "$HOME/.lumeterm/docker/compose/ext"/compose.yaml`) || strings.Contains(commands, "/srv/app") {
+		t.Fatalf("configPath must be ignored when dir is empty:\n%s", commands)
+	}
+
+	// .env 写入失败会触发回滚：还原文件也必须写回编辑器实际读取的那个文件与目录，
+	// 否则 YAML 的新内容留在原处，回滚却写到词法清理后的另一个文件。
+	manager, recorder := newPodmanPruneTestManager(t, func(command string) scriptedSSHReply {
+		switch {
+		case strings.Contains(command, "mktemp"):
+			return scriptedSSHReply{stdout: "/opt/releases/.lumeterm.tmp.1"}
+		case strings.Contains(command, "/.env'") && strings.Contains(command, "mv"):
+			return scriptedSSHReply{stderr: "mv: cannot move: Permission denied\n", status: 1}
+		default:
+			return scriptedSSHReply{}
+		}
+	})
+	result := manager.dockerComposeSave("session-prune", engine, map[string]interface{}{
+		"name": "ext", "dir": "/srv/app", "fileName": "compose.yaml", "configPath": "/srv/app/link/../compose.yaml",
+		"content": "services: {}\n  web:\n    image: nginx\n", "envContent": "A=1\n", "writeEnv": true, "keepExternal": true,
+		"originalContent": "services: {}\n", "originalEnv": "A=1\n", "originalEnvExists": true,
+	})
+	if success, _ := result["success"].(bool); success || !strings.Contains(toDockerString(result["message"]), "已回滚 compose 文件") {
+		t.Fatalf("a failed .env write must roll the compose file back: %#v", result)
+	}
+	commands = strings.Join(recorder.all(), "\n")
+	if !strings.Contains(commands, `mktemp '/srv/app/link/..'/.lumeterm-compose-restore.XXXXXX`) {
+		t.Fatalf("the restore file must be created next to the file the editor read:\n%s", commands)
+	}
+	// 写入前的版本校验与回滚前的版本校验各哈希一次目标文件。
+	if got := strings.Count(commands, `hash_file '/srv/app/link/../compose.yaml'`); got != 2 {
+		t.Fatalf("rollback must hash the editor's file, found %d hash_file calls:\n%s", got, commands)
+	}
+	for _, forbidden := range []string{`'/srv/app'/compose.yaml`, `'/srv/app'/.lumeterm-compose-restore`, `'/srv/app'/.env`} {
+		if strings.Contains(commands, forbidden) {
+			t.Fatalf("save and rollback must not touch the lexically cleaned directory, found %q:\n%s", forbidden, commands)
+		}
+	}
 }
 
 func TestReadDockerComposeReadsEnvFromSameRawDirectory(t *testing.T) {
@@ -440,6 +606,10 @@ func TestComposeFileFlags(t *testing.T) {
 	flags, err = composeFileFlags(map[string]interface{}{"configFiles": []interface{}{"/srv/app/custom.yml", " /srv/app/extra.yml "}})
 	if err != nil || flags != " -f '/srv/app/custom.yml' -f '/srv/app/extra.yml'" {
 		t.Fatalf("composeFileFlags array multi = %q, %v", flags, err)
+	}
+	flags, err = composeFileFlags(map[string]interface{}{"configFiles": []string{"/srv/a,b/docker-compose.yml"}})
+	if err != nil || flags != " -f '/srv/a,b/docker-compose.yml'" {
+		t.Fatalf("composeFileFlags string slice = %q, %v", flags, err)
 	}
 }
 

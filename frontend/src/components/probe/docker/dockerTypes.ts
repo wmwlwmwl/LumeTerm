@@ -117,6 +117,8 @@ export interface DockerComposeRow {
   Path?: string;
   Status?: string;
   ConfigFiles?: string;
+  // 后端给出的无歧义配置文件列表：目录名/文件名本身可能含逗号，不能再拆分字符串。
+  ConfigFileList?: string[];
   CreatedAt?: number;
   Managed?: boolean;
 }
@@ -289,14 +291,6 @@ export function dockerNetworkGateway(row: DockerNetworkRow): string {
 
 export function dockerComposeDir(row: DockerComposeRow): string {
   return String(row.Path || '').replace(/\/+$/, '');
-}
-
-// 项目真正的 compose 文件：优先使用 docker compose ls 报告的 ConfigFiles。
-export function dockerComposeConfigFile(row: DockerComposeRow): string {
-  const first = String(row.ConfigFiles || '').split(',').map((item) => item.trim()).find(Boolean);
-  if (first) return first;
-  const dir = dockerComposeDir(row);
-  return dir ? `${dir}/docker-compose.yml` : '';
 }
 
 // 托管项目由本应用创建，可安全删除目录；外部项目只停止不删文件。

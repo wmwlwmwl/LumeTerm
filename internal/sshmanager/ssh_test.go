@@ -660,6 +660,14 @@ func TestAuthFailedIsIdentifiableSentinel(t *testing.T) {
 // 让 initSFTPClient 快速失败（测试只关心终端通道计数）。
 func newCycleTestServer(t *testing.T, onCommandProbe func()) (host string, port int, hostKeyLine string, cleanup func()) {
 	t.Helper()
+	return newCycleTestServerWithPolicy(t, onCommandProbe, false)
+}
+
+// newCycleTestServerWithPolicy 的 rejectExtraShells 为 true 时，每条连接只接受第一个
+// shell 请求（根终端），其后的 shell 请求一律回失败，用来制造“重开子终端失败”；
+// exec 探测不受影响（连接建立后在根终端之后仍会用 exec 探测命令通道）。
+func newCycleTestServerWithPolicy(t *testing.T, onCommandProbe func(), rejectExtraShells bool) (host string, port int, hostKeyLine string, cleanup func()) {
+	t.Helper()
 	_, privateKey, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -693,6 +701,9 @@ func newCycleTestServer(t *testing.T, onCommandProbe func()) (host string, port 
 				}
 				defer server.Close()
 				go func() {
+					// 这条连接上已建立常驻 shell 的数量
+					shells := 0
+					var shellsMu sync.Mutex
 					for newChannel := range channels {
 						if newChannel.ChannelType() != "session" {
 							newChannel.Reject(ssh.UnknownChannelType, "测试服务不支持通道")
@@ -721,6 +732,17 @@ func newCycleTestServer(t *testing.T, onCommandProbe func()) (host string, port 
 									_, _ = channel.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{0}))
 									return
 								case "shell":
+									shellsMu.Lock()
+									reject := rejectExtraShells && shells > 0
+									if !reject {
+										shells++
+									}
+									shellsMu.Unlock()
+									if reject {
+										// 模拟服务器拒绝再开终端：回失败并关闭通道。
+										_ = request.Reply(false, nil)
+										return
+									}
 									// shell 常驻：回复 true，保持通道打开
 									_ = request.Reply(true, nil)
 								default:

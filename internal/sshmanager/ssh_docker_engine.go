@@ -391,10 +391,18 @@ type containerEngineRegistry struct {
 	prefs  map[string]string
 	cache  map[string]containerEngine
 	epochs map[string]uint64
+	// epochSeq 是全局单调递增的世代计数，发出的世代令牌（≥1）在进程内不会重复。
+	epochSeq uint64
 }
 
-// epoch 在连接断开/彻底遗忘或手动提交新选择时递增。探测在锁外执行，仅比较
-// preference 不足以阻止旧连接或旧探测的在途结果写回缓存，因此缓存提交也必须校验 epoch。
+// 世代（epoch）用于丢弃过期的探测结果：探测在锁外执行，仅比较 preference 不足以
+// 阻止旧连接或旧探测的在途结果写回缓存，缓存提交必须同时校验读取时拿到的世代。
+//
+// 令牌取自全局计数，而不是每个会话各自从 0 累加，因此条目可以直接删除来表达“此前
+// 发出的令牌全部作废”：删除后读取到 0，而任何在途探测持有的令牌都 ≥1，不可能重新
+// 匹配（把计数复位到 0 做不到这一点）。条目只在首次读取时签发，断开或永久关闭时
+// 删除；签发之前会先在同一把锁内确认会话仍然登记（见 engineStateWithEpoch），所以
+// 从未解析过引擎或已经关闭的会话都不会留下记录，注册表不会随终端数量累积。
 func (r *containerEngineRegistry) epochLocked(sessionID string) uint64 {
 	if r.epochs == nil {
 		return 0
@@ -402,34 +410,51 @@ func (r *containerEngineRegistry) epochLocked(sessionID string) uint64 {
 	return r.epochs[sessionID]
 }
 
-func (r *containerEngineRegistry) bumpEpochLocked(sessionID string) {
+// issueEpochLocked 为会话签发一个全新的世代令牌，此前发出的令牌全部作废。
+func (r *containerEngineRegistry) issueEpochLocked(sessionID string) uint64 {
 	if r.epochs == nil {
 		r.epochs = make(map[string]uint64)
 	}
-	r.epochs[sessionID]++
+	r.epochSeq++
+	r.epochs[sessionID] = r.epochSeq
+	return r.epochSeq
 }
 
+// stateWithEpoch 返回偏好、缓存与当前世代令牌；尚未签发过令牌的会话在此签发。
+// 只有随后可能写回缓存的探测流程应该调用它。
 func (r *containerEngineRegistry) stateWithEpoch(sessionID string) (string, containerEngine, bool, uint64) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	preference, engine, ok := r.stateLocked(sessionID)
+	// 首次读取时签发令牌；之后的读取沿用同一个，直到偏好切换、断开或永久关闭使其作废。
+	epoch := r.epochLocked(sessionID)
+	if epoch == 0 {
+		epoch = r.issueEpochLocked(sessionID)
+	}
+	return preference, engine, ok, epoch
+}
+
+// state 只读取偏好与缓存，不签发世代令牌，不会为已关闭的会话留下记录。
+func (r *containerEngineRegistry) state(sessionID string) (string, containerEngine, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	preference, engine, ok := r.stateLocked(sessionID)
+	return preference, engine, ok
+}
+
+func (r *containerEngineRegistry) stateLocked(sessionID string) (string, containerEngine, bool) {
 	preference := containerEngineAuto
 	if r.prefs != nil {
 		if stored, ok := r.prefs[sessionID]; ok {
 			preference = stored
 		}
 	}
-	epoch := r.epochLocked(sessionID)
 	if r.cache != nil {
 		if engine, ok := r.cache[sessionID]; ok {
-			return preference, engine, true, epoch
+			return preference, engine, true
 		}
 	}
-	return preference, containerEngine{}, false, epoch
-}
-
-func (r *containerEngineRegistry) state(sessionID string) (string, containerEngine, bool) {
-	preference, engine, ok, _ := r.stateWithEpoch(sessionID)
-	return preference, engine, ok
+	return preference, containerEngine{}, false
 }
 
 func (r *containerEngineRegistry) setPreference(sessionID string, preference string) {
@@ -482,10 +507,12 @@ func (r *containerEngineRegistry) commitSelection(sessionID string, preference s
 	}
 	r.prefs[sessionID] = preference
 	r.cache[sessionID] = engine
-	r.bumpEpochLocked(sessionID)
+	r.issueEpochLocked(sessionID)
 	return true
 }
 
+// forget 永久关闭：回收偏好、缓存与世代条目。删除条目即让在途探测的令牌作废，
+// 不必为已关闭的 sessionId 保留递增到更大值的记录。
 func (r *containerEngineRegistry) forget(sessionID string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -495,18 +522,107 @@ func (r *containerEngineRegistry) forget(sessionID string) {
 	if r.cache != nil {
 		delete(r.cache, sessionID)
 	}
-	r.bumpEpochLocked(sessionID)
+	delete(r.epochs, sessionID)
 }
 
 // forgetProbe 只清掉探测缓存，保留用户明确选择的引擎偏好。
-// 用于连接断开：同一 sessionId 重连后仍按原偏好重新探测，而不会回到 auto。
+// 用于可重连的断开：同一 sessionId 重连后仍按原偏好重新探测，而不会回到 auto。
+// 世代条目一并删除：在途探测持有的令牌 ≥1，对不上删除后的 0，同样会作废。
 func (r *containerEngineRegistry) forgetProbe(sessionID string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.cache != nil {
 		delete(r.cache, sessionID)
 	}
-	r.bumpEpochLocked(sessionID)
+	delete(r.epochs, sessionID)
+}
+
+// rename 把 oldID 上明确选择的引擎偏好转到 newID，并回收 oldID 的全部记录。终端以新的
+// id 重开时调用（例如 MCP 重连为子终端生成新 id，或前端重连后把标签页重映射到根 id）：
+// 用户选择的引擎跟着标签页走，不回到 auto，旧 id 也不会留下无人回收的记录。
+//
+// oldID 有明确选择时它取代 newID 上原有的偏好；oldID 没有选择过时保留 newID 的偏好——
+// 标签页顶替根终端时 newID 就是根 id，上面的偏好是根终端自己结束前用户的选择，顶替过来
+// 的标签页沿用它。两个 id 的缓存与世代一并作废，在途探测的结果因此写不回来。
+func (r *containerEngineRegistry) rename(oldID, newID string) {
+	if oldID == newID {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	// 新 id 上恰好已有在途探测时不能与之交错：先让它的令牌失效，再改偏好。
+	delete(r.epochs, newID)
+	if r.cache != nil {
+		delete(r.cache, newID)
+	}
+	transfer, selected := containerEngineAuto, false
+	if r.prefs != nil {
+		if stored, ok := r.prefs[oldID]; ok {
+			transfer, selected = stored, true
+		}
+		delete(r.prefs, oldID)
+	}
+	if r.cache != nil {
+		delete(r.cache, oldID)
+	}
+	delete(r.epochs, oldID)
+	if !selected {
+		return
+	}
+	if r.prefs == nil {
+		r.prefs = make(map[string]string)
+	}
+	r.prefs[newID] = transfer
+}
+
+// transferContainerEnginePreference 把 oldID 上明确选择的引擎偏好转到 newID，并回收 oldID
+// 的引擎记录（见 containerEngineRegistry.rename）。前端重连后把终端重映射到别的 id 时调用
+// （DockerOperation 的 engine.transfer）。
+func (m *SSHManager) transferContainerEnginePreference(oldID, newID string) error {
+	oldID = strings.TrimSpace(oldID)
+	newID = strings.TrimSpace(newID)
+	if oldID == "" || newID == "" {
+		return fmt.Errorf("终端 id 不能为空")
+	}
+	if oldID == newID {
+		return nil
+	}
+	// 与断开/清理路径保持同一把锁和锁顺序（m.mu → containerEngines.mu）：确认旧终端
+	// 已不在登记状态、新终端仍然存活，再把偏好转过去。前端在重连后异步调用本动作，
+	// 迟到的转移可能在目标会话关闭之后才到达，不能给已关闭的 id 重新写入偏好记录；
+	// 旧终端若仍登记着（异常调用或与新重连竞争），也不能把在用会话的状态转走。
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, alive := m.sessions[oldID]; alive {
+		return nil
+	}
+	if _, alive := m.sessions[newID]; !alive {
+		m.containerEngines.forget(oldID)
+		return nil
+	}
+	m.containerEngines.rename(oldID, newID)
+	return nil
+}
+
+// engineStateWithEpoch 确认会话及其 SSH 客户端仍然登记后，返回偏好、缓存与世代令牌
+// （首次读取会签发令牌，见 stateWithEpoch）。随后可能写回缓存的探测都从这里取世代。
+//
+// 校验与签发必须在同一把 m.mu 读锁内完成。世代条目在首次读取时签发，而 m.sessions 的
+// 唯一删除点总是在 m.mu 写锁内连同世代条目一起删除：只要签发时会话仍然登记，条目就一定
+// 随会话一起回收；拆成“先校验、后签发”两步的话，会话恰好在校验之后注销，就会留下无人
+// 回收的条目。探测本身也要用这个客户端，提前失败不改变任何结果。
+func (m *SSHManager) engineStateWithEpoch(sessionID string) (string, containerEngine, bool, uint64, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	session, ok := m.sessions[sessionID]
+	if !ok {
+		return "", containerEngine{}, false, 0, fmt.Errorf("session not found")
+	}
+	if _, ok := m.clients[session.ConnKey]; !ok {
+		return "", containerEngine{}, false, 0, fmt.Errorf("client not found for session")
+	}
+	preference, cached, hasCached, epoch := m.containerEngines.stateWithEpoch(sessionID)
+	return preference, cached, hasCached, epoch, nil
 }
 
 func (m *SSHManager) detectContainerEngine(sessionID string, preference string) (containerEngine, error) {
@@ -553,11 +669,19 @@ func (m *SSHManager) resolveContainerEngine(sessionID string, refresh bool) (con
 // 注册表之间被并发选择改掉的值。
 func (m *SSHManager) resolveContainerEngineWithPreference(sessionID string, refresh bool) (containerEngine, string, error) {
 	for attempt := 0; attempt < 3; attempt++ {
-		preference, cached, ok, epoch := m.containerEngines.stateWithEpoch(sessionID)
-		if !refresh && ok {
-			if cached.ComposeProbed || !cached.Ready || time.Since(cached.DetectedAt) < composeProbeRetryInterval {
+		// 命中新鲜缓存不需要探测，也就不需要世代令牌：用不签发令牌的读取返回，
+		// 会话已经注销也能应答，并且不会为它留下条目。
+		if !refresh {
+			if preference, cached, ok := m.containerEngines.state(sessionID); ok && containerEngineCacheFresh(cached) {
 				return cached, preference, nil
 			}
+		}
+		// 需要探测：确认会话仍然登记之后才读取世代，两步在同一把锁内完成（见 engineStateWithEpoch）。
+		preference, cached, ok, epoch, stateErr := m.engineStateWithEpoch(sessionID)
+		if stateErr != nil {
+			return containerEngine{}, "", stateErr
+		}
+		if !refresh && ok {
 			// Compose 能力重试只补当前引擎的探测，保持已选引擎不变：完整重探测
 			// 可能按最新状态静默换引擎，容器列表会换成另一引擎的结果，而页面
 			// 快照仍是旧引擎，后续操作全被 expectedEngine 校验拦下。引擎切换
@@ -584,9 +708,16 @@ func (m *SSHManager) resolveContainerEngineWithPreference(sessionID string, refr
 		// 探测期间用户切换了偏好或连接已断开：丢弃旧结果，按最新状态重新探测。
 		refresh = true
 	}
-	preference, _, _, _ := m.containerEngines.stateWithEpoch(sessionID)
+	// 连续三次都撞上并发的偏好切换：按最新偏好直接探测，结果不写回缓存，不需要世代令牌。
+	preference, _, _ := m.containerEngines.state(sessionID)
 	engine, err := m.detectContainerEngine(sessionID, preference)
 	return engine, preference, err
+}
+
+// containerEngineCacheFresh 报告缓存的引擎能否直接使用：Compose 能力已有确定结论、
+// 引擎本身不可用，或距上次探测尝试还不到重试间隔。
+func containerEngineCacheFresh(cached containerEngine) bool {
+	return cached.ComposeProbed || !cached.Ready || time.Since(cached.DetectedAt) < composeProbeRetryInterval
 }
 
 func (m *SSHManager) containerEngine(sessionID string) (containerEngine, error) {
@@ -645,7 +776,11 @@ func (m *SSHManager) selectContainerEngine(sessionID string, requested string) m
 	if err != nil {
 		return dockerFailure(err)
 	}
-	_, _, _, epoch := m.containerEngines.stateWithEpoch(sessionID)
+	// 会话已注销时直接失败，不为它签发世代令牌（见 engineStateWithEpoch）。
+	_, _, _, epoch, stateErr := m.engineStateWithEpoch(sessionID)
+	if stateErr != nil {
+		return dockerResult(false, dockerErrorCode("", stateErr), dockerErrorMessage("", stateErr), isChannelOpenUnavailableError(stateErr))
+	}
 	engine, probeErr := m.detectContainerEngine(sessionID, preference)
 	if probeErr != nil {
 		// 探测命令本身失败（例如 SSH 通道异常）时不提交新偏好，避免界面仍显示
@@ -654,7 +789,8 @@ func (m *SSHManager) selectContainerEngine(sessionID string, requested string) m
 		return dockerResult(false, dockerErrorCode("", probeErr), dockerErrorMessage("", probeErr), isChannelOpenUnavailableError(probeErr))
 	}
 	if !m.containerEngines.commitSelection(sessionID, preference, engine, epoch) {
-		return dockerFailure(fmt.Errorf("会话连接已变更，引擎选择未保存，请重试"))
+		// 探测期间发生过断开/重连，或另一次引擎切换先一步提交（它同样会让令牌作废）。
+		return dockerFailure(fmt.Errorf("会话连接已变更，或与另一次引擎切换冲突，本次选择未保存，请重试"))
 	}
 	return containerEngineInfoPayload(preference, engine)
 }

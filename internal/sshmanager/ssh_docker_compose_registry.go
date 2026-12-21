@@ -360,7 +360,7 @@ func applyDockerComposeProjectRecords(items []map[string]interface{}, records []
 		statusMatchesDir := false
 		if status != nil {
 			statusConfig := toDockerString(status["ConfigFiles"])
-			if statusConfig == "" || path.Dir(composeFirstConfigFile(statusConfig)) == strings.TrimRight(record.Dir, "/") {
+			if dockerComposeConfigFilesInDir(statusConfig, record.Dir) {
 				statusMatchesDir = true
 				if value := toDockerString(status["Status"]); value != "" {
 					statusText = value
@@ -382,12 +382,13 @@ func applyDockerComposeProjectRecords(items []map[string]interface{}, records []
 				// 里没有 ConfigFiles，卡片仍能显式传 -f，避免加载目录里后来出现的其它文件）。
 				if dockerComposeRecordIsManagedDir(record, managedRoot) && toDockerString(item["ConfigFiles"]) == "" {
 					item["ConfigFiles"] = recordConfigFile
+					item["ConfigFileList"] = dockerComposeConfigFileListInDir(recordConfigFile, record.Dir)
 				}
 				skipRecord = true
 				break
 			}
 			configFiles := toDockerString(item["ConfigFiles"])
-			if configFiles == "" || path.Dir(composeFirstConfigFile(configFiles)) != strings.TrimRight(record.Dir, "/") {
+			if !dockerComposeConfigFilesInDir(configFiles, record.Dir) {
 				// 同名但不同目录：绝不能把外部项目的状态/配置路径混进记录项目。
 				continue
 			}
@@ -400,6 +401,7 @@ func applyDockerComposeProjectRecords(items []map[string]interface{}, records []
 				item["Status"] = "unknown"
 				item["ConfigFiles"] = recordConfigFile
 			}
+			item["ConfigFileList"] = dockerComposeConfigFileListInDir(toDockerString(item["ConfigFiles"]), record.Dir)
 			converted = true
 			break
 		}
@@ -413,12 +415,13 @@ func applyDockerComposeProjectRecords(items []map[string]interface{}, records []
 			itemConfigFile = statusConfigFile
 		}
 		items = append(items, map[string]interface{}{
-			"Name":        record.Name,
-			"Path":        record.Dir,
-			"Status":      itemStatus,
-			"ConfigFiles": itemConfigFile,
-			"CreatedAt":   int64(0),
-			"Managed":     true,
+			"Name":           record.Name,
+			"Path":           record.Dir,
+			"Status":         itemStatus,
+			"ConfigFiles":    itemConfigFile,
+			"ConfigFileList": dockerComposeConfigFileListInDir(itemConfigFile, record.Dir),
+			"CreatedAt":      int64(0),
+			"Managed":        true,
 		})
 	}
 	return items

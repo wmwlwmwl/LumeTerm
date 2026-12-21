@@ -47,6 +47,15 @@ import { getTerminalTheme } from '../utils/theme.ts';
 
 const TERMINAL_DOCK_LONG_PRESS_MS = 280;
 
+// 去空白、去重后的终端 id 列表；没有有效 id 时返回空数组。
+function uniqueTerminalIds(terminalIds: string | string[]): string[] {
+  return Array.from(new Set(
+    (Array.isArray(terminalIds) ? terminalIds : [terminalIds])
+      .map((id) => (typeof id === 'string' ? id.trim() : ''))
+      .filter(Boolean)
+  ));
+}
+
 interface DockPreviewZone {
   target: string;
   label: string;
@@ -196,32 +205,34 @@ export default function useAppSessionHub({
     setSessions(prev => prev.map(s => s.id === id ? { ...s, status, pendingMcpTerminals: undefined } : s));
   }, []);
   const markConnectionCancelled = useCallback((terminalIds: string | string[]) => {
-    const ids = Array.from(new Set(
-      (Array.isArray(terminalIds) ? terminalIds : [terminalIds])
-        .map((id) => (typeof id === 'string' ? id.trim() : ''))
-        .filter(Boolean)
-    ));
+    const ids = uniqueTerminalIds(terminalIds);
     ids.forEach((id) => {
       cancelledConnectionsRef.current.add(id);
       setTimeout(() => { cancelledConnectionsRef.current.delete(id); }, 30000);
     });
     return ids;
   }, []);
+  // 可重连的断开：只拆掉当前连接，保留该终端的容器引擎偏好。重连流程（手动重连、断线
+  // 自动重连、工作区恢复）会沿用同一个 id 重新拨号，用户不必重选引擎。
   const awaitDisconnectTerminals = useCallback((terminalIds: string | string[]) => {
-    const ids = Array.from(new Set(
-      (Array.isArray(terminalIds) ? terminalIds : [terminalIds])
-        .map((id) => (typeof id === 'string' ? id.trim() : ''))
-        .filter(Boolean)
-    ));
+    const ids = uniqueTerminalIds(terminalIds);
     if (ids.length === 0) {
       return Promise.resolve([]);
     }
     return Promise.allSettled(ids.map((id) => window.go.wailsapp.App.DisconnectSSH(id)));
   }, []);
+  // 永久关闭：终端 id 不会复用，除断开外一并回收该终端的容器引擎偏好与探测缓存。
+  const closeTerminalSessions = useCallback((terminalIds: string | string[]) => {
+    const ids = uniqueTerminalIds(terminalIds);
+    if (ids.length === 0) {
+      return Promise.resolve([]);
+    }
+    return Promise.allSettled(ids.map((id) => window.go.wailsapp.App.DisconnectAndForgetSSH(id)));
+  }, []);
   const disconnectSessionTerminals = useCallback((terminalIds: string | string[]) => {
     const ids = markConnectionCancelled(terminalIds);
-    return awaitDisconnectTerminals(ids);
-  }, [awaitDisconnectTerminals, markConnectionCancelled]);
+    return closeTerminalSessions(ids);
+  }, [closeTerminalSessions, markConnectionCancelled]);
   const disconnectSessionConnection = useCallback((sessionId: string, terminalIds: string[] = []) => {
     const ids = markConnectionCancelled([sessionId, ...terminalIds]);
     return window.go.wailsapp.App.DisconnectSSHConnection(sessionId, terminalIds).then(() => ids);
@@ -427,6 +438,7 @@ export default function useAppSessionHub({
     cancelledConnectionsRef,
     clearSessionAuthPrompt,
     cloneSessionFileManagerWorkspaceState: cloneSessionFileManagerWorkspaceState as unknown as (workspace: unknown) => FileManagerWorkspaceState | null,
+    closeTerminalSessions,
     connectingServersRef,
     contentTabRef,
     creatingTerminalRef,

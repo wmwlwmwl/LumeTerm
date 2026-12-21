@@ -4,8 +4,10 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"net"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -330,7 +332,8 @@ func TestContainerEngineRegistryRejectsStaleProbeAfterDisconnect(t *testing.T) {
 	if !registry.cacheIfUnchanged("s1", containerEngineAuto, oldEngine, epoch) {
 		t.Fatal("current epoch probe should cache")
 	}
-	// 模拟旧连接在断开前已拿到 epoch，探测在锁外挂起；断开清缓存并递增 epoch。
+	// 模拟旧连接在断开前已拿到 epoch，探测在锁外挂起；断开清缓存并删除世代条目，
+	// 之后读取会得到全新的令牌，旧令牌再也匹配不上。
 	registry.forgetProbe("s1")
 	if registry.cacheIfUnchanged("s1", containerEngineAuto, oldEngine, epoch) {
 		t.Fatal("in-flight probe from the old connection must not repopulate cache")
@@ -340,7 +343,7 @@ func TestContainerEngineRegistryRejectsStaleProbeAfterDisconnect(t *testing.T) {
 	}
 	preference, _, cached, newEpoch := registry.stateWithEpoch("s1")
 	if cached || preference != containerEngineAuto || newEpoch == epoch {
-		t.Fatalf("disconnect should clear cache and bump epoch: pref=%q cached=%v old=%d new=%d", preference, cached, epoch, newEpoch)
+		t.Fatalf("disconnect should clear cache and retire the old epoch: pref=%q cached=%v old=%d new=%d", preference, cached, epoch, newEpoch)
 	}
 	newEngine := containerEngine{Kind: containerEnginePodman, Ready: true}
 	if !registry.commitSelection("s1", containerEnginePodman, newEngine, newEpoch) {
@@ -874,6 +877,10 @@ func TestDockerComposeRemoveRetryCleansResidualRecords(t *testing.T) {
 		return fmt.Sprintf("%s\t%s\t%d\t%d\n", name, payload, hasDir, hasFile)
 	}
 	dockerEngine := containerEngine{Kind: containerEngineDocker, ComposeKind: containerComposeDocker}
+	// docker ps -a 的一行：带 Compose 项目标签、仍在运行的容器。
+	runningContainer := func(project string) scriptedSSHReply {
+		return scriptedSSHReply{stdout: `{"ID":"c1","State":"running","Labels":"com.docker.compose.project=` + project + `,com.docker.compose.service=web"}` + "\n"}
+	}
 
 	t.Run("managed directory already moved to trash", func(t *testing.T) {
 		dir := managedRoot + "/demo"
@@ -886,6 +893,9 @@ func TestDockerComposeRemoveRetryCleansResidualRecords(t *testing.T) {
 			case strings.Contains(command, " down"):
 				// 远端守卫发现目录已不存在：不执行 cd/down，输出目录消失标记并成功返回。
 				return scriptedSSHReply{stdout: dockerComposeTrashDirGoneMarker}
+			case strings.Contains(command, "'ps' '-a'"):
+				// 上次删除已停掉项目：没有带该项目标签的容器。
+				return scriptedSSHReply{}
 			case strings.Contains(command, "compose-trash"):
 				return scriptedSSHReply{stdout: dockerComposeTrashDirGoneMarker}
 			case strings.Contains(command, "rm -f") && strings.Contains(command, "docker/projects/demo"):
@@ -918,6 +928,8 @@ func TestDockerComposeRemoveRetryCleansResidualRecords(t *testing.T) {
 				return scriptedSSHReply{stdout: recordLine("ext", "/srv/ext", "compose.yaml", 1, 0)}
 			case strings.Contains(command, "pwd -P") && strings.Contains(command, ".lumeterm/docker/compose"):
 				return scriptedSSHReply{stdout: managedRoot + "\n"}
+			case strings.Contains(command, "'ps' '-a'"):
+				return scriptedSSHReply{}
 			case strings.Contains(command, "rm -f") && strings.Contains(command, "/srv/ext") && strings.Contains(command, "compose.yaml"):
 				return scriptedSSHReply{}
 			case strings.Contains(command, "rm -f") && strings.Contains(command, "docker/projects/ext"):
@@ -965,6 +977,451 @@ func TestDockerComposeRemoveRetryCleansResidualRecords(t *testing.T) {
 			}
 		}
 	})
+
+	t.Run("external project with missing directory is not reported as stopped while containers run", func(t *testing.T) {
+		manager, recorder := newPodmanPruneTestManager(t, func(command string) scriptedSSHReply {
+			switch {
+			case strings.Contains(command, "base64 < \"$f\""):
+				return scriptedSSHReply{}
+			case strings.Contains(command, " down"):
+				// 目录不存在：守卫输出标记并 exit 0，down 本身没有执行。
+				return scriptedSSHReply{stdout: dockerComposeTrashDirGoneMarker}
+			case strings.Contains(command, "'ps' '-a'"):
+				return runningContainer("ext")
+			default:
+				t.Errorf("unexpected command: %s", command)
+				return scriptedSSHReply{status: 1}
+			}
+		})
+		result := manager.dockerComposeRemove("session-prune", dockerEngine, map[string]interface{}{
+			"name": "ext", "dir": "/srv/gone", "configFiles": "/srv/gone/docker-compose.yml",
+		})
+		if success, _ := result["success"].(bool); success || !strings.Contains(toDockerString(result["message"]), "仍有运行中的容器") {
+			t.Fatalf("a missing directory must not turn into a successful stop: %#v", result)
+		}
+		for _, command := range recorder.all() {
+			if strings.Contains(command, "compose-trash") || strings.Contains(command, "rm -f") {
+				t.Fatalf("stopping an external project must never delete anything: %s", command)
+			}
+		}
+	})
+
+	t.Run("external project with missing directory and no running containers", func(t *testing.T) {
+		manager, _ := newPodmanPruneTestManager(t, func(command string) scriptedSSHReply {
+			switch {
+			case strings.Contains(command, "base64 < \"$f\""):
+				return scriptedSSHReply{}
+			case strings.Contains(command, " down"):
+				return scriptedSSHReply{stdout: dockerComposeTrashDirGoneMarker}
+			case strings.Contains(command, "'ps' '-a'"):
+				return scriptedSSHReply{}
+			default:
+				t.Errorf("unexpected command: %s", command)
+				return scriptedSSHReply{status: 1}
+			}
+		})
+		result := manager.dockerComposeRemove("session-prune", dockerEngine, map[string]interface{}{
+			"name": "ext", "dir": "/srv/gone", "configFiles": "/srv/gone/docker-compose.yml",
+		})
+		output := toDockerString(result["output"])
+		if success, _ := result["success"].(bool); !success || !strings.Contains(output, "未执行") || !strings.Contains(output, "没有运行中的容器") {
+			t.Fatalf("nothing to stop should succeed without claiming down ran: %#v", result)
+		}
+	})
+
+	t.Run("managed directory missing while containers run keeps the record", func(t *testing.T) {
+		dir := managedRoot + "/demo"
+		manager, recorder := newPodmanPruneTestManager(t, func(command string) scriptedSSHReply {
+			switch {
+			case strings.Contains(command, "base64 < \"$f\""):
+				return scriptedSSHReply{stdout: recordLine("demo", dir, "docker-compose.yml", 0, 0)}
+			case strings.Contains(command, "pwd -P") && strings.Contains(command, ".lumeterm/docker/compose"):
+				return scriptedSSHReply{stdout: managedRoot + "\n"}
+			case strings.Contains(command, " down"):
+				return scriptedSSHReply{stdout: dockerComposeTrashDirGoneMarker}
+			case strings.Contains(command, "'ps' '-a'"):
+				return runningContainer("demo")
+			default:
+				t.Errorf("unexpected command: %s", command)
+				return scriptedSSHReply{status: 1}
+			}
+		})
+		result := manager.dockerComposeRemove("session-prune", dockerEngine, map[string]interface{}{
+			"name": "demo", "dir": dir, "configFiles": dir + "/docker-compose.yml",
+		})
+		if success, _ := result["success"].(bool); success || !strings.Contains(toDockerString(result["message"]), "仍有运行中的容器") {
+			t.Fatalf("running containers must block the residual-record cleanup: %#v", result)
+		}
+		for _, command := range recorder.all() {
+			if strings.Contains(command, "rm -f") || strings.Contains(command, "compose-trash") {
+				t.Fatalf("the record must be kept for a retry after the project is stopped: %s", command)
+			}
+		}
+	})
+
+	t.Run("custom record with renamed config still stops the running project", func(t *testing.T) {
+		manager, recorder := newPodmanPruneTestManager(t, func(command string) scriptedSSHReply {
+			switch {
+			case strings.Contains(command, "base64 < \"$f\""):
+				return scriptedSSHReply{stdout: recordLine("ext", "/srv/ext", "docker-compose.yml", 1, 0)}
+			case strings.Contains(command, "pwd -P") && strings.Contains(command, ".lumeterm/docker/compose"):
+				return scriptedSSHReply{stdout: managedRoot + "\n"}
+			case strings.Contains(command, "'ps' '-a'"):
+				return runningContainer("ext")
+			case strings.Contains(command, " down"):
+				return scriptedSSHReply{}
+			case strings.Contains(command, "rm -f") && strings.Contains(command, "/srv/ext"):
+				return scriptedSSHReply{}
+			case strings.Contains(command, "rm -f") && strings.Contains(command, "docker/projects/ext"):
+				return scriptedSSHReply{}
+			default:
+				t.Errorf("unexpected command: %s", command)
+				return scriptedSSHReply{status: 1}
+			}
+		})
+		result := manager.dockerComposeRemove("session-prune", dockerEngine, map[string]interface{}{
+			"name": "ext", "dir": "/srv/ext", "configFiles": "/srv/ext/compose.yaml",
+		})
+		if success, _ := result["success"].(bool); !success {
+			t.Fatalf("a running project must be stopped with the config files reported by the list: %#v", result)
+		}
+		// down 确实把项目停了下来：不能说成“清理残留记录”。
+		if output := toDockerString(result["output"]); !strings.Contains(output, "已停止项目并清理项目记录") {
+			t.Fatalf("unexpected success output: %q", output)
+		}
+		ranDown := false
+		for _, command := range recorder.all() {
+			if strings.Contains(command, " down") && strings.Contains(command, "-f '/srv/ext/compose.yaml'") {
+				ranDown = true
+			}
+		}
+		if !ranDown {
+			t.Fatalf("down must run while the project has running containers: %v", recorder.all())
+		}
+	})
+
+	t.Run("custom config deleted while the project runs keeps everything", func(t *testing.T) {
+		manager, recorder := newPodmanPruneTestManager(t, func(command string) scriptedSSHReply {
+			switch {
+			case strings.Contains(command, "base64 < \"$f\""):
+				return scriptedSSHReply{stdout: recordLine("ext", "/srv/ext", "compose.yaml", 1, 0)}
+			case strings.Contains(command, "pwd -P") && strings.Contains(command, ".lumeterm/docker/compose"):
+				return scriptedSSHReply{stdout: managedRoot + "\n"}
+			case strings.Contains(command, "'ps' '-a'"):
+				return runningContainer("ext")
+			case strings.Contains(command, " down"):
+				// 显式 -f 指向已经不在的文件：Compose 报的是 stat 错误，而不是“没有提供配置文件”。
+				return scriptedSSHReply{stderr: "stat /srv/ext/compose.yaml: no such file or directory\n", status: 1}
+			default:
+				t.Errorf("unexpected command: %s", command)
+				return scriptedSSHReply{status: 1}
+			}
+		})
+		result := manager.dockerComposeRemove("session-prune", dockerEngine, map[string]interface{}{
+			"name": "ext", "dir": "/srv/ext", "configFiles": "/srv/ext/compose.yaml",
+		})
+		if success, _ := result["success"].(bool); success || !strings.Contains(toDockerString(result["message"]), "仍有运行中的容器") {
+			t.Fatalf("a missing config must not let a running project pass as stopped: %#v", result)
+		}
+		for _, command := range recorder.all() {
+			if strings.Contains(command, "rm -f") {
+				t.Fatalf("a running project must keep its files and record: %s", command)
+			}
+		}
+	})
+
+	t.Run("custom config deleted with another down failure reports the running project and the cause", func(t *testing.T) {
+		manager, _ := newPodmanPruneTestManager(t, func(command string) scriptedSSHReply {
+			switch {
+			case strings.Contains(command, "base64 < \"$f\""):
+				return scriptedSSHReply{stdout: recordLine("ext", "/srv/ext", "compose.yaml", 1, 0)}
+			case strings.Contains(command, "pwd -P") && strings.Contains(command, ".lumeterm/docker/compose"):
+				return scriptedSSHReply{stdout: managedRoot + "\n"}
+			case strings.Contains(command, "'ps' '-a'"):
+				return runningContainer("ext")
+			case strings.Contains(command, " down"):
+				return scriptedSSHReply{stderr: "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?\n", status: 1}
+			default:
+				t.Errorf("unexpected command: %s", command)
+				return scriptedSSHReply{status: 1}
+			}
+		})
+		result := manager.dockerComposeRemove("session-prune", dockerEngine, map[string]interface{}{
+			"name": "ext", "dir": "/srv/ext", "configFiles": "/srv/ext/compose.yaml",
+		})
+		message := toDockerString(result["message"])
+		if success, _ := result["success"].(bool); success || !strings.Contains(message, "仍有运行中的容器") || !strings.Contains(message, "Cannot connect to the Docker daemon") || strings.Contains(message, "已保留项目文件") {
+			t.Fatalf("the running project is the reason nothing was cleaned, and the down cause must stay visible: %#v", result)
+		}
+		if result["code"] != "DOCKER_DAEMON_UNAVAILABLE" {
+			t.Fatalf("the down failure must keep its error code: %#v", result)
+		}
+	})
+
+	t.Run("managed compose file deleted while the project runs keeps the directory", func(t *testing.T) {
+		dir := managedRoot + "/demo"
+		manager, recorder := newPodmanPruneTestManager(t, func(command string) scriptedSSHReply {
+			switch {
+			case strings.Contains(command, "base64 < \"$f\""):
+				return scriptedSSHReply{stdout: recordLine("demo", dir, "docker-compose.yml", 1, 0)}
+			case strings.Contains(command, "pwd -P") && strings.Contains(command, ".lumeterm/docker/compose"):
+				return scriptedSSHReply{stdout: managedRoot + "\n"}
+			case strings.Contains(command, "'ps' '-a'"):
+				return runningContainer("demo")
+			case strings.Contains(command, " down"):
+				// 应用总是用 -f 指定记录里的配置文件；文件已被删除时 Compose 报 stat 错误。
+				return scriptedSSHReply{stderr: "stat " + dir + "/docker-compose.yml: no such file or directory\n", status: 1}
+			default:
+				t.Errorf("unexpected command: %s", command)
+				return scriptedSSHReply{status: 1}
+			}
+		})
+		result := manager.dockerComposeRemove("session-prune", dockerEngine, map[string]interface{}{
+			"name": "demo", "dir": dir, "configFiles": dir + "/docker-compose.yml",
+		})
+		if success, _ := result["success"].(bool); success || !strings.Contains(toDockerString(result["message"]), "仍有运行中的容器") {
+			t.Fatalf("a running project must not be moved to the trash: %#v", result)
+		}
+		for _, command := range recorder.all() {
+			if strings.Contains(command, "compose-trash") || strings.Contains(command, "rm -f") {
+				t.Fatalf("a running project must keep its directory and record: %s", command)
+			}
+		}
+	})
+
+	t.Run("stopped project without compose file is still moved to the trash", func(t *testing.T) {
+		dir := managedRoot + "/demo"
+		manager, recorder := newPodmanPruneTestManager(t, func(command string) scriptedSSHReply {
+			switch {
+			case strings.Contains(command, "base64 < \"$f\""):
+				return scriptedSSHReply{stdout: recordLine("demo", dir, "docker-compose.yml", 1, 0)}
+			case strings.Contains(command, "pwd -P") && strings.Contains(command, ".lumeterm/docker/compose"):
+				return scriptedSSHReply{stdout: managedRoot + "\n"}
+			case strings.Contains(command, "'ps' '-a'"):
+				return scriptedSSHReply{}
+			case strings.Contains(command, " down"):
+				return scriptedSSHReply{stderr: "stat " + dir + "/docker-compose.yml: no such file or directory\n", status: 1}
+			case strings.Contains(command, "compose-trash"):
+				return scriptedSSHReply{stdout: managedRoot + "/compose-trash/demo-20261220-120000\n"}
+			case strings.Contains(command, "rm -f") && strings.Contains(command, "docker/projects/demo"):
+				return scriptedSSHReply{}
+			default:
+				t.Errorf("unexpected command: %s", command)
+				return scriptedSSHReply{status: 1}
+			}
+		})
+		result := manager.dockerComposeRemove("session-prune", dockerEngine, map[string]interface{}{
+			"name": "demo", "dir": dir, "configFiles": dir + "/docker-compose.yml",
+		})
+		if success, _ := result["success"].(bool); !success || !strings.Contains(toDockerString(result["output"]), "已移入回收站") {
+			t.Fatalf("a stopped project without its compose file should still be deleted: %#v", result)
+		}
+		moved := false
+		for _, command := range recorder.all() {
+			if strings.Contains(command, "compose-trash") && strings.Contains(command, "mv ") {
+				moved = true
+			}
+		}
+		if !moved {
+			t.Fatalf("expected the directory to be moved to the trash: %v", recorder.all())
+		}
+	})
+
+	t.Run("stopped check failure cancels the deletion before anything runs", func(t *testing.T) {
+		manager, recorder := newPodmanPruneTestManager(t, func(command string) scriptedSSHReply {
+			switch {
+			case strings.Contains(command, "base64 < \"$f\""):
+				return scriptedSSHReply{stdout: recordLine("ext", "/srv/ext", "compose.yaml", 1, 0)}
+			case strings.Contains(command, "pwd -P") && strings.Contains(command, ".lumeterm/docker/compose"):
+				return scriptedSSHReply{stdout: managedRoot + "\n"}
+			case strings.Contains(command, "'ps' '-a'"):
+				return scriptedSSHReply{stderr: "Cannot connect to the Docker daemon at unix:///var/run/docker.sock\n", status: 1}
+			default:
+				t.Errorf("unexpected command: %s", command)
+				return scriptedSSHReply{status: 1}
+			}
+		})
+		result := manager.dockerComposeRemove("session-prune", dockerEngine, map[string]interface{}{
+			"name": "ext", "dir": "/srv/ext", "configFiles": "/srv/ext/compose.yaml",
+		})
+		message := toDockerString(result["message"])
+		if success, _ := result["success"].(bool); success || !strings.Contains(message, "无法确认项目是否仍在运行") || !strings.Contains(message, "Cannot connect to the Docker daemon") {
+			t.Fatalf("an unknown project state must cancel the deletion with its cause: %#v", result)
+		}
+		assertNothingCleaned(t, recorder.all())
+	})
+
+	t.Run("stopped check failure keeps the exit code of the failed command", func(t *testing.T) {
+		manager, recorder := newPodmanPruneTestManager(t, func(command string) scriptedSSHReply {
+			switch {
+			case strings.Contains(command, "base64 < \"$f\""):
+				return scriptedSSHReply{stdout: recordLine("ext", "/srv/ext", "compose.yaml", 1, 0)}
+			case strings.Contains(command, "pwd -P") && strings.Contains(command, ".lumeterm/docker/compose"):
+				return scriptedSSHReply{stdout: managedRoot + "\n"}
+			case strings.Contains(command, "'ps' '-a'"):
+				// 引擎命令不存在，shell 的提示不是英文：只能靠退出码 127 分类。
+				return scriptedSSHReply{stderr: "docker: 未找到命令\n", status: 127}
+			default:
+				t.Errorf("unexpected command: %s", command)
+				return scriptedSSHReply{status: 1}
+			}
+		})
+		result := manager.dockerComposeRemove("session-prune", dockerEngine, map[string]interface{}{
+			"name": "ext", "dir": "/srv/ext", "configFiles": "/srv/ext/compose.yaml",
+		})
+		if success, _ := result["success"].(bool); success || result["code"] != "DOCKER_UNAVAILABLE" {
+			t.Fatalf("the stopped check must keep the exit status of the failed command: %#v", result)
+		}
+		assertNothingCleaned(t, recorder.all())
+	})
+
+	t.Run("stopped check failure after a failed down keeps the files", func(t *testing.T) {
+		dir := managedRoot + "/demo"
+		manager, recorder := newPodmanPruneTestManager(t, func(command string) scriptedSSHReply {
+			switch {
+			case strings.Contains(command, "base64 < \"$f\""):
+				// 记录里的 stack.yml 确实存在，但调用方没有给出 -f：Compose 只找默认文件名。
+				return scriptedSSHReply{stdout: recordLine("demo", dir, "stack.yml", 1, 1)}
+			case strings.Contains(command, "pwd -P") && strings.Contains(command, ".lumeterm/docker/compose"):
+				return scriptedSSHReply{stdout: managedRoot + "\n"}
+			case strings.Contains(command, "'ps' '-a'"):
+				return scriptedSSHReply{stderr: "Cannot connect to the Docker daemon at unix:///var/run/docker.sock\n", status: 1}
+			case strings.Contains(command, " down"):
+				return scriptedSSHReply{stderr: "no configuration file provided: not found\n", status: 1}
+			default:
+				t.Errorf("unexpected command: %s", command)
+				return scriptedSSHReply{status: 1}
+			}
+		})
+		result := manager.dockerComposeRemove("session-prune", dockerEngine, map[string]interface{}{
+			"name": "demo", "dir": dir,
+		})
+		message := toDockerString(result["message"])
+		if success, _ := result["success"].(bool); success || !strings.Contains(message, "已保留项目文件") || !strings.Contains(message, "无法确认项目是否仍在运行") {
+			t.Fatalf("files must be kept when the project state cannot be confirmed: %#v", result)
+		}
+		assertNothingCleaned(t, recorder.all())
+	})
+
+	// 记录里的配置文件存在、但调用方没有给出 -f 且文件名不是默认名：Compose 报“没有提供
+	// 配置文件”。这是报错文案放行的唯一真实场景，放行前后都必须以服务端的项目状态为准。
+	for _, tc := range []struct {
+		name        string
+		containers  scriptedSSHReply
+		wantSuccess bool
+		wantMessage string
+	}{
+		{name: "running", containers: runningContainer("demo"), wantMessage: "仍有运行中的容器"},
+		{name: "stopped", containers: scriptedSSHReply{}, wantSuccess: true, wantMessage: "已移入回收站"},
+	} {
+		t.Run("non-default compose file without -f, project "+tc.name, func(t *testing.T) {
+			dir := managedRoot + "/demo"
+			manager, recorder := newPodmanPruneTestManager(t, func(command string) scriptedSSHReply {
+				switch {
+				case strings.Contains(command, "base64 < \"$f\""):
+					return scriptedSSHReply{stdout: recordLine("demo", dir, "stack.yml", 1, 1)}
+				case strings.Contains(command, "pwd -P") && strings.Contains(command, ".lumeterm/docker/compose"):
+					return scriptedSSHReply{stdout: managedRoot + "\n"}
+				case strings.Contains(command, "'ps' '-a'"):
+					return tc.containers
+				case strings.Contains(command, " down"):
+					return scriptedSSHReply{stderr: "no configuration file provided: not found\n", status: 1}
+				case strings.Contains(command, "compose-trash"):
+					return scriptedSSHReply{stdout: managedRoot + "/compose-trash/demo-20261220-120000\n"}
+				case strings.Contains(command, "rm -f") && strings.Contains(command, "docker/projects/demo"):
+					return scriptedSSHReply{}
+				default:
+					t.Errorf("unexpected command: %s", command)
+					return scriptedSSHReply{status: 1}
+				}
+			})
+			result := manager.dockerComposeRemove("session-prune", dockerEngine, map[string]interface{}{
+				"name": "demo", "dir": dir,
+			})
+			if success, _ := result["success"].(bool); success != tc.wantSuccess {
+				t.Fatalf("success=%v want %v: %#v", success, tc.wantSuccess, result)
+			}
+			if message := toDockerString(result["message"]) + toDockerString(result["output"]); !strings.Contains(message, tc.wantMessage) {
+				t.Fatalf("unexpected result for a %s project: %#v", tc.name, result)
+			}
+			if !tc.wantSuccess {
+				assertNothingCleaned(t, recorder.all())
+			}
+		})
+	}
+
+	t.Run("stat failure is not tolerated while the recorded config still exists", func(t *testing.T) {
+		// 回归守卫：放行的依据只能是“记录里的配置文件确实不在”这个服务端事实，不是 stat 报错文案本身。
+		// （修复前的代码在这里同样保留文件；这个用例防止以后有人把放行条件放宽成匹配报错。）
+		dir := managedRoot + "/demo"
+		manager, recorder := newPodmanPruneTestManager(t, func(command string) scriptedSSHReply {
+			switch {
+			case strings.Contains(command, "base64 < \"$f\""):
+				return scriptedSSHReply{stdout: recordLine("demo", dir, "docker-compose.yml", 1, 1)}
+			case strings.Contains(command, "pwd -P") && strings.Contains(command, ".lumeterm/docker/compose"):
+				return scriptedSSHReply{stdout: managedRoot + "\n"}
+			case strings.Contains(command, " down"):
+				return scriptedSSHReply{stderr: "stat " + dir + "/docker-compose.yml: no such file or directory\n", status: 1}
+			default:
+				t.Errorf("unexpected command: %s", command)
+				return scriptedSSHReply{status: 1}
+			}
+		})
+		result := manager.dockerComposeRemove("session-prune", dockerEngine, map[string]interface{}{
+			"name": "demo", "dir": dir, "configFiles": dir + "/docker-compose.yml",
+		})
+		if success, _ := result["success"].(bool); success || !strings.Contains(toDockerString(result["message"]), "已保留项目文件") {
+			t.Fatalf("a down failure that is not explained by a missing config must keep the files: %#v", result)
+		}
+		assertNothingCleaned(t, recorder.all())
+	})
+
+	for _, tc := range []struct {
+		name        string
+		containers  scriptedSSHReply
+		wantSuccess bool
+		wantMessage string
+	}{
+		{name: "stopped", containers: scriptedSSHReply{}, wantSuccess: true, wantMessage: "没有运行中的容器"},
+		{name: "running", containers: runningContainer("ext"), wantMessage: "仍有运行中的容器"},
+	} {
+		t.Run("directory-gone marker with surrounding output, project "+tc.name, func(t *testing.T) {
+			manager, recorder := newPodmanPruneTestManager(t, func(command string) scriptedSSHReply {
+				switch {
+				case strings.Contains(command, "base64 < \"$f\""):
+					return scriptedSSHReply{}
+				case strings.Contains(command, " down"):
+					// 登录横幅等杂散输出夹着标记（例如 /etc/motd 没走静默路径）。
+					return scriptedSSHReply{stdout: "\r\nWelcome to Ubuntu 24.04\r\n" + dockerComposeTrashDirGoneMarker + "\r\n"}
+				case strings.Contains(command, "'ps' '-a'"):
+					return tc.containers
+				default:
+					t.Errorf("unexpected command: %s", command)
+					return scriptedSSHReply{status: 1}
+				}
+			})
+			result := manager.dockerComposeRemove("session-prune", dockerEngine, map[string]interface{}{
+				"name": "ext", "dir": "/srv/gone", "configFiles": "/srv/gone/docker-compose.yml",
+			})
+			if success, _ := result["success"].(bool); success != tc.wantSuccess {
+				t.Fatalf("success=%v want %v: %#v", success, tc.wantSuccess, result)
+			}
+			if message := toDockerString(result["message"]) + toDockerString(result["output"]); !strings.Contains(message, tc.wantMessage) {
+				t.Fatalf("unexpected result for a %s project: %#v", tc.name, result)
+			}
+			assertNothingCleaned(t, recorder.all())
+		})
+	}
+}
+
+// assertNothingCleaned 断言失败路径上没有执行任何删除项目文件、记录或目录的命令。
+func assertNothingCleaned(t *testing.T, commands []string) {
+	t.Helper()
+	for _, command := range commands {
+		if strings.Contains(command, "rm -f") || strings.Contains(command, "compose-trash") {
+			t.Fatalf("nothing may be cleaned on this path: %s", command)
+		}
+	}
 }
 
 func TestDockerComposeRecordListStillFiltersMissingEntries(t *testing.T) {
@@ -979,14 +1436,21 @@ func TestDockerComposeRecordListStillFiltersMissingEntries(t *testing.T) {
 	}
 }
 
+// engineRegistrySizes 读取引擎注册表三张 map 的条目数；调用前应没有并发访问。
+func engineRegistrySizes(registry *containerEngineRegistry) (prefs, cache, epochs int) {
+	registry.mu.Lock()
+	defer registry.mu.Unlock()
+	return len(registry.prefs), len(registry.cache), len(registry.epochs)
+}
+
 func TestPermanentTerminalCloseReclaimsContainerEngineState(t *testing.T) {
+	// 与 engine.select 相同的落库方式：偏好、缓存与世代令牌一起提交。
 	seed := func(manager *SSHManager, sessionID string) uint64 {
 		manager.sessions[sessionID] = &SessionData{ConnKey: "conn-gone"}
-		manager.containerEngines.setPreference(sessionID, containerEnginePodman)
-		if !manager.containerEngines.cacheIfUnchanged(sessionID, containerEnginePodman, containerEngine{Kind: containerEnginePodman, Ready: true, ComposeProbed: true}) {
-			t.Fatal("failed to seed engine cache")
-		}
 		_, _, _, epoch := manager.containerEngines.stateWithEpoch(sessionID)
+		if !manager.containerEngines.commitSelection(sessionID, containerEnginePodman, containerEngine{Kind: containerEnginePodman, Ready: true, ComposeProbed: true}, epoch) {
+			t.Fatal("failed to seed engine selection")
+		}
 		return epoch
 	}
 
@@ -998,9 +1462,8 @@ func TestPermanentTerminalCloseReclaimsContainerEngineState(t *testing.T) {
 	if preference, _, ok := manager.containerEngines.state("term-permanent"); ok || preference != containerEngineAuto {
 		t.Fatalf("permanent close should drop preference and cache: pref=%q cached=%v", preference, ok)
 	}
-	_, _, _, newEpoch := manager.containerEngines.stateWithEpoch("term-permanent")
-	if newEpoch <= epoch {
-		t.Fatalf("permanent close must advance epoch so stale probes stay invalid: old=%d new=%d", epoch, newEpoch)
+	if prefs, cache, epochs := engineRegistrySizes(&manager.containerEngines); prefs != 0 || cache != 0 || epochs != 0 {
+		t.Fatalf("permanent close must not leave records behind: prefs=%d cache=%d epochs=%d", prefs, cache, epochs)
 	}
 	if manager.containerEngines.cacheIfUnchanged("term-permanent", containerEnginePodman, containerEngine{Kind: containerEnginePodman, Ready: true}, epoch) {
 		t.Fatal("in-flight probe from the closed terminal must not repopulate engine cache")
@@ -1016,8 +1479,11 @@ func TestPermanentTerminalCloseReclaimsContainerEngineState(t *testing.T) {
 	if preference, _, ok := manager2.containerEngines.state("term-already-gone"); ok || preference != containerEngineAuto {
 		t.Fatalf("permanent close should reclaim state even when session is already gone: pref=%q cached=%v", preference, ok)
 	}
-	if _, _, _, goneEpoch := manager2.containerEngines.stateWithEpoch("term-already-gone"); goneEpoch <= epoch2 {
-		t.Fatalf("forgotten session epoch must advance: old=%d new=%d", epoch2, goneEpoch)
+	if prefs, cache, epochs := engineRegistrySizes(&manager2.containerEngines); prefs != 0 || cache != 0 || epochs != 0 {
+		t.Fatalf("forgotten session must not leave records behind: prefs=%d cache=%d epochs=%d", prefs, cache, epochs)
+	}
+	if manager2.containerEngines.cacheIfUnchanged("term-already-gone", containerEnginePodman, containerEngine{Kind: containerEnginePodman, Ready: true}, epoch2) {
+		t.Fatal("in-flight probe from the forgotten terminal must not repopulate engine cache")
 	}
 
 	// 可重连的普通 Disconnect 必须保留用户明确选择的引擎偏好，只清探测缓存。
@@ -1028,6 +1494,463 @@ func TestPermanentTerminalCloseReclaimsContainerEngineState(t *testing.T) {
 	}
 	if preference, _, ok := manager3.containerEngines.state("term-reconnect"); ok || preference != containerEnginePodman {
 		t.Fatalf("reconnectable disconnect should keep explicit preference and clear cache: pref=%q cached=%v", preference, ok)
+	}
+	if prefs, cache, epochs := engineRegistrySizes(&manager3.containerEngines); prefs != 1 || cache != 0 || epochs != 0 {
+		t.Fatalf("reconnectable disconnect should keep only the explicit preference: prefs=%d cache=%d epochs=%d", prefs, cache, epochs)
+	}
+}
+
+// 终端无论以哪种方式关闭，都不能在引擎注册表里留下记录；从未解析过引擎的终端也一样。
+func TestEngineRegistryDoesNotAccumulateClosedTerminals(t *testing.T) {
+	// register 登记一个终端，并按三种真实使用程度留下记录：
+	// 0 从未解析过引擎；1 只做过自动探测（有缓存与世代令牌）；2 显式选择过引擎。
+	register := func(manager *SSHManager, id string, usage int) {
+		manager.sessions[id] = &SessionData{ConnKey: "conn-" + id}
+		if usage == 0 {
+			return
+		}
+		_, _, _, epoch := manager.containerEngines.stateWithEpoch(id)
+		if usage == 1 {
+			manager.containerEngines.cacheIfUnchanged(id, containerEngineAuto, containerEngine{Kind: containerEngineDocker, Ready: true}, epoch)
+			return
+		}
+		if !manager.containerEngines.commitSelection(id, containerEnginePodman, containerEngine{Kind: containerEnginePodman, Ready: true}, epoch) {
+			t.Fatalf("failed to seed engine selection for %q", id)
+		}
+	}
+
+	const count = 40
+	manager := NewSSHManager()
+	explicit := 0
+	for i := 0; i < count; i++ {
+		register(manager, fmt.Sprintf("permanent-%d", i), i%3)
+		register(manager, fmt.Sprintf("reconnectable-%d", i), i%3)
+		if i%3 == 2 {
+			explicit++
+		}
+	}
+	if prefs, cache, epochs := engineRegistrySizes(&manager.containerEngines); prefs == 0 || cache == 0 || epochs == 0 {
+		t.Fatalf("the test needs records to reclaim before closing: prefs=%d cache=%d epochs=%d", prefs, cache, epochs)
+	}
+	for i := 0; i < count; i++ {
+		if !manager.DisconnectAndForget(fmt.Sprintf("permanent-%d", i)) {
+			t.Fatalf("DisconnectAndForget(%q) should succeed", fmt.Sprintf("permanent-%d", i))
+		}
+		if !manager.Disconnect(fmt.Sprintf("reconnectable-%d", i)) {
+			t.Fatalf("Disconnect(%q) should succeed", fmt.Sprintf("reconnectable-%d", i))
+		}
+	}
+	// 可重连的断开只为用户明确选择过引擎的终端保留偏好（重连后沿用），缓存与世代条目都不留。
+	if prefs, cache, epochs := engineRegistrySizes(&manager.containerEngines); prefs != explicit || cache != 0 || epochs != 0 {
+		t.Fatalf("a reconnectable disconnect keeps explicit preferences only: prefs=%d want %d cache=%d epochs=%d", prefs, explicit, cache, epochs)
+	}
+	// 同一个 sessionId 之后被永久关闭时，保留的偏好同样要回收。
+	for i := 0; i < count; i++ {
+		manager.DisconnectAndForget(fmt.Sprintf("reconnectable-%d", i))
+	}
+	if prefs, cache, epochs := engineRegistrySizes(&manager.containerEngines); prefs != 0 || cache != 0 || epochs != 0 {
+		t.Fatalf("closed terminals must not accumulate engine records: prefs=%d cache=%d epochs=%d", prefs, cache, epochs)
+	}
+}
+
+// 关闭整条连接时，关闭名单里已经先行退出（不在 sessions 里）的终端，其引擎偏好同样要回收。
+func TestDisconnectConnectionForgetsEngineStateOfExitedTerminals(t *testing.T) {
+	handler := func(command string) scriptedSSHReply {
+		t.Errorf("closing a connection must not run remote commands: %s", command)
+		return scriptedSSHReply{status: 1}
+	}
+	client, _ := newScriptedSSHClient(t, handler)
+	manager := NewSSHManager()
+	manager.clients["server"] = &sshClientEntry{Client: client}
+	// 根终端已自行退出，只剩子终端与共享连接。
+	manager.sessions["child"] = &SessionData{ConnKey: "server", GroupSessionId: "root"}
+	manager.connTerminals["server"] = []string{"child"}
+	selectEngine := func(id string) {
+		_, _, _, epoch := manager.containerEngines.stateWithEpoch(id)
+		if !manager.containerEngines.commitSelection(id, containerEnginePodman, containerEngine{Kind: containerEnginePodman, Ready: true}, epoch) {
+			t.Fatalf("failed to seed engine selection for %q", id)
+		}
+	}
+	selectEngine("root")
+	selectEngine("child")
+
+	manager.DisconnectConnection("root", []string{"root", "child"})
+
+	if prefs, cache, epochs := engineRegistrySizes(&manager.containerEngines); prefs != 0 || cache != 0 || epochs != 0 {
+		t.Fatalf("closing the connection must reclaim engine state of every terminal on the close list: prefs=%d cache=%d epochs=%d", prefs, cache, epochs)
+	}
+}
+
+// 探测失败不能让同一会话上并发的另一次探测或选择作废：失败的请求不改动世代令牌，
+// 也不能把失败归因成“连接已变更”。
+func TestFailedProbeKeepsEpochForConcurrentSelection(t *testing.T) {
+	manager, _ := newPodmanPruneTestManager(t, func(command string) scriptedSSHReply {
+		return scriptedSSHReply{stderr: "temporary failure\n", status: 1}
+	})
+	_, _, _, epoch := manager.containerEngines.stateWithEpoch("session-prune")
+
+	result := manager.selectContainerEngine("session-prune", containerEnginePodman)
+	if success, _ := result["success"].(bool); success {
+		t.Fatalf("selecting an engine must fail while the probe fails: %#v", result)
+	}
+	if message := toDockerString(result["message"]); !strings.Contains(message, "temporary failure") || strings.Contains(message, "连接已变更") {
+		t.Fatalf("a failed probe must be reported as the probe failure, not as a changed connection: %q", message)
+	}
+	if _, err := manager.resolveContainerEngine("session-prune", false); err == nil {
+		t.Fatal("probe should fail")
+	}
+	if _, _, _, after := manager.containerEngines.stateWithEpoch("session-prune"); after != epoch {
+		t.Fatalf("a failed probe must not invalidate the generation token: before=%d after=%d", epoch, after)
+	}
+	if !manager.containerEngines.commitSelection("session-prune", containerEnginePodman, containerEngine{Kind: containerEnginePodman, Ready: true}, epoch) {
+		t.Fatal("a selection that started before the failed probe must still commit")
+	}
+}
+
+// 命中新鲜的探测缓存不需要探测：会话已经不在了也能用缓存应答，并且不会为它签发世代令牌。
+func TestFreshCacheIsServedWithoutMintingEpoch(t *testing.T) {
+	manager, _ := newPodmanPruneTestManager(t, func(command string) scriptedSSHReply {
+		t.Errorf("a fresh cache hit must not run remote commands: %s", command)
+		return scriptedSSHReply{status: 1}
+	})
+	manager.containerEngines.cacheIfUnchanged("session-prune", containerEngineAuto, containerEngine{Kind: containerEnginePodman, Ready: true, ComposeProbed: true})
+	delete(manager.sessions, "session-prune")
+
+	engine, err := manager.resolveContainerEngine("session-prune", false)
+	if err != nil || engine.Kind != containerEnginePodman {
+		t.Fatalf("fresh cache should be served for an unregistered session: engine=%#v err=%v", engine, err)
+	}
+	if _, _, epochs := engineRegistrySizes(&manager.containerEngines); epochs != 0 {
+		t.Fatalf("a cache hit must not mint a generation token for an unregistered session: epochs=%d", epochs)
+	}
+}
+
+// 终端换 id 时（MCP 重连、标签页顶替根终端），明确选择的偏好转到新 id；新 id 上恰好已有的
+// 缓存与在途探测一并作废，旧 id 不留记录。
+func TestContainerEngineRegistryRenameMovesPreference(t *testing.T) {
+	var registry containerEngineRegistry
+	ready := containerEngine{Kind: containerEnginePodman, Ready: true, ComposeProbed: true}
+	_, _, _, oldEpoch := registry.stateWithEpoch("old")
+	if !registry.commitSelection("old", containerEnginePodman, ready, oldEpoch) {
+		t.Fatal("failed to seed engine selection")
+	}
+	// 新 id 上已有一段在途的自动探测，持有自己的令牌。
+	_, _, _, newEpoch := registry.stateWithEpoch("new")
+
+	registry.rename("old", "new")
+
+	if preference, cached, ok := registry.state("old"); ok || preference != containerEngineAuto {
+		t.Fatalf("the retired id must not keep engine state: pref=%q cached=%v ok=%v", preference, cached, ok)
+	}
+	if preference, cached, ok := registry.state("new"); ok || preference != containerEnginePodman {
+		t.Fatalf("the explicit preference must follow the terminal: pref=%q cached=%v ok=%v", preference, cached, ok)
+	}
+	if registry.cacheIfUnchanged("new", containerEngineAuto, ready, newEpoch) || registry.cacheIfUnchanged("old", containerEnginePodman, ready, oldEpoch) {
+		t.Fatal("probes started before the rename must not write back")
+	}
+	_, _, _, freshEpoch := registry.stateWithEpoch("new")
+	if !registry.commitSelection("new", containerEnginePodman, ready, freshEpoch) {
+		t.Fatal("the renamed terminal must accept new selections")
+	}
+
+	// 旧 id 没有选择过引擎时保留新 id 的偏好：标签页顶替根终端的场景里，新 id 就是根 id，
+	// 上面的偏好是根终端自己结束前用户的选择，不能被一个从没选过引擎的标签页清成自动检测。
+	_, _, _, thirdEpoch := registry.stateWithEpoch("third")
+	if !registry.commitSelection("third", containerEngineDocker, ready, thirdEpoch) {
+		t.Fatal("failed to seed engine selection")
+	}
+	registry.rename("auto-only", "third")
+	if preference, cached, ok := registry.state("third"); ok || preference != containerEngineDocker {
+		t.Fatalf("a tab that never selected an engine must keep the preference already on the new id: pref=%q cached=%v", preference, cached)
+	}
+	// 新 id 上的缓存与在途探测仍然作废。
+	if registry.cacheIfUnchanged("third", containerEngineDocker, ready, thirdEpoch) {
+		t.Fatal("a probe started before the rename must not write back")
+	}
+
+	// 旧 id 明确选了“自动检测”：这是用户在那个标签页上的选择，顶替后以它为准。
+	_, _, _, autoEpoch := registry.stateWithEpoch("explicit-auto")
+	if !registry.commitSelection("explicit-auto", containerEngineAuto, ready, autoEpoch) {
+		t.Fatal("failed to seed engine selection")
+	}
+	registry.rename("explicit-auto", "third")
+	if preference, _, _ := registry.state("third"); preference != containerEngineAuto {
+		t.Fatalf("an explicit automatic choice must replace the new id's preference: pref=%q", preference)
+	}
+	registry.rename("third", "third")
+	if prefs, cache, epochs := engineRegistrySizes(&registry); prefs != 2 || cache != 1 || epochs != 1 {
+		t.Fatalf("renaming an id to itself must be a no-op: prefs=%d cache=%d epochs=%d", prefs, cache, epochs)
+	}
+}
+
+// engine.transfer 是前端在标签页顶替根终端后调用的动作：把 from 指出的旧 id 上的偏好转到
+// sessionID；不探测引擎，也不执行远端命令。
+func TestDockerOperationEngineTransferMovesPreference(t *testing.T) {
+	manager, recorder := newPodmanPruneTestManager(t, func(command string) scriptedSSHReply {
+		t.Errorf("engine.transfer must not run remote commands: %s", command)
+		return scriptedSSHReply{status: 1}
+	})
+	_, _, _, epoch := manager.containerEngines.stateWithEpoch("term-old")
+	if !manager.containerEngines.commitSelection("term-old", containerEnginePodman, containerEngine{Kind: containerEnginePodman, Ready: true}, epoch) {
+		t.Fatal("failed to seed engine selection")
+	}
+
+	result, err := manager.DockerOperation("session-prune", "engine.transfer", map[string]interface{}{"from": "term-old"})
+	if err != nil || result["success"] != true {
+		t.Fatalf("engine.transfer should succeed: %#v %v", result, err)
+	}
+	if preference, cached, ok := manager.containerEngines.state("session-prune"); ok || preference != containerEnginePodman {
+		t.Fatalf("the preference must move to the new id without the old cache: pref=%q cached=%v", preference, cached)
+	}
+	if preference, _, ok := manager.containerEngines.state("term-old"); ok || preference != containerEngineAuto {
+		t.Fatalf("the retired id must not keep engine state: pref=%q cached=%v", preference, ok)
+	}
+	if commands := recorder.all(); len(commands) != 0 {
+		t.Fatalf("engine.transfer must not run remote commands: %v", commands)
+	}
+
+	// 顶替根终端的标签页自己没选过引擎：根 id 上留给重连沿用的选择不能被清成自动检测。
+	manager.containerEngines.setPreference("session-prune", containerEngineDocker)
+	if result, err := manager.DockerOperation("session-prune", "engine.transfer", map[string]interface{}{"from": "term-auto"}); err != nil || result["success"] != true {
+		t.Fatalf("engine.transfer from a tab without a choice should succeed: %#v %v", result, err)
+	}
+	if preference, _, _ := manager.containerEngines.state("session-prune"); preference != containerEngineDocker {
+		t.Fatalf("a tab that never selected an engine must keep the preference on the root id: pref=%q", preference)
+	}
+
+	// 目标会话在转移到达前已经关闭：只回收旧 id，不能给已关闭的 id 留下偏好记录。
+	manager.containerEngines.setPreference("term-late", containerEnginePodman)
+	if result, err := manager.DockerOperation("session-closed", "engine.transfer", map[string]interface{}{"from": "term-late"}); err != nil || result["success"] != true {
+		t.Fatalf("a late transfer to a closed session should still clean up: %#v %v", result, err)
+	}
+	if preference, _, ok := manager.containerEngines.state("term-late"); ok || preference != containerEngineAuto {
+		t.Fatalf("the retired id must be reclaimed: pref=%q cached=%v", preference, ok)
+	}
+	if preference, _, ok := manager.containerEngines.state("session-closed"); ok || preference != containerEngineAuto {
+		t.Fatalf("a closed target must not receive a preference: pref=%q cached=%v", preference, ok)
+	}
+
+	// 旧终端仍登记着（异常调用/与新重连竞争）：不能把在用会话的状态转走或清掉。
+	manager.sessions["term-live"] = &SessionData{ConnKey: "conn-prune"}
+	manager.containerEngines.setPreference("term-live", containerEnginePodman)
+	if result, err := manager.DockerOperation("session-prune", "engine.transfer", map[string]interface{}{"from": "term-live"}); err != nil || result["success"] != true {
+		t.Fatalf("transfer from a live terminal should be ignored: %#v %v", result, err)
+	}
+	if preference, _, _ := manager.containerEngines.state("term-live"); preference != containerEnginePodman {
+		t.Fatalf("a live old terminal must keep its preference: pref=%q", preference)
+	}
+	if preference, _, _ := manager.containerEngines.state("session-prune"); preference != containerEngineDocker {
+		t.Fatalf("target preference must stay unchanged for a live source: pref=%q", preference)
+	}
+
+	if result, err := manager.DockerOperation("session-prune", "engine.transfer", nil); err != nil || result["success"] != false {
+		t.Fatalf("a missing source id must fail: %#v %v", result, err)
+	}
+}
+
+// engine.forget 只回收已退役终端 id 的引擎状态：不动仍然登记的会话，也不清所属连接的
+// 重连记录——后者是 DisconnectAndForget 的行为，用在“整机断线时子终端恰好结束”的场合
+// 会让外部 AI 无法再重连这条连接。
+func TestDockerOperationEngineForgetOnlyReclaimsRetiredTerminals(t *testing.T) {
+	manager, recorder := newPodmanPruneTestManager(t, func(command string) scriptedSSHReply {
+		t.Errorf("engine.forget must not run remote commands: %s", command)
+		return scriptedSSHReply{status: 1}
+	})
+	// 整条连接刚断开、等待重连：记录里有 root 与已退役的 term_a；session-prune 仍登记着。
+	manager.recordDisconnectedConn("conn-prune", []string{"root", "term_a"}, "root", "transport")
+	manager.containerEngines.setPreference("term_a", containerEnginePodman)
+	manager.containerEngines.setPreference("session-prune", containerEnginePodman)
+
+	result, err := manager.DockerOperation("root", "engine.forget", map[string]interface{}{
+		"ids": []interface{}{"term_a", "session-prune"},
+	})
+	if err != nil || result["success"] != true {
+		t.Fatalf("engine.forget should succeed: %#v %v", result, err)
+	}
+	if preference, _, ok := manager.containerEngines.state("term_a"); ok || preference != containerEngineAuto {
+		t.Fatalf("the retired id must not keep engine state: pref=%q cached=%v", preference, ok)
+	}
+	if preference, _, _ := manager.containerEngines.state("session-prune"); preference != containerEnginePodman {
+		t.Fatalf("a registered session must keep its engine state: pref=%q", preference)
+	}
+	if _, ok := manager.LookupDisconnectedSession("root"); !ok {
+		t.Fatal("engine.forget must not clear the reconnect record of the connection")
+	}
+	if commands := recorder.all(); len(commands) != 0 {
+		t.Fatalf("engine.forget must not run remote commands: %v", commands)
+	}
+
+	if result, err := manager.DockerOperation("root", "engine.forget", map[string]interface{}{"ids": []interface{}{" "}}); err != nil || result["success"] != false {
+		t.Fatalf("an empty id list must fail: %#v %v", result, err)
+	}
+}
+
+// 永久关闭的名单快照之后，终端恰好被可重连的断开路径先行移除：它留下的偏好仍要回收。
+func TestPermanentCloseReclaimsPreferenceRemovedAfterSnapshot(t *testing.T) {
+	manager := NewSSHManager()
+	const id = "term-raced"
+	manager.sessions[id] = &SessionData{ConnKey: "conn-raced"}
+	expected := manager.sessions[id]
+	_, _, _, epoch := manager.containerEngines.stateWithEpoch(id)
+	if !manager.containerEngines.commitSelection(id, containerEnginePodman, containerEngine{Kind: containerEnginePodman, Ready: true}, epoch) {
+		t.Fatal("failed to seed engine selection")
+	}
+
+	// 终端自己结束（可重连的断开）：会话移除，偏好保留。
+	if !manager.Disconnect(id) {
+		t.Fatal("reconnectable disconnect should succeed")
+	}
+	if manager.disconnectWithEngineCleanup(id, expected, true) {
+		t.Fatal("an already removed session must not report disconnected")
+	}
+	if prefs, cache, epochs := engineRegistrySizes(&manager.containerEngines); prefs != 0 || cache != 0 || epochs != 0 {
+		t.Fatalf("the permanent close must reclaim what the earlier removal kept: prefs=%d cache=%d epochs=%d", prefs, cache, epochs)
+	}
+}
+
+// 关闭整条连接按固定顺序拆终端（根终端在前）：连接与全部终端的引擎状态都要回收，
+// 顺序不影响结果。
+func TestDisconnectConnectionReclaimsEngineStateOfLiveTerminals(t *testing.T) {
+	clientConn, serverConn := net.Pipe()
+	defer serverConn.Close()
+	manager := NewSSHManager()
+	manager.clients["server"] = &sshClientEntry{NetConn: clientConn}
+	manager.sessions["root"] = &SessionData{ConnKey: "server"}
+	manager.sessions["child"] = &SessionData{ConnKey: "server", GroupSessionId: "root"}
+	manager.connTerminals["server"] = []string{"child", "root"}
+	selectEngine := func(id string) {
+		_, _, _, epoch := manager.containerEngines.stateWithEpoch(id)
+		if !manager.containerEngines.commitSelection(id, containerEnginePodman, containerEngine{Kind: containerEnginePodman, Ready: true, ComposeProbed: true}, epoch) {
+			t.Fatalf("failed to seed engine selection for %q", id)
+		}
+	}
+	selectEngine("root")
+	selectEngine("child")
+
+	manager.DisconnectConnection("child", nil)
+
+	if len(manager.sessions) != 0 || len(manager.clients) != 0 || len(manager.connTerminals) != 0 {
+		t.Fatalf("closing the connection must tear down the shared connection: sessions=%d clients=%d connTerminals=%d", len(manager.sessions), len(manager.clients), len(manager.connTerminals))
+	}
+	if prefs, cache, epochs := engineRegistrySizes(&manager.containerEngines); prefs != 0 || cache != 0 || epochs != 0 {
+		t.Fatalf("closing the connection must reclaim engine state of every terminal: prefs=%d cache=%d epochs=%d", prefs, cache, epochs)
+	}
+}
+
+// 探测、提交、断开、换 id 并发交错时注册表不能死锁，结束后也不能留下条目。
+// （本机没有 gcc 跑不了 -race，这里只能兜住死锁与收尾不变量。）
+func TestContainerEngineRegistryConcurrentRenameAndProbe(t *testing.T) {
+	var registry containerEngineRegistry
+	ids := []string{"a", "b", "c", "d"}
+	engine := containerEngine{Kind: containerEnginePodman, Ready: true, ComposeProbed: true}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		var wg sync.WaitGroup
+		for worker := 0; worker < 8; worker++ {
+			wg.Add(1)
+			go func(worker int) {
+				defer wg.Done()
+				for i := 0; i < 400; i++ {
+					old, next := ids[(worker+i)%len(ids)], ids[(worker+i+1)%len(ids)]
+					switch i % 6 {
+					case 0:
+						_, _, _, epoch := registry.stateWithEpoch(old)
+						registry.cacheIfUnchanged(old, containerEngineAuto, engine, epoch)
+					case 1:
+						_, _, _, epoch := registry.stateWithEpoch(old)
+						registry.commitSelection(old, containerEngineDocker, engine, epoch)
+					case 2:
+						registry.rename(old, next)
+					case 3:
+						registry.forget(old)
+					case 4:
+						registry.forgetProbe(old)
+					default:
+						registry.state(old)
+					}
+				}
+			}(worker)
+		}
+		wg.Wait()
+	}()
+	select {
+	case <-done:
+	case <-time.After(30 * time.Second):
+		t.Fatal("registry operations deadlocked")
+	}
+	for _, id := range ids {
+		registry.forget(id)
+	}
+	if prefs, cache, epochs := engineRegistrySizes(&registry); prefs != 0 || cache != 0 || epochs != 0 {
+		t.Fatalf("nothing may survive the final forget: prefs=%d cache=%d epochs=%d", prefs, cache, epochs)
+	}
+}
+
+// 终端关闭瞬间仍在轮询的请求会在读取世代时签发令牌，随后因会话不存在而探测失败；
+// 这样的迟到请求不能在注册表里留下记录。
+func TestFailedProbeForClosedSessionLeavesNoEngineRecord(t *testing.T) {
+	manager, _ := newPodmanPruneTestManager(t, func(command string) scriptedSSHReply {
+		t.Errorf("a closed session must not run remote commands: %s", command)
+		return scriptedSSHReply{status: 1}
+	})
+	if _, err := manager.resolveContainerEngine("session-closed", false); err == nil {
+		t.Fatal("resolving the engine of a closed session should fail")
+	}
+	if result := manager.selectContainerEngine("session-closed", containerEnginePodman); result["success"] != false {
+		t.Fatalf("selecting an engine for a closed session should fail: %#v", result)
+	}
+	if prefs, cache, epochs := engineRegistrySizes(&manager.containerEngines); prefs != 0 || cache != 0 || epochs != 0 {
+		t.Fatalf("failed probes for closed sessions must not leave records: prefs=%d cache=%d epochs=%d", prefs, cache, epochs)
+	}
+}
+
+// 前端重连流程先用同一个 sessionId 拆掉旧连接（DisconnectSSH → Disconnect），再重新拨号：
+// 用户明确选择的引擎必须保留，断开前已在途的探测不得覆盖重连后的缓存。
+func TestReconnectFlowKeepsEnginePreferenceAndRejectsStaleProbe(t *testing.T) {
+	probeOutput := "docker_installed=1\ndocker_ready=1\ndocker_version=27.0.0\ndocker_error=\ndocker_is_podman=0\n" +
+		"podman_installed=1\npodman_ready=1\npodman_version=5.3.0\npodman_error=\n"
+	handler := func(command string) scriptedSSHReply {
+		switch {
+		case strings.Contains(command, "compose version"):
+			return scriptedSSHReply{stdout: "provider=podman-compose-wrapper\nlist_supported=1\nprobe_uncertain=0\n"}
+		case strings.Contains(command, "docker_installed="):
+			return scriptedSSHReply{stdout: probeOutput}
+		default:
+			t.Errorf("unexpected command: %s", command)
+			return scriptedSSHReply{status: 1}
+		}
+	}
+	const sessionID = "session-reconnect"
+	oldClient, _ := newScriptedSSHClient(t, handler)
+	manager := NewSSHManager()
+	manager.clients["conn-old"] = &sshClientEntry{Client: oldClient}
+	manager.sessions[sessionID] = &SessionData{ConnKey: "conn-old"}
+	_, _, _, staleEpoch := manager.containerEngines.stateWithEpoch(sessionID)
+	manager.containerEngines.commitSelection(sessionID, containerEnginePodman, containerEngine{Kind: containerEnginePodman, Ready: true, ComposeProbed: true}, staleEpoch)
+
+	if !manager.Disconnect(sessionID) {
+		t.Fatal("reconnectable disconnect should succeed")
+	}
+	if preference, _, cached := manager.containerEngines.state(sessionID); cached || preference != containerEnginePodman {
+		t.Fatalf("disconnect before reconnect must keep the explicit preference and drop the cache: pref=%q cached=%v", preference, cached)
+	}
+
+	newClient, _ := newScriptedSSHClient(t, handler)
+	manager.clients["conn-new"] = &sshClientEntry{Client: newClient}
+	manager.sessions[sessionID] = &SessionData{ConnKey: "conn-new"}
+	engine, err := manager.resolveContainerEngine(sessionID, false)
+	if err != nil {
+		t.Fatalf("resolve after reconnect: %v", err)
+	}
+	if engine.Kind != containerEnginePodman || !engine.Ready {
+		t.Fatalf("reconnect must keep the explicit engine preference, got %#v", engine)
+	}
+	if manager.containerEngines.cacheIfUnchanged(sessionID, containerEnginePodman, containerEngine{Kind: containerEngineDocker, Ready: true}, staleEpoch) {
+		t.Fatal("probe started before the reconnect must not overwrite the new cache")
+	}
+	if _, cached, _ := manager.containerEngines.state(sessionID); cached.Kind != containerEnginePodman {
+		t.Fatalf("stale probe must not replace the cached engine: %#v", cached)
 	}
 }
 

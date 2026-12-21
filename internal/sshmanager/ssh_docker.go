@@ -603,6 +603,22 @@ func dockerErrorMessage(output string, err error) string {
 	return message
 }
 
+// dockerCommandError 对外只暴露合成后的消息（与 dockerErrorMessage 相同），同时保留原始
+// 错误：dockerErrorCode 与 isChannelOpenUnavailableError 都靠 errors.As 识别退出码和
+// 通道错误，用 %s 重新包装会把这些信息丢掉。
+type dockerCommandError struct {
+	message string
+	cause   error
+}
+
+func (e *dockerCommandError) Error() string { return e.message }
+
+func (e *dockerCommandError) Unwrap() error { return e.cause }
+
+func dockerCommandFailure(output string, err error) error {
+	return &dockerCommandError{message: dockerErrorMessage(output, err), cause: err}
+}
+
 func dockerResult(success bool, code string, message string, channelBusy bool) map[string]interface{} {
 	return map[string]interface{}{
 		"success":     success,
@@ -911,7 +927,7 @@ func buildDockerComposeItems(dirOutput string, statusByName map[string]map[strin
 		if matched, ok := statusByName[name]; ok {
 			configFiles = toDockerString(matched["ConfigFiles"])
 			// 只有配置路径确实在这个托管目录里才合并；同名外部项目不能借走 Managed 身份。
-			if configFiles == "" || managedDir == "" || path.Dir(composeFirstConfigFile(configFiles)) == managedDir {
+			if configFiles == "" || managedDir == "" || dockerComposeConfigFilesInDir(configFiles, managedDir) {
 				status = toDockerString(matched["Status"])
 				merged[name] = true
 			} else {
@@ -919,12 +935,13 @@ func buildDockerComposeItems(dirOutput string, statusByName map[string]map[strin
 			}
 		}
 		items = append(items, map[string]interface{}{
-			"Name":        name,
-			"Path":        dockerComposeRoot + "/" + name,
-			"Status":      status,
-			"ConfigFiles": configFiles,
-			"CreatedAt":   createdAt,
-			"Managed":     true,
+			"Name":           name,
+			"Path":           dockerComposeRoot + "/" + name,
+			"Status":         status,
+			"ConfigFiles":    configFiles,
+			"ConfigFileList": dockerComposeConfigFileListInDir(configFiles, managedDir),
+			"CreatedAt":      createdAt,
+			"Managed":        true,
 		})
 	}
 	externalNames := make([]string, 0)
@@ -938,15 +955,103 @@ func buildDockerComposeItems(dirOutput string, statusByName map[string]map[strin
 		matched := statusByName[name]
 		configFiles := toDockerString(matched["ConfigFiles"])
 		items = append(items, map[string]interface{}{
-			"Name":        name,
-			"Path":        composeDirOfConfigFiles(configFiles),
-			"Status":      toDockerString(matched["Status"]),
-			"ConfigFiles": configFiles,
-			"CreatedAt":   int64(0),
-			"Managed":     false,
+			"Name":           name,
+			"Path":           composeDirOfConfigFiles(configFiles),
+			"Status":         toDockerString(matched["Status"]),
+			"ConfigFiles":    configFiles,
+			"ConfigFileList": splitDockerComposeConfigFiles(configFiles),
+			"CreatedAt":      int64(0),
+			"Managed":        false,
 		})
 	}
 	return items
+}
+
+// splitDockerComposeConfigFiles 把 compose ls 的逗号分隔 ConfigFiles 拆成列表。
+// 仅用于没有项目记录、无法用记录目录消歧的场景：单文件路径本身含逗号时 Compose
+// 的输出无法无歧义还原，有项目记录的项目走 dockerComposeConfigFileListInDir。
+func splitDockerComposeConfigFiles(configFiles string) []string {
+	files := make([]string, 0)
+	for _, part := range strings.Split(configFiles, ",") {
+		if item := strings.TrimSpace(part); item != "" {
+			files = append(files, item)
+		}
+	}
+	return files
+}
+
+// dockerComposeConfigFileListInDir 在已知项目目录时还原配置文件列表，避免目录名里的
+// 逗号被当成列表分隔符。目录前缀匹配成功时只拆分目录之后的部分再拼回目录；否则回落
+// 到普通逗号拆分。
+func dockerComposeConfigFileListInDir(configFiles string, dir string) []string {
+	trimmedFiles := strings.TrimSpace(configFiles)
+	trimmedDir := strings.TrimRight(strings.TrimSpace(dir), "/")
+	if trimmedFiles == "" {
+		return []string{}
+	}
+	if trimmedDir != "" && strings.HasPrefix(trimmedFiles, trimmedDir+"/") {
+		rest := trimmedFiles[len(trimmedDir)+1:]
+		first := rest
+		if comma := strings.IndexByte(rest, ','); comma >= 0 {
+			first = rest[:comma]
+		}
+		if first != "" && first != "." && first != ".." && !strings.HasPrefix(first, "/") && !strings.Contains("/"+first, "/../") {
+			files := make([]string, 0)
+			// 列表里后续的绝对路径（如 /srv/a,b/override.yaml）本身也可能含逗号：
+			// 只有逗号后面紧跟 "/" 才是下一项的开头，不能把所有逗号都当分隔符。
+			for len(rest) > 0 {
+				cut := -1
+				for i := 0; i < len(rest); i++ {
+					if rest[i] == ',' && i+1 < len(rest) && rest[i+1] == '/' {
+						cut = i
+						break
+					}
+				}
+				item := rest
+				if cut >= 0 {
+					item = rest[:cut]
+				}
+				if item = strings.TrimSpace(item); item != "" {
+					if strings.HasPrefix(item, "/") {
+						files = append(files, item)
+					} else {
+						files = append(files, trimmedDir+"/"+item)
+					}
+				}
+				if cut < 0 {
+					break
+				}
+				rest = rest[cut+1:]
+			}
+			return files
+		}
+	}
+	return splitDockerComposeConfigFiles(trimmedFiles)
+}
+
+// dockerComposeConfigFilesInDir 判断 compose ls 报告的 ConfigFiles 是否位于 dir 中。
+// 除了按路径目录比较，也接受 dir+"/" 前缀：目录名本身含逗号时按逗号拆分会得到错误
+// 目录，前缀匹配才能正确识别项目记录对应的项目。
+func dockerComposeConfigFilesInDir(configFiles string, dir string) bool {
+	trimmedFiles := strings.TrimSpace(configFiles)
+	trimmedDir := strings.TrimRight(strings.TrimSpace(dir), "/")
+	if trimmedFiles == "" {
+		return true
+	}
+	if trimmedDir == "" {
+		return false
+	}
+	if strings.HasPrefix(trimmedFiles, trimmedDir+"/") {
+		rest := trimmedFiles[len(trimmedDir)+1:]
+		first := rest
+		if comma := strings.IndexByte(rest, ','); comma >= 0 {
+			first = rest[:comma]
+		}
+		if first != "" && first != "." && first != ".." && !strings.HasPrefix(first, "/") && !strings.Contains("/"+first, "/../") {
+			return true
+		}
+	}
+	return path.Dir(composeFirstConfigFile(trimmedFiles)) == trimmedDir
 }
 
 // composeFirstConfigFile 取 docker compose ls 的 ConfigFiles（可能逗号分隔）里的第一个文件。
@@ -1042,6 +1147,53 @@ func composeAdjacentFilePath(filePath string, name string) string {
 		return trimmed[:slash] + "/" + name
 	}
 	return name
+}
+
+// composeRawDirPath 取 Compose 文件所在的原始目录段：与 composeAdjacentFilePath 一样
+// 只去掉最后的文件名段，不做词法清理，供保存时把 .env 和临时文件放到目标文件真正
+// 所在的目录。
+func composeRawDirPath(filePath string) string {
+	trimmed := strings.TrimSpace(filePath)
+	slash := strings.LastIndex(trimmed, "/")
+	switch {
+	case slash < 0:
+		return ""
+	case slash == 0:
+		return "/"
+	default:
+		return trimmed[:slash]
+	}
+}
+
+// composeEditorTargetExprs 在调用方带上编辑器实际读取的配置文件路径（configPath）时，
+// 返回与之一致的写入表达式：compose 文件、同目录 .env 以及放置临时文件的目录。
+// 外部项目的配置路径可能带 "link/.." 段：列表给出的 dir 是词法清理后的目录，按
+// dir/fileName 写入会落到另一个文件，也对不上 ReadDockerCompose 按原始路径读取的
+// 同目录 .env。原始路径必须与 dir/fileName 词法一致才采用，否则返回 ok=false，
+// 不让 configPath 把写入范围扩大到别的目录或文件。
+func composeEditorTargetExprs(params map[string]interface{}, targetName string) (target string, env string, fileDir string, ok bool) {
+	rawFile := strings.TrimSpace(dockerParamString(params, "configPath"))
+	dir := strings.TrimSpace(dockerParamString(params, "dir"))
+	if rawFile == "" || dir == "" {
+		return "", "", "", false
+	}
+	if path.Base(rawFile) != targetName || path.Dir(rawFile) != path.Clean(dir) {
+		return "", "", "", false
+	}
+	rawDir := composeRawDirPath(rawFile)
+	fileExpr, err := composePathExpr(rawFile)
+	if err != nil {
+		return "", "", "", false
+	}
+	envExpr, err := composePathExpr(rawDir + "/.env")
+	if err != nil {
+		return "", "", "", false
+	}
+	dirExpr, err := composePathExpr(rawDir)
+	if err != nil {
+		return "", "", "", false
+	}
+	return fileExpr, envExpr, dirExpr, true
 }
 
 // composeDirExpr 取参数里的项目目录；缺省回落到托管目录。
@@ -1182,6 +1334,25 @@ func (m *SSHManager) DockerOperation(sessionID string, action string, params map
 		return m.containerEngineInfo(sessionID), nil
 	case "engine.select":
 		return m.selectContainerEngine(sessionID, dockerParamString(params, "engine")), nil
+	case "engine.transfer":
+		// 终端重连后换了 id（根标签页已关闭时，剩下的第一个标签页顶替根终端）：把 params.from
+		// 指出的旧 id 上明确选择的偏好转到 sessionID，后端同时回收旧 id 的记录。
+		if err := m.transferContainerEnginePreference(dockerParamString(params, "from"), sessionID); err != nil {
+			return dockerFailure(err), nil
+		}
+		return dockerResult(true, "", "", false), nil
+	case "engine.forget":
+		// 终端 id 退役之后（终端自己结束、重连时未能重开）回收它们留下的引擎状态。这些终端
+		// 已经不在，不需要断开；也不能走 DisconnectAndForget，那会连带清掉所属连接的重连记录。
+		// sessionID 不参与：动作不依赖任何在线会话。
+		ids := dockerParamStringList(params, "ids")
+		if len(ids) == 0 {
+			return dockerFailure(fmt.Errorf("终端 id 不能为空")), nil
+		}
+		for _, id := range ids {
+			m.forgetContainerEngineState(id)
+		}
+		return dockerResult(true, "", "", false), nil
 	case "container.start", "container.stop", "container.restart", "container.pause", "container.unpause", "container.kill":
 		return m.dockerContainerSimpleAction(sessionID, engine, action, params), nil
 	case "container.rename":
@@ -2354,7 +2525,7 @@ func (m *SSHManager) dockerComposeProjectStopped(sessionID string, engine contai
 	if engine.Kind == containerEnginePodman {
 		output, err := m.runDockerWithEngine(sessionID, engine, []string{"ps", "-a", "--format", "json"}, dockerListTimeout)
 		if err != nil {
-			return false, fmt.Errorf("%s", dockerErrorMessage(output, err))
+			return false, dockerCommandFailure(output, err)
 		}
 		items, parseErr := parseDockerJSONArray(output)
 		if parseErr != nil {
@@ -2377,7 +2548,7 @@ func (m *SSHManager) dockerComposeProjectStopped(sessionID string, engine contai
 	}
 	output, err := m.runDockerWithEngine(sessionID, engine, []string{"ps", "-a", "--format", "{{json .}}"}, dockerListTimeout)
 	if err != nil {
-		return false, fmt.Errorf("%s", dockerErrorMessage(output, err))
+		return false, dockerCommandFailure(output, err)
 	}
 	items, parseErr := parseDockerJSONLines(output)
 	if parseErr != nil {
@@ -2443,7 +2614,15 @@ func (m *SSHManager) dockerComposeSave(sessionID string, engine containerEngine,
 		targetName = fileName
 	}
 	targetExpr := dirExpr + "/" + targetName
+	envTargetExpr := dirExpr + "/.env"
+	// 临时文件必须和目标在同一目录，mv 替换才是同一文件系统内的原子操作。
+	fileDirExpr := dirExpr
 	createOnly := dockerParamBool(params, "createOnly")
+	if !createOnly {
+		if editorTarget, editorEnv, editorDir, matched := composeEditorTargetExprs(params, targetName); matched {
+			targetExpr, envTargetExpr, fileDirExpr = editorTarget, editorEnv, editorDir
+		}
+	}
 	keepExternal := dockerParamBool(params, "keepExternal")
 	if createOnly {
 		releaseNameLock, lockErr := m.acquireDockerComposeNameLock(sessionID, name)
@@ -2571,7 +2750,7 @@ func (m *SSHManager) dockerComposeSave(sessionID string, engine containerEngine,
 		if originalErr != nil {
 			return dockerFailure(fmt.Errorf("读取原 compose 文件失败，已取消保存: %w", originalErr))
 		}
-		envOriginalExists, envOriginalContent, originalErr = m.readDockerRemoteFileExpr(sessionID, dirExpr+"/.env")
+		envOriginalExists, envOriginalContent, originalErr = m.readDockerRemoteFileExpr(sessionID, envTargetExpr)
 		if originalErr != nil {
 			return dockerFailure(fmt.Errorf("读取原 .env 文件失败，已取消保存: %w", originalErr))
 		}
@@ -2580,7 +2759,7 @@ func (m *SSHManager) dockerComposeSave(sessionID string, engine containerEngine,
 		// 外部项目只允许在停止状态编辑；不能只信前端打开弹窗时的快照，
 		// 写入前由服务端重新确认该项目没有运行/暂停/重启中的容器。
 		if stopped, checkErr := m.dockerComposeProjectStopped(sessionID, engine, name); checkErr != nil {
-			return dockerResult(false, dockerErrorCode("", checkErr), "无法确认外部项目是否已停止，已取消保存: "+checkErr.Error(), false)
+			return dockerResult(false, dockerErrorCode("", checkErr), "无法确认外部项目是否已停止，已取消保存: "+checkErr.Error(), isChannelOpenUnavailableError(checkErr))
 		} else if !stopped {
 			return dockerResult(false, "", "外部项目仍有运行、暂停或重启中的容器，仅停止后可编辑配置文件", false)
 		}
@@ -2594,9 +2773,9 @@ func (m *SSHManager) dockerComposeSave(sessionID string, engine containerEngine,
 		if originalExists {
 			guard.expectedHash = sha256Hex(originalContent)
 		}
-		output, fileErr = m.writeDockerRemoteFileChecked(sessionID, dirExpr, targetExpr, ".lumeterm-compose", content, dockerActionTimeout, guard)
+		output, fileErr = m.writeDockerRemoteFileChecked(sessionID, fileDirExpr, targetExpr, ".lumeterm-compose", content, dockerActionTimeout, guard)
 	} else {
-		output, fileErr = m.writeDockerRemoteFileAtomic(sessionID, dirExpr, targetExpr, ".lumeterm-compose", content, dockerActionTimeout)
+		output, fileErr = m.writeDockerRemoteFileAtomic(sessionID, fileDirExpr, targetExpr, ".lumeterm-compose", content, dockerActionTimeout)
 	}
 	if fileErr != nil {
 		return dockerResult(false, dockerErrorCode(output, fileErr), "写入 compose 文件失败\n"+dockerErrorMessage(output, fileErr), isChannelOpenUnavailableError(fileErr))
@@ -2606,9 +2785,9 @@ func (m *SSHManager) dockerComposeSave(sessionID string, engine containerEngine,
 		if envOriginalExists {
 			envGuard.expectedHash = sha256Hex(envOriginalContent)
 		}
-		output, envErr := m.writeDockerRemoteFileChecked(sessionID, dirExpr, dirExpr+"/.env", ".lumeterm-env", envContent, dockerActionTimeout, envGuard)
+		output, envErr := m.writeDockerRemoteFileChecked(sessionID, fileDirExpr, envTargetExpr, ".lumeterm-env", envContent, dockerActionTimeout, envGuard)
 		if envErr != nil {
-			rollbackStatus := m.rollbackDockerComposeFile(sessionID, dirExpr, targetExpr, originalContent, content, originalExists)
+			rollbackStatus := m.rollbackDockerComposeFile(sessionID, fileDirExpr, targetExpr, originalContent, content, originalExists)
 			if rollbackStatus == "" {
 				rollbackStatus = "已回滚 compose 文件"
 			}
@@ -2649,6 +2828,15 @@ func composeFileFlags(params map[string]interface{}) (string, error) {
 func dockerParamStringList(params map[string]interface{}, key string) []string {
 	if params == nil {
 		return nil
+	}
+	if list, ok := params[key].([]string); ok {
+		items := make([]string, 0, len(list))
+		for _, entry := range list {
+			if value := strings.TrimSpace(entry); value != "" {
+				items = append(items, value)
+			}
+		}
+		return items
 	}
 	if list, ok := params[key].([]interface{}); ok {
 		items := make([]string, 0, len(list))
@@ -2833,31 +3021,106 @@ func (m *SSHManager) dockerComposeRemove(sessionID string, engine containerEngin
 			return dockerFailure(err)
 		}
 	}
-	// 自定义项目在上次删除中已删掉配置文件、只剩记录清理失败时，没有可停止的
-	// 资源，也没有配置文件可再执行 down，直接进入记录清理分支。
-	skipDown := matchedState != nil && !matchedManagedRecord && !matchedState.FileExists
 	var downOutput string
 	var downErr error
+	// down 没有成功执行时（目录已不在原位置、配置文件已不存在、目录里没有 compose 文件），
+	// 不能只凭“文件不在”就推断上次删除已经停掉项目：它们也可能是在项目运行期间被外部
+	// 改动（删除目录、给配置改名）。继续清理前必须由服务端确认项目没有运行中的容器，
+	// 否则用户会以为项目已经停止。仍在运行时照常执行 down，down 不成功就保留一切并报错。
+	projectStopped := func() (bool, map[string]interface{}) {
+		stopped, checkErr := m.dockerComposeProjectStopped(sessionID, engine, name)
+		if checkErr != nil {
+			return false, dockerResult(false, dockerErrorCode("", checkErr), "无法确认项目是否仍在运行，已取消删除: "+checkErr.Error(), isChannelOpenUnavailableError(checkErr))
+		}
+		return stopped, nil
+	}
+	runningFailure := func(reason string) map[string]interface{} {
+		message := "项目仍有运行中的容器，" + reason + "，无法执行 " + engine.composePrefix() + " down 停止项目；请先手动停止项目后重试"
+		code := ""
+		channelBusy := false
+		if downErr != nil {
+			// down 确实执行过却失败时带上原因（例如守护进程不可用），否则用户无从判断该怎么办。
+			message += "\n" + dockerErrorMessage(downOutput, downErr)
+			code = dockerErrorCode(downOutput, downErr)
+			channelBusy = isChannelOpenUnavailableError(downErr)
+		}
+		return dockerResult(false, code, message, channelBusy)
+	}
+	skipDown := false
+	// 已确认项目仍在运行：此后 down 不成功就不能继续清理。
+	projectRunning := false
+	if matchedState != nil && !matchedManagedRecord && !matchedState.FileExists {
+		stopped, failure := projectStopped()
+		if failure != nil {
+			return failure
+		}
+		if stopped {
+			// 没有资源可停，也没有配置文件可再执行 down：直接进入记录清理。
+			skipDown = true
+		} else {
+			projectRunning = true
+		}
+	}
+	dirGone := false
 	if !skipDown {
 		// 目录已经不在原位置时（例如上次已把托管目录移入回收站，只是记录清理失败），
-		// `cd` 失败会让每次重试都停在 down 失败分支，永远到不了残留记录清理。
-		// 这里只在目录确实不存在时跳过 down；正常的 down 失败仍保留项目文件并报错。
+		// `cd` 失败会让每次重试都停在 down 失败分支，永远到不了残留记录清理。守卫只
+		// 输出标记、不执行 down。
 		downScript := "if [ ! -e " + dirExpr + " ] && [ ! -L " + dirExpr + " ]; then printf '%s' '" + dockerComposeTrashDirGoneMarker + "'; exit 0; fi; " +
 			composeShellCommandForEngine(engine, dirExpr, name, "down", "", fileFlags)
 		downOutput, downErr = m.runDockerShell(sessionID, downScript, dockerComposeTimeout)
+		if downErr == nil && strings.Contains(downOutput, dockerComposeTrashDirGoneMarker) {
+			dirGone = true
+		}
+	}
+	if dirGone {
+		if !projectRunning {
+			stopped, failure := projectStopped()
+			if failure != nil {
+				return failure
+			}
+			projectRunning = !stopped
+		}
+		if projectRunning {
+			return runningFailure("项目目录已不存在")
+		}
+		skipDown = true
 	}
 	if matchedRecord == nil && !isManagedComposeDir(dir) {
 		if downErr != nil {
 			return dockerResult(false, dockerErrorCode(downOutput, downErr), dockerErrorMessage(downOutput, downErr), isChannelOpenUnavailableError(downErr))
 		}
 		result := dockerResult(true, "", "", false)
-		result["output"] = "外部项目仅执行 " + engine.composePrefix() + " down，未删除文件"
+		if skipDown {
+			result["output"] = "项目目录不存在，未执行 " + engine.composePrefix() + " down；项目当前没有运行中的容器"
+		} else {
+			result["output"] = "外部项目仅执行 " + engine.composePrefix() + " down，未删除文件"
+		}
 		return result
 	}
 	// down 失败可能只是守护进程不可用；此时删掉项目文件会让用户无法用原配置重试。
-	// 只有“目录里已经没有 compose 文件”这种没有资源可停的情况才继续清理目录。
-	if downErr != nil && !strings.Contains(strings.ToLower(downOutput+downErr.Error()), "no configuration file provided") {
-		return dockerResult(false, dockerErrorCode(downOutput, downErr), "已保留项目文件\n"+dockerErrorMessage(downOutput, downErr), isChannelOpenUnavailableError(downErr))
+	// 只有两种“没有资源可停”的情况才继续清理，且同样都要先确认项目已经停止：
+	// 记录里的配置文件确实已经不在（服务端事实，down 用它必然失败，例如显式 -f 指向
+	// 已删除的文件时 compose 报 stat … no such file or directory）；或者报错表明目录里
+	// 没有 compose 文件（未传 -f 且文件名不是默认名）。确认不了项目状态（例如守护进程
+	// 不可用）时一律保留，残留记录要等能确认后再清理。
+	if downErr != nil {
+		if projectRunning {
+			// 配置文件已不存在，无法用原配置停止仍在运行的项目：不能清理任何文件或记录。
+			return runningFailure("且 compose 配置文件已不存在")
+		}
+		recordedConfigMissing := matchedState != nil && !matchedState.FileExists
+		if !recordedConfigMissing && !strings.Contains(strings.ToLower(downOutput+downErr.Error()), "no configuration file provided") {
+			return dockerResult(false, dockerErrorCode(downOutput, downErr), "已保留项目文件\n"+dockerErrorMessage(downOutput, downErr), isChannelOpenUnavailableError(downErr))
+		}
+		stopped, failure := projectStopped()
+		if failure != nil {
+			failure["message"] = "已保留项目文件\n" + toDockerString(failure["message"])
+			return failure
+		}
+		if !stopped {
+			return runningFailure("且目录中没有可用的 compose 配置文件")
+		}
 	}
 	if matchedRecord != nil && !matchedManagedRecord {
 		output, commandErr := m.runDockerShell(sessionID, dockerComposeSafeDeleteCommand(dirExpr, matchedRecord.FileName), dockerActionTimeout)
@@ -2874,7 +3137,13 @@ func (m *SSHManager) dockerComposeRemove(sessionID string, engine containerEngin
 		case matchedState != nil && !matchedState.DirExists:
 			result["output"] = "项目目录已不在原位置，已清理残留项目记录"
 		case matchedState != nil && !matchedState.FileExists:
-			result["output"] = "项目配置已不存在，已清理残留项目记录"
+			if downErr == nil && !skipDown {
+				// 记录里的配置文件已不在，但项目仍在运行：这次是用列表给出的配置文件把它停下来的。
+				// 只有记录里的那个文件名会被删除；实际用来停止项目的配置文件（例如被用户改过名）保留。
+				result["output"] = "已停止项目并清理项目记录；记录中的 compose 配置文件已不存在，目录内其他文件保留"
+			} else {
+				result["output"] = "项目配置已不存在，已清理残留项目记录"
+			}
 		default:
 			result["output"] = "已停止项目并删除 compose 配置，目录内其他文件保留"
 		}
@@ -2893,7 +3162,11 @@ func (m *SSHManager) dockerComposeRemove(sessionID string, engine containerEngin
 			return dockerResult(false, "", "项目目录已不在原位置，但项目记录清理失败: "+recordErr.Error()+"；请再次重试删除以清理残留记录", false)
 		}
 		result := dockerResult(true, "", "", false)
-		result["output"] = "项目目录已不在原位置，已清理残留项目记录"
+		if matchedRecord != nil {
+			result["output"] = "项目目录已不在原位置，已清理残留项目记录"
+		} else {
+			result["output"] = "项目目录已不在原位置"
+		}
 		return result
 	}
 	if recordErr := m.removeDockerComposeProjectRecord(sessionID, name); recordErr != nil {

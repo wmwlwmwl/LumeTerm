@@ -59,6 +59,36 @@ export function dockerComposeCreatedConfigFile(dir: string, name: string): strin
   return base === '/' ? '/docker-compose.yml' : `${base}/docker-compose.yml`;
 }
 
+type DockerComposeConfigSource = {
+  Path?: string;
+  ConfigFiles?: string;
+  ConfigFileList?: string[];
+};
+
+// 项目显式已知的 compose 文件列表：优先使用后端给出的数组（单个路径本身可含逗号）；
+// 只有旧数据/旧调用方没有 ConfigFileList 时才回退到逗号分隔的 ConfigFiles 字符串。
+// 没有显式配置时返回空数组，让启动/停止/删除回落到 Compose 自己的默认文件发现。
+export function dockerComposeConfigFiles(row: DockerComposeConfigSource): string[] {
+  if (Array.isArray(row.ConfigFileList)) {
+    const files = row.ConfigFileList.map((item) => String(item || '').trim()).filter(Boolean);
+    if (files.length > 0) return files;
+  }
+  const raw = String(row.ConfigFiles || '').trim();
+  if (raw) {
+    const files = raw.split(',').map((item) => item.trim()).filter(Boolean);
+    if (files.length > 0) return files;
+  }
+  return [];
+}
+
+// 项目真正的 compose 文件：显式配置的第一个文件；没有显式配置时回落到目录内默认文件名。
+export function dockerComposeConfigFile(row: DockerComposeConfigSource): string {
+  const first = dockerComposeConfigFiles(row)[0];
+  if (first) return first;
+  const dir = String(row.Path || '').replace(/\/+$/, '');
+  return dir ? `${dir}/docker-compose.yml` : '';
+}
+
 export interface DockerContainerExitInfo {
   code: string;
   forcedKill: boolean;

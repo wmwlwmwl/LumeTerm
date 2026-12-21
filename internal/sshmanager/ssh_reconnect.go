@@ -281,9 +281,14 @@ func (m *SSHManager) ReconnectDisconnectedSession(sessionId string) (ReconnectOu
 		if termErr != nil {
 			log.Printf("[mcp-reconnect] 重开子终端失败 parent=%s old=%s err=%v", record.ParentSessionId, oldId, termErr)
 			failedTerminals = append(failedTerminals, oldId)
+			// 这个终端不会再由本次重连重开，前端会移除对应标签页：回收它旧 id 上的引擎状态。
+			// 照例经过登记检查：万一这个 id 已被别的重连重建（例如用户自己的重连、按快照恢复），不动它。
+			m.forgetContainerEngineState(oldId)
 			continue
 		}
 		oldToNew[oldId] = newId
+		// 子终端换了新 id：用户明确选择的引擎偏好转到新 id，旧 id 的记录一并回收。
+		m.containerEngines.rename(oldId, newId)
 		terminalCount++
 	}
 

@@ -47,7 +47,7 @@ export default function DockerComposeDetailModal({
   projectName: string;
   path?: string;
   configFile?: string;
-  configFiles?: string;
+  configFiles?: string[];
   managed?: boolean;
   status?: string;
   open: boolean;
@@ -93,7 +93,9 @@ export default function DockerComposeDetailModal({
   const active = state === 'running' || state === 'partial' || state === 'paused' || state === 'restarting' || state === 'transitioning';
   const dotClass = state === 'running' ? 'running' : state === 'partial' ? 'danger' : state === 'stopped' || active ? 'paused' : 'idle';
   // 本应用创建的项目始终可编辑；外部项目只有容器全部静止时才可编辑，
-  // paused/restarting 等状态同样保持只读。
+  // paused/restarting 等状态同样保持只读。弹窗内的“停止”执行的是 compose stop：
+  // 容器保留为 exited，停止后刷新出的容器列表非空且全部静止，这里即可放行；
+  // status 只在项目没有容器时参与判定。
   const canEditYaml = managed || dockerComposeStoppedForEdit(containers, status, containersKnown);
 
   const loadProject = useCallback(async () => {
@@ -280,6 +282,9 @@ export default function DockerComposeDetailModal({
         name: projectName,
         dir: path || '',
         fileName,
+        // 编辑器实际读取的配置文件路径：外部项目的路径可能带 link/.. 段，后端据此把 YAML
+        // 与同目录 .env 写回读取时的那个文件，而不是词法清理后的 dir/fileName。
+        configPath: configFile || '',
         content: submittedContent,
         envContent: submittedEnv,
         writeEnv: true,
@@ -376,7 +381,7 @@ export default function DockerComposeDetailModal({
             onClick={() => void runProjectAction(active ? 'compose.down' : 'compose.up', {
               name: projectName,
               dir: path || '',
-              configFiles: configFiles || configFile || '',
+              configFiles: configFiles && configFiles.length > 0 ? configFiles : (configFile ? [configFile] : []),
               forcePull: false,
             })}
           >

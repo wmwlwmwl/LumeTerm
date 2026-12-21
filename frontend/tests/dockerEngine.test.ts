@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   dockerComposeCreatedConfigFile,
+  dockerComposeConfigFile,
+  dockerComposeConfigFiles,
   dockerEngineDisplayName,
   dockerContainerExitInfo,
   dockerExecCommand,
@@ -75,4 +77,35 @@ test('自动探测只在首次激活且已连接时触发，手动切换期间�
   assert.equal(shouldAutoProbeDockerEngine({ ...base, active: true, isConnected: true, selecting: true }), false);
   assert.equal(shouldAutoProbeDockerEngine({ ...base, active: false, isConnected: true }), false);
   assert.equal(shouldAutoProbeDockerEngine({ ...base, active: true, isConnected: false }), false);
+});
+
+test('项目配置列表优先使用后端数组，目录含逗号时不会被拆坏', () => {
+  const commaRow = {
+    Name: 'demo',
+    Path: '/srv/a,b',
+    ConfigFiles: '/srv/a,b/docker-compose.yml',
+    ConfigFileList: ['/srv/a,b/docker-compose.yml'],
+  };
+  assert.deepEqual(dockerComposeConfigFiles(commaRow), ['/srv/a,b/docker-compose.yml']);
+  assert.equal(dockerComposeConfigFile(commaRow), '/srv/a,b/docker-compose.yml');
+
+  const multiRow = {
+    ConfigFileList: ['/srv/a,b/compose.yaml', '/srv/a,b/override.yaml'],
+    ConfigFiles: 'ignored',
+  };
+  assert.deepEqual(dockerComposeConfigFiles(multiRow), ['/srv/a,b/compose.yaml', '/srv/a,b/override.yaml']);
+
+  // 旧数据没有 ConfigFileList 时保持按逗号拆分的兼容行为。
+  assert.deepEqual(
+    dockerComposeConfigFiles({ ConfigFiles: '/srv/app/a.yml, /srv/app/b.yml' }),
+    ['/srv/app/a.yml', '/srv/app/b.yml'],
+  );
+  // 没有显式配置时操作参数必须为空数组（交给 Compose 默认发现），只有编辑器显示路径回落默认文件名。
+  assert.deepEqual(dockerComposeConfigFiles({ Path: '$HOME/.lumeterm/docker/compose/demo', ConfigFiles: '' }), []);
+  assert.equal(
+    dockerComposeConfigFile({ Path: '$HOME/.lumeterm/docker/compose/demo', ConfigFiles: '' }),
+    '$HOME/.lumeterm/docker/compose/demo/docker-compose.yml',
+  );
+  assert.deepEqual(dockerComposeConfigFiles({}), []);
+  assert.equal(dockerComposeConfigFile({}), '');
 });

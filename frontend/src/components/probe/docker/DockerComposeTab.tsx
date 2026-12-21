@@ -14,10 +14,9 @@ import {
 import DockerComposeDetailModal from './DockerComposeDetailModal.tsx';
 import DockerComposeFormModal from './DockerComposeFormModal.tsx';
 import { dockerComposeDetailStatus } from './dockerComposeState.ts';
-import type { DockerEngineKind } from './dockerEngine.ts';
+import { dockerComposeConfigFile, dockerComposeConfigFiles, type DockerEngineKind } from './dockerEngine.ts';
 import { useDockerList } from './useDockerList.ts';
 import {
-  dockerComposeConfigFile,
   dockerComposeDir,
   dockerContainerProject,
   dockerPayloadMessage,
@@ -38,7 +37,7 @@ export default function DockerComposeTab({ sessionId, engine = 'docker' }: { ses
   const busyNames = useDockerComposeActionNames(sessionId);
   const composeRevision = useDockerComposeRevision(sessionId);
   const [formOpen, setFormOpen] = useState(false);
-  const [detail, setDetail] = useState<{ name: string; path: string; configFile: string; configFiles: string; managed: boolean; status: string; tab: 'containers' | 'yaml' } | null>(null);
+  const [detail, setDetail] = useState<{ name: string; path: string; configFile: string; configFiles: string[]; managed: boolean; status: string; tab: 'containers' | 'yaml' } | null>(null);
   const containersSeqRef = useRef(0);
 
   const loadContainers = useCallback(async () => {
@@ -99,7 +98,7 @@ export default function DockerComposeTab({ sessionId, engine = 'docker' }: { ses
   const filteredRows = useMemo(() => {
     const keyword = query.trim().toLowerCase();
     if (!keyword) return rows;
-    return rows.filter((row) => [row.Name, row.Path, row.Status, row.ConfigFiles]
+    return rows.filter((row) => [row.Name, row.Path, row.Status, row.ConfigFiles, (row.ConfigFileList || []).join(',')]
       .some((value) => String(value || '').toLowerCase().includes(keyword)));
   }, [rows, query]);
 
@@ -170,7 +169,7 @@ export default function DockerComposeTab({ sessionId, engine = 'docker' }: { ses
         {filteredRows.map((row) => {
           const name = String(row.Name || '');
           const dir = dockerComposeDir(row);
-          const configFiles = String(row.ConfigFiles || '');
+          const configFiles = dockerComposeConfigFiles(row);
           const managed = isManagedDockerCompose(row);
           const openDetail = (tab: 'containers' | 'yaml') => setDetail({
             name,
