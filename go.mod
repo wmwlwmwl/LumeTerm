@@ -13,10 +13,10 @@ require (
 	github.com/pkg/sftp v1.13.13
 	github.com/pkoukk/tiktoken-go v0.1.8
 	github.com/studio-b12/gowebdav v0.13.0
-	github.com/wailsapp/wails/v2 v2.17.2
+	github.com/wailsapp/wails/v2 v2.17.4
 	go.bug.st/serial v1.8.0
 	golang.org/x/crypto v0.61.0
-	golang.org/x/net v0.64.0
+	golang.org/x/net v0.65.0
 	golang.org/x/text v0.45.0
 	modernc.org/sqlite v1.64.0
 )
