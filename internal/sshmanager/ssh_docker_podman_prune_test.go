@@ -247,6 +247,9 @@ func TestPodmanUnusedImagePruneUsesExplicitIDUntagAndNeverTagNamesInRMI(t *testi
 		if !strings.Contains(command, podmanImagePruneLockLostMarker) || !strings.Contains(command, `cat "$lock/token"`) {
 			t.Fatalf("prune step must verify the lock token before mutating: %s", command)
 		}
+		if !strings.Contains(command, podmanImagePruneUntagGuardName) || !strings.Contains(command, "flock -w 5 8") {
+			t.Fatalf("prune step must confirm no previous untag is still running: %s", command)
+		}
 	}
 	if !isPodmanImagePruneJournalWrite(operations[2]) {
 		// 记录内容经过 base64 编码；实际恢复行为由独立用例覆盖。
@@ -317,6 +320,81 @@ func TestPodmanUnusedImagePruneStopsWhenLockTokenIsLost(t *testing.T) {
 		}
 		if isPodmanImagePruneJournalRemove(command) {
 			t.Fatalf("prune must keep the recovery journal after losing the lock: %s", command)
+		}
+	}
+}
+
+func TestPodmanUnusedImagePruneReportsLockReleaseFailureWithCount(t *testing.T) {
+	id := "4444444444444444444444444444444444444444444444444444444444444444"
+	list := `[{"Id":"` + id + `","Names":["localhost/app:one"],"Containers":0}]`
+	releaseCalls := 0
+	manager, _ := newRawPodmanPruneTestManager(t, func(command string) scriptedSSHReply {
+		switch {
+		case isPodmanImagePruneLockAcquire(command):
+			return scriptedSSHReply{stdout: dockerComposeFlockGuardMarker + "\n"}
+		case isPodmanImagePruneLockRelease(command):
+			releaseCalls++
+			return scriptedSSHReply{stderr: "lock release denied\n", status: 1}
+		case isPodmanImagePruneJournalList(command), isPodmanImagePruneJournalWrite(command), isPodmanImagePruneJournalRemove(command):
+			return scriptedSSHReply{}
+		case strings.Contains(command, "'image' 'ls' '--format' 'json'"):
+			return scriptedSSHReply{stdout: list}
+		case strings.Contains(command, "'untag'"):
+			return scriptedSSHReply{}
+		case strings.Contains(command, "'image' 'rm' '--ignore' '--no-prune'"):
+			return scriptedSSHReply{stdout: "Deleted: " + id + "\n"}
+		default:
+			t.Errorf("unexpected command: %s", command)
+			return scriptedSSHReply{status: 1}
+		}
+	})
+	result := manager.podmanUnusedImagePrune("session-prune", containerEngine{Kind: containerEnginePodman})
+	if success, _ := result["success"].(bool); success {
+		t.Fatalf("lock release failure must be surfaced as a failed result: %#v", result)
+	}
+	if result["count"] != 1 {
+		t.Fatalf("removed count must be preserved: %#v", result)
+	}
+	message := toDockerString(result["message"])
+	if !strings.Contains(message, "已清理 1 个镜像") || !strings.Contains(message, "镜像清理锁释放失败") {
+		t.Fatalf("failure message must include count and lock warning: %q", message)
+	}
+	if releaseCalls != 3 {
+		t.Fatalf("guarded lock release should be retried 3 times, got %d", releaseCalls)
+	}
+}
+
+func TestPodmanUnusedImagePruneKeepsJournalWhenPreviousUntagMayStillRun(t *testing.T) {
+	id := "5555555555555555555555555555555555555555555555555555555555555555"
+	list := `[{"Id":"` + id + `","Names":["localhost/app:one"],"Containers":0}]`
+	untagIssued := false
+	manager, recorder := newPodmanPruneTestManager(t, func(command string) scriptedSSHReply {
+		switch {
+		case strings.Contains(command, "'image' 'ls' '--format' 'json'"):
+			return scriptedSSHReply{stdout: list}
+		case strings.Contains(command, "'untag'"):
+			untagIssued = true
+			return scriptedSSHReply{stderr: "command timed out\n", status: 1}
+		case untagIssued:
+			// 模拟旧 untag 仍在远端持锁：后续命令拿不到 untag 守卫。
+			return scriptedSSHReply{stderr: podmanImagePruneUntagBusyMarker + "\n", status: 96}
+		default:
+			return scriptedSSHReply{}
+		}
+	})
+	result := manager.podmanUnusedImagePrune("session-prune", containerEngine{Kind: containerEnginePodman})
+	if success, _ := result["success"].(bool); success {
+		t.Fatalf("busy untag guard must abort restore/cleanup: %#v", result)
+	}
+	if message := toDockerString(result["message"]); !strings.Contains(message, "仍在远端执行") {
+		t.Fatalf("message should explain the previous untag may still be running: %q", message)
+	}
+	for _, command := range recorder.all() {
+		if strings.Contains(command, "'image' 'rm'") {
+			t.Fatalf("prune must not remove the image while an old untag may still run: %s", command)
+		}
+		if isPodmanImagePruneJournalRemove(command) {
+			t.Fatalf("prune must keep the recovery journal while an old untag may still run: %s", command)
 		}
 	}
 }

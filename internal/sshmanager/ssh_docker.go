@@ -1485,8 +1485,10 @@ const (
 	podmanImagePruneJournalRoot      = "$HOME/.lumeterm/docker/podman-image-prune-journal"
 	podmanImagePruneLockParent       = "$HOME/.lumeterm/docker"
 	podmanImagePruneLockName         = "podman-image-prune.lock"
+	podmanImagePruneUntagGuardName   = "podman-image-prune-untag.guard"
 	podmanImagePruneLockedMarker     = "__LUMETERM_PRUNE_LOCKED__"
 	podmanImagePruneLockLostMarker   = "__LUMETERM_PRUNE_LOCK_LOST__"
+	podmanImagePruneUntagBusyMarker  = "__LUMETERM_PRUNE_UNTAG_BUSY__"
 	podmanImagePruneLockStaleSeconds = 300
 )
 
@@ -1497,6 +1499,14 @@ const (
 // 锁超过 5 分钟未更新即可安全回收。
 func podmanImagePruneLockExpr() string {
 	return `"` + podmanImagePruneLockParent + "/" + podmanImagePruneLockName + `"`
+}
+
+// podmanImagePruneUntagGuardExpr 是摘标签命令生命周期守卫的锁文件路径。该文件不在
+// 清理锁目录内，清理锁被回收重建也不会换 inode；flock 在持有 fd 的进程（shell 与
+// 其启动的 podman untag）全部退出后由内核自动释放，因此即使客户端超时并只发送了
+// best-effort SIGTERM，后续命令也能通过它判断旧 untag 是否仍在远端执行。
+func podmanImagePruneUntagGuardExpr() string {
+	return `"` + podmanImagePruneLockParent + "/" + podmanImagePruneUntagGuardName + `"`
 }
 
 func (m *SSHManager) acquirePodmanImagePruneLock(sessionID string) (string, func() error, error) {
@@ -1545,17 +1555,32 @@ type podmanImagePruneRun struct {
 	lockToken string
 }
 
-func (r *podmanImagePruneRun) guardCommand(command string) string {
+func (r *podmanImagePruneRun) pruneLockCheckPrefix() string {
 	return `lock=` + podmanImagePruneLockExpr() + `; ` +
 		`if [ ! -d "$lock" ] || [ "$(cat "$lock/token" 2>/dev/null)" != ` + shellQuotePath(r.lockToken) + ` ]; then ` +
 		`echo '` + podmanImagePruneLockLostMarker + `' >&2; exit 97; fi; ` +
-		`touch "$lock" 2>/dev/null || true; ` + command
+		`touch "$lock" 2>/dev/null || true; `
+}
+
+// untagIdleGuardPrefix 在非 untag 命令执行前确认没有上一次的 podman untag 仍在远端
+// 运行。flock 锁随进程退出由内核释放，比命令开始前的令牌检查更能确认旧命令已经结束；
+// 无法取得锁（旧命令仍在跑）时立即失败，调用方会保留恢复记录并中止本次清理。
+// 未安装 flock 的主机无法做这一确认，退回仅依赖 SSH 命令返回状态。
+func (r *podmanImagePruneRun) untagIdleGuardPrefix() string {
+	return `if command -v flock >/dev/null 2>&1; then exec 8>` + podmanImagePruneUntagGuardExpr() +
+		` || { echo '` + podmanImagePruneUntagBusyMarker + `' >&2; exit 96; }; ` +
+		`if ! flock -w 5 8; then echo '` + podmanImagePruneUntagBusyMarker + `' >&2; exit 96; fi; fi; `
 }
 
 func (r *podmanImagePruneRun) runShell(command string, timeout time.Duration) (string, error) {
-	output, err := r.manager.runDockerShell(r.sessionID, r.guardCommand(command), timeout)
+	// 等待 untag 守卫后再次校验清理锁令牌，避免在阻塞期间锁已被回收/换主。
+	guarded := r.pruneLockCheckPrefix() + r.untagIdleGuardPrefix() + r.pruneLockCheckPrefix() + command
+	output, err := r.manager.runDockerShell(r.sessionID, guarded, timeout)
 	if podmanImagePruneLockLost(output, err) {
 		return output, fmt.Errorf("镜像清理锁已失效（可能已被超时回收），已中止本次清理")
+	}
+	if podmanImagePruneUntagBusy(output, err) {
+		return output, fmt.Errorf("上一次摘标签命令仍在远端执行，尚未确认完成；已保留待恢复记录，请稍后重试")
 	}
 	return output, err
 }
@@ -1564,12 +1589,39 @@ func (r *podmanImagePruneRun) runEngine(args []string, timeout time.Duration) (s
 	return r.runShell(r.engine.command(args), timeout)
 }
 
+// runUntag 在清理锁与 untag 生命周期守卫内执行 podman untag。fd 8 会被 podman 子进程
+// 继承，直到 shell 与 podman 都退出才由内核释放 flock，客户端超时或断开不会提前解锁。
+// 取得守卫后再校验一次清理锁令牌，防止等待期间锁已被其它终端回收重建。
+func (r *podmanImagePruneRun) runUntag(args []string, timeout time.Duration) (string, error) {
+	command := r.pruneLockCheckPrefix() +
+		`if command -v flock >/dev/null 2>&1; then exec 8>` + podmanImagePruneUntagGuardExpr() +
+		` || { echo '` + podmanImagePruneUntagBusyMarker + `' >&2; exit 96; }; ` +
+		`if ! flock -w 5 8; then echo '` + podmanImagePruneUntagBusyMarker + `' >&2; exit 96; fi; fi; ` +
+		r.pruneLockCheckPrefix() + r.engine.command(args)
+	output, err := r.manager.runDockerShell(r.sessionID, command, timeout)
+	if podmanImagePruneLockLost(output, err) {
+		return output, fmt.Errorf("镜像清理锁已失效（可能已被超时回收），已中止本次清理")
+	}
+	if podmanImagePruneUntagBusy(output, err) {
+		return output, fmt.Errorf("上一次摘标签命令仍在远端执行，尚未确认完成；已保留待恢复记录，请稍后重试")
+	}
+	return output, err
+}
+
 func podmanImagePruneLockLost(output string, err error) bool {
 	if err == nil {
 		return false
 	}
 	return strings.Contains(output, podmanImagePruneLockLostMarker) ||
 		strings.Contains(err.Error(), podmanImagePruneLockLostMarker)
+}
+
+func podmanImagePruneUntagBusy(output string, err error) bool {
+	if err == nil {
+		return false
+	}
+	return strings.Contains(output, podmanImagePruneUntagBusyMarker) ||
+		strings.Contains(err.Error(), podmanImagePruneUntagBusyMarker)
 }
 
 // podmanImagePruneJournal 是远端持久化的标签恢复记录。在摘标签前先原子写入镜像 ID 与
@@ -1709,6 +1761,17 @@ func (m *SSHManager) podmanUnusedImagePrune(sessionID string, engine containerEn
 			result = dockerResult(false, "", lockMessage, false)
 			return
 		}
+		if success, _ := result["success"].(bool); success {
+			// 清理本身已完成，但锁未释放必须让用户看见：转成失败结果并保留已清理数量，
+			// 前端失败分支会刷新列表并提示，不能只写进成功分支不会展示的 message。
+			result["success"] = false
+			if count, ok := result["count"].(int); ok && count > 0 {
+				result["message"] = fmt.Sprintf("已清理 %d 个镜像，但%s", count, lockMessage)
+			} else {
+				result["message"] = lockMessage
+			}
+			return
+		}
 		if existing, _ := result["message"].(string); strings.TrimSpace(existing) != "" {
 			result["message"] = existing + "\n" + lockMessage
 		} else {
@@ -1751,7 +1814,7 @@ func (r *podmanImagePruneRun) prune() map[string]interface{} {
 		// 先对明确的镜像 ID 摘掉快照标签。untag 会校验每个标签确实属于该 ID：
 		// 如果标签已被其它进程迁移，不会动新镜像的标签，只会在恢复本镜像后跳过。
 		if args := podmanUntagArgs(removal.ID, removal.Refs); len(args) > 0 {
-			untagOutput, untagErr := r.runEngine(args, dockerPruneTimeout)
+			untagOutput, untagErr := r.runUntag(args, dockerPruneTimeout)
 			if untagErr != nil {
 				if restoreErr := r.restoreImageTags(removal); restoreErr != nil {
 					return dockerResult(false, dockerErrorCode(untagOutput, untagErr),

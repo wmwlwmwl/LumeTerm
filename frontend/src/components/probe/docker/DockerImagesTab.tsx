@@ -199,9 +199,11 @@ export default function DockerImagesTab({ sessionId, engine = 'docker' }: { sess
     clearUpdateMarkers();
     await reload();
     const removed = Number(payload.count || 0);
-    await alertDockerError(removed > 0
+    const summary = removed > 0
       ? t('已清理 {count} 个镜像', { count: removed })
-      : t('没有可清理的镜像（可能仍被容器使用）'));
+      : t('没有可清理的镜像（可能仍被容器使用）');
+    const warning = String(payload.message || '').trim();
+    await alertDockerError(warning ? `${summary}\n${warning}` : summary);
   };
 
   const menuItems = (row: DockerImageRow): MenuItem[] => {
