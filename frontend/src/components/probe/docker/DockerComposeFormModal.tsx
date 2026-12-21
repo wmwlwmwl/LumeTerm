@@ -1,11 +1,18 @@
 import { FileUp, FolderOpen } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { t } from '../../../i18n.ts';
 import { Button, Modal } from '../../ui';
 import { alertDockerError } from './dockerDialog.ts';
 import DockerPathPickerModal from './DockerPathPickerModal.tsx';
 import { runDockerOperation } from './dockerApi.ts';
-import { beginDockerComposeAction, markDockerComposeChanged } from './dockerComposeActions.ts';
+import {
+  beginDockerComposeAction,
+  clearPendingDockerComposeRecord,
+  latestPendingDockerComposeRecord,
+  markDockerComposeChanged,
+  savePendingDockerComposeRecord,
+  type PendingDockerComposeRecord,
+} from './dockerComposeActions.ts';
 import { dockerComposeCreatedConfigFile, type DockerEngineKind } from './dockerEngine.ts';
 import { dockerPayloadMessage, type DockerPayload } from './dockerTypes.ts';
 
@@ -31,7 +38,24 @@ export default function DockerComposeFormModal({
   const [content, setContent] = useState(DEFAULT_COMPOSE);
   const [startAfter, setStartAfter] = useState(false);
   const [busy, setBusy] = useState(false);
+  // 后端已写入文件但位置登记失败：保存当时的草稿快照。只有名称、目录、内容都未改变时，
+  // 下一次确认才只补登记，不重写文件、不启动项目；改动后创建别的项目不会误用补登记。
+  const [pendingRecord, setPendingRecord] = useState<PendingDockerComposeRecord | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+
+  // 切换页签会卸载弹窗，关闭弹窗也会清空本地草稿；待补登记快照保存在模块级存储中，
+  // 再次打开同一会话的新建表单时恢复，避免已写入的自定义目录文件失去登记入口。
+  useEffect(() => {
+    if (!open) return;
+    const pending = latestPendingDockerComposeRecord(sessionId);
+    if (!pending) return;
+    setName(pending.name);
+    setDir(pending.dir);
+    setContent(pending.content);
+    setSource('create');
+    setStartAfter(false);
+    setPendingRecord(pending);
+  }, [open, sessionId]);
 
   const reset = () => {
     setName('');
@@ -39,6 +63,7 @@ export default function DockerComposeFormModal({
     setSource('create');
     setContent(DEFAULT_COMPOSE);
     setStartAfter(false);
+    setPendingRecord(null);
   };
 
   const handleClose = () => {
@@ -62,30 +87,71 @@ export default function DockerComposeFormModal({
       await alertDockerError(t('项目名称不能为空'));
       return;
     }
-    if (existingNames.includes(name.trim())) {
-      await alertDockerError(t('项目已存在，请换一个名称'));
-      return;
-    }
     if (!content.trim()) {
       await alertDockerError(t('compose 文件内容不能为空'));
       return;
     }
     const projectName = name.trim();
+    const pending = pendingRecord !== null
+      && pendingRecord.name === projectName
+      && pendingRecord.dir === dir.trim()
+      && pendingRecord.content === content;
+    // 位置登记重试面对的是刚新建的项目；刷新列表后它可能已经作为托管卡片出现，
+    // 不能因此把“补登记”误判成同名新建而拦住。
+    if (!pending && existingNames.includes(projectName)) {
+      await alertDockerError(t('项目已存在，请换一个名称'));
+      return;
+    }
     // 新建/启动可能耗时较长，且用户切走 Compose 子页签会卸载本弹窗。
     // 使用模块级项目 busy + revision，让返回后的新实例仍能刷新出项目真实状态。
     const releaseBusy = beginDockerComposeAction(sessionId, projectName);
     if (!releaseBusy) return;
     setBusy(true);
     try {
-      const payload: DockerPayload = await runDockerOperation(sessionId, 'compose.save', { name: projectName, dir: dir.trim(), content, envs: [], createOnly: true }, engine);
-      if (!payload.success) {
-        await alertDockerError(dockerPayloadMessage(payload));
-        return;
-      }
-      // 文件已写入就必须通知列表；即使当前实例已卸载，新挂载的 ComposeTab 也会重新拉取。
-      markDockerComposeChanged(sessionId, projectName);
-      if (payload.message) {
-        await alertDockerError(String(payload.message));
+      if (pending) {
+        const payload: DockerPayload = await runDockerOperation(sessionId, 'compose.save', {
+          name: projectName,
+          dir: dir.trim(),
+          fileName: 'docker-compose.yml',
+          registerOnly: true,
+        }, engine);
+        if (!payload.success) {
+          // 文件在等待补登记期间被外部删掉：下一次确认重新走新建，不再尝试登记。
+          if (payload.code === 'COMPOSE_FILE_MISSING') {
+            clearPendingDockerComposeRecord(sessionId, projectName);
+            setPendingRecord(null);
+            markDockerComposeChanged(sessionId, projectName);
+          }
+          await alertDockerError(dockerPayloadMessage(payload));
+          return;
+        }
+        clearPendingDockerComposeRecord(sessionId, projectName);
+        setPendingRecord(null);
+        markDockerComposeChanged(sessionId, projectName);
+        if (payload.message) {
+          await alertDockerError(String(payload.message));
+        }
+      } else {
+        const payload: DockerPayload = await runDockerOperation(sessionId, 'compose.save', { name: projectName, dir: dir.trim(), content, envs: [], createOnly: true }, engine);
+        if (!payload.success) {
+          if (payload.fileSaved) {
+            // 文件已经落盘：保留表单并切换到补登记重试；不把“文件已保存”当成完整成功，
+            // 也不进入立即启动，直到位置记录可恢复后续固定使用这份配置。
+            const pendingSnapshot = { name: projectName, dir: dir.trim(), content };
+            setPendingRecord(pendingSnapshot);
+            savePendingDockerComposeRecord(sessionId, pendingSnapshot);
+            markDockerComposeChanged(sessionId, projectName);
+          }
+          await alertDockerError(dockerPayloadMessage(payload));
+          return;
+        }
+        clearPendingDockerComposeRecord(sessionId, projectName);
+        setPendingRecord(null);
+        // 文件已写入就必须通知列表；即使当前实例已卸载，新挂载的 ComposeTab 也会重新拉取。
+        markDockerComposeChanged(sessionId, projectName);
+        if (payload.message) {
+          await alertDockerError(String(payload.message));
+        }
       }
       if (startAfter) {
         const upPayload = await runDockerOperation(sessionId, 'compose.up', {

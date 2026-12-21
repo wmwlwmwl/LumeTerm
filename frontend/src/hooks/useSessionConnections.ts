@@ -9,6 +9,7 @@ import { remapSessionFileManagerPathCaches, type FileManagerWorkspaceState } fro
 import type { SnapshotOverrides, WorkspaceSessionSnapshot } from './useWorkspacePersistence.ts';
 import type { AIWorkspaceTabGroup } from '../utils/aiWorkspaceTabs.ts';
 import { forgetDockerEngineState, transferDockerEnginePreference } from '../components/probe/docker/dockerApi.ts';
+import { dockerPayloadMessage } from '../components/probe/docker/dockerTypes.ts';
 
 /** 后端终端通道额度不足（服务器 MaxSessions 接近上限）。 */
 const isTerminalChannelLimitError = (err: unknown) => String(err).includes('TERMINAL_CHANNEL_LIMIT');
@@ -579,7 +580,15 @@ export default function useSessionConnections(deps: UseSessionConnectionsDeps): 
     const takeoverFromId = resolveRootTakeoverTerminalId(rootTerminal.id, session.id);
     if (takeoverFromId) {
       // 顶替根终端的标签页选过的引擎偏好在旧 id 上：转到根 id，否则它会回到自动检测。
-      void transferDockerEnginePreference(session.id!, takeoverFromId);
+      // 必须等迁移结束再发布连接/终端状态，避免恢复后的页面在迁移到达前开始探测或
+      // 接受用户的新选择，之后又被迟到的旧偏好覆盖；失败时保留 SSH 连接并明确提示。
+      const transferResult = await transferDockerEnginePreference(session.id!, takeoverFromId);
+      if (!transferResult.success) {
+        console.error('[reconnect] 容器引擎偏好迁移失败', transferResult);
+        if (!suppressToast) {
+          addToast(`${t('恢复失败')}: ${dockerPayloadMessage(transferResult)}`, 'warning', 5000);
+        }
+      }
     }
     const newTerminals = savedTerminals
       .map(term => ({

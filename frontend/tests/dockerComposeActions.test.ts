@@ -3,10 +3,13 @@ import assert from 'node:assert/strict';
 import {
   beginDockerComposeAction,
   clearDockerComposeActions,
+  clearPendingDockerComposeRecord,
   dockerComposeActionsSnapshot,
   dockerComposeRevisionSnapshot,
   dockerComposeProjectRevisionSnapshot,
+  latestPendingDockerComposeRecord,
   markDockerComposeChanged,
+  savePendingDockerComposeRecord,
   subscribeDockerComposeActions,
 } from '../src/components/probe/docker/dockerComposeActions.ts';
 
@@ -84,4 +87,28 @@ test('release busy alone does not trigger refresh, explicit change mark bumps li
   assert.notEqual(dockerComposeProjectRevisionSnapshot(sessionId, 'other'), revisions.projectRevision);
   assert.equal(notifications, 3);
   unsubscribe();
+});
+
+test('pending compose record snapshots survive form state loss and restore the most recently failed project', () => {
+  const sessionId = 'session-pending-record-test';
+  clearPendingDockerComposeRecord(sessionId, 'demo');
+  clearPendingDockerComposeRecord(sessionId, 'other');
+  assert.equal(latestPendingDockerComposeRecord(sessionId), null);
+
+  const first = { name: 'demo', dir: '/srv/custom', content: 'services:\n  app:\n    image: nginx\n' };
+  savePendingDockerComposeRecord(sessionId, first);
+  assert.deepEqual(latestPendingDockerComposeRecord(sessionId), first);
+
+  const other = { name: 'other', dir: '/srv/other', content: 'services: {}\n' };
+  savePendingDockerComposeRecord(sessionId, other);
+  assert.deepEqual(latestPendingDockerComposeRecord(sessionId), other);
+  // 同名再次失败时更新快照并成为最近一项。
+  const updated = { ...first, content: first.content + '# retry\n' };
+  savePendingDockerComposeRecord(sessionId, updated);
+  assert.deepEqual(latestPendingDockerComposeRecord(sessionId), updated);
+
+  clearPendingDockerComposeRecord(sessionId, 'demo');
+  assert.deepEqual(latestPendingDockerComposeRecord(sessionId), other);
+  clearPendingDockerComposeRecord(sessionId, 'other');
+  assert.equal(latestPendingDockerComposeRecord(sessionId), null);
 });

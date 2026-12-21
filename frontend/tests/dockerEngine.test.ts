@@ -4,6 +4,7 @@ import {
   dockerComposeCreatedConfigFile,
   dockerComposeConfigFile,
   dockerComposeConfigFiles,
+  dockerComposeRowCanOperate,
   dockerEngineDisplayName,
   dockerContainerExitInfo,
   dockerExecCommand,
@@ -108,4 +109,23 @@ test('项目配置列表优先使用后端数组，目录含逗号时不会被�
   );
   assert.deepEqual(dockerComposeConfigFiles({}), []);
   assert.equal(dockerComposeConfigFile({}), '');
+});
+
+test('配置集冲突的 Compose 行即使目录存在或已托管也保持只读', () => {
+  assert.equal(dockerComposeRowCanOperate({
+    Managed: true,
+    Path: '$HOME/.lumeterm/docker/compose/demo',
+    ConfigConflict: true,
+  }), false);
+  assert.equal(dockerComposeRowCanOperate({
+    Managed: false,
+    Path: '/srv/demo',
+    ConfigConflict: true,
+  }), false);
+  assert.equal(dockerComposeRowCanOperate({
+    Managed: true,
+    Path: '$HOME/.lumeterm/docker/compose/demo',
+    ConfigConflict: false,
+  }), true);
+  assert.equal(dockerComposeRowCanOperate({ Managed: false, Path: '' }), false);
 });

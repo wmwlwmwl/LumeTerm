@@ -188,6 +188,84 @@ func (m *SSHManager) saveDockerComposeProjectRecord(sessionID string, name strin
 	return nil
 }
 
+// registerDockerComposeProject 仅补登记已经落盘的项目位置，不读取或重写 compose 内容。
+// 供新建表单在“文件已写入、位置登记失败”后重试；必须确认目标文件仍存在，并在同名锁
+// 内拒绝覆盖指向其它目录/文件的记录，避免补登记变成位置劫持。
+func (m *SSHManager) registerDockerComposeProject(sessionID string, name string, params map[string]interface{}) (result map[string]interface{}) {
+	dirExpr, err := composeDirExpr(params, name)
+	if err != nil {
+		return dockerFailure(err)
+	}
+	targetName := "docker-compose.yml"
+	if fileName := strings.TrimSpace(dockerParamString(params, "fileName")); fileName != "" {
+		if !dockerComposeFilePat.MatchString(fileName) {
+			return dockerFailure(fmt.Errorf("compose 文件名非法"))
+		}
+		targetName = fileName
+	}
+	releaseNameLock, lockErr := m.acquireDockerComposeNameLock(sessionID, name)
+	if lockErr != nil {
+		return dockerFailure(lockErr)
+	}
+	defer func() {
+		releaseErr := releaseNameLock()
+		if releaseErr == nil {
+			return
+		}
+		lockMessage := "项目名称锁清理失败，同名操作可能暂时被占用: " + releaseErr.Error()
+		if result == nil {
+			result = dockerResult(false, "", lockMessage, false)
+			return
+		}
+		if existing, _ := result["message"].(string); strings.TrimSpace(existing) != "" {
+			result["message"] = existing + "\n" + lockMessage
+		} else {
+			result["message"] = lockMessage
+		}
+	}()
+
+	targetExpr := dirExpr + "/" + targetName
+	existsOutput, existsErr := m.runDockerShell(sessionID, "test -f "+targetExpr, dockerListTimeout)
+	if existsErr != nil {
+		result = dockerResult(false, "COMPOSE_FILE_MISSING",
+			"待登记的项目配置文件不存在，请重新创建项目: "+dockerErrorMessage(existsOutput, existsErr),
+			isChannelOpenUnavailableError(existsErr))
+		return result
+	}
+	resolvedOutput, resolveErr := m.runDockerShell(sessionID, "cd "+dirExpr+" && pwd -P", dockerListTimeout)
+	if resolveErr != nil {
+		result = dockerFailure(fmt.Errorf("解析项目目录失败: %s", dockerErrorMessage(resolvedOutput, resolveErr)))
+		return result
+	}
+	physicalDir := strings.TrimSpace(resolvedOutput)
+	if !strings.HasPrefix(physicalDir, "/") || strings.ContainsAny(physicalDir, "\t\n\r\x00") {
+		result = dockerFailure(fmt.Errorf("项目目录非法"))
+		return result
+	}
+	states, stateErr := m.readDockerComposeProjectRecordStates(sessionID)
+	if stateErr != nil {
+		result = dockerFailure(fmt.Errorf("无法读取已有项目记录，已取消补登记: %w", stateErr))
+		return result
+	}
+	for _, state := range states {
+		if state.Record.Name != name {
+			continue
+		}
+		if strings.TrimRight(state.Record.Dir, "/") == strings.TrimRight(physicalDir, "/") && state.Record.FileName == targetName {
+			result = dockerResult(true, "", "", false)
+			return result
+		}
+		result = dockerFailure(fmt.Errorf("同名项目位置记录已存在且指向其它文件或目录，已取消补登记；请刷新项目列表"))
+		return result
+	}
+	if recordErr := m.saveDockerComposeProjectRecord(sessionID, name, dirExpr, targetName); recordErr != nil {
+		result = dockerFailure(recordErr)
+		return result
+	}
+	result = dockerResult(true, "", "", false)
+	return result
+}
+
 // removeDockerComposeProjectRecord 删除项目的位置记录。记录清理失败必须返回
 // 错误：残留记录会把已删除的项目重新加回列表，不能静默当成删除完成。
 func (m *SSHManager) removeDockerComposeProjectRecord(sessionID string, name string) error {

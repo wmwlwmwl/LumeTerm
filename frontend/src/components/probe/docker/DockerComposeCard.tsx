@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { t } from '../../../i18n.ts';
 import { ContextMenu, type MenuItem } from '../../ui';
 import { dockerComposeState, type DockerComposeState } from './dockerComposeState.ts';
+import { dockerComposeRowCanOperate } from './dockerEngine.ts';
 import { formatDockerTime, isManagedDockerCompose, type DockerComposeRow, type DockerContainerRow } from './dockerTypes.ts';
 
 export { dockerComposeState };
@@ -85,7 +86,7 @@ export default function DockerComposeCard({
   const loadingContainers = containersLoading && !containersKnown;
   const active = state === 'running' || state === 'partial' || state === 'paused' || state === 'restarting' || state === 'transitioning';
   const managed = isManagedDockerCompose(row);
-  const canOperate = managed || Boolean(row.Path);
+  const canOperate = dockerComposeRowCanOperate(row);
   const dotClass = state === 'running' ? 'running' : state === 'partial' ? 'danger' : state === 'stopped' || active ? 'paused' : 'idle';
 
   const menuItems: MenuItem[] = [

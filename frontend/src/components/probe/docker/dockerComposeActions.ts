@@ -10,6 +10,16 @@ const listRevisionBySession = new Map<string, number>();
 const projectRevisionByKey = new Map<string, number>();
 const listeners = new Set<Listener>();
 
+export interface PendingDockerComposeRecord {
+  name: string;
+  dir: string;
+  content: string;
+}
+
+// 新建 Compose 时文件已写入但位置登记失败，需要在组件卸载/弹窗关闭后仍保留补登记快照。
+// 仅保存在当前前端进程内，不上传草稿；同名再次失败会以最新快照替换。
+const recordRetryBySession = new Map<string, Map<string, PendingDockerComposeRecord>>();
+
 function notify(): void {
   for (const listener of listeners) listener();
 }
@@ -124,4 +134,31 @@ export function beginDockerComposeAction(sessionId: string, name: string): (() =
 export function clearDockerComposeActions(sessionId: string): void {
   if (!pendingBySession.delete(sessionId)) return;
   notify();
+}
+
+export function savePendingDockerComposeRecord(sessionId: string, record: PendingDockerComposeRecord): void {
+  let records = recordRetryBySession.get(sessionId);
+  if (!records) {
+    records = new Map();
+    recordRetryBySession.set(sessionId, records);
+  }
+  // 重新插入让最近失败的项目成为下一次打开表单时恢复的首选。
+  records.delete(record.name);
+  records.set(record.name, { ...record });
+}
+
+// 当前前端进程内最近一次待补登记的项目快照；没有时返回 null。
+export function latestPendingDockerComposeRecord(sessionId: string): PendingDockerComposeRecord | null {
+  const records = recordRetryBySession.get(sessionId);
+  if (!records || records.size === 0) return null;
+  let latest: PendingDockerComposeRecord | null = null;
+  for (const record of records.values()) latest = record;
+  return latest ? { ...latest } : null;
+}
+
+export function clearPendingDockerComposeRecord(sessionId: string, name: string): void {
+  const records = recordRetryBySession.get(sessionId);
+  if (!records) return;
+  records.delete(name);
+  if (records.size === 0) recordRetryBySession.delete(sessionId);
 }

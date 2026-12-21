@@ -287,8 +287,12 @@ func (m *SSHManager) ReconnectDisconnectedSession(sessionId string) (ReconnectOu
 			continue
 		}
 		oldToNew[oldId] = newId
-		// 子终端换了新 id：用户明确选择的引擎偏好转到新 id，旧 id 的记录一并回收。
-		m.containerEngines.rename(oldId, newId)
+		// 子终端换了新 id：复用统一迁移入口，在同一把 m.mu 下确认旧终端已退役、
+		// 新终端仍登记，再转移偏好；不能给刚退出的新终端写回状态，也不能清掉
+		// 并发重开的旧终端仍在使用的偏好。
+		if transferErr := m.transferContainerEnginePreference(oldId, newId); transferErr != nil {
+			log.Printf("[mcp-reconnect] 迁移终端引擎偏好失败 parent=%s old=%s new=%s err=%v", record.ParentSessionId, oldId, newId, transferErr)
+		}
 		terminalCount++
 	}
 

@@ -140,9 +140,10 @@ services:
 	want := []podmanComposeImagePull{
 		{Image: "docker.io/library/nginx:1.25"},
 		{Image: "registry.example.com/team/api:1.2"},
-		// 同一限定镜像只要还有一个无 build 的消费者，拉取失败也不能跳过。
+		// 同一限定镜像只要还有一个无 build 的消费者，仍需要拉取。
 		{Image: "registry.example.com/team/shared:dev"},
-		{Image: "registry.example.com/team/web:dev", PullFailureOptional: true},
+		// 同时配置 build 的远程镜像在强制拉取中同样必须拉取成功，不再回退本地构建。
+		{Image: "registry.example.com/team/web:dev"},
 	}
 	if !reflect.DeepEqual(images, want) {
 		t.Fatalf("compose images = %#v, want %#v", images, want)
@@ -731,6 +732,138 @@ func TestPodmanComposeStatusFromContainers(t *testing.T) {
 	}
 }
 
+func TestPodmanComposeStatusMarksConflictingConfigFilesReadOnly(t *testing.T) {
+	raw := `[
+	  {"Id":"old","State":"exited","Labels":{"com.docker.compose.project":"demo","com.docker.compose.project.working_dir":"/srv/demo","com.docker.compose.project.config_files":"docker-compose.yml"}},
+	  {"Id":"new","State":"running","Labels":{"com.docker.compose.project":"demo","com.docker.compose.project.working_dir":"/srv/demo","com.docker.compose.project.config_files":"compose.yaml"}},
+	  {"Id":"same-a","State":"running","Labels":{"com.docker.compose.project":"same","com.docker.compose.project.working_dir":"/srv/same","com.docker.compose.project.config_files":"compose.yaml"}},
+	  {"Id":"same-b","State":"exited","Labels":{"com.docker.compose.project":"same","com.docker.compose.project.working_dir":"/srv/same","com.docker.compose.project.config_files":"/srv/same/compose.yaml"}},
+	  {"Id":"bad-a","State":"running","Labels":{"com.docker.compose.project":"unresolved","com.docker.compose.project.working_dir":"/srv/unresolved","com.docker.compose.project.config_files":"compose.yaml"}},
+	  {"Id":"bad-b","State":"exited","Labels":{"com.docker.compose.project":"unresolved","com.docker.compose.project.working_dir":"/srv/unresolved","com.docker.compose.project.config_files":"nested/base.yml,override.yml"}}
+	]`
+	statuses := podmanComposeStatusFromContainers(raw)
+	demo := statuses["demo"]
+	if demo["Status"] != "running(1)" || toDockerString(demo["ConfigFiles"]) != "" || demo["ConfigConflict"] != true {
+		t.Fatalf("different config sets in one project must clear ConfigFiles and mark conflict: %#v", demo)
+	}
+	same := statuses["same"]
+	if same["ConfigConflict"] == true || toDockerString(same["ConfigFiles"]) != "/srv/same/compose.yaml" {
+		t.Fatalf("equivalent relative and absolute config paths must not conflict: %#v", same)
+	}
+	unresolved := statuses["unresolved"]
+	if unresolved["ConfigConflict"] != true || toDockerString(unresolved["ConfigFiles"]) != "" {
+		t.Fatalf("a non-empty config label that cannot be resolved unambiguously must be read-only: %#v", unresolved)
+	}
+
+	const managedRoot = "/home/alice/.lumeterm/docker/compose"
+	dir := managedRoot + "/demo"
+	items := buildDockerComposeItems("demo\t1700000000\t"+dir+"\nsame\t1700000001\t/srv/same\n", statuses)
+	items = applyDockerComposeProjectRecords(items, []dockerComposeProjectRecord{
+		{Name: "demo", Dir: dir, FileName: "docker-compose.yml"},
+	}, statuses, managedRoot)
+	applyDockerComposeConfigConflicts(items, statuses)
+	byName := make(map[string]map[string]interface{}, len(items))
+	for _, item := range items {
+		byName[toDockerString(item["Name"])] = item
+	}
+	if byName["demo"]["ConfigConflict"] != true || toDockerString(byName["demo"]["ConfigFiles"]) != "" {
+		t.Fatalf("record merge must not restore executable config paths for a conflicting project: %#v", byName["demo"])
+	}
+	if files, _ := byName["demo"]["ConfigFileList"].([]string); len(files) != 0 {
+		t.Fatalf("conflicting project must not expose a candidate file list: %#v", byName["demo"])
+	}
+	if byName["same"]["ConfigConflict"] == true || toDockerString(byName["same"]["ConfigFiles"]) != "/srv/same/compose.yaml" {
+		t.Fatalf("consistent project must stay operable: %#v", byName["same"])
+	}
+}
+
+func TestDockerComposeCreateReportsRecordFailureAndRetriesRegistrationOnly(t *testing.T) {
+	const dir = "/srv/custom"
+	recordWrites := 0
+	fileWrites := 0
+	recordExists := false
+	recordLine := "demo\t" + base64.StdEncoding.EncodeToString([]byte(dir+"\tdocker-compose.yml")) + "\t1\t1\n"
+	manager, _ := newPodmanPruneTestManager(t, func(command string) scriptedSSHReply {
+		switch {
+		case strings.Contains(command, "base64 < \"$f\""):
+			if recordExists {
+				return scriptedSSHReply{stdout: recordLine}
+			}
+			return scriptedSSHReply{}
+		case strings.Contains(command, "pwd -P"):
+			return scriptedSSHReply{stdout: dir + "\n"}
+		case strings.Contains(command, ".record.") && strings.Contains(command, "mv -f"):
+			recordWrites++
+			if recordWrites == 1 {
+				return scriptedSSHReply{stderr: "disk full\n", status: 1}
+			}
+			recordExists = true
+			return scriptedSSHReply{}
+		case strings.Contains(command, ".lumeterm-compose.XXXXXX"):
+			fileWrites++
+			return scriptedSSHReply{stdout: dir + "/.lumeterm.tmp.1\n"}
+		case strings.Contains(command, "mktemp"):
+			return scriptedSSHReply{stdout: dir + "/.tmp\n"}
+		default:
+			return scriptedSSHReply{}
+		}
+	})
+	engine := containerEngine{Kind: containerEngineDocker, ComposeKind: containerComposeDocker}
+	first := manager.dockerComposeSave("session-prune", engine, map[string]interface{}{
+		"name": "demo", "dir": dir, "content": "services:\n  app:\n    image: nginx\n", "createOnly": true,
+	})
+	if success, _ := first["success"].(bool); success || first["fileSaved"] != true {
+		t.Fatalf("record failure after file write must be reported with fileSaved=true: %#v", first)
+	}
+	if message := toDockerString(first["message"]); !strings.Contains(message, "compose 文件已保存") || !strings.Contains(message, "记录项目位置失败") {
+		t.Fatalf("failure must distinguish saved file from unregistered project: %q", message)
+	}
+	if recordWrites != 1 || fileWrites != 1 {
+		t.Fatalf("first save should write file once and attempt record once: record=%d file=%d", recordWrites, fileWrites)
+	}
+
+	retry := manager.dockerComposeSave("session-prune", engine, map[string]interface{}{
+		"name": "demo", "dir": dir, "fileName": "docker-compose.yml", "registerOnly": true,
+	})
+	if success, _ := retry["success"].(bool); !success {
+		t.Fatalf("registerOnly retry should succeed: %#v", retry)
+	}
+	if recordWrites != 2 || fileWrites != 1 {
+		t.Fatalf("registerOnly must retry the record without rewriting compose: record=%d file=%d", recordWrites, fileWrites)
+	}
+	idempotent := manager.dockerComposeSave("session-prune", engine, map[string]interface{}{
+		"name": "demo", "dir": dir, "fileName": "docker-compose.yml", "registerOnly": true,
+	})
+	if success, _ := idempotent["success"].(bool); !success || recordWrites != 2 {
+		t.Fatalf("registerOnly retry for the same recorded location must be idempotent: writes=%d result=%#v", recordWrites, idempotent)
+	}
+}
+
+func TestDockerComposeRegisterOnlyRequiresExistingFile(t *testing.T) {
+	manager, recorder := newPodmanPruneTestManager(t, func(command string) scriptedSSHReply {
+		switch {
+		case strings.Contains(command, "test -f"):
+			return scriptedSSHReply{status: 1}
+		case strings.Contains(command, ".record."):
+			t.Errorf("missing file must not write a project record: %s", command)
+			return scriptedSSHReply{status: 1}
+		default:
+			return scriptedSSHReply{}
+		}
+	})
+	result := manager.dockerComposeSave("session-prune", containerEngine{Kind: containerEngineDocker}, map[string]interface{}{
+		"name": "demo", "dir": "/srv/custom", "fileName": "docker-compose.yml", "registerOnly": true,
+	})
+	if success, _ := result["success"].(bool); success || result["code"] != "COMPOSE_FILE_MISSING" {
+		t.Fatalf("registerOnly must reject a missing compose file: %#v", result)
+	}
+	for _, command := range recorder.all() {
+		if strings.Contains(command, ".record.") && strings.Contains(command, "mv -f") {
+			t.Fatalf("no record should be written without an existing compose file: %s", command)
+		}
+	}
+}
+
 func TestPodmanNetworkCreateArgs(t *testing.T) {
 	podman := containerEngine{Kind: containerEnginePodman}
 	params := map[string]interface{}{
@@ -877,6 +1010,17 @@ func TestDockerComposeRemoveRetryCleansResidualRecords(t *testing.T) {
 		return fmt.Sprintf("%s\t%s\t%d\t%d\n", name, payload, hasDir, hasFile)
 	}
 	dockerEngine := containerEngine{Kind: containerEngineDocker, ComposeKind: containerComposeDocker}
+	// 多数删除用例只模拟安装了 Docker：删除落盘前的跨引擎探测返回“仅 Docker 就绪”，
+	// 不额外要求每个子用例自己响应整套探测脚本。跨引擎阻断由下面的独立用例覆盖。
+	localOnlyProbeReply := scriptedSSHReply{stdout: "docker_installed=1\ndocker_ready=1\ndocker_version=27.0.0\ndocker_error=\ndocker_is_podman=0\npodman_installed=0\npodman_ready=0\npodman_version=\n"}
+	newRemovalTestManager := func(t *testing.T, handler func(string) scriptedSSHReply) (*SSHManager, *recordedExec) {
+		return newPodmanPruneTestManager(t, func(command string) scriptedSSHReply {
+			if strings.Contains(command, "docker info --format") && strings.Contains(command, "docker_ready=") && strings.Contains(command, "podman_ready=") {
+				return localOnlyProbeReply
+			}
+			return handler(command)
+		})
+	}
 	// docker ps -a 的一行：带 Compose 项目标签、仍在运行的容器。
 	runningContainer := func(project string) scriptedSSHReply {
 		return scriptedSSHReply{stdout: `{"ID":"c1","State":"running","Labels":"com.docker.compose.project=` + project + `,com.docker.compose.service=web"}` + "\n"}
@@ -884,7 +1028,7 @@ func TestDockerComposeRemoveRetryCleansResidualRecords(t *testing.T) {
 
 	t.Run("managed directory already moved to trash", func(t *testing.T) {
 		dir := managedRoot + "/demo"
-		manager, recorder := newPodmanPruneTestManager(t, func(command string) scriptedSSHReply {
+		manager, recorder := newRemovalTestManager(t, func(command string) scriptedSSHReply {
 			switch {
 			case strings.Contains(command, "base64 < \"$f\""):
 				return scriptedSSHReply{stdout: recordLine("demo", dir, "docker-compose.yml", 0, 0)}
@@ -921,13 +1065,15 @@ func TestDockerComposeRemoveRetryCleansResidualRecords(t *testing.T) {
 		}
 	})
 
-	t.Run("custom project config already deleted and record cleanup failed", func(t *testing.T) {
-		manager, recorder := newPodmanPruneTestManager(t, func(command string) scriptedSSHReply {
+	t.Run("custom project config already deleted still tries down before residual cleanup", func(t *testing.T) {
+		manager, recorder := newRemovalTestManager(t, func(command string) scriptedSSHReply {
 			switch {
 			case strings.Contains(command, "base64 < \"$f\""):
 				return scriptedSSHReply{stdout: recordLine("ext", "/srv/ext", "compose.yaml", 1, 0)}
 			case strings.Contains(command, "pwd -P") && strings.Contains(command, ".lumeterm/docker/compose"):
 				return scriptedSSHReply{stdout: managedRoot + "\n"}
+			case strings.Contains(command, " down"):
+				return scriptedSSHReply{stderr: "stat /srv/ext/compose.yaml: no such file or directory\n", status: 1}
 			case strings.Contains(command, "'ps' '-a'"):
 				return scriptedSSHReply{}
 			case strings.Contains(command, "rm -f") && strings.Contains(command, "/srv/ext") && strings.Contains(command, "compose.yaml"):
@@ -943,18 +1089,22 @@ func TestDockerComposeRemoveRetryCleansResidualRecords(t *testing.T) {
 			"name": "ext", "dir": "/srv/ext", "configFiles": "/srv/ext/compose.yaml",
 		})
 		if success, _ := result["success"].(bool); !success || !strings.Contains(toDockerString(result["output"]), "已清理残留项目记录") {
-			t.Fatalf("custom residual record should be cleaned without re-running down: %#v", result)
+			t.Fatalf("custom residual record should be cleaned after the unavailable config fails down: %#v", result)
 		}
+		ranDown := false
 		for _, command := range recorder.all() {
-			if strings.Contains(command, " down") {
-				t.Fatalf("down must not run when the custom record's config file is already gone: %s", command)
+			if strings.Contains(command, " down") && strings.Contains(command, "-f '/srv/ext/compose.yaml'") {
+				ranDown = true
 			}
+		}
+		if !ranDown {
+			t.Fatalf("down must still be attempted with the request config before residual cleanup: %v", recorder.all())
 		}
 	})
 
 	t.Run("normal down failure still keeps project files", func(t *testing.T) {
 		dir := "$HOME/.lumeterm/docker/compose/demo"
-		manager, recorder := newPodmanPruneTestManager(t, func(command string) scriptedSSHReply {
+		manager, recorder := newRemovalTestManager(t, func(command string) scriptedSSHReply {
 			switch {
 			case strings.Contains(command, "base64 < \"$f\""):
 				return scriptedSSHReply{}
@@ -979,7 +1129,7 @@ func TestDockerComposeRemoveRetryCleansResidualRecords(t *testing.T) {
 	})
 
 	t.Run("external project with missing directory is not reported as stopped while containers run", func(t *testing.T) {
-		manager, recorder := newPodmanPruneTestManager(t, func(command string) scriptedSSHReply {
+		manager, recorder := newRemovalTestManager(t, func(command string) scriptedSSHReply {
 			switch {
 			case strings.Contains(command, "base64 < \"$f\""):
 				return scriptedSSHReply{}
@@ -1007,7 +1157,7 @@ func TestDockerComposeRemoveRetryCleansResidualRecords(t *testing.T) {
 	})
 
 	t.Run("external project with missing directory and no running containers", func(t *testing.T) {
-		manager, _ := newPodmanPruneTestManager(t, func(command string) scriptedSSHReply {
+		manager, _ := newRemovalTestManager(t, func(command string) scriptedSSHReply {
 			switch {
 			case strings.Contains(command, "base64 < \"$f\""):
 				return scriptedSSHReply{}
@@ -1031,7 +1181,7 @@ func TestDockerComposeRemoveRetryCleansResidualRecords(t *testing.T) {
 
 	t.Run("managed directory missing while containers run keeps the record", func(t *testing.T) {
 		dir := managedRoot + "/demo"
-		manager, recorder := newPodmanPruneTestManager(t, func(command string) scriptedSSHReply {
+		manager, recorder := newRemovalTestManager(t, func(command string) scriptedSSHReply {
 			switch {
 			case strings.Contains(command, "base64 < \"$f\""):
 				return scriptedSSHReply{stdout: recordLine("demo", dir, "docker-compose.yml", 0, 0)}
@@ -1060,7 +1210,7 @@ func TestDockerComposeRemoveRetryCleansResidualRecords(t *testing.T) {
 	})
 
 	t.Run("custom record with renamed config still stops the running project", func(t *testing.T) {
-		manager, recorder := newPodmanPruneTestManager(t, func(command string) scriptedSSHReply {
+		manager, recorder := newRemovalTestManager(t, func(command string) scriptedSSHReply {
 			switch {
 			case strings.Contains(command, "base64 < \"$f\""):
 				return scriptedSSHReply{stdout: recordLine("ext", "/srv/ext", "docker-compose.yml", 1, 0)}
@@ -1100,8 +1250,54 @@ func TestDockerComposeRemoveRetryCleansResidualRecords(t *testing.T) {
 		}
 	})
 
+	t.Run("custom record with renamed config downs exited containers and networks before deleting record", func(t *testing.T) {
+		manager, recorder := newRemovalTestManager(t, func(command string) scriptedSSHReply {
+			switch {
+			case strings.Contains(command, "base64 < \"$f\""):
+				return scriptedSSHReply{stdout: recordLine("ext", "/srv/ext", "docker-compose.yml", 1, 0)}
+			case strings.Contains(command, "pwd -P") && strings.Contains(command, ".lumeterm/docker/compose"):
+				return scriptedSSHReply{stdout: managedRoot + "\n"}
+			case strings.Contains(command, "'ps' '-a'"):
+				return scriptedSSHReply{stdout: `{"ID":"c1","State":"exited","Labels":"com.docker.compose.project=ext,com.docker.compose.service=web"}` + "\n"}
+			case strings.Contains(command, " down"):
+				return scriptedSSHReply{}
+			case strings.Contains(command, "rm -f") && strings.Contains(command, "/srv/ext"):
+				return scriptedSSHReply{}
+			case strings.Contains(command, "rm -f") && strings.Contains(command, "docker/projects/ext"):
+				return scriptedSSHReply{}
+			default:
+				t.Errorf("unexpected command: %s", command)
+				return scriptedSSHReply{status: 1}
+			}
+		})
+		result := manager.dockerComposeRemove("session-prune", dockerEngine, map[string]interface{}{
+			"name": "ext", "dir": "/srv/ext", "configFiles": "/srv/ext/compose.yaml",
+		})
+		if success, _ := result["success"].(bool); !success {
+			t.Fatalf("a stopped project with a renamed config must still be downed before cleanup: %#v", result)
+		}
+		if output := toDockerString(result["output"]); !strings.Contains(output, "已停止项目并清理项目记录") {
+			t.Fatalf("unexpected success output: %q", output)
+		}
+		ranDown, deletedRenamedConfig := false, false
+		for _, command := range recorder.all() {
+			if strings.Contains(command, " down") && strings.Contains(command, "-f '/srv/ext/compose.yaml'") {
+				ranDown = true
+			}
+			if strings.Contains(command, "rm -f") && strings.Contains(command, "compose.yaml") {
+				deletedRenamedConfig = true
+			}
+		}
+		if !ranDown {
+			t.Fatalf("down must run even when the project is stopped, using the current config: %v", recorder.all())
+		}
+		if deletedRenamedConfig {
+			t.Fatalf("cleanup must only remove the recorded config name and keep the renamed config: %v", recorder.all())
+		}
+	})
+
 	t.Run("custom config deleted while the project runs keeps everything", func(t *testing.T) {
-		manager, recorder := newPodmanPruneTestManager(t, func(command string) scriptedSSHReply {
+		manager, recorder := newRemovalTestManager(t, func(command string) scriptedSSHReply {
 			switch {
 			case strings.Contains(command, "base64 < \"$f\""):
 				return scriptedSSHReply{stdout: recordLine("ext", "/srv/ext", "compose.yaml", 1, 0)}
@@ -1131,7 +1327,7 @@ func TestDockerComposeRemoveRetryCleansResidualRecords(t *testing.T) {
 	})
 
 	t.Run("custom config deleted with another down failure reports the running project and the cause", func(t *testing.T) {
-		manager, _ := newPodmanPruneTestManager(t, func(command string) scriptedSSHReply {
+		manager, _ := newRemovalTestManager(t, func(command string) scriptedSSHReply {
 			switch {
 			case strings.Contains(command, "base64 < \"$f\""):
 				return scriptedSSHReply{stdout: recordLine("ext", "/srv/ext", "compose.yaml", 1, 0)}
@@ -1160,7 +1356,7 @@ func TestDockerComposeRemoveRetryCleansResidualRecords(t *testing.T) {
 
 	t.Run("managed compose file deleted while the project runs keeps the directory", func(t *testing.T) {
 		dir := managedRoot + "/demo"
-		manager, recorder := newPodmanPruneTestManager(t, func(command string) scriptedSSHReply {
+		manager, recorder := newRemovalTestManager(t, func(command string) scriptedSSHReply {
 			switch {
 			case strings.Contains(command, "base64 < \"$f\""):
 				return scriptedSSHReply{stdout: recordLine("demo", dir, "docker-compose.yml", 1, 0)}
@@ -1191,7 +1387,7 @@ func TestDockerComposeRemoveRetryCleansResidualRecords(t *testing.T) {
 
 	t.Run("stopped project without compose file is still moved to the trash", func(t *testing.T) {
 		dir := managedRoot + "/demo"
-		manager, recorder := newPodmanPruneTestManager(t, func(command string) scriptedSSHReply {
+		manager, recorder := newRemovalTestManager(t, func(command string) scriptedSSHReply {
 			switch {
 			case strings.Contains(command, "base64 < \"$f\""):
 				return scriptedSSHReply{stdout: recordLine("demo", dir, "docker-compose.yml", 1, 0)}
@@ -1227,13 +1423,15 @@ func TestDockerComposeRemoveRetryCleansResidualRecords(t *testing.T) {
 		}
 	})
 
-	t.Run("stopped check failure cancels the deletion before anything runs", func(t *testing.T) {
-		manager, recorder := newPodmanPruneTestManager(t, func(command string) scriptedSSHReply {
+	t.Run("stopped check failure after down cancels the deletion before cleanup", func(t *testing.T) {
+		manager, recorder := newRemovalTestManager(t, func(command string) scriptedSSHReply {
 			switch {
 			case strings.Contains(command, "base64 < \"$f\""):
 				return scriptedSSHReply{stdout: recordLine("ext", "/srv/ext", "compose.yaml", 1, 0)}
 			case strings.Contains(command, "pwd -P") && strings.Contains(command, ".lumeterm/docker/compose"):
 				return scriptedSSHReply{stdout: managedRoot + "\n"}
+			case strings.Contains(command, " down"):
+				return scriptedSSHReply{stderr: "stat /srv/ext/compose.yaml: no such file or directory\n", status: 1}
 			case strings.Contains(command, "'ps' '-a'"):
 				return scriptedSSHReply{stderr: "Cannot connect to the Docker daemon at unix:///var/run/docker.sock\n", status: 1}
 			default:
@@ -1252,12 +1450,14 @@ func TestDockerComposeRemoveRetryCleansResidualRecords(t *testing.T) {
 	})
 
 	t.Run("stopped check failure keeps the exit code of the failed command", func(t *testing.T) {
-		manager, recorder := newPodmanPruneTestManager(t, func(command string) scriptedSSHReply {
+		manager, recorder := newRemovalTestManager(t, func(command string) scriptedSSHReply {
 			switch {
 			case strings.Contains(command, "base64 < \"$f\""):
 				return scriptedSSHReply{stdout: recordLine("ext", "/srv/ext", "compose.yaml", 1, 0)}
 			case strings.Contains(command, "pwd -P") && strings.Contains(command, ".lumeterm/docker/compose"):
 				return scriptedSSHReply{stdout: managedRoot + "\n"}
+			case strings.Contains(command, " down"):
+				return scriptedSSHReply{stderr: "stat /srv/ext/compose.yaml: no such file or directory\n", status: 1}
 			case strings.Contains(command, "'ps' '-a'"):
 				// 引擎命令不存在，shell 的提示不是英文：只能靠退出码 127 分类。
 				return scriptedSSHReply{stderr: "docker: 未找到命令\n", status: 127}
@@ -1277,7 +1477,7 @@ func TestDockerComposeRemoveRetryCleansResidualRecords(t *testing.T) {
 
 	t.Run("stopped check failure after a failed down keeps the files", func(t *testing.T) {
 		dir := managedRoot + "/demo"
-		manager, recorder := newPodmanPruneTestManager(t, func(command string) scriptedSSHReply {
+		manager, recorder := newRemovalTestManager(t, func(command string) scriptedSSHReply {
 			switch {
 			case strings.Contains(command, "base64 < \"$f\""):
 				// 记录里的 stack.yml 确实存在，但调用方没有给出 -f：Compose 只找默认文件名。
@@ -1316,7 +1516,7 @@ func TestDockerComposeRemoveRetryCleansResidualRecords(t *testing.T) {
 	} {
 		t.Run("non-default compose file without -f, project "+tc.name, func(t *testing.T) {
 			dir := managedRoot + "/demo"
-			manager, recorder := newPodmanPruneTestManager(t, func(command string) scriptedSSHReply {
+			manager, recorder := newRemovalTestManager(t, func(command string) scriptedSSHReply {
 				switch {
 				case strings.Contains(command, "base64 < \"$f\""):
 					return scriptedSSHReply{stdout: recordLine("demo", dir, "stack.yml", 1, 1)}
@@ -1354,7 +1554,7 @@ func TestDockerComposeRemoveRetryCleansResidualRecords(t *testing.T) {
 		// 回归守卫：放行的依据只能是“记录里的配置文件确实不在”这个服务端事实，不是 stat 报错文案本身。
 		// （修复前的代码在这里同样保留文件；这个用例防止以后有人把放行条件放宽成匹配报错。）
 		dir := managedRoot + "/demo"
-		manager, recorder := newPodmanPruneTestManager(t, func(command string) scriptedSSHReply {
+		manager, recorder := newRemovalTestManager(t, func(command string) scriptedSSHReply {
 			switch {
 			case strings.Contains(command, "base64 < \"$f\""):
 				return scriptedSSHReply{stdout: recordLine("demo", dir, "docker-compose.yml", 1, 1)}
@@ -1386,7 +1586,7 @@ func TestDockerComposeRemoveRetryCleansResidualRecords(t *testing.T) {
 		{name: "running", containers: runningContainer("ext"), wantMessage: "仍有运行中的容器"},
 	} {
 		t.Run("directory-gone marker with surrounding output, project "+tc.name, func(t *testing.T) {
-			manager, recorder := newPodmanPruneTestManager(t, func(command string) scriptedSSHReply {
+			manager, recorder := newRemovalTestManager(t, func(command string) scriptedSSHReply {
 				switch {
 				case strings.Contains(command, "base64 < \"$f\""):
 					return scriptedSSHReply{}
@@ -1410,6 +1610,90 @@ func TestDockerComposeRemoveRetryCleansResidualRecords(t *testing.T) {
 				t.Fatalf("unexpected result for a %s project: %#v", tc.name, result)
 			}
 			assertNothingCleaned(t, recorder.all())
+		})
+	}
+}
+
+func TestDockerComposeRemoveChecksPeerEngineBeforeDeletingSharedFiles(t *testing.T) {
+	const managedRoot = "/home/alice/.lumeterm/docker/compose"
+	dir := managedRoot + "/demo"
+	recordLine := "demo\t" + base64.StdEncoding.EncodeToString([]byte(dir+"\tdocker-compose.yml")) + "\t1\t1\n"
+	bothReady := "docker_installed=1\ndocker_ready=1\ndocker_version=27.0.0\ndocker_error=\ndocker_is_podman=0\npodman_installed=1\npodman_ready=1\npodman_version=5.0.0\npodman_error=\n"
+	podmanUnavailable := "docker_installed=1\ndocker_ready=1\ndocker_version=27.0.0\ndocker_error=\ndocker_is_podman=0\npodman_installed=1\npodman_ready=0\npodman_version=\npodman_error=info failed\n"
+	dockerUnavailable := "docker_installed=1\ndocker_ready=0\ndocker_version=\ndocker_error=daemon unavailable\ndocker_is_podman=0\npodman_installed=1\npodman_ready=1\npodman_version=5.0.0\npodman_error=\n"
+	podmanShim := "docker_installed=1\ndocker_ready=1\ndocker_version=5.0.0\ndocker_error=\ndocker_is_podman=1\npodman_installed=1\npodman_ready=1\npodman_version=5.0.0\npodman_error=\n"
+	dockerEngine := containerEngine{Kind: containerEngineDocker, ComposeKind: containerComposeDocker}
+	podmanEngine := containerEngine{Kind: containerEnginePodman, ComposeKind: containerComposePodmanStandalone}
+	podmanRunning := scriptedSSHReply{stdout: `[{"Id":"c1","State":"running","Labels":{"com.docker.compose.project":"demo"}}]`}
+	dockerRunning := scriptedSSHReply{stdout: `{"ID":"c2","State":"running","Labels":"com.docker.compose.project=demo,com.docker.compose.service=web"}` + "\n"}
+	cases := []struct {
+		name        string
+		selected    containerEngine
+		probeReply  scriptedSSHReply
+		peerReply   scriptedSSHReply
+		wantSuccess bool
+		wantMessage string
+	}{
+		{name: "Docker down cannot delete config used by running Podman project", selected: dockerEngine, probeReply: scriptedSSHReply{stdout: bothReady}, peerReply: podmanRunning, wantMessage: "Podman 上仍有同名项目"},
+		{name: "Podman down cannot delete config used by running Docker project", selected: podmanEngine, probeReply: scriptedSSHReply{stdout: bothReady}, peerReply: dockerRunning, wantMessage: "Docker 上仍有同名项目"},
+		{name: "cleanup proceeds after the peer runtime reports the project stopped", selected: dockerEngine, probeReply: scriptedSSHReply{stdout: bothReady}, peerReply: scriptedSSHReply{stdout: "[]"}, wantSuccess: true, wantMessage: "已移入回收站"},
+		{name: "peer probe failure keeps shared files", selected: dockerEngine, probeReply: scriptedSSHReply{stderr: "probe failed\n", status: 1}, peerReply: scriptedSSHReply{}, wantMessage: "无法确认其他容器引擎"},
+		{name: "installed but unavailable Podman cannot authorize Docker-side deletion", selected: dockerEngine, probeReply: scriptedSSHReply{stdout: podmanUnavailable}, peerReply: podmanRunning, wantMessage: "Podman 已安装但当前不可用"},
+		{name: "installed but unavailable Docker cannot authorize Podman-side deletion", selected: podmanEngine, probeReply: scriptedSSHReply{stdout: dockerUnavailable}, peerReply: dockerRunning, wantMessage: "Docker 已安装但当前不可用"},
+		{name: "podman-docker compatibility script is the same runtime, not a peer", selected: podmanEngine, probeReply: scriptedSSHReply{stdout: podmanShim}, peerReply: scriptedSSHReply{stderr: "peer query should not run\n", status: 1}, wantSuccess: true, wantMessage: "已移入回收站"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			manager, recorder := newPodmanPruneTestManager(t, func(command string) scriptedSSHReply {
+				switch {
+				case strings.Contains(command, "base64 < \"$f\""):
+					return scriptedSSHReply{stdout: recordLine}
+				case strings.Contains(command, "pwd -P") && strings.Contains(command, ".lumeterm/docker/compose"):
+					return scriptedSSHReply{stdout: managedRoot + "\n"}
+				case strings.Contains(command, "docker info --format") && strings.Contains(command, "docker_ready="):
+					return tc.probeReply
+				case strings.Contains(command, "' down"):
+					return scriptedSSHReply{}
+				case strings.Contains(command, "LC_ALL=C podman 'ps' '-a' '--format' 'json'"):
+					return tc.peerReply
+				case strings.Contains(command, "LC_ALL=C docker 'ps' '-a' '--format' '{{json .}}'"):
+					return tc.peerReply
+				case strings.Contains(command, "compose-trash"):
+					return scriptedSSHReply{stdout: managedRoot + "/compose-trash/demo-test\n"}
+				case strings.Contains(command, "rm -f") && strings.Contains(command, "docker/projects/demo"):
+					return scriptedSSHReply{}
+				default:
+					t.Errorf("unexpected command: %s", command)
+					return scriptedSSHReply{status: 1}
+				}
+			})
+			result := manager.dockerComposeRemove("session-prune", tc.selected, map[string]interface{}{
+				"name": "demo", "dir": dir, "configFiles": dir + "/docker-compose.yml",
+			})
+			success, _ := result["success"].(bool)
+			if success != tc.wantSuccess {
+				t.Fatalf("success=%v want %v: %#v", success, tc.wantSuccess, result)
+			}
+			if message := toDockerString(result["message"]) + toDockerString(result["output"]); !strings.Contains(message, tc.wantMessage) {
+				t.Fatalf("unexpected message, want %q: %#v", tc.wantMessage, result)
+			}
+			commands := recorder.all()
+			ranDown := false
+			for _, command := range commands {
+				if strings.Contains(command, " down") && strings.Contains(command, tc.selected.composePrefix()) {
+					ranDown = true
+				}
+			}
+			if !ranDown {
+				t.Fatalf("selected engine down must run before checking the peer: %v", commands)
+			}
+			if !tc.wantSuccess {
+				for _, command := range commands {
+					if strings.Contains(command, "compose-trash") || (strings.Contains(command, "rm -f") && strings.Contains(command, "docker/projects/demo")) {
+						t.Fatalf("shared files or records must be kept when the peer check blocks cleanup: %s", command)
+					}
+				}
+			}
 		})
 	}
 }
@@ -1741,6 +2025,28 @@ func TestDockerOperationEngineTransferMovesPreference(t *testing.T) {
 	}
 	if preference, _, _ := manager.containerEngines.state("session-prune"); preference != containerEngineDocker {
 		t.Fatalf("target preference must stay unchanged for a live source: pref=%q", preference)
+	}
+
+	// 迟到的迁移到达时，目标终端已经开始探测或手动选择：旧终端的偏好只能被回收，
+	// 不能覆盖目标上的新选择，也不能作废目标正在进行的探测世代。
+	manager.sessions["term-race-old"] = &SessionData{ConnKey: "conn-prune"}
+	manager.sessions["term-race-new"] = &SessionData{ConnKey: "conn-prune"}
+	manager.containerEngines.setPreference("term-race-old", containerEnginePodman)
+	manager.containerEngines.setPreference("term-race-new", containerEngineDocker)
+	_, _, _, raceEpoch := manager.containerEngines.stateWithEpoch("term-race-new")
+	// 来源已退役，目标仍登记；目标世代非零表示恢复后的终端已先一步开始使用。
+	delete(manager.sessions, "term-race-old")
+	if result, err := manager.DockerOperation("term-race-new", "engine.transfer", map[string]interface{}{"from": "term-race-old"}); err != nil || result["success"] != true {
+		t.Fatalf("a late transfer to an active target should be ignored safely: %#v %v", result, err)
+	}
+	if preference, _, _ := manager.containerEngines.state("term-race-new"); preference != containerEngineDocker {
+		t.Fatalf("a late transfer must not overwrite the target's newer selection: pref=%q", preference)
+	}
+	if preference, _, ok := manager.containerEngines.state("term-race-old"); ok || preference != containerEngineAuto {
+		t.Fatalf("the retired source must still be reclaimed: pref=%q cached=%v", preference, ok)
+	}
+	if !manager.containerEngines.cacheIfUnchanged("term-race-new", containerEngineDocker, containerEngine{Kind: containerEngineDocker, Ready: true, ComposeProbed: true}, raceEpoch) {
+		t.Fatal("a late transfer must not invalidate the target's in-flight probe epoch")
 	}
 
 	if result, err := manager.DockerOperation("session-prune", "engine.transfer", nil); err != nil || result["success"] != false {

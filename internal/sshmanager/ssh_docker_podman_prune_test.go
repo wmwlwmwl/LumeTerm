@@ -3,6 +3,8 @@ package sshmanager
 import (
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
 	"net"
 	"strings"
 	"testing"
@@ -133,12 +135,26 @@ func newPodmanPruneTestManager(t *testing.T, handler func(string) scriptedSSHRep
 	return manager, recorder
 }
 
+func isPodmanImagePruneJournalList(command string) bool {
+	return strings.Contains(command, podmanImagePruneJournalRoot) && strings.Contains(command, "for f in")
+}
+
+func isPodmanImagePruneJournalWrite(command string) bool {
+	return strings.Contains(command, podmanImagePruneJournalRoot) && strings.Contains(command, ".pending.XXXXXX")
+}
+
+func isPodmanImagePruneJournalRemove(command string) bool {
+	return strings.HasPrefix(command, `rm -f "`+podmanImagePruneJournalRoot+`/`)
+}
+
 func TestPodmanUnusedImagePruneUsesExplicitIDUntagAndNeverTagNamesInRMI(t *testing.T) {
 	id := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	engine := containerEngine{Kind: containerEnginePodman}
 	list := `[{"Id":"` + id + `","Names":["localhost/app:two","localhost/app:one"],"Containers":0}]`
 	manager, recorder := newPodmanPruneTestManager(t, func(command string) scriptedSSHReply {
 		switch {
+		case isPodmanImagePruneJournalList(command), isPodmanImagePruneJournalWrite(command), isPodmanImagePruneJournalRemove(command):
+			return scriptedSSHReply{}
 		case strings.Contains(command, "'image' 'ls' '--format' 'json'"):
 			return scriptedSSHReply{stdout: list}
 		case strings.Contains(command, "'untag'"):
@@ -156,17 +172,24 @@ func TestPodmanUnusedImagePruneUsesExplicitIDUntagAndNeverTagNamesInRMI(t *testi
 		t.Fatalf("normal prune should delete one image: %#v", result)
 	}
 	commands := recorder.all()
-	if len(commands) != 3 {
-		t.Fatalf("expected ls + untag + rmi, got %d: %#v", len(commands), commands)
+	if len(commands) != 6 {
+		t.Fatalf("expected journal read + ls + journal write + untag + rmi + journal clear, got %d: %#v", len(commands), commands)
 	}
-	if !strings.Contains(commands[1], `'untag' '`+id+`' 'localhost/app:one' 'localhost/app:two'`) {
-		t.Fatalf("untag must be scoped by image ID and sorted snapshot tags: %s", commands[1])
+	if !isPodmanImagePruneJournalWrite(commands[2]) {
+		// 记录内容经过 base64 编码；实际恢复行为由独立用例覆盖。
+		t.Fatalf("journal must be persisted before untag: %s", commands[2])
 	}
-	if !strings.HasSuffix(commands[2], `'image' 'rm' '--ignore' '--no-prune' '`+id+`'`) {
-		t.Fatalf("rmi must receive only the image ID: %s", commands[2])
+	if !strings.Contains(commands[3], `'untag' '`+id+`' 'localhost/app:one' 'localhost/app:two'`) {
+		t.Fatalf("untag must be scoped by image ID and sorted snapshot tags: %s", commands[3])
 	}
-	if strings.Contains(commands[2], "localhost/app:") {
-		t.Fatalf("rmi must never contain mutable tag names: %s", commands[2])
+	if !strings.HasSuffix(commands[4], `'image' 'rm' '--ignore' '--no-prune' '`+id+`'`) {
+		t.Fatalf("rmi must receive only the image ID: %s", commands[4])
+	}
+	if strings.Contains(commands[4], "localhost/app:") {
+		t.Fatalf("rmi must never contain mutable tag names: %s", commands[4])
+	}
+	if !isPodmanImagePruneJournalRemove(commands[5]) {
+		t.Fatalf("journal must be cleared after deletion: %s", commands[5])
 	}
 }
 
@@ -177,6 +200,8 @@ func TestPodmanUnusedImagePruneSkipsRetargetedTagAfterRestoringOwnTags(t *testin
 	list := `[{"Id":"` + id + `","Names":["localhost/app:one","localhost/app:two"],"Containers":0}]`
 	manager, recorder := newPodmanPruneTestManager(t, func(command string) scriptedSSHReply {
 		switch {
+		case isPodmanImagePruneJournalList(command), isPodmanImagePruneJournalWrite(command), isPodmanImagePruneJournalRemove(command):
+			return scriptedSSHReply{}
 		case strings.Contains(command, "'image' 'ls' '--format' 'json'"):
 			return scriptedSSHReply{stdout: list}
 		case strings.Contains(command, "'untag'"):
@@ -221,6 +246,8 @@ func TestPodmanUnusedImagePruneSkipsImageDeletedBeforeUntag(t *testing.T) {
 	list := `[{"Id":"` + id + `","Names":["localhost/gone:1"],"Containers":0}]`
 	manager, recorder := newPodmanPruneTestManager(t, func(command string) scriptedSSHReply {
 		switch {
+		case isPodmanImagePruneJournalList(command), isPodmanImagePruneJournalWrite(command), isPodmanImagePruneJournalRemove(command):
+			return scriptedSSHReply{}
 		case strings.Contains(command, "'image' 'ls' '--format' 'json'"):
 			return scriptedSSHReply{stdout: list}
 		case strings.Contains(command, "'untag'"):
@@ -237,8 +264,8 @@ func TestPodmanUnusedImagePruneSkipsImageDeletedBeforeUntag(t *testing.T) {
 		t.Fatalf("already deleted target should be treated as concurrent skip: %#v", result)
 	}
 	commands := recorder.all()
-	if len(commands) != 3 {
-		t.Fatalf("expected ls + untag + existence check, got %#v", commands)
+	if len(commands) != 6 {
+		t.Fatalf("expected journal read + ls + journal write + untag + existence check + journal clear, got %#v", commands)
 	}
 	for _, command := range commands {
 		if strings.Contains(command, "'tag'") || strings.Contains(command, "'image' 'rm'") {
@@ -265,6 +292,8 @@ func TestPodmanUnusedImagePruneRestoresTagsOnConcurrentNewTagAndGenericFailure(t
 		t.Run(tc.name, func(t *testing.T) {
 			manager, recorder := newPodmanPruneTestManager(t, func(command string) scriptedSSHReply {
 				switch {
+				case isPodmanImagePruneJournalList(command), isPodmanImagePruneJournalWrite(command), isPodmanImagePruneJournalRemove(command):
+					return scriptedSSHReply{}
 				case strings.Contains(command, "'image' 'ls' '--format' 'json'"):
 					return scriptedSSHReply{stdout: list}
 				case strings.Contains(command, "'untag'"):
@@ -306,18 +335,135 @@ func TestPodmanUnusedImagePruneRestoresTagsOnConcurrentNewTagAndGenericFailure(t
 	}
 }
 
-func TestPullPodmanComposeImagesAllowsBuildFallbackOnlyWhenEveryConsumerBuilds(t *testing.T) {
+func TestPodmanUnusedImagePruneRecoversPendingJournalAfterInterruption(t *testing.T) {
+	id := "1111111111111111111111111111111111111111111111111111111111111111"
+	journal, err := json.Marshal(podmanImagePruneJournal{ID: id, Refs: []string{"localhost/app:one", "localhost/app:two"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	journalLine := sha256Hex(normalizeDockerImageID(id)) + ".json\t" + base64.StdEncoding.EncodeToString(journal) + "\n"
+	removedJournal := false
+	manager, recorder := newPodmanPruneTestManager(t, func(command string) scriptedSSHReply {
+		switch {
+		case isPodmanImagePruneJournalList(command):
+			return scriptedSSHReply{stdout: journalLine}
+		case strings.Contains(command, "'image' 'inspect' '--format' '{{.Id}}'"):
+			return scriptedSSHReply{stdout: id + "\n"}
+		case strings.Contains(command, "'image' 'inspect'") && strings.Contains(command, "localhost/app:"):
+			return scriptedSSHReply{stderr: "Error: image not known\n", status: 125}
+		case strings.Contains(command, "'tag'") && strings.Contains(command, id):
+			return scriptedSSHReply{}
+		case isPodmanImagePruneJournalRemove(command):
+			removedJournal = true
+			return scriptedSSHReply{}
+		case strings.Contains(command, "'image' 'ls' '--format' 'json'"):
+			return scriptedSSHReply{stdout: "[]"}
+		default:
+			t.Errorf("unexpected command: %s", command)
+			return scriptedSSHReply{status: 1}
+		}
+	})
+	result := manager.podmanUnusedImagePrune("session-prune", containerEngine{Kind: containerEnginePodman})
+	if success, _ := result["success"].(bool); !success || result["count"] != 0 {
+		t.Fatalf("pending journal should be recovered before a new prune: %#v", result)
+	}
+	if !removedJournal {
+		t.Fatal("journal must be cleared only after its tags are restored")
+	}
+	restored := make([]string, 0, 2)
+	for _, command := range recorder.all() {
+		if strings.Contains(command, "'tag'") && strings.Contains(command, id) {
+			restored = append(restored, command)
+		}
+		if strings.Contains(command, "'image' 'rm'") {
+			t.Fatalf("recovery must happen before any new image removal: %s", command)
+		}
+	}
+	if len(restored) != 2 ||
+		!strings.Contains(restored[0], "'localhost/app:one'") ||
+		!strings.Contains(restored[1], "'localhost/app:two'") {
+		t.Fatalf("all missing snapshot tags should be restored from the durable journal: %#v", restored)
+	}
+}
+
+func TestPodmanUnusedImagePruneKeepsJournalWhenImmediateRestoreFails(t *testing.T) {
+	id := "2222222222222222222222222222222222222222222222222222222222222222"
+	journal, err := json.Marshal(podmanImagePruneJournal{ID: id, Refs: []string{"localhost/app:one"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	journalLine := sha256Hex(normalizeDockerImageID(id)) + ".json\t" + base64.StdEncoding.EncodeToString(journal) + "\n"
+	list := `[{"Id":"` + id + `","Names":["localhost/app:one"],"Containers":0}]`
+	journalExists := false
+	listCalls, rmiCalls, tagCalls, removeCalls := 0, 0, 0, 0
+	manager, _ := newPodmanPruneTestManager(t, func(command string) scriptedSSHReply {
+		switch {
+		case isPodmanImagePruneJournalList(command):
+			if journalExists {
+				return scriptedSSHReply{stdout: journalLine}
+			}
+			return scriptedSSHReply{}
+		case isPodmanImagePruneJournalWrite(command):
+			journalExists = true
+			return scriptedSSHReply{}
+		case isPodmanImagePruneJournalRemove(command):
+			removeCalls++
+			journalExists = false
+			return scriptedSSHReply{}
+		case strings.Contains(command, "'image' 'ls' '--format' 'json'"):
+			listCalls++
+			return scriptedSSHReply{stdout: list}
+		case strings.Contains(command, "'untag'"):
+			return scriptedSSHReply{}
+		case strings.Contains(command, "'image' 'rm' '--ignore' '--no-prune'"):
+			rmiCalls++
+			return scriptedSSHReply{stderr: "Error: write storage: input/output error\n", status: 125}
+		case strings.Contains(command, "'image' 'inspect' '--format' '{{.Id}}'"):
+			return scriptedSSHReply{stdout: id + "\n"}
+		case strings.Contains(command, "'image' 'inspect'"):
+			return scriptedSSHReply{stderr: "Error: dial tcp: i/o timeout\n", status: 125}
+		case strings.Contains(command, "'tag'"):
+			tagCalls++
+			return scriptedSSHReply{}
+		default:
+			t.Errorf("unexpected command: %s", command)
+			return scriptedSSHReply{status: 1}
+		}
+	})
+	first := manager.podmanUnusedImagePrune("session-prune", containerEngine{Kind: containerEnginePodman})
+	if success, _ := first["success"].(bool); success {
+		t.Fatalf("restore failure should be reported: %#v", first)
+	}
+	if message := toDockerString(first["message"]); !strings.Contains(message, "恢复目标镜像标签失败") || !strings.Contains(message, "待恢复记录已保留") {
+		t.Fatalf("failure must say the durable record was kept for retry: %q", message)
+	}
+	if journalExists != true || removeCalls != 0 || tagCalls != 0 {
+		t.Fatalf("journal must remain and ambiguous inspect must not tag: exists=%v remove=%d tag=%d", journalExists, removeCalls, tagCalls)
+	}
+	if listCalls != 1 || rmiCalls != 1 {
+		t.Fatalf("first run should prune exactly once: list=%d rmi=%d", listCalls, rmiCalls)
+	}
+
+	second := manager.podmanUnusedImagePrune("session-prune", containerEngine{Kind: containerEnginePodman})
+	if success, _ := second["success"].(bool); success || !strings.Contains(toDockerString(second["message"]), "上次未完成的镜像标签恢复失败") {
+		t.Fatalf("a later run must retry the pending recovery and abort pruning: %#v", second)
+	}
+	if listCalls != 1 || rmiCalls != 1 || journalExists != true || removeCalls != 0 {
+		t.Fatalf("failed recovery must not start another prune or drop the journal: list=%d rmi=%d exists=%v remove=%d", listCalls, rmiCalls, journalExists, removeCalls)
+	}
+}
+
+func TestPullPodmanComposeImagesFailsForAnyRemoteImageIncludingBuildable(t *testing.T) {
 	engine := containerEngine{Kind: containerEnginePodman, ComposeKind: containerComposePodmanStandalone}
 	for _, tc := range []struct {
-		name       string
-		config     string
-		wantErr    bool
-		wantOutput string
+		name    string
+		config  string
+		wantErr bool
 	}{
 		{
-			name:       "qualified image with build may fall back",
-			config:     "services:\n  web:\n    build: .\n    image: registry.example.com/team/web:dev\n",
-			wantOutput: "警告",
+			name:    "qualified image with build cannot silently fall back",
+			config:  "services:\n  web:\n    build: .\n    image: registry.example.com/team/web:dev\n",
+			wantErr: true,
 		},
 		{
 			name:    "same image also used without build must fail",
@@ -340,9 +486,6 @@ func TestPullPodmanComposeImagesAllowsBuildFallbackOnlyWhenEveryConsumerBuilds(t
 			output, err := manager.pullPodmanComposeImages("session-prune", engine, `"/srv/app"`, "demo", "")
 			if (err != nil) != tc.wantErr {
 				t.Fatalf("err=%v wantErr=%v, output=%s", err, tc.wantErr, output)
-			}
-			if tc.wantOutput != "" && !strings.Contains(output, tc.wantOutput) {
-				t.Fatalf("optional pull failure should produce a warning, got %q", output)
 			}
 			pullCalls := 0
 			for _, command := range recorder.all() {

@@ -442,6 +442,20 @@ func (r *containerEngineRegistry) state(sessionID string) (string, containerEngi
 	return preference, engine, ok
 }
 
+// hasActiveState 报告终端在最近一次断开清理之后是否已经被读取用于探测或提交过选择。
+// 可重连断开只回收缓存与世代、保留偏好；因此仅剩偏好的根终端仍可接收顶替标签页的
+// 偏好迁移，而已经恢复探测或在途手动切换的目标终端不能被迟到的迁移覆盖。
+func (r *containerEngineRegistry) hasActiveState(sessionID string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.cache != nil {
+		if _, ok := r.cache[sessionID]; ok {
+			return true
+		}
+	}
+	return r.epochLocked(sessionID) != 0
+}
+
 func (r *containerEngineRegistry) stateLocked(sessionID string) (string, containerEngine, bool) {
 	preference := containerEngineAuto
 	if r.prefs != nil {
@@ -588,15 +602,20 @@ func (m *SSHManager) transferContainerEnginePreference(oldID, newID string) erro
 		return nil
 	}
 	// 与断开/清理路径保持同一把锁和锁顺序（m.mu → containerEngines.mu）：确认旧终端
-	// 已不在登记状态、新终端仍然存活，再把偏好转过去。前端在重连后异步调用本动作，
-	// 迟到的转移可能在目标会话关闭之后才到达，不能给已关闭的 id 重新写入偏好记录；
-	// 旧终端若仍登记着（异常调用或与新重连竞争），也不能把在用会话的状态转走。
+	// 已不在登记状态、新终端仍然存活，再把偏好转过去。转移可能在目标会话关闭之后才
+	// 到达，不能给已关闭的 id 重新写入偏好记录；旧终端若仍登记着（异常调用或与新重连
+	// 竞争），也不能把在用会话的状态转走。目标若已开始新的探测或选择，只回收旧终端的
+	// 状态，绝不能拿迟到的旧偏好覆盖用户刚作出的新选择。
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if _, alive := m.sessions[oldID]; alive {
 		return nil
 	}
 	if _, alive := m.sessions[newID]; !alive {
+		m.containerEngines.forget(oldID)
+		return nil
+	}
+	if m.containerEngines.hasActiveState(newID) {
 		m.containerEngines.forget(oldID)
 		return nil
 	}

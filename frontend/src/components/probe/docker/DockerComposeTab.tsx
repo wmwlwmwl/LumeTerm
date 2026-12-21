@@ -13,7 +13,7 @@ import {
 } from './dockerComposeActions.ts';
 import DockerComposeDetailModal from './DockerComposeDetailModal.tsx';
 import DockerComposeFormModal from './DockerComposeFormModal.tsx';
-import { dockerComposeDetailStatus } from './dockerComposeState.ts';
+import { dockerComposeDetailConfigConflict, dockerComposeDetailStatus } from './dockerComposeState.ts';
 import { dockerComposeConfigFile, dockerComposeConfigFiles, type DockerEngineKind } from './dockerEngine.ts';
 import { useDockerList } from './useDockerList.ts';
 import {
@@ -38,6 +38,19 @@ export default function DockerComposeTab({ sessionId, engine = 'docker' }: { ses
   const composeRevision = useDockerComposeRevision(sessionId);
   const [formOpen, setFormOpen] = useState(false);
   const [detail, setDetail] = useState<{ name: string; path: string; configFile: string; configFiles: string[]; managed: boolean; status: string; tab: 'containers' | 'yaml' } | null>(null);
+  // 记住详情弹窗已观察到的配置冲突：后续列表刷新失败时 rows 可能被清空，不能因此
+  // 悄然解除只读；只有成功拿到匹配且不再冲突的最新行才清除记忆。
+  const [observedDetailConflict, setObservedDetailConflict] = useState<{ key: string; conflict: boolean }>({ key: '', conflict: false });
+  const detailConflictKey = detail ? `${sessionId}\u0000${detail.name}\u0000${detail.path}` : '';
+  const previousDetailConflict = observedDetailConflict.key === detailConflictKey ? observedDetailConflict.conflict : false;
+  const detailConfigConflict = dockerComposeDetailConfigConflict(rows, detail, previousDetailConflict);
+  useEffect(() => {
+    setObservedDetailConflict((prev) => (
+      prev.key === detailConflictKey && prev.conflict === detailConfigConflict
+        ? prev
+        : { key: detailConflictKey, conflict: detailConfigConflict }
+    ));
+  }, [detailConflictKey, detailConfigConflict]);
   const containersSeqRef = useRef(0);
 
   const loadContainers = useCallback(async () => {
@@ -243,6 +256,7 @@ export default function DockerComposeTab({ sessionId, engine = 'docker' }: { ses
         configFiles={detail?.configFiles}
         managed={detail?.managed}
         status={dockerComposeDetailStatus(rows, detail)}
+        configConflict={detailConfigConflict}
         open={Boolean(detail)}
         initialTab={detail?.tab || 'containers'}
         onClose={() => setDetail(null)}

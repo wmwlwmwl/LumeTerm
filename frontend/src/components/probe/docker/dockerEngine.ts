@@ -89,6 +89,17 @@ export function dockerComposeConfigFile(row: DockerComposeConfigSource): string 
   return dir ? `${dir}/docker-compose.yml` : '';
 }
 
+// Podman 标签回退发现同一项目内存在冲突的配置文件集时，后端会设置 ConfigConflict；
+// 这类项目不能根据文件是否存在来猜测可操作路径，只能提示用户先在命令行处理。
+export function dockerComposeRowCanOperate(row: {
+  Managed?: boolean;
+  Path?: string;
+  ConfigConflict?: boolean;
+}): boolean {
+  if (row.ConfigConflict) return false;
+  return row.Managed === true || Boolean(row.Path);
+}
+
 export interface DockerContainerExitInfo {
   code: string;
   forcedKill: boolean;

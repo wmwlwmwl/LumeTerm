@@ -38,6 +38,7 @@ export default function DockerComposeDetailModal({
   configFiles,
   managed = true,
   status,
+  configConflict = false,
   open,
   initialTab = 'containers',
   onClose,
@@ -50,6 +51,7 @@ export default function DockerComposeDetailModal({
   configFiles?: string[];
   managed?: boolean;
   status?: string;
+  configConflict?: boolean;
   open: boolean;
   initialTab?: DetailTab;
   onClose: () => void;
@@ -96,7 +98,7 @@ export default function DockerComposeDetailModal({
   // paused/restarting 等状态同样保持只读。弹窗内的“停止”执行的是 compose stop：
   // 容器保留为 exited，停止后刷新出的容器列表非空且全部静止，这里即可放行；
   // status 只在项目没有容器时参与判定。
-  const canEditYaml = managed || dockerComposeStoppedForEdit(containers, status, containersKnown);
+  const canEditYaml = !configConflict && (managed || dockerComposeStoppedForEdit(containers, status, containersKnown));
 
   const loadProject = useCallback(async () => {
     if (!projectName) return;
@@ -187,7 +189,7 @@ export default function DockerComposeDetailModal({
   }, [viewKey]);
 
   const runContainerAction = async (action: string, id: string) => {
-    if (saving || busy) return;
+    if (saving || busy || configConflict) return;
     const actionViewKey = viewToken;
     const releaseBusy = beginDockerComposeAction(sessionId, projectName);
     if (!releaseBusy) return;
@@ -216,7 +218,7 @@ export default function DockerComposeDetailModal({
   };
 
   const runProjectAction = async (action: string, params: Record<string, unknown>) => {
-    if (saving || busy) return;
+    if (saving || busy || configConflict) return;
     const actionViewKey = viewToken;
     const releaseBusy = beginDockerComposeAction(sessionId, projectName);
     if (!releaseBusy) return;
@@ -254,7 +256,7 @@ export default function DockerComposeDetailModal({
   };
 
   const handleSave = async () => {
-    if (saving || busy) return;
+    if (saving || busy || configConflict) return;
     if (!canEditYaml) {
       await alertDockerError(t('外部项目仅可在停止后编辑配置文件'));
       return;
@@ -377,7 +379,7 @@ export default function DockerComposeDetailModal({
             className={`docker-icon-btn${active ? ' docker-icon-btn-danger' : ' docker-icon-btn-success'}`}
             title={busy ? t('正在执行...') : active ? t('停止') : t('启动')}
             aria-label={busy ? t('正在执行...') : active ? t('停止') : t('启动')}
-            disabled={Boolean(busy) || loading || saving || state === 'unknown'}
+            disabled={Boolean(busy) || loading || saving || state === 'unknown' || configConflict}
             onClick={() => void runProjectAction(active ? 'compose.down' : 'compose.up', {
               name: projectName,
               dir: path || '',
@@ -441,7 +443,7 @@ export default function DockerComposeDetailModal({
                       className={`docker-icon-btn${isRunning ? ' docker-icon-btn-danger' : ' docker-icon-btn-success'}`}
                       title={isRunning ? t('停止') : t('启动')}
                       aria-label={isRunning ? t('停止') : t('启动')}
-                      disabled={Boolean(busy) || loading || saving}
+                      disabled={Boolean(busy) || loading || saving || configConflict}
                       onClick={() => void runContainerAction(isRunning ? 'container.stop' : 'container.start', id)}
                     >
                       {isRunning ? <Square size={13} /> : <Play size={13} />}

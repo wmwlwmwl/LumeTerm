@@ -63,7 +63,7 @@ export function dockerComposeStoppedForEdit(
   return entries.length > 0;
 }
 
-type ComposeStatusRow = { Name?: string; Path?: string; Status?: string };
+type ComposeStatusRow = { Name?: string; Path?: string; Status?: string; ConfigConflict?: boolean };
 
 // 详情弹窗打开时保存的状态是快照：在弹窗内停止项目后容器列表会刷新，但快照不会。
 // 列表刷新出同名同目录的最新行时以列表状态为准，让“停止后编辑外部项目”立即生效；
@@ -77,4 +77,28 @@ export function dockerComposeDetailStatus(
   const path = trimDir(detail.path);
   const row = rows.find((item) => String(item.Name || '') === detail.name && trimDir(item.Path) === path);
   return row ? String(row.Status || '') : detail.status;
+}
+
+// Podman 标签回退发现冲突后会把外部项目行的 Path 清空并设置 ConfigConflict。详情弹窗
+// 可能早在冲突出现前就已打开并保存了旧路径，因此要按“同名 + 原路径或冲突行的空路径”
+// 重新匹配当前列表，不能只信任打开弹窗时的快照。
+export function dockerComposeDetailConfigConflict(
+  rows: ComposeStatusRow[],
+  detail: { name: string; path: string } | null,
+  previouslyObserved = false,
+): boolean {
+  if (!detail) return false;
+  const trimDir = (value: unknown) => String(value || '').replace(/\/+$/, '');
+  const path = trimDir(detail.path);
+  let matched = false;
+  for (const item of rows) {
+    if (String(item.Name || '') !== detail.name) continue;
+    const rowPath = trimDir(item.Path);
+    if (rowPath !== '' && path !== '' && rowPath !== path) continue;
+    matched = true;
+    if (item.ConfigConflict === true) return true;
+  }
+  // 已观察到冲突后，刷新失败可能把 rows 置空或暂时不返回该项目；只有拿到匹配行且明确
+  // 不再冲突时才解除只读，不能在列表状态未知时恢复旧快照里的操作按钮。
+  return previouslyObserved && !matched;
 }

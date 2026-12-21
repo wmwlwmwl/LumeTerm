@@ -2,6 +2,8 @@ import { t, type I18nKey } from '../../../i18n.ts';
 
 export interface DockerPayload {
   success?: boolean;
+  // 新建 Compose 时文件已写入、仅位置登记失败：表单据此只重试补登记。
+  fileSaved?: boolean;
   code?: string;
   message?: string;
   channelBusy?: boolean;
@@ -121,6 +123,8 @@ export interface DockerComposeRow {
   ConfigFileList?: string[];
   CreatedAt?: number;
   Managed?: boolean;
+  // Podman 标签回退发现同名项目内存在不同的配置文件集，整行保持只读。
+  ConfigConflict?: boolean;
 }
 
 export interface DockerKeyValueRow {

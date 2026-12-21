@@ -852,6 +852,7 @@ func (m *SSHManager) listDockerCompose(sessionID string) map[string]interface{} 
 	}
 	itemsRaw := buildDockerComposeItems(dirOutput, statusByName)
 	itemsRaw = applyDockerComposeProjectRecords(itemsRaw, records, statusByName, managedRoot)
+	applyDockerComposeConfigConflicts(itemsRaw, statusByName)
 	items := make([]interface{}, 0)
 	for _, item := range itemsRaw {
 		items = append(items, item)
@@ -866,6 +867,9 @@ func (m *SSHManager) listDockerCompose(sessionID string) map[string]interface{} 
 // 清空 ConfigFiles，让项目降级成“路径未知、不可操作”，不能把错误 -f 交给 Compose。
 func (m *SSHManager) verifyPodmanComposeConfigFiles(sessionID string, statusByName map[string]map[string]interface{}) {
 	for _, item := range statusByName {
+		if conflict, _ := item["ConfigConflict"].(bool); conflict {
+			continue
+		}
 		rawFiles := strings.TrimSpace(toDockerString(item["ConfigFiles"]))
 		if rawFiles == "" {
 			continue
@@ -883,6 +887,21 @@ func (m *SSHManager) verifyPodmanComposeConfigFiles(sessionID string, statusByNa
 		if _, checkErr := m.runDockerShell(sessionID, strings.Join(checks, " && "), dockerListTimeout); checkErr != nil {
 			item["ConfigFiles"] = ""
 		}
+	}
+}
+
+// applyDockerComposeConfigConflicts 把 Podman 容器标签中互相冲突的配置集传播到最终列表项，
+// 包括项目记录合并/补齐出来的卡片。冲突项目保留名称与状态用于展示，但不携带可执行路径，
+// 前端据此禁用详情、编辑、启动、停止和删除，直到用户用命令行解决标签分歧。
+func applyDockerComposeConfigConflicts(items []map[string]interface{}, statusByName map[string]map[string]interface{}) {
+	for _, item := range items {
+		status := statusByName[toDockerString(item["Name"])]
+		if conflict, _ := status["ConfigConflict"].(bool); !conflict {
+			continue
+		}
+		item["ConfigConflict"] = true
+		item["ConfigFiles"] = ""
+		item["ConfigFileList"] = []string{}
 	}
 }
 
@@ -1461,13 +1480,134 @@ func (m *SSHManager) dockerImagePrune(sessionID string, engine containerEngine, 
 	return result
 }
 
+const podmanImagePruneJournalRoot = "$HOME/.lumeterm/docker/podman-image-prune-journal"
+
+// podmanImagePruneJournal 是远端持久化的标签恢复记录。在摘标签前先原子写入镜像 ID 与
+// 原始标签快照；只有镜像确认删除或标签确认恢复后才清除。进程退出、SSH 断线或即时恢复
+// 失败都不会丢失恢复依据，下次清理未使用镜像时先读取并完成恢复。
+type podmanImagePruneJournal struct {
+	ID   string   `json:"id"`
+	Refs []string `json:"refs"`
+}
+
+func podmanImagePruneJournalPath(id string) string {
+	return podmanImagePruneJournalRoot + "/" + sha256Hex(normalizeDockerImageID(id)) + ".json"
+}
+
+func (m *SSHManager) writePodmanImagePruneJournal(sessionID string, id string, refs []string) error {
+	refs = podmanImageTagRefs(id, refs)
+	if len(refs) == 0 {
+		return nil
+	}
+	normalizedID := normalizeDockerImageID(id)
+	if !isDockerImageID(normalizedID) {
+		return fmt.Errorf("镜像 ID 非法，无法保存待恢复标签记录")
+	}
+	for _, ref := range refs {
+		if _, err := validateDockerImage(ref); err != nil {
+			return fmt.Errorf("镜像标签 %q 非法，无法保存待恢复记录", ref)
+		}
+	}
+	payload, err := json.Marshal(podmanImagePruneJournal{ID: id, Refs: refs})
+	if err != nil {
+		return fmt.Errorf("编码镜像标签恢复记录失败: %w", err)
+	}
+	encoded := base64.StdEncoding.EncodeToString(payload)
+	command := `umask 077; mkdir -p "` + podmanImagePruneJournalRoot + `" || exit 1; ` +
+		`tmp=$(mktemp "` + podmanImagePruneJournalRoot + `/.pending.XXXXXX") || exit 1; ` +
+		`printf '%s' ` + shellQuotePath(encoded) + ` | base64 -d > "$tmp" || { rm -f "$tmp"; exit 1; }; ` +
+		`mv -f "$tmp" "` + podmanImagePruneJournalPath(id) + `"`
+	output, writeErr := m.runDockerShell(sessionID, command, dockerListTimeout)
+	if writeErr != nil {
+		return fmt.Errorf("保存待恢复标签记录失败: %w", dockerCommandFailure(output, writeErr))
+	}
+	return nil
+}
+
+func (m *SSHManager) clearPodmanImagePruneJournal(sessionID string, id string) error {
+	command := `rm -f "` + podmanImagePruneJournalPath(id) + `"`
+	output, err := m.runDockerShell(sessionID, command, dockerListTimeout)
+	if err != nil {
+		return fmt.Errorf("清除镜像标签恢复记录失败: %w", dockerCommandFailure(output, err))
+	}
+	return nil
+}
+
+func (m *SSHManager) pendingPodmanImagePruneJournals(sessionID string) ([]podmanImageRemoval, error) {
+	script := `dir="` + podmanImagePruneJournalRoot + `"
+[ -d "$dir" ] || exit 0
+for f in "$dir"/*.json; do
+  [ -f "$f" ] || continue
+  b=$(base64 < "$f" | tr -d '\n') || exit 1
+  printf '%s\t%s\n' "${f##*/}" "$b"
+done`
+	output, err := m.runDockerShell(sessionID, script, dockerListTimeout)
+	if err != nil {
+		return nil, fmt.Errorf("读取镜像标签恢复记录失败: %w", dockerCommandFailure(output, err))
+	}
+	journals := make([]podmanImageRemoval, 0)
+	for _, rawLine := range strings.Split(output, "\n") {
+		line := strings.TrimSpace(rawLine)
+		name, encoded, ok := strings.Cut(line, "\t")
+		if !ok || len(name) != 69 || !strings.HasSuffix(name, ".json") {
+			continue
+		}
+		stem := strings.TrimSuffix(name, ".json")
+		if len(stem) != 64 || strings.Trim(stem, "0123456789abcdef") != "" {
+			continue
+		}
+		decoded, decodeErr := base64.StdEncoding.DecodeString(strings.TrimSpace(encoded))
+		if decodeErr != nil {
+			return nil, fmt.Errorf("解析镜像标签恢复记录 %s 失败: %w", name, decodeErr)
+		}
+		var journal podmanImagePruneJournal
+		if decodeErr := json.Unmarshal(decoded, &journal); decodeErr != nil {
+			return nil, fmt.Errorf("解析镜像标签恢复记录 %s 失败: %w", name, decodeErr)
+		}
+		normalizedID := normalizeDockerImageID(journal.ID)
+		if !isDockerImageID(normalizedID) || name != sha256Hex(normalizedID)+".json" {
+			return nil, fmt.Errorf("镜像标签恢复记录 %s 的镜像 ID 非法", name)
+		}
+		refs := podmanImageTagRefs(journal.ID, journal.Refs)
+		if len(refs) == 0 {
+			return nil, fmt.Errorf("镜像标签恢复记录 %s 没有可恢复的标签", name)
+		}
+		for _, ref := range refs {
+			if _, refErr := validateDockerImage(ref); refErr != nil {
+				return nil, fmt.Errorf("镜像标签恢复记录 %s 包含非法标签 %q", name, ref)
+			}
+		}
+		journals = append(journals, podmanImageRemoval{ID: journal.ID, Refs: refs})
+	}
+	return journals, nil
+}
+
+func (m *SSHManager) recoverPodmanImageTagJournals(sessionID string, engine containerEngine) error {
+	journals, err := m.pendingPodmanImagePruneJournals(sessionID)
+	if err != nil {
+		return err
+	}
+	for _, journal := range journals {
+		if restoreErr := m.restorePodmanImageTags(sessionID, engine, journal); restoreErr != nil {
+			return fmt.Errorf("恢复镜像 %s 的待恢复标签失败: %w", journal.ID, restoreErr)
+		}
+		if clearErr := m.clearPodmanImagePruneJournal(sessionID, journal.ID); clearErr != nil {
+			return clearErr
+		}
+	}
+	return nil
+}
+
 // podmanUnusedImagePrune 逐个删除未被容器使用的镜像。
 // 不使用 `podman image prune --all`，避免 Podman 5.3+ 的 CleanCacheMount 副作用。
-// 已知并发限制：Podman CLI 没有“摘掉快照标签 + 确认镜像已无标签 + 按 ID 删除”的
-// 原子操作。untag 成功后、image rm 开始前，如果其它进程恰好只给该镜像新增了一个
-// 标签，不带 --force 的 rm 仍会把这个新标签连同镜像一起删除。窗口只存在于并发
-// 修改同一镜像时，是缺少条件删除原语的固有限制（见 docs/PODMAN.md）。
+// 每个镜像先写远端标签恢复记录，再摘标签并删除；中断或即时恢复失败时记录保留，
+// 下次清理开始时自动补回仍缺失且未指向其它镜像的标签。已知并发限制：Podman CLI
+// 没有“摘掉快照标签 + 确认镜像已无标签 + 按 ID 删除”的原子操作，并发修改同一镜像
+// 的标签仍存在固有窗口（见 docs/PODMAN.md）。
 func (m *SSHManager) podmanUnusedImagePrune(sessionID string, engine containerEngine) map[string]interface{} {
+	if recoverErr := m.recoverPodmanImageTagJournals(sessionID, engine); recoverErr != nil {
+		return dockerResult(false, "", "上次未完成的镜像标签恢复失败，已中止本次清理: "+recoverErr.Error(), isChannelOpenUnavailableError(recoverErr))
+	}
 	output, err := m.runDockerWithEngine(sessionID, engine, []string{"image", "ls", "--format", "json"}, dockerListTimeout)
 	if err != nil {
 		return dockerResult(false, dockerErrorCode(output, err), dockerErrorMessage(output, err), isChannelOpenUnavailableError(err))
@@ -1479,6 +1619,20 @@ func (m *SSHManager) podmanUnusedImagePrune(sessionID string, engine containerEn
 	removed := 0
 	outputs := make([]string, 0, len(removals))
 	for _, removal := range removals {
+		needsJournal := len(podmanImageTagRefs(removal.ID, removal.Refs)) > 0
+		clearJournal := func() error {
+			if !needsJournal {
+				return nil
+			}
+			return m.clearPodmanImagePruneJournal(sessionID, removal.ID)
+		}
+		if needsJournal {
+			if journalErr := m.writePodmanImagePruneJournal(sessionID, removal.ID, removal.Refs); journalErr != nil {
+				return dockerResult(false, "",
+					fmt.Sprintf("已删除 %d 个镜像后清理失败，已取消目标镜像清理: %v", removed, journalErr),
+					isChannelOpenUnavailableError(journalErr))
+			}
+		}
 		// 先对明确的镜像 ID 摘掉快照标签。untag 会校验每个标签确实属于该 ID：
 		// 如果标签已被其它进程迁移，不会动新镜像的标签，只会在恢复本镜像后跳过。
 		if args := podmanUntagArgs(removal.ID, removal.Refs); len(args) > 0 {
@@ -1486,7 +1640,12 @@ func (m *SSHManager) podmanUnusedImagePrune(sessionID string, engine containerEn
 			if untagErr != nil {
 				if restoreErr := m.restorePodmanImageTags(sessionID, engine, removal); restoreErr != nil {
 					return dockerResult(false, dockerErrorCode(untagOutput, untagErr),
-						fmt.Sprintf("镜像标签校验失败，且恢复原标签失败: %v\n%s", restoreErr, dockerErrorMessage(untagOutput, untagErr)),
+						fmt.Sprintf("镜像标签校验失败，且恢复原标签失败（待恢复记录已保留，可重新执行清理重试）: %v\n%s", restoreErr, dockerErrorMessage(untagOutput, untagErr)),
+						isChannelOpenUnavailableError(untagErr))
+				}
+				if journalErr := clearJournal(); journalErr != nil {
+					return dockerResult(false, dockerErrorCode(untagOutput, untagErr),
+						fmt.Sprintf("原标签已恢复，但%s", journalErr.Error()),
 						isChannelOpenUnavailableError(untagErr))
 				}
 				if podmanImageConcurrentChange(untagOutput, untagErr) {
@@ -1503,7 +1662,12 @@ func (m *SSHManager) podmanUnusedImagePrune(sessionID string, engine containerEn
 			restoreErr := m.restorePodmanImageTags(sessionID, engine, removal)
 			if restoreErr != nil {
 				return dockerResult(false, dockerErrorCode(rmOutput, rmErr),
-					fmt.Sprintf("已删除 %d 个镜像后清理失败，且恢复目标镜像标签失败: %v\n%s", removed, restoreErr, dockerErrorMessage(rmOutput, rmErr)),
+					fmt.Sprintf("已删除 %d 个镜像后清理失败，且恢复目标镜像标签失败（待恢复记录已保留，可重新执行清理重试）: %v\n%s", removed, restoreErr, dockerErrorMessage(rmOutput, rmErr)),
+					isChannelOpenUnavailableError(rmErr))
+			}
+			if journalErr := clearJournal(); journalErr != nil {
+				return dockerResult(false, dockerErrorCode(rmOutput, rmErr),
+					fmt.Sprintf("原标签已恢复，但%s", journalErr.Error()),
 					isChannelOpenUnavailableError(rmErr))
 			}
 			if dockerErrorCode(rmOutput, rmErr) == "DOCKER_IMAGE_IN_USE" || podmanImageConcurrentChange(rmOutput, rmErr) {
@@ -1519,7 +1683,9 @@ func (m *SSHManager) podmanUnusedImagePrune(sessionID string, engine containerEn
 			if existsErr != nil {
 				restoreNote := ""
 				if restoreErr := m.restorePodmanImageTags(sessionID, engine, removal); restoreErr != nil {
-					restoreNote = "；恢复原标签失败: " + restoreErr.Error()
+					restoreNote = "；恢复原标签失败（待恢复记录已保留，可重新执行清理重试）: " + restoreErr.Error()
+				} else if journalErr := clearJournal(); journalErr != nil {
+					restoreNote = "；清除恢复记录失败: " + journalErr.Error()
 				}
 				return dockerResult(false, dockerErrorCode("", existsErr),
 					fmt.Sprintf("已删除 %d 个镜像后无法确认镜像是否已删除: %s%s", removed, dockerErrorMessage("", existsErr), restoreNote),
@@ -1529,7 +1695,10 @@ func (m *SSHManager) podmanUnusedImagePrune(sessionID string, engine containerEn
 				// 成功输出里没有 Deleted，且镜像 ID 仍存在：恢复快照标签后跳过，不能静默丢标签。
 				if restoreErr := m.restorePodmanImageTags(sessionID, engine, removal); restoreErr != nil {
 					return dockerResult(false, "",
-						fmt.Sprintf("镜像未能完整删除，且恢复原标签失败: %v", restoreErr), false)
+						fmt.Sprintf("镜像未能完整删除，且恢复原标签失败（待恢复记录已保留，可重新执行清理重试）: %v", restoreErr), false)
+				}
+				if journalErr := clearJournal(); journalErr != nil {
+					return dockerResult(false, "", "原标签已恢复，但"+journalErr.Error(), isChannelOpenUnavailableError(journalErr))
 				}
 				if trimmed := strings.TrimSpace(rmOutput); trimmed != "" {
 					outputs = append(outputs, trimmed)
@@ -1537,6 +1706,9 @@ func (m *SSHManager) podmanUnusedImagePrune(sessionID string, engine containerEn
 				continue
 			}
 			// ID 已不可查但输出格式未出现标准 Deleted 行：以实际状态为准计入删除。
+		}
+		if journalErr := clearJournal(); journalErr != nil {
+			return dockerResult(false, "", "镜像已删除，但"+journalErr.Error(), isChannelOpenUnavailableError(journalErr))
 		}
 		removed++
 		if trimmed := strings.TrimSpace(rmOutput); trimmed != "" {
@@ -2565,10 +2737,59 @@ func (m *SSHManager) dockerComposeProjectStopped(sessionID string, engine contai
 	return true, nil
 }
 
+// dockerComposeProjectStoppedOnPeerEngine 在删除共享的 Compose 文件或托管目录前，
+// 检查同一 SSH 账户下另一个独立运行时是否仍有同名项目未停止。Docker 与 Podman
+// 各自维护容器，但项目记录和配置文件是共享的；只停止当前引擎不能授权删除仍被
+// 另一个引擎使用的文件。这里重新探测两个引擎，避免使用页面打开时的旧可用性快照。
+func (m *SSHManager) dockerComposeProjectStoppedOnPeerEngine(sessionID string, selected containerEngine, name string) (string, bool, error) {
+	output, err := m.runDockerShell(sessionID, containerEngineProbeScript, dockerListTimeout)
+	if err != nil {
+		return "", false, dockerCommandFailure(output, err)
+	}
+	if !strings.Contains(output, "docker_ready=") || !strings.Contains(output, "podman_ready=") {
+		return "", false, fmt.Errorf("其他容器引擎探测输出无法解析")
+	}
+	probe := parseContainerEngineProbe(output)
+	if probe.DockerIsPodman {
+		// docker 兼容脚本与原生 Podman 指向同一运行时，不需要重复检查。
+		return "", true, nil
+	}
+	peerKind := containerEnginePodman
+	if selected.Kind == containerEnginePodman {
+		peerKind = containerEngineDocker
+	}
+	peerName := "Docker"
+	peerInstalled, peerReady := probe.DockerInstalled, probe.DockerReady
+	if peerKind == containerEnginePodman {
+		peerName = "Podman"
+		peerInstalled, peerReady = probe.PodmanInstalled, probe.PodmanReady
+	}
+	if !peerInstalled {
+		return "", true, nil
+	}
+	if !peerReady {
+		// 已安装但探测失败不能当作“没有运行中的容器”：Docker live-restore 或
+		// daemonless Podman 的容器都可能在 daemon/info 不可用时继续运行。无法确认
+		// 同名项目状态时必须失败关闭，保留共享文件与记录。
+		return peerName, false, fmt.Errorf("%s 已安装但当前不可用，无法确认同名项目的运行状态", peerName)
+	}
+	peer := containerEngine{Kind: peerKind, Binary: peerKind, Ready: true}
+	stopped, checkErr := m.dockerComposeProjectStopped(sessionID, peer, name)
+	if checkErr != nil {
+		return peer.displayName(), false, checkErr
+	}
+	return peer.displayName(), stopped, nil
+}
+
 func (m *SSHManager) dockerComposeSave(sessionID string, engine containerEngine, params map[string]interface{}) (result map[string]interface{}) {
 	name, err := validateDockerComposeName(dockerParamString(params, "name"))
 	if err != nil {
 		return dockerFailure(err)
+	}
+	if dockerParamBool(params, "registerOnly") {
+		// 新建表单的 compose 文件已成功写入、仅位置记录失败时，重试只补登记，不重写文件；
+		// 否则 createOnly 会因为同名配置已存在而永远挡住重试。
+		return m.registerDockerComposeProject(sessionID, name, params)
 	}
 	content := toDockerString(params["content"])
 	if strings.TrimSpace(content) == "" {
@@ -2801,6 +3022,15 @@ func (m *SSHManager) dockerComposeSave(sessionID string, engine containerEngine,
 	explicitDir := strings.TrimSpace(dockerParamString(params, "dir"))
 	if !keepExternal && (createOnly || (explicitDir != "" && !isManagedComposeDir(explicitDir))) {
 		if recordErr := m.saveDockerComposeProjectRecord(sessionID, name, dirExpr, targetName); recordErr != nil {
+			if createOnly {
+				// 文件写入与位置登记是两个独立步骤。新建项目时位置记录决定后续能否
+				// 始终使用这份固定配置（自定义目录还决定能否重新出现在列表），所以
+				// 登记失败不能返回 success；同时标出文件已写入，表单据此保留“仅补登记”重试。
+				result["success"] = false
+				result["fileSaved"] = true
+				result["message"] = "compose 文件已保存，但记录项目位置失败: " + recordErr.Error() + "；请重试补登记项目位置，登记完成前不会启动项目"
+				return result
+			}
 			result["message"] = "项目已保存，但记录项目位置失败: " + recordErr.Error()
 		}
 	}
@@ -2875,7 +3105,8 @@ func composeForcePullPlan(engine containerEngine, forcePull bool) (pullNeeded bo
 }
 
 // pullPodmanComposeImages 通过配置展开得到真实镜像引用，再逐个执行
-// podman pull，任何一个拉取失败都会中止，不会继续执行 up。
+// podman pull。强制拉取不做静默回退：即使服务同时配置了 build 和远程 image，
+// 拉取失败也必须中止，不能把本地构建成功当成强制拉取成功。
 func (m *SSHManager) pullPodmanComposeImages(sessionID string, engine containerEngine, dirExpr string, name string, fileFlags string) (string, error) {
 	configOutput, configErr := m.runDockerShell(sessionID, composeShellCommandForEngine(engine, dirExpr, name, "config", "", fileFlags), dockerListTimeout)
 	if configErr != nil {
@@ -2903,12 +3134,6 @@ func (m *SSHManager) pullPodmanComposeImages(sessionID string, engine containerE
 	for _, target := range targets {
 		output, pullErr := m.runDockerWithEngine(sessionID, engine, []string{"pull", target.Image}, dockerComposeTimeout)
 		if pullErr != nil {
-			if target.PullFailureOptional {
-				// Compose 规范：同时配置 build 与 image 时先尝试拉取，拉取失败仍可本地构建。
-				outputs = append(outputs, fmt.Sprintf("警告：拉取镜像 %s 失败，将尝试按 build 配置本地构建: %s",
-					target.Image, dockerErrorMessage(output, pullErr)))
-				continue
-			}
 			return output, pullErr
 		}
 		if trimmed := strings.TrimSpace(output); trimmed != "" {
@@ -3047,20 +3272,6 @@ func (m *SSHManager) dockerComposeRemove(sessionID string, engine containerEngin
 		return dockerResult(false, code, message, channelBusy)
 	}
 	skipDown := false
-	// 已确认项目仍在运行：此后 down 不成功就不能继续清理。
-	projectRunning := false
-	if matchedState != nil && !matchedManagedRecord && !matchedState.FileExists {
-		stopped, failure := projectStopped()
-		if failure != nil {
-			return failure
-		}
-		if stopped {
-			// 没有资源可停，也没有配置文件可再执行 down：直接进入记录清理。
-			skipDown = true
-		} else {
-			projectRunning = true
-		}
-	}
 	dirGone := false
 	if !skipDown {
 		// 目录已经不在原位置时（例如上次已把托管目录移入回收站，只是记录清理失败），
@@ -3074,14 +3285,11 @@ func (m *SSHManager) dockerComposeRemove(sessionID string, engine containerEngin
 		}
 	}
 	if dirGone {
-		if !projectRunning {
-			stopped, failure := projectStopped()
-			if failure != nil {
-				return failure
-			}
-			projectRunning = !stopped
+		stopped, failure := projectStopped()
+		if failure != nil {
+			return failure
 		}
-		if projectRunning {
+		if !stopped {
 			return runningFailure("项目目录已不存在")
 		}
 		skipDown = true
@@ -3105,10 +3313,6 @@ func (m *SSHManager) dockerComposeRemove(sessionID string, engine containerEngin
 	// 没有 compose 文件（未传 -f 且文件名不是默认名）。确认不了项目状态（例如守护进程
 	// 不可用）时一律保留，残留记录要等能确认后再清理。
 	if downErr != nil {
-		if projectRunning {
-			// 配置文件已不存在，无法用原配置停止仍在运行的项目：不能清理任何文件或记录。
-			return runningFailure("且 compose 配置文件已不存在")
-		}
 		recordedConfigMissing := matchedState != nil && !matchedState.FileExists
 		if !recordedConfigMissing && !strings.Contains(strings.ToLower(downOutput+downErr.Error()), "no configuration file provided") {
 			return dockerResult(false, dockerErrorCode(downOutput, downErr), "已保留项目文件\n"+dockerErrorMessage(downOutput, downErr), isChannelOpenUnavailableError(downErr))
@@ -3121,6 +3325,17 @@ func (m *SSHManager) dockerComposeRemove(sessionID string, engine containerEngin
 		if !stopped {
 			return runningFailure("且目录中没有可用的 compose 配置文件")
 		}
+	}
+	// 到这里当前引擎上的 stop/down 已成功或已确认项目停止，且接下来确实会删除共享的
+	// 配置文件或移动托管目录。删除前必须确认另一个独立容器引擎没有运行同名项目；
+	// 否则另一个引擎的容器仍依赖该路径，单边 down 成功不能授权删除。检查失败时保持
+	// 文件与记录不变；仅有运行但未落盘的外部项目不会走到这里。
+	if peerName, stopped, peerErr := m.dockerComposeProjectStoppedOnPeerEngine(sessionID, engine, name); peerErr != nil {
+		return dockerResult(false, dockerErrorCode("", peerErr),
+			"无法确认其他容器引擎上的同名项目是否已停止，已保留项目文件与记录: "+dockerErrorMessage("", peerErr),
+			isChannelOpenUnavailableError(peerErr))
+	} else if !stopped {
+		return dockerResult(false, "", peerName+" 上仍有同名项目在运行、暂停或重启中，已保留共享的项目配置文件与记录；请先停止该引擎上的项目后重试", false)
 	}
 	if matchedRecord != nil && !matchedManagedRecord {
 		output, commandErr := m.runDockerShell(sessionID, dockerComposeSafeDeleteCommand(dirExpr, matchedRecord.FileName), dockerActionTimeout)

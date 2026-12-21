@@ -596,11 +596,12 @@ func podmanComposeStatusFromContainers(output string) map[string]map[string]inte
 
 func podmanComposeStatusFromContainerItems(items []map[string]interface{}) map[string]map[string]interface{} {
 	type projectState struct {
-		configFiles string
-		running     int
-		stopped     int
-		active      int
-		activeState string
+		configFiles    string
+		configConflict bool
+		running        int
+		stopped        int
+		active         int
+		activeState    string
 	}
 	projects := map[string]*projectState{}
 	for _, item := range items {
@@ -641,10 +642,21 @@ func podmanComposeStatusFromContainerItems(items []map[string]interface{}) map[s
 				}
 			}
 		}
-		if state.configFiles == "" {
-			workingDir := label("com.docker.compose.project.working_dir")
-			rawFiles := label("com.docker.compose.project.config_files")
-			state.configFiles = podmanComposeConfigFiles(workingDir, rawFiles)
+		// 按项目名聚合多个容器时，配置文件集必须一致才能继续使用标签还原出的
+		// -f 路径。旧容器可能保留另一组配置；只要有一个容器给出不同的配置集，
+		// 或给出非空标签却无法无歧义还原，就把整个项目视为配置冲突并保持只读，
+		// 不能按第一条可解析记录操作其余容器。
+		workingDir := label("com.docker.compose.project.working_dir")
+		rawFiles := label("com.docker.compose.project.config_files")
+		if rawFiles != "" {
+			candidate := podmanComposeConfigFiles(workingDir, rawFiles)
+			if candidate == "" {
+				state.configConflict = true
+			} else if state.configFiles == "" {
+				state.configFiles = candidate
+			} else if state.configFiles != candidate {
+				state.configConflict = true
+			}
 		}
 	}
 	result := make(map[string]map[string]interface{}, len(projects))
@@ -656,10 +668,17 @@ func podmanComposeStatusFromContainerItems(items []map[string]interface{}) map[s
 			// paused/restarting 等不能伪装成 exited，否则零容器回退会被误判为可编辑。
 			status = fmt.Sprintf("%s(%d)", state.activeState, state.active)
 		}
+		configFiles := state.configFiles
+		if state.configConflict {
+			configFiles = ""
+		}
 		result[name] = map[string]interface{}{
 			"Name":        name,
 			"Status":      status,
-			"ConfigFiles": state.configFiles,
+			"ConfigFiles": configFiles,
+		}
+		if state.configConflict {
+			result[name]["ConfigConflict"] = true
 		}
 	}
 	return result
@@ -908,15 +927,12 @@ func podmanComposeServiceImageIsLocal(service podmanComposeServiceConfig) bool {
 
 type podmanComposeImagePull struct {
 	Image string
-	// PullFailureOptional 为 true 表示使用该镜像的服务都定义了 build。
-	// 按 Compose build+image 语义先尝试 pull，失败后仍允许 up 进行本地构建；
-	// 只要有任一消费者没有 build，拉取失败就必须中止。
-	PullFailureOptional bool
 }
 
 // podmanComposeImagesFromConfig 从 `podman-compose config` 输出的合并 YAML
 // 中提取需要拉取的镜像。podman-compose 1.x 的 pull 不检查底层 podman pull
-// 的退出码，因此需要后端逐个执行 podman pull 并自行判定能否回退到本地构建。
+// 的退出码，因此需要后端逐个执行 podman pull 并严格检查退出码；强制拉取不得
+// 因服务同时带有 build 配置而把本地构建当作拉取成功。
 func podmanComposeImagesFromConfig(output string) ([]podmanComposeImagePull, error) {
 	return podmanComposeImagesFromConfigWithLoader(output, nil)
 }
@@ -929,7 +945,6 @@ func podmanComposeImagesFromConfigWithLoader(output string, load func(file strin
 	resolver := &podmanComposeResolver{services: services, load: load}
 	seenImage := make(map[string]struct{})
 	localImages := make(map[string]struct{})
-	requiredRemoteImages := make(map[string]struct{})
 	images := make([]string, 0, len(services))
 	for name := range services {
 		service, resolveErr := resolver.resolveService(name, 0)
@@ -952,18 +967,11 @@ func podmanComposeImagesFromConfigWithLoader(output string, load func(file strin
 		if podmanComposeServiceImageIsLocal(service) {
 			localImages[image] = struct{}{}
 		}
-		if !podmanComposeServiceHasBuild(service) {
-			requiredRemoteImages[image] = struct{}{}
-		}
 	}
 	remoteImages := make([]podmanComposeImagePull, 0, len(images))
 	for _, image := range images {
 		if _, local := localImages[image]; !local {
-			_, required := requiredRemoteImages[image]
-			remoteImages = append(remoteImages, podmanComposeImagePull{
-				Image:               image,
-				PullFailureOptional: !required,
-			})
+			remoteImages = append(remoteImages, podmanComposeImagePull{Image: image})
 		}
 	}
 	sort.Slice(remoteImages, func(i, j int) bool { return remoteImages[i].Image < remoteImages[j].Image })
