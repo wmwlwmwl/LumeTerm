@@ -79,7 +79,6 @@ type PendingToolBatch struct {
 	SuppressNextCommandActionSound bool
 	DuplicateToolCount             int
 	AutoApprovalSettings           AIConversationTaskSettings
-	AutoApprovalSettingsRefreshed  bool
 	ForceCollaboration             bool
 	ForceCollaborationReason       string
 	SkippedStandaloneToolNames     []string

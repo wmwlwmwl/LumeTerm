@@ -1393,17 +1393,11 @@ func (a *Service) advanceAIChatToolBatch(requestID string, batch *aiPendingToolB
 		a.startAIChatToolExecution(requestID, batch)
 		return
 	}
-	decision := getAIParsedToolUseDecision(batch.AutoApprovalSettings, tool)
-
-	// 只在本批次第一次遇到需要用户审批的工具之前, 拉取一次最新的审批配置。
-	// 若本批次所有工具都是自动批准或自动拒绝, 则不会拉取; 多个工具也只在第一个进入审批前拉取一次。
-	if decision == aiApprovalDecisionAskUser && !batch.AutoApprovalSettingsRefreshed {
-		batch.AutoApprovalSettingsRefreshed = true
-		if a != nil && a.configManager != nil {
-			batch.AutoApprovalSettings = a.getAIAutoApprovalSettingsForConversation(batch.Payload.ConversationID)
-			decision = getAIParsedToolUseDecision(batch.AutoApprovalSettings, tool)
-		}
+	// 每次决策前都拉取最新的审批配置, 确保对话进行中修改的自动批准设置立即生效。
+	if a != nil && a.configManager != nil {
+		batch.AutoApprovalSettings = a.getAIAutoApprovalSettingsForConversation(batch.Payload.ConversationID)
 	}
+	decision := getAIParsedToolUseDecision(batch.AutoApprovalSettings, tool)
 
 	if decision == aiApprovalDecisionAutoDeny {
 		message := buildToolPreviewMessage(batch.AssistantMessageID, tool, batch.NextToolIndex)
