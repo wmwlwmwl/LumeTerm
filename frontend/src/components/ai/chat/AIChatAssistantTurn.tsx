@@ -1,10 +1,12 @@
-import AIChatMessageActionBar from './AIChatMessageActionBar.tsx'
+import { Bot } from 'lucide-react'
 import AIChatAssistantBodyPane from './AIChatAssistantBodyPane.tsx'
 import AIChatErrorBlock from './AIChatErrorBlock.tsx'
+import AIChatMessageActions from './AIChatMessageActions.tsx'
 import AIChatReasoningBlock from './AIChatReasoningBlock.tsx'
 import AIChatRequestStatusRow from './AIChatRequestStatusRow.tsx'
 import AIChatToolSessionPane, { type AIChatToolSessionItem } from './AIChatToolSessionPane.tsx'
-import { cn } from '../../../utils/cn.ts'
+import Tiptop from '../../Tiptop.tsx'
+import { useTranslation, type I18nKey } from '../../../i18n.ts'
 import { writeClipboardText } from '../../../utils/terminalHelpers.ts'
 
 const assistantTitleKey = 'AI'
@@ -35,6 +37,7 @@ interface AIChatAssistantTurnProps {
 }
 
 export default function AIChatAssistantTurn({ assistant, reasoning = [], tools = [], isLastAssistantTurn = false, hasSubsequentAssistantMessage = false, onDelete, onRetry, onSendUserMessage, onPreviewRestore, onPreviewDiffFetch, onApplyRestore, onRestoreToHere, onReapplyRestore, followupInteractionLocked = false, perfMetricsText = '' }: AIChatAssistantTurnProps) {
+  const { t } = useTranslation()
   const title = assistant?.title || assistantTitleKey
   const time = assistant?.time || ''
   const assistantText = typeof assistant?.text === 'string' ? assistant.text.trim() : ''
@@ -48,10 +51,6 @@ export default function AIChatAssistantTurn({ assistant, reasoning = [], tools =
   const completionSummary = typeof completionItem?.summary === 'string' ? completionItem.summary.trim() : ''
   const completionResult = typeof completionItem?.result === 'string' ? completionItem.result.trim() : ''
   const completionCopyText = [completionSummary, completionResult].filter(Boolean).join('\n\n')
-  const hasSectionBeforeReasoning = hasError
-  const hasSectionBeforeBody = hasError || hasReasoning
-  const hasSectionBeforeTools = hasError || hasReasoning || hasBody
-  const hasSectionBeforeActionBar = hasError || hasReasoning || hasBody || hasTools
   const copyText = completionCopyText || assistantText
   const messageActions = [
     { key: 'retry', onClick: () => onRetry?.(assistantId) },
@@ -62,57 +61,62 @@ export default function AIChatAssistantTurn({ assistant, reasoning = [], tools =
     ? () => navigator.clipboard.writeText(perfMetricsText).catch(() => {})
     : undefined
 
-  const renderActionBar = (showStatus: boolean) => (
-    <AIChatMessageActionBar
-      variant="assistant"
-      title={title}
-      time={time}
-      actions={messageActions}
-      status={showStatus ? <AIChatRequestStatusRow assistant={assistant} reasoning={reasoning} /> : null}
-      onTitleIconClick={handleCopyPerfMetrics}
-      titleIconClickTitle="复制本次发送耗时"
-    />
-  )
+  const renderIdentityBadge = () => {
+    const badge = (
+      <span className="inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-[5px] border border-accent-border bg-accent-dim text-accent">
+        <Bot size={11} />
+      </span>
+    )
+    if (!handleCopyPerfMetrics) {
+      return badge
+    }
+    const label = t('复制本次发送耗时' as I18nKey)
+    return (
+      <Tiptop text={label}>
+        <button
+          type="button"
+          aria-label={label}
+          onClick={(event) => {
+            event.stopPropagation()
+            handleCopyPerfMetrics()
+          }}
+          className="inline-flex cursor-pointer items-center justify-center border-none bg-transparent p-0 leading-none"
+        >
+          {badge}
+        </button>
+      </Tiptop>
+    )
+  }
 
   return (
-    <div className="grid w-full grid-cols-[minmax(0,1fr)] gap-0">
-      <div className="grid w-full grid-cols-[minmax(0,1fr)] gap-0 rounded-[var(--radius-md)] border border-line bg-overlay px-3 pt-2.5 shadow-[inset_0_1px_0_var(--border-light)]">
-        {hasError ? <AIChatErrorBlock text={assistantErrorText} /> : null}
-        {hasReasoning ? (
-          <div
-            className={cn(
-              'grid grid-cols-[minmax(0,1fr)] gap-2',
-              hasSectionBeforeReasoning && 'border-t border-t-line-subtle pt-2.5',
-              (hasBody || hasTools) && 'border-b border-b-line-subtle pb-2.5',
-            )}
-          >
-            {reasoning.map((item, index) => (
-              <AIChatReasoningBlock
-                key={item.id}
-                text={item.text}
-                duration={item.duration}
-                isStreaming={Boolean(assistant?.streaming) && index === reasoning.length - 1}
-                isLast={isLastAssistantTurn && index === reasoning.length - 1}
-              />
-            ))}
-          </div>
-        ) : null}
-        {hasBody ? (
-          <div className={cn(hasSectionBeforeBody && !hasReasoning && 'border-t border-t-line-subtle pt-2.5')}>
-            <AIChatAssistantBodyPane text={assistantText} isStreaming={Boolean(assistant?.streaming)} />
-          </div>
-        ) : null}
-        {hasTools ? (
-          <div className={cn(hasSectionBeforeTools && 'border-t border-t-line-subtle pt-2.5')}>
-            <AIChatToolSessionPane items={tools} isLastAssistantTurn={isLastAssistantTurn} hasSubsequentAssistantMessage={hasSubsequentAssistantMessage} onSendUserMessage={onSendUserMessage} onPreviewRestore={onPreviewRestore} onPreviewDiffFetch={onPreviewDiffFetch} onApplyRestore={onApplyRestore} onRestoreToHere={onRestoreToHere} onReapplyRestore={onReapplyRestore} followupInteractionLocked={followupInteractionLocked} />
-          </div>
-        ) : null}
-        <div className={cn(
-          hasSectionBeforeActionBar && 'border-t border-t-line-subtle',
-          '-mx-3 block px-3',
-        )}>
-          {renderActionBar(true)}
+    <div className="grid w-full min-w-0 gap-2.5">
+      <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs text-tertiary">
+        {renderIdentityBadge()}
+        {/* title 为动态文案（可能不在翻译表），t() 内部有兜底 */}
+        <span className="font-semibold text-secondary">{t(title as I18nKey)}</span>
+      </div>
+      {hasError ? <AIChatErrorBlock text={assistantErrorText} /> : null}
+      {hasReasoning ? (
+        <div className="grid gap-2">
+          {reasoning.map((item, index) => (
+            <AIChatReasoningBlock
+              key={item.id}
+              text={item.text}
+              duration={item.duration}
+              isStreaming={Boolean(assistant?.streaming) && index === reasoning.length - 1}
+              isLast={isLastAssistantTurn && index === reasoning.length - 1}
+            />
+          ))}
         </div>
+      ) : null}
+      {hasBody ? <AIChatAssistantBodyPane text={assistantText} isStreaming={Boolean(assistant?.streaming)} /> : null}
+      {hasTools ? (
+        <AIChatToolSessionPane items={tools} isLastAssistantTurn={isLastAssistantTurn} hasSubsequentAssistantMessage={hasSubsequentAssistantMessage} onSendUserMessage={onSendUserMessage} onPreviewRestore={onPreviewRestore} onPreviewDiffFetch={onPreviewDiffFetch} onApplyRestore={onApplyRestore} onRestoreToHere={onRestoreToHere} onReapplyRestore={onReapplyRestore} followupInteractionLocked={followupInteractionLocked} />
+      ) : null}
+      <div className="flex flex-wrap items-center gap-2.5">
+        {time ? <span className="text-xs text-tertiary">{time}</span> : null}
+        {assistant?.streaming ? null : <AIChatMessageActions actions={messageActions} />}
+        <AIChatRequestStatusRow assistant={assistant} reasoning={reasoning} />
       </div>
     </div>
   )

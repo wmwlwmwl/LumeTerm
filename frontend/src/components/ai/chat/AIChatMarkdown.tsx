@@ -1,10 +1,13 @@
-import { createContext, useCallback, useContext, useRef, type ReactNode } from 'react'
+import { createContext, isValidElement, memo, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import ReactMarkdown, { type Components } from 'react-markdown'
 import rehypeSanitize from 'rehype-sanitize'
 import remarkGfm from 'remark-gfm'
+import { Check, Copy, X } from 'lucide-react'
 import { useTranslation } from '../../../i18n.ts'
 import { openGlobalContextMenu } from '../../../utils/contextMenu.ts'
-import * as runtime from '../../../../wailsjs/runtime/runtime.js'
+import { cn } from '../../../utils/cn.ts'
+import Tiptop from '../../Tiptop.tsx'
+import { writeClipboardText } from '../../../utils/terminalHelpers.ts'
 import { useAIWorkspaceTabContext } from '../aiWorkspaceTabContext.ts'
 
 // 清理 GFM 自动链接中误吞的非 URL 字符
@@ -168,15 +171,28 @@ async function copyTextToClipboard(text: string) {
     return
   }
   try {
-    await runtime.ClipboardSetText(nextText)
-    return
-  } catch {}
-  try {
-    await navigator.clipboard.writeText(nextText)
+    await writeClipboardText(nextText)
   } catch {}
 }
 
-function MarkdownCode({ children }: { children?: React.ReactNode }) {
+// 递归提取 React 节点里的纯文本（代码块复制用）
+function extractNodeText(node: ReactNode): string {
+  if (node === null || node === undefined || typeof node === 'boolean') {
+    return ''
+  }
+  if (typeof node === 'string' || typeof node === 'number') {
+    return String(node)
+  }
+  if (Array.isArray(node)) {
+    return node.map(extractNodeText).join('')
+  }
+  if (isValidElement<{ children?: ReactNode }>(node)) {
+    return extractNodeText(node.props.children)
+  }
+  return ''
+}
+
+function MarkdownCode({ children, className }: { children?: ReactNode; className?: string }) {
   const isBlock = useContext(PreContext)
   const content = renderCodeChildren(children)
   if (!isBlock) {
@@ -189,9 +205,75 @@ function MarkdownCode({ children }: { children?: React.ReactNode }) {
     )
   }
   return (
-    <code className="font-mono text-sm">
+    <code className={cn('font-mono text-sm', className)}>
       {content}
     </code>
+  )
+}
+
+// 代码块外壳：悬浮显示语言标签 + 复制按钮（复制反馈统一为绿勾/红叉约 2 秒）
+function MarkdownCodeBlock({ children }: { children?: ReactNode }) {
+  const { t } = useTranslation()
+  const [copyState, setCopyState] = useState<'idle' | 'success' | 'error'>('idle')
+  useEffect(() => {
+    if (copyState === 'idle') {
+      return undefined
+    }
+    const timer = window.setTimeout(() => setCopyState('idle'), 2000)
+    return () => window.clearTimeout(timer)
+  }, [copyState])
+
+  const codeChild = Array.isArray(children) ? children.find((child) => isValidElement(child)) : children
+  const codeClassName = isValidElement<{ className?: string }>(codeChild) ? codeChild.props.className || '' : ''
+  const language = (codeClassName.match(/language-([\w+#-]+)/)?.[1] || '').trim()
+  const codeText = extractNodeText(children).replace(/\n$/, '')
+  const copyLabel = copyState === 'success' ? t('已复制') : copyState === 'error' ? t('复制失败') : t('复制')
+
+  const handleCopy = async (event: React.MouseEvent) => {
+    event.stopPropagation()
+    try {
+      await writeClipboardText(codeText)
+      setCopyState('success')
+    } catch {
+      setCopyState('error')
+    }
+  }
+
+  return (
+    <div className="group/code relative mb-3">
+      <pre className="overflow-x-auto whitespace-pre-wrap rounded-lg border border-line bg-canvas p-3 text-primary [word-break:break-word]">
+        <PreContext.Provider value={true}>{children}</PreContext.Provider>
+      </pre>
+      <div
+        className={cn(
+          'absolute right-2 top-2 inline-flex items-center gap-1.5 rounded-[var(--radius-sm)] border border-line bg-overlay px-1.5 py-0.5 text-xs shadow-xs transition-opacity duration-[120ms]',
+          copyState === 'idle'
+            ? 'pointer-events-none opacity-0 group-hover/code:pointer-events-auto group-hover/code:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100'
+            : 'opacity-100',
+        )}
+      >
+        {language ? (
+          <>
+            <span className="select-none font-mono text-tertiary">{language}</span>
+            <span aria-hidden="true" className="h-3 w-px bg-line" />
+          </>
+        ) : null}
+        <Tiptop text={copyLabel}>
+          <button
+            type="button"
+            aria-label={copyLabel}
+            onClick={handleCopy}
+            className={cn(
+              'inline-flex cursor-pointer items-center gap-1 border-none bg-transparent p-0 text-xs',
+              copyState === 'success' ? 'text-success' : copyState === 'error' ? 'text-danger' : 'text-secondary',
+            )}
+          >
+            {copyState === 'success' ? <Check size={12} /> : copyState === 'error' ? <X size={12} /> : <Copy size={12} />}
+            {copyState === 'idle' ? null : <span>{copyLabel}</span>}
+          </button>
+        </Tiptop>
+      </div>
+    </div>
   )
 }
 
@@ -202,15 +284,7 @@ const markdownComponents: Components = {
   li: ({ children }) => <li className="my-0.5 leading-[1.7]">{children}</li>,
   a: MarkdownLink,
   code: MarkdownCode,
-  pre: ({ children }) => (
-    <PreContext.Provider value={true}>
-      <pre
-        className="mb-3 overflow-x-auto whitespace-pre-wrap rounded-lg border border-line bg-canvas p-3 text-primary [word-break:break-word]"
-      >
-        {children}
-      </pre>
-    </PreContext.Provider>
-  ),
+  pre: MarkdownCodeBlock,
   blockquote: ({ children }) => (
     <blockquote
       className="mb-3 border-l-[3px] border-l-[rgba(var(--accent-rgb),0.4)] pb-1 pl-3 pt-1 text-secondary"
@@ -241,9 +315,10 @@ const markdownComponents: Components = {
 interface AIChatMarkdownProps {
   text?: string
   enableQuoteContextMenu?: boolean
+  className?: string
 }
 
-export default function AIChatMarkdown({ text, enableQuoteContextMenu = false }: AIChatMarkdownProps) {
+function AIChatMarkdown({ text, enableQuoteContextMenu = false, className }: AIChatMarkdownProps) {
   const { t, lang } = useTranslation()
   const { sessionId, terminalId, tabId } = useAIWorkspaceTabContext()
   const containerRef = useRef<HTMLDivElement | null>(null)
@@ -291,10 +366,12 @@ export default function AIChatMarkdown({ text, enableQuoteContextMenu = false }:
     <div
       ref={containerRef}
       onContextMenu={handleContextMenu}
-      className="relative min-w-0 text-base leading-[1.7] [word-break:break-word] text-primary">
+      className={cn('relative min-w-0 text-base leading-[1.7] [word-break:break-word] text-primary', className)}>
       <ReactMarkdown remarkPlugins={[remarkGfm, remarkCleanAutolinks]} rehypePlugins={[rehypeSanitize]} components={markdownComponents}>
         {text || ''}
       </ReactMarkdown>
     </div>
   )
 }
+
+export default memo(AIChatMarkdown)

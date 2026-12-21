@@ -261,7 +261,8 @@ export default function AIChatConversation({
             <div
               className={cn(
                 '[direction:ltr] rounded-[14px] px-3.5',
-                index === groupedMessages.length - 1 ? 'pb-[18px]' : 'pb-3.5',
+                index === 0 ? 'pt-3.5' : '',
+                index === groupedMessages.length - 1 ? 'pb-[18px]' : 'pb-3',
                 isHighlighted
                   ? 'animate-[ai-chat-message-flash_0.72s_ease-in-out_4] bg-[rgba(var(--accent-rgb),0.08)]'
                   : cn(entryAnimClass, 'bg-transparent'),
