@@ -1,4 +1,5 @@
 import { ImagePlus, ListEnd, SendHorizonal, Square, X } from 'lucide-react';
+import { useCallback, useLayoutEffect } from 'react';
 import type React from 'react';
 import { Z } from '../../../constants/zIndex.ts';
 import { useTranslation } from '../../../i18n.ts';
@@ -6,6 +7,8 @@ import { cn } from '../../../utils/cn.ts';
 import { ActionButton } from './AIComposerWidgets.tsx';
 import { AIComposerInlineMenu } from './AIComposerInlineMenu.tsx';
 import type { MentionMenuItem, MentionMenuState, SlashCommandMenuState } from './composerTypes.ts';
+
+const MAX_COMPOSER_TEXTAREA_HEIGHT = 240;
 
 export interface AIComposerInputZoneProps {
   isDraggingOver: boolean;
@@ -111,6 +114,37 @@ export function AIComposerInputZone({
   onStopAndResume,
 }: AIComposerInputZoneProps) {
   const { t } = useTranslation();
+  // 输入框随内容增高：最小 84px，超过上限后内部滚动
+  const resizeTextarea = useCallback(() => {
+    const textarea = textareaRef.current;
+    if (!textarea) {
+      return;
+    }
+    textarea.style.height = 'auto';
+    textarea.style.height = `${Math.min(textarea.scrollHeight, MAX_COMPOSER_TEXTAREA_HEIGHT)}px`;
+  }, [textareaRef]);
+
+  useLayoutEffect(() => {
+    resizeTextarea();
+  }, [value, resizeTextarea]);
+
+  // 面板宽度变化会重新换行，按宽度变化重算高度（高度变化不触发，避免循环）
+  useLayoutEffect(() => {
+    const textarea = textareaRef.current;
+    if (!textarea || typeof ResizeObserver !== 'function') {
+      return undefined;
+    }
+    let lastWidth = textarea.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (textarea.clientWidth === lastWidth) {
+        return;
+      }
+      lastWidth = textarea.clientWidth;
+      resizeTextarea();
+    });
+    observer.observe(textarea);
+    return () => observer.disconnect();
+  }, [resizeTextarea, textareaRef]);
 
   return (
     <div
@@ -119,7 +153,7 @@ export function AIComposerInputZone({
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
-      className="flex items-stretch min-h-[124px] relative"
+      className="relative flex flex-col"
       style={{
         outline: isDraggingOver ? '1px dashed var(--accent)' : 'none',
         background: isDraggingOver ? 'rgba(var(--accent-rgb), 0.06)' : 'transparent',
@@ -188,7 +222,7 @@ export function AIComposerInputZone({
 
       <div className="flex-1 min-w-0 min-h-0 flex flex-col">
         {editModeLabel ? (
-          <div className="flex items-center justify-between gap-3 pt-2.5 px-3.5 text-xs text-tertiary">
+          <div className="flex items-center justify-between gap-3 px-3 pt-2 text-xs text-tertiary">
             <span>{editModeLabel}</span>
             <button
               type="button"
@@ -199,7 +233,7 @@ export function AIComposerInputZone({
           </div>
         ) : null}
 
-        <div className="relative flex-1 min-h-0">
+        <div className="relative">
           <div
             ref={highlightLayerRef}
             aria-hidden="true"
@@ -229,13 +263,13 @@ export function AIComposerInputZone({
             placeholder={`@ ${t('支持远端文件,远端文件夹,当前终端输出;右键图片按钮粘贴远端绝对路径;支持粘贴/拖拽本地图片')}`}
             spellCheck={false}
             readOnly={isQueuedSubmissionBlocked || isComposerInteractionLocked}
-            className="w-full h-full min-h-0 resize-none border-none outline-none rounded-none bg-transparent text-primary text-md leading-normal font-[inherit] relative whitespace-pre-wrap break-words [overflow-wrap:anywhere] placeholder:text-secondary"
+            className="block w-full min-h-[84px] max-h-[240px] resize-none overflow-y-auto border-none outline-none rounded-none bg-transparent text-primary text-md leading-normal font-[inherit] relative whitespace-pre-wrap break-words [overflow-wrap:anywhere] placeholder:text-secondary"
             style={{ padding: composerTextPadding, zIndex: Z.CONTENT }}
           />
         </div>
 
         {normalizedImages.length > 0 ? (
-          <div className="grid grid-cols-[repeat(auto-fill,minmax(72px,72px))] gap-2 pb-2.5 px-3.5">
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(72px,72px))] gap-2 px-3 pb-2.5">
             {normalizedImages.map((image, index) => (
               <div
                 key={`composer-image-${index}`}
@@ -257,25 +291,30 @@ export function AIComposerInputZone({
         ) : null}
       </div>
 
-      <div className="w-[50px] border-l border-line flex flex-col items-center justify-center gap-2 px-2 py-2.5 shrink-0">
+      <div className="flex items-center justify-between gap-2 border-t border-line-subtle px-2 py-1.5">
+        <div className="flex items-center gap-1">
+          <ActionButton
+            compact
+            title={t('添加图片')}
+            disabled={isComposerBlocked}
+            onClick={handleSelectImages}
+            onContextMenu={(event) => {
+              event.preventDefault();
+              void handleInsertRemotePathFromClipboard();
+            }}>
+            <ImagePlus size={15} />
+          </ActionButton>
+          <ActionButton
+            compact
+            title={skipNextAutomaticRequestTitle}
+            primary={skipNextAutomaticRequest}
+            disabled={typeof onToggleSkipNextAutomaticRequest !== 'function' || isComposerInteractionLocked}
+            onClick={() => onToggleSkipNextAutomaticRequest?.(!skipNextAutomaticRequest)}>
+            <ListEnd size={15} />
+          </ActionButton>
+        </div>
         <ActionButton
-          title={t('添加图片')}
-          disabled={isComposerBlocked}
-          onClick={handleSelectImages}
-          onContextMenu={(event) => {
-            event.preventDefault();
-            void handleInsertRemotePathFromClipboard();
-          }}>
-          <ImagePlus size={16} />
-        </ActionButton>
-        <ActionButton
-          title={skipNextAutomaticRequestTitle}
-          primary={skipNextAutomaticRequest}
-          disabled={typeof onToggleSkipNextAutomaticRequest !== 'function' || isComposerInteractionLocked}
-          onClick={() => onToggleSkipNextAutomaticRequest?.(!skipNextAutomaticRequest)}>
-          <ListEnd size={16} />
-        </ActionButton>
-        <ActionButton
+          compact
           title={isSending ? t('停止生成') : t('发送')}
           primary={true}
           disabled={isComposerBlocked || (!isSending && !canSend)}
@@ -286,7 +325,7 @@ export function AIComposerInputZone({
                 void onStopAndResume();
               }
             : undefined}>
-          {isSending ? <Square size={15} /> : <SendHorizonal size={16} />}
+          {isSending ? <Square size={14} /> : <SendHorizonal size={15} />}
         </ActionButton>
       </div>
     </div>

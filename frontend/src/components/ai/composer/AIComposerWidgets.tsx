@@ -12,6 +12,7 @@ export interface ActionButtonProps {
   children: React.ReactNode;
   primary?: boolean;
   disabled?: boolean;
+  compact?: boolean;
   onClick?: () => void;
   onContextMenu?: (event: React.MouseEvent) => void;
 }
@@ -21,6 +22,7 @@ export function ActionButton({
   children,
   primary = false,
   disabled = false,
+  compact = false,
   onClick,
   onContextMenu,
 }: ActionButtonProps) {
@@ -33,7 +35,7 @@ export function ActionButton({
         onContextMenu={onContextMenu}
         disabled={disabled}
         variant={primary ? 'primary' : 'secondary'}
-        className="w-[34px] h-[34px] rounded-lg shrink-0"
+        className={cn('shrink-0', compact ? 'w-[28px] h-[28px] rounded-md' : 'w-[34px] h-[34px] rounded-lg')}
       >
         {children}
       </Button>
@@ -62,7 +64,7 @@ export function ApprovalButton({
       onClick={onClick}
       variant={primary ? 'primary' : 'secondary'}
       className={cn(
-        'h-[34px] min-w-0 gap-1.5 px-3 rounded-lg text-base font-semibold whitespace-nowrap',
+        'h-8 min-w-0 gap-1.5 px-3 rounded-md text-base font-semibold whitespace-nowrap',
         fullWidth ? 'w-full flex-1' : 'flex-none',
       )}
     >

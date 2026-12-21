@@ -56,13 +56,13 @@ export function AIComposerTopBar({
   return (
     <>
       {showToolResumeBar ? (
-        <div className="min-h-12 flex items-center gap-2 px-3 py-2.5 border-b border-line bg-overlay">
+        <div className="mb-2 flex min-h-10 items-center gap-2 rounded-[var(--radius-sm)] border border-line bg-overlay px-2 py-1.5">
           <ApprovalButton icon={Play} label={t('继续任务')} onClick={onResumeTask} primary={true} fullWidth={true} />
         </div>
       ) : null}
 
       {(approvalRequired || commandActionRequired || toolRunning || terminalAssignmentRequired) ? (
-        <div className="min-h-12 flex items-center gap-2 px-3 py-2.5 border-b border-line bg-overlay">
+        <div className="mb-2 flex min-h-10 items-center gap-2 rounded-[var(--radius-sm)] border border-line bg-overlay px-2 py-1.5">
           {approvalRequired ? approvalButtons.map((button) => (
             <ApprovalButton
               key={button.key}
