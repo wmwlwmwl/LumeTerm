@@ -288,7 +288,7 @@ export function AIConversationTabPanel({ width, side, terminalId = 'global', ses
       {activeConversation && !isConversationLoading ? (
         <div className="ai-chat-status-strip h-[26px] shrink-0 grid grid-cols-[minmax(0,1fr)_minmax(0,auto)_auto_minmax(min-content,1fr)] items-center gap-2 px-2 border-b border-line bg-raised leading-none">
           <div />
-          <div className="ai-chat-cache-dots justify-self-center flex min-w-0 items-center gap-2 overflow-hidden">
+          <div className="ai-chat-cache-dots justify-self-center flex min-w-0 items-center justify-end gap-2 overflow-hidden">
             {(() => {
               const recentAssistantMessages = Array.isArray(panelState.messages)
                 ? panelState.messages.filter((message) => message.kind === 'assistant').slice(-8)

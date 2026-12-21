@@ -305,7 +305,7 @@ export default function AIComposer({
           </div>
         ) : null}
 
-        <div className="overflow-hidden rounded-[var(--radius-md)] border border-line bg-overlay">
+        <div className="rounded-[var(--radius-md)] border border-line bg-overlay">
           <input
             name="ai-composer-file-input"
             autoComplete="off"
