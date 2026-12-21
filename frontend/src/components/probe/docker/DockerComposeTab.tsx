@@ -26,7 +26,7 @@ import {
   type DockerPayload,
 } from './dockerTypes.ts';
 
-export default function DockerComposeTab({ sessionId, engine = 'docker' }: { sessionId: string; engine?: DockerEngineKind }) {
+export default function DockerComposeTab({ sessionId, sessionKey, engine = 'docker' }: { sessionId: string; sessionKey?: string; engine?: DockerEngineKind }) {
   const { rows, loading, error, reload } = useDockerList<DockerComposeRow>(sessionId, 'compose', (items) => items as DockerComposeRow[]);
   const [containers, setContainers] = useState<DockerContainerRow[]>([]);
   const [containersKnown, setContainersKnown] = useState(false);
@@ -242,6 +242,7 @@ export default function DockerComposeTab({ sessionId, engine = 'docker' }: { ses
       </div>
       <DockerComposeFormModal
         sessionId={sessionId}
+        sessionKey={sessionKey}
         engine={engine}
         open={formOpen}
         existingNames={rows.map((row) => String(row.Name || ''))}

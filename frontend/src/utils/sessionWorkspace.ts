@@ -140,6 +140,14 @@ interface LiveTerminalSessionLike {
 }
 
 /**
+ * 稳定会话 id：根终端关闭后 resolveSessionLiveTerminalId 会切换到其它存活终端，
+ * 但整条会话仍用 s.id 标识。模块级待补登记快照等需要跨终端变化的会话状态应按它存取。
+ */
+export function resolveSessionStableId(session: { id?: string } | null | undefined): string {
+  return typeof session?.id === 'string' ? session.id.trim() : '';
+}
+
+/**
  * 会话级后端接口按 terminalId 查共享 SSH 连接，要求该终端仍存活。
  * 根终端（id === session.id）被单独关闭后，回退到会话内任一存活终端；
  * 它们共享同一条连接，数据等价。

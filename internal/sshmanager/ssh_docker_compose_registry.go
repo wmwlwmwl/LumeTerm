@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"path"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -15,6 +16,10 @@ const (
 	dockerComposeTrashRoot        = "$HOME/.lumeterm/docker/compose-trash"
 	dockerComposeNameLockRoot     = "$HOME/.lumeterm/docker/projects/.locks"
 	dockerComposeFlockGuardMarker = "__LUMETERM_FLOCK_GUARD__"
+	// 补登记前的文件存在性探测必须用显式标记区分“命令成功且文件缺失”与
+	// “SSH/通道失败”；后者不能返回 COMPOSE_FILE_MISSING，否则前端会丢弃待补登记快照。
+	dockerComposeRegisterFileExistsMarker  = "__LUMETERM_COMPOSE_REGISTER_FILE_EXISTS__"
+	dockerComposeRegisterFileMissingMarker = "__LUMETERM_COMPOSE_REGISTER_FILE_MISSING__"
 )
 
 type dockerComposeProjectRecord struct {
@@ -66,23 +71,40 @@ func dockerComposeNameLockExpr(name string) string {
 }
 
 func dockerComposeNameLockScript(name string, token string) string {
-	lockExpr := dockerComposeNameLockExpr(name)
+	return dockerRemoteTokenLockAcquireScript(
+		dockerComposeNameLockRoot,
+		dockerComposeNameLockExpr(name),
+		token,
+		3600,
+		"__LUMETERM_NAME_LOCKED__",
+		"项目锁",
+	)
+}
+
+func dockerComposeNameLockReleaseScript(name string, token string) string {
+	return dockerRemoteTokenLockReleaseScript(dockerComposeNameLockExpr(name), token)
+}
+
+const dockerRemoteLockReleaseFailedMarker = "__LUMETERM_LOCK_RELEASE_FAILED__"
+
+// dockerRemoteTokenLockAcquireScript 生成远端 mkdir + token 互斥锁的获取脚本。
+// 锁目录内含本次请求的随机令牌；远端有 flock 时才会在互斥守卫内回收超时的陈旧锁，
+// 没有 flock 时只保留 mkdir 原子互斥，不按时间清锁。
+func dockerRemoteTokenLockAcquireScript(lockRoot string, lockExpr string, token string, staleSeconds int, lockedMarker string, label string) string {
 	tokenExpr := shellQuotePath(token)
-	// 陈旧锁回收、获取和释放共用同一个 flock 守卫，避免清锁时误删其他请求
-	// 刚获取的锁。没有 flock 的环境只保留 mkdir 原子互斥，不按时间清锁。
-	return `mkdir -p "` + dockerComposeNameLockRoot + `" || { echo '创建项目锁目录失败' >&2; exit 1; }
+	return `mkdir -p "` + lockRoot + `" || { echo '创建` + label + `目录失败' >&2; exit 1; }
 lock=` + lockExpr + `
 guard="$lock.guard"
 use_flock=0
 if command -v flock >/dev/null 2>&1; then
-  exec 9>"$guard" || { echo '打开项目锁守卫失败' >&2; exit 1; }
-  if ! flock -w 10 9; then echo '__LUMETERM_NAME_LOCKED__' >&2; exit 1; fi
+  exec 9>"$guard" || { echo '打开` + label + `守卫失败' >&2; exit 1; }
+  if ! flock -w 10 9; then echo '` + lockedMarker + `' >&2; exit 1; fi
   use_flock=1
   if [ -d "$lock" ]; then
     now=$(date +%s)
     age=$(stat -c %Y "$lock" 2>/dev/null || stat -f %m "$lock" 2>/dev/null || echo "")
-    if [ -n "$age" ] && [ "$age" -gt 0 ] && [ $((now - age)) -gt 3600 ]; then
-      rm -rf "$lock" || { echo '清理陈旧项目锁失败' >&2; exit 1; }
+    if [ -n "$age" ] && [ "$age" -gt 0 ] && [ $((now - age)) -gt ` + strconv.Itoa(staleSeconds) + ` ]; then
+      rm -rf "$lock" || { echo '清理陈旧` + label + `失败' >&2; exit 1; }
     fi
   fi
 fi
@@ -91,27 +113,34 @@ if mkdir "$lock" 2>/dev/null; then
   if [ "$use_flock" = 1 ]; then echo '` + dockerComposeFlockGuardMarker + `'; fi
   exit 0
 fi
-echo '__LUMETERM_NAME_LOCKED__' >&2
+echo '` + lockedMarker + `' >&2
 exit 1`
 }
 
-func dockerComposeNameLockReleaseScript(name string, token string) string {
-	return `lock=` + dockerComposeNameLockExpr(name) + `
+func dockerRemoteTokenLockReleaseScript(lockExpr string, token string) string {
+	return `lock=` + lockExpr + `
 if [ ! -e "$lock" ] && [ ! -L "$lock" ]; then exit 0; fi
 guard="$lock.guard"
 if command -v flock >/dev/null 2>&1; then
-  exec 9>"$guard" || { echo '__LUMETERM_LOCK_RELEASE_FAILED__' >&2; exit 1; }
-  flock -w 10 9 || { echo '__LUMETERM_LOCK_RELEASE_FAILED__' >&2; exit 1; }
+  exec 9>"$guard" || { echo '` + dockerRemoteLockReleaseFailedMarker + `' >&2; exit 1; }
+  flock -w 10 9 || { echo '` + dockerRemoteLockReleaseFailedMarker + `' >&2; exit 1; }
 fi
 current=$(cat "$lock/token" 2>/dev/null) || {
   if [ ! -e "$lock" ] && [ ! -L "$lock" ]; then exit 0; fi
-  echo '__LUMETERM_LOCK_RELEASE_FAILED__' >&2
+  echo '` + dockerRemoteLockReleaseFailedMarker + `' >&2
   exit 1
 }
-if [ -z "$current" ]; then echo '__LUMETERM_LOCK_RELEASE_FAILED__' >&2; exit 1; fi
+if [ -z "$current" ]; then echo '` + dockerRemoteLockReleaseFailedMarker + `' >&2; exit 1; fi
 if [ "$current" = ` + shellQuotePath(token) + ` ]; then
-  rm -rf "$lock" || { echo '__LUMETERM_LOCK_RELEASE_FAILED__' >&2; exit 1; }
+  rm -rf "$lock" || { echo '` + dockerRemoteLockReleaseFailedMarker + `' >&2; exit 1; }
 fi`
+}
+
+func dockerRemoteTokenLockReleaseAttempts(acquireOutput string) int {
+	if strings.Contains(acquireOutput, dockerComposeFlockGuardMarker) {
+		return 3
+	}
+	return 1
 }
 
 // acquireDockerComposeNameLock 先在远端原子占用项目名，避免两个不同目录的
@@ -152,10 +181,7 @@ func (m *SSHManager) acquireDockerComposeNameLock(sessionID string, name string)
 // dockerComposeNameLockReleaseAttempts 只在确认获取锁时使用了 flock 守卫才重试。
 // 没有守卫时重试会与可能仍在运行的旧释放进程重叠，存在误删新锁的竞态。
 func dockerComposeNameLockReleaseAttempts(acquireOutput string) int {
-	if strings.Contains(acquireOutput, dockerComposeFlockGuardMarker) {
-		return 3
-	}
-	return 1
+	return dockerRemoteTokenLockReleaseAttempts(acquireOutput)
 }
 
 // saveDockerComposeProjectRecord 记录由本应用创建、但不在默认托管目录下的项目。
@@ -225,11 +251,27 @@ func (m *SSHManager) registerDockerComposeProject(sessionID string, name string,
 	}()
 
 	targetExpr := dirExpr + "/" + targetName
-	existsOutput, existsErr := m.runDockerShell(sessionID, "test -f "+targetExpr, dockerListTimeout)
+	// 用显式标记而不是直接依赖 test -f 的退出码：SSH 断开、通道重试耗尽或超时
+	// 也会让命令返回错误，不能把它们误判成文件已删除并丢掉补登记快照。
+	existsOutput, existsErr := m.runDockerShell(sessionID,
+		"if [ -f "+targetExpr+" ]; then printf '%s\\n' "+dockerComposeRegisterFileExistsMarker+
+			"; else printf '%s\\n' "+dockerComposeRegisterFileMissingMarker+"; fi",
+		dockerListTimeout)
 	if existsErr != nil {
-		result = dockerResult(false, "COMPOSE_FILE_MISSING",
-			"待登记的项目配置文件不存在，请重新创建项目: "+dockerErrorMessage(existsOutput, existsErr),
+		result = dockerResult(false, dockerErrorCode(existsOutput, existsErr),
+			"无法确认待登记的项目配置文件是否存在，已保留补登记入口: "+dockerErrorMessage(existsOutput, existsErr),
 			isChannelOpenUnavailableError(existsErr))
+		return result
+	}
+	switch strings.TrimSpace(existsOutput) {
+	case dockerComposeRegisterFileExistsMarker:
+	case dockerComposeRegisterFileMissingMarker:
+		result = dockerResult(false, "COMPOSE_FILE_MISSING",
+			"待登记的项目配置文件不存在，请重新创建项目", false)
+		return result
+	default:
+		result = dockerResult(false, "",
+			"无法确认待登记的项目配置文件是否存在，已保留补登记入口: 远端返回了无法识别的结果", false)
 		return result
 	}
 	resolvedOutput, resolveErr := m.runDockerShell(sessionID, "cd "+dirExpr+" && pwd -P", dockerListTimeout)

@@ -2,6 +2,7 @@ package sshmanager
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -1480,7 +1481,96 @@ func (m *SSHManager) dockerImagePrune(sessionID string, engine containerEngine, 
 	return result
 }
 
-const podmanImagePruneJournalRoot = "$HOME/.lumeterm/docker/podman-image-prune-journal"
+const (
+	podmanImagePruneJournalRoot      = "$HOME/.lumeterm/docker/podman-image-prune-journal"
+	podmanImagePruneLockParent       = "$HOME/.lumeterm/docker"
+	podmanImagePruneLockName         = "podman-image-prune.lock"
+	podmanImagePruneLockedMarker     = "__LUMETERM_PRUNE_LOCKED__"
+	podmanImagePruneLockLostMarker   = "__LUMETERM_PRUNE_LOCK_LOST__"
+	podmanImagePruneLockStaleSeconds = 300
+)
+
+// podmanImagePruneLockExpr 是账户级远端清理锁目录的 shell 表达式。同一 SSH 账户的
+// 所有终端共享 $HOME，因此不同终端/进程的清理、恢复与记录清理都会在这个锁上串行化。
+// 过期时间必须大于清理流程中单条远端命令的最长超时（dockerPruneTimeout 2 分钟），
+// 并留有裕量：每次带守卫的命令开始时都会刷新锁目录 mtime，持锁进程异常退出后
+// 锁超过 5 分钟未更新即可安全回收。
+func podmanImagePruneLockExpr() string {
+	return `"` + podmanImagePruneLockParent + "/" + podmanImagePruneLockName + `"`
+}
+
+func (m *SSHManager) acquirePodmanImagePruneLock(sessionID string) (string, func() error, error) {
+	tokenBytes := make([]byte, 16)
+	if _, err := rand.Read(tokenBytes); err != nil {
+		return "", nil, fmt.Errorf("生成镜像清理锁令牌失败: %w", err)
+	}
+	token := hex.EncodeToString(tokenBytes)
+	script := dockerRemoteTokenLockAcquireScript(
+		podmanImagePruneLockParent,
+		podmanImagePruneLockExpr(),
+		token,
+		podmanImagePruneLockStaleSeconds,
+		podmanImagePruneLockedMarker,
+		"镜像清理锁",
+	)
+	output, err := m.runDockerShell(sessionID, script, dockerListTimeout)
+	if err != nil {
+		if strings.Contains(output+" "+err.Error(), podmanImagePruneLockedMarker) {
+			return "", nil, fmt.Errorf("另一个终端正在清理未使用镜像，请稍后重试（若上次清理异常中断，锁会在 5 分钟内自动回收；未安装 flock 时请手动删除远端锁目录 podman-image-prune.lock）")
+		}
+		return "", nil, fmt.Errorf("占用镜像清理锁失败: %s", dockerErrorMessage(output, err))
+	}
+	releaseAttempts := dockerRemoteTokenLockReleaseAttempts(output)
+	release := func() error {
+		var lastErr error
+		for attempt := 0; attempt < releaseAttempts; attempt++ {
+			output, err := m.runDockerShell(sessionID, dockerRemoteTokenLockReleaseScript(podmanImagePruneLockExpr(), token), dockerListTimeout)
+			if err == nil {
+				return nil
+			}
+			lastErr = fmt.Errorf("释放镜像清理锁失败: %s", dockerErrorMessage(output, err))
+		}
+		return lastErr
+	}
+	return token, release, nil
+}
+
+// podmanImagePruneRun 持有远端清理锁执行一次完整的未使用镜像清理。
+// 所有会读取/修改恢复记录、摘标签、删除镜像或恢复标签的命令都带上锁令牌守卫：
+// 锁被回收或令牌不匹配时立即中止，避免旧持锁者在新清理开始后继续改动标签。
+type podmanImagePruneRun struct {
+	manager   *SSHManager
+	sessionID string
+	engine    containerEngine
+	lockToken string
+}
+
+func (r *podmanImagePruneRun) guardCommand(command string) string {
+	return `lock=` + podmanImagePruneLockExpr() + `; ` +
+		`if [ ! -d "$lock" ] || [ "$(cat "$lock/token" 2>/dev/null)" != ` + shellQuotePath(r.lockToken) + ` ]; then ` +
+		`echo '` + podmanImagePruneLockLostMarker + `' >&2; exit 97; fi; ` +
+		`touch "$lock" 2>/dev/null || true; ` + command
+}
+
+func (r *podmanImagePruneRun) runShell(command string, timeout time.Duration) (string, error) {
+	output, err := r.manager.runDockerShell(r.sessionID, r.guardCommand(command), timeout)
+	if podmanImagePruneLockLost(output, err) {
+		return output, fmt.Errorf("镜像清理锁已失效（可能已被超时回收），已中止本次清理")
+	}
+	return output, err
+}
+
+func (r *podmanImagePruneRun) runEngine(args []string, timeout time.Duration) (string, error) {
+	return r.runShell(r.engine.command(args), timeout)
+}
+
+func podmanImagePruneLockLost(output string, err error) bool {
+	if err == nil {
+		return false
+	}
+	return strings.Contains(output, podmanImagePruneLockLostMarker) ||
+		strings.Contains(err.Error(), podmanImagePruneLockLostMarker)
+}
 
 // podmanImagePruneJournal 是远端持久化的标签恢复记录。在摘标签前先原子写入镜像 ID 与
 // 原始标签快照；只有镜像确认删除或标签确认恢复后才清除。进程退出、SSH 断线或即时恢复
@@ -1494,7 +1584,7 @@ func podmanImagePruneJournalPath(id string) string {
 	return podmanImagePruneJournalRoot + "/" + sha256Hex(normalizeDockerImageID(id)) + ".json"
 }
 
-func (m *SSHManager) writePodmanImagePruneJournal(sessionID string, id string, refs []string) error {
+func (r *podmanImagePruneRun) writeJournal(id string, refs []string) error {
 	refs = podmanImageTagRefs(id, refs)
 	if len(refs) == 0 {
 		return nil
@@ -1517,23 +1607,23 @@ func (m *SSHManager) writePodmanImagePruneJournal(sessionID string, id string, r
 		`tmp=$(mktemp "` + podmanImagePruneJournalRoot + `/.pending.XXXXXX") || exit 1; ` +
 		`printf '%s' ` + shellQuotePath(encoded) + ` | base64 -d > "$tmp" || { rm -f "$tmp"; exit 1; }; ` +
 		`mv -f "$tmp" "` + podmanImagePruneJournalPath(id) + `"`
-	output, writeErr := m.runDockerShell(sessionID, command, dockerListTimeout)
+	output, writeErr := r.runShell(command, dockerListTimeout)
 	if writeErr != nil {
 		return fmt.Errorf("保存待恢复标签记录失败: %w", dockerCommandFailure(output, writeErr))
 	}
 	return nil
 }
 
-func (m *SSHManager) clearPodmanImagePruneJournal(sessionID string, id string) error {
+func (r *podmanImagePruneRun) clearJournal(id string) error {
 	command := `rm -f "` + podmanImagePruneJournalPath(id) + `"`
-	output, err := m.runDockerShell(sessionID, command, dockerListTimeout)
+	output, err := r.runShell(command, dockerListTimeout)
 	if err != nil {
 		return fmt.Errorf("清除镜像标签恢复记录失败: %w", dockerCommandFailure(output, err))
 	}
 	return nil
 }
 
-func (m *SSHManager) pendingPodmanImagePruneJournals(sessionID string) ([]podmanImageRemoval, error) {
+func (r *podmanImagePruneRun) pendingJournals() ([]podmanImageRemoval, error) {
 	script := `dir="` + podmanImagePruneJournalRoot + `"
 [ -d "$dir" ] || exit 0
 for f in "$dir"/*.json; do
@@ -1541,7 +1631,7 @@ for f in "$dir"/*.json; do
   b=$(base64 < "$f" | tr -d '\n') || exit 1
   printf '%s\t%s\n' "${f##*/}" "$b"
 done`
-	output, err := m.runDockerShell(sessionID, script, dockerListTimeout)
+	output, err := r.runShell(script, dockerListTimeout)
 	if err != nil {
 		return nil, fmt.Errorf("读取镜像标签恢复记录失败: %w", dockerCommandFailure(output, err))
 	}
@@ -1582,16 +1672,16 @@ done`
 	return journals, nil
 }
 
-func (m *SSHManager) recoverPodmanImageTagJournals(sessionID string, engine containerEngine) error {
-	journals, err := m.pendingPodmanImagePruneJournals(sessionID)
+func (r *podmanImagePruneRun) recoverTagJournals() error {
+	journals, err := r.pendingJournals()
 	if err != nil {
 		return err
 	}
 	for _, journal := range journals {
-		if restoreErr := m.restorePodmanImageTags(sessionID, engine, journal); restoreErr != nil {
+		if restoreErr := r.restoreImageTags(journal); restoreErr != nil {
 			return fmt.Errorf("恢复镜像 %s 的待恢复标签失败: %w", journal.ID, restoreErr)
 		}
-		if clearErr := m.clearPodmanImagePruneJournal(sessionID, journal.ID); clearErr != nil {
+		if clearErr := r.clearJournal(journal.ID); clearErr != nil {
 			return clearErr
 		}
 	}
@@ -1604,11 +1694,36 @@ func (m *SSHManager) recoverPodmanImageTagJournals(sessionID string, engine cont
 // 下次清理开始时自动补回仍缺失且未指向其它镜像的标签。已知并发限制：Podman CLI
 // 没有“摘掉快照标签 + 确认镜像已无标签 + 按 ID 删除”的原子操作，并发修改同一镜像
 // 的标签仍存在固有窗口（见 docs/PODMAN.md）。
-func (m *SSHManager) podmanUnusedImagePrune(sessionID string, engine containerEngine) map[string]interface{} {
-	if recoverErr := m.recoverPodmanImageTagJournals(sessionID, engine); recoverErr != nil {
+func (m *SSHManager) podmanUnusedImagePrune(sessionID string, engine containerEngine) (result map[string]interface{}) {
+	token, release, lockErr := m.acquirePodmanImagePruneLock(sessionID)
+	if lockErr != nil {
+		return dockerResult(false, "", "无法开始清理未使用镜像: "+lockErr.Error(), false)
+	}
+	defer func() {
+		releaseErr := release()
+		if releaseErr == nil {
+			return
+		}
+		lockMessage := "镜像清理锁释放失败，后续清理可能暂时被占用: " + releaseErr.Error()
+		if result == nil {
+			result = dockerResult(false, "", lockMessage, false)
+			return
+		}
+		if existing, _ := result["message"].(string); strings.TrimSpace(existing) != "" {
+			result["message"] = existing + "\n" + lockMessage
+		} else {
+			result["message"] = lockMessage
+		}
+	}()
+	run := &podmanImagePruneRun{manager: m, sessionID: sessionID, engine: engine, lockToken: token}
+	return run.prune()
+}
+
+func (r *podmanImagePruneRun) prune() map[string]interface{} {
+	if recoverErr := r.recoverTagJournals(); recoverErr != nil {
 		return dockerResult(false, "", "上次未完成的镜像标签恢复失败，已中止本次清理: "+recoverErr.Error(), isChannelOpenUnavailableError(recoverErr))
 	}
-	output, err := m.runDockerWithEngine(sessionID, engine, []string{"image", "ls", "--format", "json"}, dockerListTimeout)
+	output, err := r.runEngine([]string{"image", "ls", "--format", "json"}, dockerListTimeout)
 	if err != nil {
 		return dockerResult(false, dockerErrorCode(output, err), dockerErrorMessage(output, err), isChannelOpenUnavailableError(err))
 	}
@@ -1624,10 +1739,10 @@ func (m *SSHManager) podmanUnusedImagePrune(sessionID string, engine containerEn
 			if !needsJournal {
 				return nil
 			}
-			return m.clearPodmanImagePruneJournal(sessionID, removal.ID)
+			return r.clearJournal(removal.ID)
 		}
 		if needsJournal {
-			if journalErr := m.writePodmanImagePruneJournal(sessionID, removal.ID, removal.Refs); journalErr != nil {
+			if journalErr := r.writeJournal(removal.ID, removal.Refs); journalErr != nil {
 				return dockerResult(false, "",
 					fmt.Sprintf("已删除 %d 个镜像后清理失败，已取消目标镜像清理: %v", removed, journalErr),
 					isChannelOpenUnavailableError(journalErr))
@@ -1636,9 +1751,9 @@ func (m *SSHManager) podmanUnusedImagePrune(sessionID string, engine containerEn
 		// 先对明确的镜像 ID 摘掉快照标签。untag 会校验每个标签确实属于该 ID：
 		// 如果标签已被其它进程迁移，不会动新镜像的标签，只会在恢复本镜像后跳过。
 		if args := podmanUntagArgs(removal.ID, removal.Refs); len(args) > 0 {
-			untagOutput, untagErr := m.runDockerWithEngine(sessionID, engine, args, dockerPruneTimeout)
+			untagOutput, untagErr := r.runEngine(args, dockerPruneTimeout)
 			if untagErr != nil {
-				if restoreErr := m.restorePodmanImageTags(sessionID, engine, removal); restoreErr != nil {
+				if restoreErr := r.restoreImageTags(removal); restoreErr != nil {
 					return dockerResult(false, dockerErrorCode(untagOutput, untagErr),
 						fmt.Sprintf("镜像标签校验失败，且恢复原标签失败（待恢复记录已保留，可重新执行清理重试）: %v\n%s", restoreErr, dockerErrorMessage(untagOutput, untagErr)),
 						isChannelOpenUnavailableError(untagErr))
@@ -1657,9 +1772,9 @@ func (m *SSHManager) podmanUnusedImagePrune(sessionID string, engine containerEn
 					isChannelOpenUnavailableError(untagErr))
 			}
 		}
-		rmOutput, rmErr := m.runDockerWithEngine(sessionID, engine, podmanUnusedImageRemoveArgs(removal.ID), dockerPruneTimeout)
+		rmOutput, rmErr := r.runEngine(podmanUnusedImageRemoveArgs(removal.ID), dockerPruneTimeout)
 		if rmErr != nil {
-			restoreErr := m.restorePodmanImageTags(sessionID, engine, removal)
+			restoreErr := r.restoreImageTags(removal)
 			if restoreErr != nil {
 				return dockerResult(false, dockerErrorCode(rmOutput, rmErr),
 					fmt.Sprintf("已删除 %d 个镜像后清理失败，且恢复目标镜像标签失败（待恢复记录已保留，可重新执行清理重试）: %v\n%s", removed, restoreErr, dockerErrorMessage(rmOutput, rmErr)),
@@ -1679,10 +1794,10 @@ func (m *SSHManager) podmanUnusedImagePrune(sessionID string, engine containerEn
 				isChannelOpenUnavailableError(rmErr))
 		}
 		if !podmanImageDeleted(rmOutput, removal.ID) {
-			exists, existsErr := m.podmanImageExists(sessionID, engine, removal.ID)
+			exists, existsErr := r.imageExists(removal.ID)
 			if existsErr != nil {
 				restoreNote := ""
-				if restoreErr := m.restorePodmanImageTags(sessionID, engine, removal); restoreErr != nil {
+				if restoreErr := r.restoreImageTags(removal); restoreErr != nil {
 					restoreNote = "；恢复原标签失败（待恢复记录已保留，可重新执行清理重试）: " + restoreErr.Error()
 				} else if journalErr := clearJournal(); journalErr != nil {
 					restoreNote = "；清除恢复记录失败: " + journalErr.Error()
@@ -1693,7 +1808,7 @@ func (m *SSHManager) podmanUnusedImagePrune(sessionID string, engine containerEn
 			}
 			if exists {
 				// 成功输出里没有 Deleted，且镜像 ID 仍存在：恢复快照标签后跳过，不能静默丢标签。
-				if restoreErr := m.restorePodmanImageTags(sessionID, engine, removal); restoreErr != nil {
+				if restoreErr := r.restoreImageTags(removal); restoreErr != nil {
 					return dockerResult(false, "",
 						fmt.Sprintf("镜像未能完整删除，且恢复原标签失败（待恢复记录已保留，可重新执行清理重试）: %v", restoreErr), false)
 				}
@@ -1721,8 +1836,8 @@ func (m *SSHManager) podmanUnusedImagePrune(sessionID string, engine containerEn
 	return result
 }
 
-func (m *SSHManager) podmanImageExists(sessionID string, engine containerEngine, id string) (bool, error) {
-	output, err := m.runDockerWithEngine(sessionID, engine, []string{"image", "inspect", "--format", "{{.Id}}", id}, dockerListTimeout)
+func (r *podmanImagePruneRun) imageExists(id string) (bool, error) {
+	output, err := r.runEngine([]string{"image", "inspect", "--format", "{{.Id}}", id}, dockerListTimeout)
 	if err == nil {
 		return true, nil
 	}
@@ -1733,18 +1848,18 @@ func (m *SSHManager) podmanImageExists(sessionID string, engine containerEngine,
 	return false, err
 }
 
-// restorePodmanImageTags 在清理失败后把仍缺失的快照标签补回目标镜像。
+// restoreImageTags 在清理失败后把仍缺失的快照标签补回目标镜像。
 // 已知并发限制：Podman CLI 没有“仅当引用不存在时才打标签”的条件写原语，
 // 下面的 image inspect → podman tag 之间仍有极窄窗口：若其它进程恰好在这期间
 // 新建同名引用，podman tag 会把它重指回本镜像。inspect 只用于区分“引用确定不存在”
 // 与“检查失败”，不能当作原子冲突保护；打标签后再检查也无法撤销已发生的覆盖。
 // 该路径只在清理失败后的恢复阶段触发，不删除镜像数据（见 docs/PODMAN.md）。
-func (m *SSHManager) restorePodmanImageTags(sessionID string, engine containerEngine, removal podmanImageRemoval) error {
+func (r *podmanImagePruneRun) restoreImageTags(removal podmanImageRemoval) error {
 	refs := podmanImageTagRefs(removal.ID, removal.Refs)
 	if len(refs) == 0 {
 		return nil
 	}
-	exists, err := m.podmanImageExists(sessionID, engine, removal.ID)
+	exists, err := r.imageExists(removal.ID)
 	if err != nil {
 		return fmt.Errorf("确认目标镜像是否仍存在失败: %w", err)
 	}
@@ -1754,7 +1869,7 @@ func (m *SSHManager) restorePodmanImageTags(sessionID string, engine containerEn
 		return nil
 	}
 	for _, ref := range refs {
-		inspectOutput, inspectErr := m.runDockerWithEngine(sessionID, engine, []string{"image", "inspect", ref}, dockerListTimeout)
+		inspectOutput, inspectErr := r.runEngine([]string{"image", "inspect", ref}, dockerListTimeout)
 		if inspectErr == nil {
 			continue
 		}
@@ -1763,7 +1878,7 @@ func (m *SSHManager) restorePodmanImageTags(sessionID string, engine containerEn
 		if !podmanImageReferenceMissing(inspectOutput, inspectErr) {
 			return fmt.Errorf("检查标签 %s 是否存在失败: %s", ref, dockerErrorMessage(inspectOutput, inspectErr))
 		}
-		out, tagErr := m.runDockerWithEngine(sessionID, engine, []string{"tag", removal.ID, ref}, dockerActionTimeout)
+		out, tagErr := r.runEngine([]string{"tag", removal.ID, ref}, dockerActionTimeout)
 		if tagErr != nil {
 			return fmt.Errorf("%s: %s", ref, dockerErrorMessage(out, tagErr))
 		}

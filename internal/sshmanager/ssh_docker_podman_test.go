@@ -792,6 +792,8 @@ func TestDockerComposeCreateReportsRecordFailureAndRetriesRegistrationOnly(t *te
 			return scriptedSSHReply{}
 		case strings.Contains(command, "pwd -P"):
 			return scriptedSSHReply{stdout: dir + "\n"}
+		case strings.Contains(command, dockerComposeRegisterFileExistsMarker):
+			return scriptedSSHReply{stdout: dockerComposeRegisterFileExistsMarker + "\n"}
 		case strings.Contains(command, ".record.") && strings.Contains(command, "mv -f"):
 			recordWrites++
 			if recordWrites == 1 {
@@ -842,8 +844,8 @@ func TestDockerComposeCreateReportsRecordFailureAndRetriesRegistrationOnly(t *te
 func TestDockerComposeRegisterOnlyRequiresExistingFile(t *testing.T) {
 	manager, recorder := newPodmanPruneTestManager(t, func(command string) scriptedSSHReply {
 		switch {
-		case strings.Contains(command, "test -f"):
-			return scriptedSSHReply{status: 1}
+		case strings.Contains(command, dockerComposeRegisterFileMissingMarker):
+			return scriptedSSHReply{stdout: dockerComposeRegisterFileMissingMarker + "\n"}
 		case strings.Contains(command, ".record."):
 			t.Errorf("missing file must not write a project record: %s", command)
 			return scriptedSSHReply{status: 1}
@@ -861,6 +863,48 @@ func TestDockerComposeRegisterOnlyRequiresExistingFile(t *testing.T) {
 		if strings.Contains(command, ".record.") && strings.Contains(command, "mv -f") {
 			t.Fatalf("no record should be written without an existing compose file: %s", command)
 		}
+	}
+}
+
+func TestDockerComposeRegisterOnlyPreservesSnapshotWhenExistenceProbeFails(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		reply  scriptedSSHReply
+		expect string
+	}{
+		{name: "channel failure", reply: scriptedSSHReply{stderr: "ssh: open failed\n", status: 255}, expect: "已保留补登记入口"},
+		{name: "unexpected output", reply: scriptedSSHReply{stdout: "banner\n"}, expect: "无法识别的结果"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			manager, recorder := newPodmanPruneTestManager(t, func(command string) scriptedSSHReply {
+				switch {
+				case strings.Contains(command, dockerComposeRegisterFileExistsMarker):
+					return tc.reply
+				case strings.Contains(command, ".record."):
+					t.Errorf("probe failure must not write a project record: %s", command)
+					return scriptedSSHReply{status: 1}
+				default:
+					return scriptedSSHReply{}
+				}
+			})
+			result := manager.dockerComposeSave("session-prune", containerEngine{Kind: containerEngineDocker}, map[string]interface{}{
+				"name": "demo", "dir": "/srv/custom", "fileName": "docker-compose.yml", "registerOnly": true,
+			})
+			if success, _ := result["success"].(bool); success {
+				t.Fatalf("probe failure must not succeed: %#v", result)
+			}
+			if result["code"] == "COMPOSE_FILE_MISSING" {
+				t.Fatalf("probe failure must not be classified as missing file: %#v", result)
+			}
+			if message := toDockerString(result["message"]); !strings.Contains(message, tc.expect) {
+				t.Fatalf("probe failure message should keep the retry snapshot: %q", message)
+			}
+			for _, command := range recorder.all() {
+				if strings.Contains(command, ".record.") && strings.Contains(command, "mv -f") {
+					t.Fatalf("no record should be written when probe failed: %s", command)
+				}
+			}
+		})
 	}
 }
 

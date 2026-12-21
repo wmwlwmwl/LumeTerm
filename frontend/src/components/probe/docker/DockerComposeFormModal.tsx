@@ -20,17 +20,23 @@ const DEFAULT_COMPOSE = 'services:\n  app:\n    image: nginx:latest\n    restart
 
 export default function DockerComposeFormModal({
   sessionId,
+  sessionKey,
   engine = 'docker',
   open,
   existingNames = [],
   onClose,
 }: {
   sessionId: string;
+  /** 稳定会话 id：根终端关闭后 sessionId 会换成其它存活终端，待补登记快照仍按它存取。 */
+  sessionKey?: string;
   engine?: DockerEngineKind;
   open: boolean;
   existingNames?: string[];
   onClose: () => void;
 }) {
+  // 接口调用必须用仍存活的终端 id；待补登记快照属于整条会话，用稳定会话 id 存取，
+  // 否则根终端关闭后 liveTerminalId 变化会让新表单找不到之前保存的快照。
+  const recordScopeId = sessionKey || sessionId;
   const [name, setName] = useState('');
   const [dir, setDir] = useState('');
   const [dirPickerOpen, setDirPickerOpen] = useState(false);
@@ -47,7 +53,7 @@ export default function DockerComposeFormModal({
   // 再次打开同一会话的新建表单时恢复，避免已写入的自定义目录文件失去登记入口。
   useEffect(() => {
     if (!open) return;
-    const pending = latestPendingDockerComposeRecord(sessionId);
+    const pending = latestPendingDockerComposeRecord(recordScopeId);
     if (!pending) return;
     setName(pending.name);
     setDir(pending.dir);
@@ -55,7 +61,7 @@ export default function DockerComposeFormModal({
     setSource('create');
     setStartAfter(false);
     setPendingRecord(pending);
-  }, [open, sessionId]);
+  }, [open, recordScopeId]);
 
   const reset = () => {
     setName('');
@@ -118,14 +124,14 @@ export default function DockerComposeFormModal({
         if (!payload.success) {
           // 文件在等待补登记期间被外部删掉：下一次确认重新走新建，不再尝试登记。
           if (payload.code === 'COMPOSE_FILE_MISSING') {
-            clearPendingDockerComposeRecord(sessionId, projectName);
+            clearPendingDockerComposeRecord(recordScopeId, projectName);
             setPendingRecord(null);
             markDockerComposeChanged(sessionId, projectName);
           }
           await alertDockerError(dockerPayloadMessage(payload));
           return;
         }
-        clearPendingDockerComposeRecord(sessionId, projectName);
+        clearPendingDockerComposeRecord(recordScopeId, projectName);
         setPendingRecord(null);
         markDockerComposeChanged(sessionId, projectName);
         if (payload.message) {
@@ -139,13 +145,13 @@ export default function DockerComposeFormModal({
             // 也不进入立即启动，直到位置记录可恢复后续固定使用这份配置。
             const pendingSnapshot = { name: projectName, dir: dir.trim(), content };
             setPendingRecord(pendingSnapshot);
-            savePendingDockerComposeRecord(sessionId, pendingSnapshot);
+            savePendingDockerComposeRecord(recordScopeId, pendingSnapshot);
             markDockerComposeChanged(sessionId, projectName);
           }
           await alertDockerError(dockerPayloadMessage(payload));
           return;
         }
-        clearPendingDockerComposeRecord(sessionId, projectName);
+        clearPendingDockerComposeRecord(recordScopeId, projectName);
         setPendingRecord(null);
         // 文件已写入就必须通知列表；即使当前实例已卸载，新挂载的 ComposeTab 也会重新拉取。
         markDockerComposeChanged(sessionId, projectName);

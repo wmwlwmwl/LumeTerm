@@ -29,12 +29,15 @@ const DOCKER_TABS = [
 
 export default function DockerPage({
   sessionId,
+  sessionKey,
   isConnected,
   active,
   onOpenContainerTerminal,
   addToast,
 }: {
   sessionId: string;
+  /** 稳定会话 id：根终端关闭后 sessionId 会切换到其它存活终端，补登记快照仍按它存取。 */
+  sessionKey?: string;
   isConnected: boolean;
   active: boolean;
   onOpenContainerTerminal?: (containerId: string, containerName: string, shell: string, engine: DockerEngineKind) => void;
@@ -236,7 +239,7 @@ export default function DockerPage({
         ) : active ? (
           <>
             {activeTab === 'containers' ? <DockerContainersTab key={`${sessionId}:${engineVersion}`} sessionId={sessionId} engine={engine} onOpenContainerTerminal={onOpenContainerTerminal} addToast={addToast} /> : null}
-            {activeTab === 'compose' ? <DockerComposeTab key={`${sessionId}:${engineVersion}`} sessionId={sessionId} engine={engine} /> : null}
+            {activeTab === 'compose' ? <DockerComposeTab key={`${sessionId}:${engineVersion}`} sessionId={sessionId} sessionKey={sessionKey} engine={engine} /> : null}
             {activeTab === 'images' ? <DockerImagesTab key={`${sessionId}:${engineVersion}`} sessionId={sessionId} engine={engine} /> : null}
             {activeTab === 'registry' ? <DockerRegistryTab key={`${sessionId}:${engineVersion}`} sessionId={sessionId} engine={engine} addToast={addToast} /> : null}
             {activeTab === 'networks' ? <DockerNetworksTab key={`${sessionId}:${engineVersion}`} sessionId={sessionId} engine={engine} /> : null}
