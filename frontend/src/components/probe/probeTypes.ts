@@ -101,7 +101,6 @@ export type ProbeSidebarTab = 'monitor' | 'git';
 export interface ProbeSidebarState {
   version: 1;
   activeTab: ProbeSidebarTab;
-  activeExtensionTab: string;
 }
 
 export const PROBE_SIDEBAR_STATE_PREFIX = 'lumin.probe.sidebar.';
@@ -158,9 +157,6 @@ export const normalizeProbeSidebarState = (value: unknown): ProbeSidebarState =>
   return {
     version: 1,
     activeTab,
-    activeExtensionTab: typeof source.activeExtensionTab === 'string' && source.activeExtensionTab.trim()
-      ? source.activeExtensionTab.trim()
-      : 'git',
   };
 };
 

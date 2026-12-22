@@ -50,9 +50,6 @@ export default function ProbePanel(props: ProbePanelProps) {
   const setActiveTab = (nextTab: ProbeSidebarTab) => {
     setSidebarState((current) => persistProbeSidebarState(sidebarServerId, { ...current, activeTab: nextTab }));
   };
-  const setActiveExtensionTab = (activeExtensionTab: string) => {
-    setSidebarState((current) => persistProbeSidebarState(sidebarServerId, { ...current, activeExtensionTab }));
-  };
   const {
     t,
     lang,
@@ -254,8 +251,6 @@ export default function ProbePanel(props: ProbePanelProps) {
           serverId={String(serverId || sessionId)}
           sessionId={sessionId}
           isConnected={isConnected !== false}
-          activeSubTab={sidebarState.activeExtensionTab}
-          onActiveSubTabChange={setActiveExtensionTab}
           language={lang}
         />
       </div>

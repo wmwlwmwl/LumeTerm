@@ -590,14 +590,10 @@ function GitRepositoryPanel({
   serverId,
   sessionId,
   isConnected,
-  activeSubTab = 'git',
-  onActiveSubTabChange,
 }: {
   serverId: string;
   sessionId: string;
   isConnected: boolean;
-  activeSubTab?: string;
-  onActiveSubTabChange?: (subTab: string) => void;
   language?: string;
 }) {
   const normalizedServerId = String(serverId || sessionId || '').trim();
@@ -1933,7 +1929,9 @@ function GitRepositoryPanel({
                         >
                           {state.expandedLogHash === log.hash ? <ChevronDown size={12} className="shrink-0" /> : <ChevronRight size={12} className="shrink-0" />}
                           <span className="shrink-0 font-mono text-accent">{log.shortHash}</span>
-                          <span className="min-w-0 flex-1 truncate text-primary">{log.subject}</span>
+                          <Tiptop text={log.subject} className="min-w-0 flex-1">
+                            <span className="block min-w-0 truncate text-primary">{log.subject}</span>
+                          </Tiptop>
                         </button>
                         <Tiptop text={translate('复制哈希')}>
                           <button type="button" aria-label={translate('复制哈希')} className="git-repository-copy-button" disabled={controlsDisabled} onClick={() => void handleCopy(log.hash)}><Clipboard size={12} /></button>
@@ -1983,12 +1981,6 @@ function GitRepositoryPanel({
 
   return (
     <div className="probe-extension-panel">
-      <div className="probe-extension-subtabs" role="tablist" aria-label={translate('Git仓库')}>
-        <button type="button" role="tab" aria-selected={activeSubTab === 'git'} className={`probe-extension-subtab${activeSubTab === 'git' ? ' active' : ''}`} onClick={() => onActiveSubTabChange?.('git')}>
-          <GitBranch size={13} />
-          {translate('Git仓库')}
-        </button>
-      </div>
       <div className="git-repository-content">
         <div className="git-repository-manager">
           <div className="git-repository-input-row">
@@ -2035,6 +2027,5 @@ export default memo(GitRepositoryPanel, (previous, next) => (
   previous.serverId === next.serverId
   && previous.sessionId === next.sessionId
   && previous.isConnected === next.isConnected
-  && previous.activeSubTab === next.activeSubTab
   && previous.language === next.language
 ));
