@@ -87,7 +87,7 @@ export default function SyncTab({
             </>
           ) : (recoveryPasswordEditing ? (
             <>
-              <input id="sync-recovery-password" name="sync-recovery-password" className="input w-[200px] h-[34px] text-base" type="password" autoComplete="new-password" placeholder={$t('请输入恢复密码')} value={recoveryPasswordInput} disabled={recoveryPasswordChanging} onChange={(e) => setRecoveryPasswordInput(e.target.value)} autoFocus />
+              <input id="sync-recovery-password" name="sync-recovery-password" className="input w-[200px] h-8.5 text-base" type="password" autoComplete="new-password" placeholder={$t('请输入恢复密码')} value={recoveryPasswordInput} disabled={recoveryPasswordChanging} onChange={(e) => setRecoveryPasswordInput(e.target.value)} autoFocus />
               <Button variant="primary" onClick={onSaveRecoveryPassword} disabled={!recoveryPasswordInput.trim() || recoveryPasswordChanging}>
                 {$t('开启加密')}
               </Button>
@@ -108,7 +108,7 @@ export default function SyncTab({
         </div>
         {hasRecoveryPassword && recoveryPasswordEditing ? (
           <div className="flex items-center gap-2 flex-wrap">
-            <input id="sync-recovery-new-password" name="sync-recovery-new-password" className="input w-[200px] h-[34px] text-base" type="password" autoComplete="new-password" placeholder={$t('请输入新恢复密码')} value={recoveryPasswordInput} disabled={recoveryPasswordChanging} onChange={(e) => setRecoveryPasswordInput(e.target.value)} autoFocus />
+            <input id="sync-recovery-new-password" name="sync-recovery-new-password" className="input w-[200px] h-8.5 text-base" type="password" autoComplete="new-password" placeholder={$t('请输入新恢复密码')} value={recoveryPasswordInput} disabled={recoveryPasswordChanging} onChange={(e) => setRecoveryPasswordInput(e.target.value)} autoFocus />
             <Button variant="primary" onClick={onSaveRecoveryPassword} disabled={!recoveryPasswordInput.trim() || recoveryPasswordChanging}>
               {$t('保存')}
             </Button>
@@ -228,7 +228,7 @@ export default function SyncTab({
           {hasRecoveryPassword ? $t('同步将写入 .lumeterm2 加密备份') : $t('未开启同步加密时写入明文 .json 备份')}
         </div>
         {autoSyncEnabled && isAnyConfigured ? (
-          <div className="flex items-center gap-2 px-3.5 py-2.5 bg-[rgba(var(--success-rgb),0.12)] border border-[rgba(var(--success-rgb),0.28)] rounded-lg mb-5 text-success text-base">
+          <div className="flex items-center gap-2 px-3.5 py-2.5 bg-[rgba(var(--success-rgb),0.12)] border border-[rgba(var(--success-rgb),0.28)] rounded-[var(--radius-md)] mb-5 text-success text-base">
             <span className="inline-flex items-center"><Sparkles size={14} /></span> <span><strong>{$t('已开启自动云端备份：')}</strong>{$t('添加、编辑、删除时自动同步')}</span>
           </div>
         ) : null}

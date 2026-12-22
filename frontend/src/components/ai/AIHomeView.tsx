@@ -147,14 +147,14 @@ export function renderAIHomeView({
                   }
                 }}
                 placeholder={t('输入关键词搜索全部对话')}
-                className="h-[34px] w-full rounded-[var(--radius-sm)] border border-line bg-sunken text-primary px-2.5 box-border outline-none transition-colors focus:border-focus focus:bg-raised focus:ring-2 focus:ring-accent/20"
+                className="h-8.5 w-full rounded-[var(--radius-sm)] border border-line bg-sunken text-primary px-2.5 box-border outline-none transition-colors focus:border-focus focus:bg-raised focus:ring-2 focus:ring-accent/20"
               />
               <button
                 type="button"
                 title={t('关闭搜索')}
                 aria-label={t('关闭搜索')}
                 onClick={resetGlobalSearchState}
-                className="w-[34px] h-[34px] inline-flex items-center justify-center rounded-[var(--radius-sm)] border border-line bg-canvas hover:bg-hover text-tertiary hover:text-primary cursor-pointer transition-colors"
+                className="w-8.5 h-8.5 inline-flex items-center justify-center rounded-[var(--radius-sm)] border border-line bg-canvas hover:bg-hover text-tertiary hover:text-primary cursor-pointer transition-colors"
               >
                 ×
               </button>
@@ -190,7 +190,7 @@ export function renderAIHomeView({
                           aria-pressed={isSelected}
                           onClick={() => toggleConversationSelection(result.conversationId)}
                           className={cn(
-                            'w-[34px] self-stretch inline-flex items-center justify-center border-0 bg-transparent cursor-pointer shrink-0 transition-colors',
+                            'w-8.5 self-stretch inline-flex items-center justify-center border-0 bg-transparent cursor-pointer shrink-0 transition-colors',
                             'hover:bg-hover focus-visible:text-accent',
                             isSelected ? 'text-accent' : 'text-muted',
                           )}

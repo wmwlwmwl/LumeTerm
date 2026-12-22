@@ -25,7 +25,7 @@ export function AIProviderSummaryTooltip({
 
   return (
     <div
-      className="fixed w-max py-2.5 px-3 rounded-lg border border-line bg-overlay shadow-xl grid gap-1.5 pointer-events-none"
+      className="fixed w-max py-2.5 px-3 rounded-[var(--radius-md)] border border-line bg-overlay shadow-xl grid gap-1.5 pointer-events-none"
       style={{
         ...(tooltipExpandLeft
           ? { right: Math.max(16, window.innerWidth - tooltipTriggerRect.right) }

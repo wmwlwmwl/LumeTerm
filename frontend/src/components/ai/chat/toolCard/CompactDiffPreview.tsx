@@ -22,20 +22,20 @@ export default function CompactDiffPreview({ reviewBlocks = [], rawDiff = '', lo
   const rows = useMemo(() => buildCompactDiffRows(normalizedRawDiff, reviewBlocks, t), [normalizedRawDiff, reviewBlocks, t, lang]);
   if (loading) {
     return (
-      <div className="rounded-lg border border-line-subtle bg-canvas px-3 py-2.5 text-sm text-secondary">
+      <div className="rounded-[var(--radius-md)] border border-line-subtle bg-canvas px-3 py-2.5 text-sm text-secondary">
         {t('加载中...')}
       </div>
     );
   }
   if (rows.length === 0) {
     return (
-      <div className="rounded-lg border border-line-subtle bg-canvas px-3 py-2.5 text-sm text-secondary">
+      <div className="rounded-[var(--radius-md)] border border-line-subtle bg-canvas px-3 py-2.5 text-sm text-secondary">
         {t('暂无可预览差异')}
       </div>
     );
   }
   return (
-    <div className="overflow-hidden rounded-lg border border-line-subtle bg-canvas">
+    <div className="overflow-hidden rounded-[var(--radius-md)] border border-line-subtle bg-canvas">
       <div className="overflow-auto overscroll-contain font-mono text-xs leading-[18px]" style={{ maxHeight }}>
         {rows.map((row, index) => {
           if (row.type === 'hidden') {

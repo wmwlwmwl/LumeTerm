@@ -86,7 +86,7 @@ export function FtpFormFields({ ftpForm, setFTPField }: { ftpForm: ProviderForm;
         />
       </div>
       {ftpForm.mode === 'plain' ? (
-        <div className="px-3.5 py-2.5 rounded-lg bg-[rgba(var(--warning-rgb),0.12)] border border-[rgba(var(--warning-rgb),0.28)] text-warning text-sm leading-[1.6]">
+        <div className="px-3.5 py-2.5 rounded-[var(--radius-md)] bg-[rgba(var(--warning-rgb),0.12)] border border-[rgba(var(--warning-rgb),0.28)] text-warning text-sm leading-[1.6]">
           {$t('普通 FTP 不加密连接，用户名、密码、文件名和传输数据可能被截获。备份文件加密也无法保护 FTP 登录和传输元数据。')}
         </div>
       ) : null}

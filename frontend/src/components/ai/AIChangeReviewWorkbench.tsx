@@ -123,7 +123,7 @@ export default function AIChangeReviewWorkbench({ review, queueLength = 1, previ
               t={t}
             />
           )) : (
-            <div className="min-h-0 flex items-center justify-center border border-line rounded-lg bg-canvas text-secondary text-sm">
+            <div className="min-h-0 flex items-center justify-center border border-line rounded-[var(--radius-md)] bg-canvas text-secondary text-sm">
               {t('暂无可预览差异')}
             </div>
           )}

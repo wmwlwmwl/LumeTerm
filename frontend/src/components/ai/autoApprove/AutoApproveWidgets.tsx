@@ -12,7 +12,7 @@ export function OptionButton({ active, icon: Icon, label, onClick }: OptionButto
     <button
       type="button"
       onClick={onClick}
-      className={`h-[34px] flex items-center justify-between gap-2.5 px-2.5 rounded-[var(--radius-sm)] border text-xs transition-colors duration-[80ms] cursor-pointer ${
+      className={`h-8.5 flex items-center justify-between gap-2.5 px-2.5 rounded-[var(--radius-sm)] border text-xs transition-colors duration-[80ms] cursor-pointer ${
         active
           ? 'border-accent-border bg-accent-dim text-primary font-bold'
           : 'border-line bg-canvas text-secondary font-medium hover:bg-hover hover:text-primary'

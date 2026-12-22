@@ -65,7 +65,7 @@
   min-height: 34px;
   padding: 0 10px 0 12px;
   font-size: var(--text-sm);
-  border-radius: 10px 10px 0 0;
+  border-radius: var(--tab-radius) var(--tab-radius) 0 0;
   cursor: pointer;
   user-select: none;
   flex-shrink: 0;
@@ -188,7 +188,7 @@
 .tab-item:hover {
   background: color-mix(in srgb, var(--accent) 15%, var(--surface-hover));
   color: var(--text-primary);
-  border-radius: 10px 10px 0 0;
+  border-radius: var(--tab-radius) var(--tab-radius) 0 0;
 }
 
 .tab-item:not(.active):hover::after,
@@ -279,7 +279,7 @@ body.theme-light.has-global-wallpaper .tab-item.active::after {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border-radius: 10px 10px 0 0;
+  border-radius: var(--tab-radius) var(--tab-radius) 0 0;
   border: 1px solid transparent;
   border-bottom: none;
   background: transparent;
@@ -306,7 +306,7 @@ body.theme-light.has-global-wallpaper .tab-item.active::after {
 .topbar-home-btn:hover {
   background: color-mix(in srgb, var(--accent) 15%, var(--surface-hover));
   color: var(--text-primary);
-  border-radius: 10px 10px 0 0;
+  border-radius: var(--tab-radius) var(--tab-radius) 0 0;
 }
 
 .topbar-home-btn:not(.active):hover::after,

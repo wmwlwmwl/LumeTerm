@@ -105,7 +105,7 @@ export default function AIChatMCPCard({ serverName, toolName, args, response, ex
             </button>
             {isResponseExpanded ? (
               <div className="grid grid-cols-[minmax(0,1fr)] gap-2.5 p-3">
-                <div className="max-h-[320px] overflow-x-auto overflow-y-auto overscroll-contain whitespace-pre-wrap rounded-lg border border-line-subtle bg-canvas px-3 py-2.5 text-base leading-[1.65] text-primary [word-break:break-word]">{response}</div>
+                <div className="max-h-[320px] overflow-x-auto overflow-y-auto overscroll-contain whitespace-pre-wrap rounded-[var(--radius-md)] border border-line-subtle bg-canvas px-3 py-2.5 text-base leading-[1.65] text-primary [word-break:break-word]">{response}</div>
               </div>
             ) : null}
           </div>

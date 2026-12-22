@@ -156,7 +156,7 @@ export default function AppTab({ CURRENT_VERSION, BUILD_TIME, updateInfo, checki
               onClick={onCheckUpdate}
               disabled={checkingUpdate}
               className={cn(
-                'ml-1 inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-sm font-medium shrink-0 border border-line bg-overlay text-secondary transition-all duration-[200ms]',
+                'ml-1 inline-flex items-center gap-1.5 rounded-[var(--radius-sm)] px-3.5 py-1.5 text-sm font-medium shrink-0 border border-line bg-overlay text-secondary transition-all duration-[200ms]',
                 checkingUpdate ? 'opacity-70 cursor-not-allowed' : 'cursor-pointer hover:bg-sunken',
               )}
             >
@@ -240,14 +240,14 @@ export default function AppTab({ CURRENT_VERSION, BUILD_TIME, updateInfo, checki
           <button
             type="button"
             onClick={() => window.runtime?.BrowserOpenURL?.(APP_GITHUB_ANDROID_REPO_URL)}
-            className="rounded-lg px-3 py-1.5 text-sm font-semibold cursor-pointer border border-line bg-canvas text-accent"
+            className="rounded-[var(--radius-sm)] px-3 py-1.5 text-sm font-semibold cursor-pointer border border-line bg-canvas text-accent"
           >
             {$t('打开 Android 仓库')}
           </button>
           <button
             type="button"
             onClick={() => window.runtime?.BrowserOpenURL?.(APP_GITHUB_ANDROID_RELEASES_URL)}
-            className="rounded-lg px-3 py-1.5 text-sm font-medium cursor-pointer border border-line bg-canvas text-secondary"
+            className="rounded-[var(--radius-sm)] px-3 py-1.5 text-sm font-medium cursor-pointer border border-line bg-canvas text-secondary"
           >
             {$t('Android 发行版')}
           </button>
@@ -258,7 +258,7 @@ export default function AppTab({ CURRENT_VERSION, BUILD_TIME, updateInfo, checki
         <div className="text-[18px] font-bold text-primary">
           {$t('特别鸣谢')}
         </div>
-        <div className="grid grid-cols-[repeat(auto-fit,minmax(260px,1fr))] gap-3.5 p-[18px] rounded-lg border border-line bg-canvas content-start max-h-[min(420px,48vh)] overflow-y-auto overflow-x-hidden">
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(260px,1fr))] gap-3.5 p-[18px] rounded-[var(--radius-md)] border border-line bg-canvas content-start max-h-[min(420px,48vh)] overflow-y-auto overflow-x-hidden">
           {contributorsLoading
             ? Array.from({ length: 4 }).map((_, index) => (
                 <div

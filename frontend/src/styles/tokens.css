@@ -263,7 +263,7 @@ svg[class*="lucide"] {
   --tab-active-bg: color-mix(in srgb, var(--accent) 18%, var(--surface-raised));
   --tab-active-border: color-mix(in srgb, var(--accent) 48%, var(--border));
   --tab-active-text: var(--text-primary);
-  --tab-radius: 0;
+  --tab-radius: var(--radius-sm);
 
   --file-manager-panel-bg: var(--surface-base);
   --file-manager-toolbar-bg: var(--surface-raised);
@@ -480,7 +480,7 @@ body.theme-light {
   --tab-active-bg: color-mix(in srgb, var(--accent) 14%, #ffffff);
   --tab-active-border: color-mix(in srgb, var(--accent) 42%, var(--border));
   --tab-active-text: #0f172a;
-  --tab-radius: 0;
+  --tab-radius: var(--radius-sm);
 }
 
 .mention-context-textarea-highlight {

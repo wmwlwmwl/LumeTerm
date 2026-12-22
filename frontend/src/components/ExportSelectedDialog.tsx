@@ -153,7 +153,7 @@ export default function ExportSelectedDialog({ onClose, onExport, hasRecoveryPas
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     autoFocus
-                    className="w-full box-border pr-9 h-[34px] px-2.5 bg-sunken border border-line rounded-sm text-primary text-base outline-none transition-colors duration-[80ms] placeholder:text-muted focus:border-focus focus:shadow-[0_0_0_2px_var(--accent-dim)]"
+                    className="w-full box-border pr-9 h-8.5 px-2.5 bg-sunken border border-line rounded-sm text-primary text-base outline-none transition-colors duration-[80ms] placeholder:text-muted focus:border-focus focus:shadow-[0_0_0_2px_var(--accent-dim)]"
                   />
                   <button
                     type="button"

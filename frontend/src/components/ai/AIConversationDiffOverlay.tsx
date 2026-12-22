@@ -134,7 +134,7 @@ export default function AIConversationDiffOverlay({
       <div className="w-full h-full grid grid-rows-[64px_minmax(0,1fr)] rounded-[16px] border border-line bg-overlay shadow-xl overflow-hidden">
         <div className="flex items-center justify-between gap-3 px-[18px] border-b border-line bg-raised">
           <div className="min-w-0 flex items-center gap-3">
-            <div className="w-[34px] h-[34px] inline-flex items-center justify-center rounded-lg bg-[rgba(var(--accent-rgb),0.14)] text-accent shrink-0">
+            <div className="w-8.5 h-8.5 inline-flex items-center justify-center rounded-[var(--radius-sm)] bg-[rgba(var(--accent-rgb),0.14)] text-accent shrink-0">
               <Columns2 size={18} />
             </div>
             <div className="min-w-0">
@@ -148,7 +148,7 @@ export default function AIConversationDiffOverlay({
             type="button"
             onClick={onClose}
             aria-label={t('关闭')}
-            className="w-[34px] h-[34px] inline-flex items-center justify-center rounded-lg border border-line bg-transparent text-secondary cursor-pointer transition-colors duration-[80ms]">
+            className="w-8.5 h-8.5 inline-flex items-center justify-center rounded-[var(--radius-sm)] border border-line bg-transparent text-secondary cursor-pointer transition-colors duration-[80ms]">
             <X size={16} />
           </button>
         </div>
@@ -187,7 +187,7 @@ export default function AIConversationDiffOverlay({
                   className="w-full border-none bg-transparent text-inherit text-left cursor-pointer grid gap-2 p-0 min-w-0">
                   <div className="flex items-center gap-2.5 min-w-0">
                     <div
-                      className={`w-7 h-7 rounded-lg inline-flex items-center justify-center shrink-0 ${
+                      className={`w-7 h-7 rounded-[var(--radius-sm)] inline-flex items-center justify-center shrink-0 ${
                         isActive
                           ? 'bg-[rgba(var(--accent-rgb),0.18)] text-accent'
                           : 'bg-[rgba(255,255,255,0.06)] text-secondary'
