@@ -1180,6 +1180,8 @@ func (c *ConfigManager) ReorderConnections(orderedIDs []string) error {
 func (c *ConfigManager) MigrateLegacyGroupOrder(orderedIDs []string) (string, error) {
 	// 迁移可能在等同步/读远端期间让出执行；期间用户手动排序过就放弃这份旧排列
 	intent := c.orderIntentVersion.Load()
+	// 判定所依据的同步目标：期间切换了同步模式/清空端点，这次判定不再代表新目标
+	mode := c.GetSyncMode()
 	// 等启动中的自动同步结束，避免与它交叉读写顺序
 	for i := 0; i < 50 && c.syncRunning.Load(); i++ {
 		time.Sleep(100 * time.Millisecond)
@@ -1195,6 +1197,10 @@ func (c *ConfigManager) MigrateLegacyGroupOrder(orderedIDs []string) (string, er
 		// 云端顺序更新：放弃旧偏好，交给正常同步采用云端顺序
 		go c.AutoSync()
 		return "skipped", nil
+	}
+	if c.GetSyncMode() != mode {
+		// 目标变了：不能把旧目标的判定结果拿去给新目标刷版本，保留偏好下次重试
+		return "pending", nil
 	}
 
 	// 只有在能真正把顺序推上去时才 bump，否则按 pending 仅本机生效
@@ -1224,6 +1230,9 @@ func (c *ConfigManager) MigrateLegacyGroupOrder(orderedIDs []string) (string, er
 	c.mu.Unlock()
 
 	if !push {
+		return "pending", nil
+	}
+	if c.GetSyncMode() != mode {
 		return "pending", nil
 	}
 	// 同步确认成功后才算 applied，失败则保留偏好下次重试

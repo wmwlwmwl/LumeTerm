@@ -108,6 +108,29 @@ func TestRetrySyncReportsUnfinishedRoundWhenLocalChangedDuringSync(t *testing.T)
 	}
 }
 
+func TestPersistSyncSnapshotRejectsStaleVersion(t *testing.T) {
+	cm := testSyncManager(t)
+	if err := cm.saveConnectionsFile([]Connection{{ID: "a", Host: "a-local", LastModified: 40}}); err != nil {
+		t.Fatal(err)
+	}
+	snap := cm.localSyncSnapshot()
+	snap.Connections = []Connection{{ID: "a", Host: "a-old", LastModified: 10}}
+	// 同步开始后才发生的写入已把代次推高，旧快照不得落盘
+	if err := cm.persistSyncSnapshot(snap, cm.syncDataVersion.Load()-1); !errors.Is(err, errSyncStale) {
+		t.Fatalf("期望 errSyncStale，得到 %v", err)
+	}
+	if got := cm.GetConnections(); len(got) != 1 || got[0].Host != "a-local" {
+		t.Fatalf("旧快照覆盖了新改动：%+v", got)
+	}
+}
+
+func TestRetrySyncReportsUnfinishedRoundWhenNoProviderAvailable(t *testing.T) {
+	cm := testSyncManager(t)
+	if msg := cm.RetrySync(); msg == "" {
+		t.Fatal("没有可用同步目标时必须返回未完成提示，不能报成功")
+	}
+}
+
 func TestAutoSyncRerunsWhenRequestedWhileRunning(t *testing.T) {
 	cm := testSyncManager(t)
 	cm.autoSyncEnabledFile = filepath.Join(cm.configDir, "auto_sync_enabled.json")
