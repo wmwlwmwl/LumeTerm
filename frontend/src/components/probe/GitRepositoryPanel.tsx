@@ -1993,7 +1993,7 @@ function GitRepositoryPanel({
         <div className="git-repository-manager">
           <div className="git-repository-input-row">
             <input
-              id="git-repository-path-input"
+              id={`git-repository-path-input-${normalizedServerId}`}
               value={repositoryInput}
               onChange={(event) => setRepositoryInput(event.target.value)}
               disabled={Boolean(diffLoadingKey || interactiveBusy)}

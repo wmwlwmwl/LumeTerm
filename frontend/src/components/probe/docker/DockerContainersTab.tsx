@@ -204,7 +204,7 @@ export default function DockerContainersTab({
       <div className="docker-toolbar">
         <div className="docker-search">
           <Search size={13} />
-          <input className="docker-search-input" value={query} placeholder={t('搜索')} onChange={(event) => setQuery(event.target.value)} />
+          <input id={`docker-containers-search-${sessionId}`} className="docker-search-input" value={query} placeholder={t('搜索')} onChange={(event) => setQuery(event.target.value)} />
         </div>
         <Button size="sm" variant="ghost" onClick={() => { void reload(); void loadStats(); }} disabled={loading || busyKeys.size > 0 || mutationPending}>
           <RefreshCw size={13} /> {t('刷新')}

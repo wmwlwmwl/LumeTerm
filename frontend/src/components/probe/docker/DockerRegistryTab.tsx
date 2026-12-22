@@ -194,6 +194,7 @@ export default function DockerRegistryTab({
         <div className="docker-search">
           <Search size={13} />
           <input
+            id={`docker-registry-search-${sessionId}`}
             className="docker-search-input"
             value={query}
             placeholder={t('搜索 Docker Hub 镜像')}

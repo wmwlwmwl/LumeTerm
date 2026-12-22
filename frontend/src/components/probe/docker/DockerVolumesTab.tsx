@@ -169,7 +169,7 @@ export default function DockerVolumesTab({ sessionId, engine = 'docker' }: { ses
       <div className="docker-toolbar">
         <div className="docker-search">
           <Search size={13} />
-          <input className="docker-search-input" value={query} placeholder={t('搜索')} onChange={(event) => setQuery(event.target.value)} />
+          <input id={`docker-volumes-search-${sessionId}`} className="docker-search-input" value={query} placeholder={t('搜索')} onChange={(event) => setQuery(event.target.value)} />
         </div>
         <Button size="sm" variant="ghost" onClick={() => void reload()} disabled={loading || busy}>
           <RefreshCw size={13} /> {t('刷新')}

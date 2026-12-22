@@ -226,7 +226,7 @@ export default function DockerComposeTab({ sessionId, sessionKey, engine = 'dock
       <div className="docker-toolbar">
         <div className="docker-search">
           <Search size={13} />
-          <input className="docker-search-input" value={query} placeholder={t('搜索')} onChange={(event) => setQuery(event.target.value)} />
+          <input id={`docker-compose-search-${sessionId}`} className="docker-search-input" value={query} placeholder={t('搜索')} onChange={(event) => setQuery(event.target.value)} />
         </div>
         <Button size="sm" variant="ghost" onClick={() => void refreshAll()} disabled={loading || busyNames.size > 0}>
           <RefreshCw size={13} /> {t('刷新')}

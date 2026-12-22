@@ -303,7 +303,7 @@ export default function DockerImagesTab({ sessionId, engine = 'docker' }: { sess
       <div className="docker-toolbar">
         <div className="docker-search">
           <Search size={13} />
-          <input className="docker-search-input" value={query} placeholder={t('搜索')} onChange={(event) => setQuery(event.target.value)} />
+          <input id={`docker-images-search-${sessionId}`} className="docker-search-input" value={query} placeholder={t('搜索')} onChange={(event) => setQuery(event.target.value)} />
         </div>
         <Button size="sm" variant="ghost" onClick={() => { clearUpdateMarkers(); void reload(); }} disabled={loading || busy}>
           <RefreshCw size={13} /> {t('刷新')}
