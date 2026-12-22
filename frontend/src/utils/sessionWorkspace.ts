@@ -11,20 +11,18 @@ export interface SessionLike {
 }
 
 function computeNextTerminalLabel(session: SessionLike, fallbackLabel: string): string {
-  const baseName = String(session.serverName || fallbackLabel);
+  const prefix = fallbackLabel.trim();
+  const numbered = new RegExp(`^${prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*(\\d+)$`);
   let maxNum = 1n;
   for (const term of session.terminals || []) {
-    const label = String(term.label || '').trim();
-    // 去掉服务器名前缀再找编号，兼容旧标签且不把服务器名自带的数字当作编号。
-    const suffix = label.startsWith(baseName)
-      ? label.slice(baseName.length).match(/^\s*(\d+)$/)?.[1]
-      : label.match(/(\d+)$/)?.[1];
+    // 只认「终端 N」默认标签的编号，服务器名或自定义标签里的数字不参与编号。
+    const suffix = String(term.label || '').trim().match(numbered)?.[1];
     if (suffix) {
       const number = BigInt(suffix);
       if (number > maxNum) maxNum = number;
     }
   }
-  return `${baseName} ${maxNum + 1n}`;
+  return `${prefix}${maxNum + 1n}`;
 }
 
 export function appendSessionTerminal(
@@ -389,7 +387,7 @@ function runSessionWorkspaceSelfCheck(): void {
   const custom = appendSessionTerminal(fromUI, 'root', 'custom', '终端', { title: '专用' });
   const repeated = appendSessionTerminal(custom, 'root', 'next', '终端', { title: '专用' });
   assert(fromMCP[0].activeTerminalId === 'child' && fromUI[0].activeTerminalId === 'ui', 'MCP 不应抢焦点，手动新建应选中新标签');
-  assert(repeated[0].terminals?.map((term) => term.label).join(',') === '终端1,主机 7 2,主机 7 3,专用,主机 7 4', '并发新建应按最新标签分配且保留不重名的标题');
+  assert(repeated[0].terminals?.map((term) => term.label).join(',') === '终端1,终端2,终端3,专用,终端4', '并发新建应按最新标签分配且保留不重名的标题');
   assert(appendSessionTerminal(repeated, 'root', 'mcp', '终端') === repeated, '重复事件不得添加相同终端');
   const closed = [{ ...connected[0], status: 'closed' }];
   assert(appendSessionTerminal(closed, 'root', 'late', '终端', { activate: true }) === closed, '迟到的新标签不得覆盖断线状态');

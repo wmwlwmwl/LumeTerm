@@ -109,10 +109,10 @@ export function AIComposerTerminalAssignmentDialog({
 
   return (
     <>
-      <div ref={terminalAssignmentRef} className="relative flex flex-1 min-w-0">
+      <div ref={terminalAssignmentRef} className="flex flex-1 min-w-0">
         {terminalAssignmentOpen ? (
           <div
-            className="absolute left-0 bottom-[calc(100%+8px)] w-[min(360px,calc(100vw-40px))] rounded-[var(--radius-md)] border border-line bg-overlay shadow-xl overflow-hidden"
+            className="absolute left-0 bottom-[calc(100%+8px)] w-[min(360px,100%)] rounded-[var(--radius-md)] border border-line bg-overlay shadow-xl overflow-hidden"
             style={{ zIndex: Z.POPUP + 1 }}>
             <div className="grid gap-0.5 px-3 py-2.5 border-b border-line-subtle">
               <div className="text-xs text-tertiary font-bold">{t('推荐终端')}</div>

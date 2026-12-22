@@ -251,6 +251,7 @@ export default function ProbePanel(props: ProbePanelProps) {
           serverId={String(serverId || sessionId)}
           sessionId={sessionId}
           isConnected={isConnected !== false}
+          terminals={props.terminals}
           language={lang}
         />
       </div>

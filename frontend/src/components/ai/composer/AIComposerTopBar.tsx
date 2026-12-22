@@ -62,7 +62,7 @@ export function AIComposerTopBar({
       ) : null}
 
       {(approvalRequired || commandActionRequired || toolRunning || terminalAssignmentRequired) ? (
-        <div className="mb-2 flex min-h-10 items-center gap-2 rounded-[var(--radius-sm)] border border-line bg-overlay px-2 py-1.5">
+        <div className="relative mb-2 flex min-h-10 items-center gap-2 rounded-[var(--radius-sm)] border border-line bg-overlay px-2 py-1.5">
           {approvalRequired ? approvalButtons.map((button) => (
             <ApprovalButton
               key={button.key}

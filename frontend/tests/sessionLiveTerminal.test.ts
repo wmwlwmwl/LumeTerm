@@ -49,7 +49,7 @@ test('连接期间的 MCP 标签在恢复已有标签后加入，不抢焦点', 
   assert.equal(ready.status, 'connected');
   assert.equal(ready.activeTerminalId, 'root');
   assert.equal(ready.pendingMcpTerminals, undefined);
-  assert.deepEqual(ready.terminals, [...terminals, { id: 'mcp', label: '终端 2' }]);
+  assert.deepEqual(ready.terminals, [...terminals, { id: 'mcp', label: '终端2' }]);
 
   for (const ended of [[], [{ ...queued[0], status: 'closed' }], [{ ...queued[0], status: 'error' }]]) {
     assert.equal(appendSessionTerminal(ended, 'root', 'late', '终端'), ended);

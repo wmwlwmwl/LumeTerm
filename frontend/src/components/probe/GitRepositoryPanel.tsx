@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   ChevronDown,
@@ -554,7 +554,10 @@ function getGitRemoteSyncTip(state: GitRepoState): string {
   return translate('当前仓库不存在远端');
 }
 
-function getCandidateLabel(candidate: GitTerminalCandidate): string {
+function getCandidateLabel(candidate: GitTerminalCandidate, terminalLabels: Record<string, string>): string {
+  if (terminalLabels[candidate.sessionId]) {
+    return terminalLabels[candidate.sessionId];
+  }
   if (candidate.current) {
     return translate('当前终端');
   }
@@ -590,11 +593,13 @@ function GitRepositoryPanel({
   serverId,
   sessionId,
   isConnected,
+  terminals,
 }: {
   serverId: string;
   sessionId: string;
   isConnected: boolean;
   language?: string;
+  terminals?: Array<{ id?: string; label?: string }>;
 }) {
   const normalizedServerId = String(serverId || sessionId || '').trim();
   const reviewTerminalId = String(sessionId || '').trim();
@@ -606,6 +611,16 @@ function GitRepositoryPanel({
   repoStatesRef.current = repoStates;
   const gitRowEffectTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
   const [terminalCandidates, setTerminalCandidates] = useState<GitTerminalCandidate[]>([]);
+  // 标签名来自前端会话状态，后端候选只有终端 id，这里补成与标签栏一致的显示名称。
+  const terminalLabels = useMemo(() => {
+    const labels: Record<string, string> = {};
+    (terminals || []).forEach((term) => {
+      const id = String(term?.id || '').trim();
+      const label = String(term?.label || '').trim();
+      if (id && label) labels[id] = label;
+    });
+    return labels;
+  }, [terminals]);
   const [selectedTerminalId, setSelectedTerminalId] = useState(sessionId);
   // 按仓库记录打开态的终端选择器，避免多个仓库卡片同时展开菜单
   const [terminalPickerRepo, setTerminalPickerRepo] = useState('');
@@ -1777,7 +1792,7 @@ function GitRepositoryPanel({
           <>
             <div className="git-repository-terminal-row">
               <Terminal size={13} className="shrink-0 text-tertiary" />
-              <span className="truncate text-xs text-secondary">{translate('操作终端')}: {selectedCandidate ? getCandidateLabel(selectedCandidate) : translate('当前终端')}</span>
+              <span className="truncate text-xs text-secondary">{translate('操作终端')}: {selectedCandidate ? getCandidateLabel(selectedCandidate, terminalLabels) : translate('当前终端')}</span>
               <label className="git-repository-auto-refresh">
                 <span>{translate('自动刷新')}</span>
                 <input
@@ -1812,7 +1827,7 @@ function GitRepositoryPanel({
                         }}
                       >
                         <Terminal size={12} />
-                        <span className="min-w-0 flex-1 truncate">{getCandidateLabel(candidate)}</span>
+                        <span className="min-w-0 flex-1 truncate">{getCandidateLabel(candidate, terminalLabels)}</span>
                         {candidate.recommended ? <span className="git-repository-terminal-badge">{translate('推荐')}</span> : null}
                         <span className={candidate.busy ? 'text-warning' : 'text-success'}>{candidate.busy ? translate('忙碌') : translate('空闲')}</span>
                       </button>
@@ -2027,5 +2042,6 @@ export default memo(GitRepositoryPanel, (previous, next) => (
   previous.serverId === next.serverId
   && previous.sessionId === next.sessionId
   && previous.isConnected === next.isConnected
+  && previous.terminals === next.terminals
   && previous.language === next.language
 ));

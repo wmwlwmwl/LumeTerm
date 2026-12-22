@@ -81,6 +81,7 @@ const ProbePanelItem = memo(function ProbePanelItem({
       active={isPanelActive && session.status === 'connected'}
       snapshot={snapshot}
       channelUsage={channelUsage}
+      terminals={session.terminals}
       onSnapshot={handleSnapshot}
       onEnable={handleEnable}
       onShowAllProcesses={handleShowProcesses}

@@ -68,6 +68,7 @@ export interface ProbePanelProps {
   active: boolean;
   snapshot?: ProbeSnapshot;
   channelUsage?: ProbeChannelUsage;
+  terminals?: Array<{ id?: string; label?: string }>;
   onSnapshot: (snapshot: ProbeSnapshot) => void;
   onEnable: () => void;
   onShowAllProcesses: () => void;
