@@ -31,7 +31,7 @@ export default function ProviderCard({ provider, providerKey, form, configured, 
   return (
     <SettingsPanel className="p-3.5">
       <div data-settings-field-id={definition?.id} className="flex items-center gap-3 mb-5">
-        <div className="w-10 h-10 rounded-lg bg-sunken flex items-center justify-center text-secondary">{IC ? <IC size={20} /> : null}</div>
+        <div className="w-10 h-10 rounded-[var(--radius-sm)] bg-sunken flex items-center justify-center text-secondary">{IC ? <IC size={20} /> : null}</div>
         <div>
           <div className="text-[16px] font-semibold text-primary">{$t(provider.titleKey)}</div>
           <div className="text-sm text-tertiary">{$t(provider.subtitleKey)}</div>

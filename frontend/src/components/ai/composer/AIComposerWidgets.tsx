@@ -35,7 +35,7 @@ export function ActionButton({
         onContextMenu={onContextMenu}
         disabled={disabled}
         variant={primary ? 'primary' : 'secondary'}
-        className={cn('shrink-0', compact ? 'w-[28px] h-[28px] rounded-md' : 'w-[34px] h-[34px] rounded-lg')}
+        className={cn('shrink-0', compact ? 'w-control-sm h-control-sm rounded-[var(--radius-sm)]' : 'w-control h-control rounded-[var(--radius-sm)]')}
       >
         {children}
       </Button>
@@ -112,7 +112,7 @@ export function AIComposerTerminalAssignmentDialog({
       <div ref={terminalAssignmentRef} className="relative flex flex-1 min-w-0">
         {terminalAssignmentOpen ? (
           <div
-            className="absolute left-0 bottom-[calc(100%+8px)] w-[min(360px,calc(100vw-40px))] rounded-lg border border-line bg-overlay shadow-xl overflow-hidden"
+            className="absolute left-0 bottom-[calc(100%+8px)] w-[min(360px,calc(100vw-40px))] rounded-[var(--radius-md)] border border-line bg-overlay shadow-xl overflow-hidden"
             style={{ zIndex: Z.POPUP + 1 }}>
             <div className="grid gap-0.5 px-3 py-2.5 border-b border-line-subtle">
               <div className="text-xs text-tertiary font-bold">{t('推荐终端')}</div>
@@ -122,7 +122,7 @@ export function AIComposerTerminalAssignmentDialog({
                   onClick={() => void handleAssignTerminalCandidate(recommendedTerminalCandidate.sessionId)}
                   disabled={terminalAssignmentSubmitting}
                   className={cn(
-                    'w-full grid gap-1 px-3 py-2.5 text-left rounded-lg border',
+                    'w-full grid gap-1 px-3 py-2.5 text-left rounded-[var(--radius-md)] border',
                     terminalAssignmentSubmitting ? 'cursor-wait' : 'cursor-pointer',
                     'border-accent-border bg-[rgba(var(--accent-rgb),0.10)] text-primary',
                   )}>

@@ -44,7 +44,11 @@ func (c *ConfigManager) SaveAIProviderRegistry(registry aitypes.AIProviderRegist
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return atomicfile.Write(c.aiProviderRegistryPath(), data, 0600)
+	if err := atomicfile.Write(c.aiProviderRegistryPath(), data, 0600); err != nil {
+		return err
+	}
+	c.bumpSyncDataVersion()
+	return nil
 }
 
 func (c *ConfigManager) GetAIGlobalSettings() aitypes.AIGlobalSettings {
@@ -64,7 +68,11 @@ func (c *ConfigManager) SaveAIGlobalSettings(settings aitypes.AIGlobalSettings) 
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return atomicfile.Write(c.aiGlobalSettingsPath(), data, 0600)
+	if err := atomicfile.Write(c.aiGlobalSettingsPath(), data, 0600); err != nil {
+		return err
+	}
+	c.bumpSyncDataVersion()
+	return nil
 }
 
 func (c *ConfigManager) GetAIProxyNodes() []aitypes.AIProxyNode {
@@ -79,5 +87,9 @@ func (c *ConfigManager) SaveAIProxyNodes(nodes []aitypes.AIProxyNode) error {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return atomicfile.Write(c.aiProxyNodesPath(), data, 0600)
+	if err := atomicfile.Write(c.aiProxyNodesPath(), data, 0600); err != nil {
+		return err
+	}
+	c.bumpSyncDataVersion()
+	return nil
 }

@@ -65,7 +65,7 @@ export default function QuickEditAdvancedTab({
               ...prev,
               modelTemperature: normalizeOptionalNumber(event.target.value),
             }))}
-            className="h-[34px] w-full rounded-[var(--radius-sm)] border border-line bg-sunken text-primary px-2.5 box-border outline-none"
+            className="h-control w-full rounded-[var(--radius-sm)] border border-line bg-sunken text-primary px-2.5 box-border outline-none"
           />
         ) : (
           <div className="text-xs leading-[1.25] text-tertiary">{t('关闭后不发送该参数')}</div>
@@ -96,7 +96,7 @@ export default function QuickEditAdvancedTab({
               ...prev,
               modelTopP: normalizeOptionalNumber(event.target.value),
             }))}
-            className="h-[34px] w-full rounded-[var(--radius-sm)] border border-line bg-sunken text-primary px-2.5 box-border outline-none"
+            className="h-control w-full rounded-[var(--radius-sm)] border border-line bg-sunken text-primary px-2.5 box-border outline-none"
           />
         ) : (
           <div className="text-xs leading-[1.25] text-tertiary">{t('关闭后不发送该参数')}</div>

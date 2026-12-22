@@ -1,6 +1,5 @@
 import { useState, useEffect, useCallback, useRef, useMemo, type RefObject } from 'react';
 import type { config } from '../../wailsjs/go/models.ts';
-import type { ProbeSnapshot } from '../components/ProbePanel.tsx';
 import type { TopbarSession } from '../components/AppTopbar.tsx';
 import { clearAIWorkspaceTabGroup } from '../utils/aiWorkspaceTabs.ts';
 import type { QuickCommandsHandle } from '../components/QuickCommands.tsx';
@@ -55,7 +54,6 @@ export default function useAppOrchestrator() {
   const { toasts, addToast, removeToast, handleToastAction } = useToasts();
   const looseAddToast = addToast as (message: string | Error, type?: string, duration?: number, actions?: unknown[]) => number;
   const looseT = t as (key: string, vars?: Record<string, unknown>) => string;
-  const [probeSnapshots, setProbeSnapshots] = useState<Record<string, ProbeSnapshot>>({});
   const [showQuickCommands, setShowQuickCommands] = useState(false);
   const quickCmdsRef = useRef<QuickCommandsHandle>(null);
   const showQuickCommandsRef = useRef(false);
@@ -317,7 +315,9 @@ export default function useAppOrchestrator() {
     onOpenBigScreen: handleOpenBigScreen,
   };
 
-  const sharedProps = { addToast: looseAddToast, removeToast, t: looseT };
+  const sharedProps = useMemo(() => (
+    { addToast: looseAddToast, removeToast, t: looseT }
+  ), [looseAddToast, removeToast, looseT]);
 
   const dialogsProps = {
     closePortForwardDialog, connectSerial: sessionState.connectSerial, loadServers: sessionState.loadServers, portForwardDialogSessionId, portForwardInitialMapping, portForwardInitialTab, probePanelPosition, setProbePanelPosition, setSettingsInitialTab, setShowCredentials, setShowSerialModal, setShowSettings, settingsInitialTab, showCredentials, showPortForwardDialog, showSerialModal, showSettings,
@@ -381,8 +381,6 @@ export default function useAppOrchestrator() {
       aiPanelWidth,
       showAIPanel,
       monitoringEnabled: sessionState.monitoringEnabled,
-      probeSnapshots,
-      setProbeSnapshots,
       setMonitoringEnabled: sessionState.setMonitoringEnabled,
       setAIPanelVisibility,
       setProbePanelCollapsedPersistent,

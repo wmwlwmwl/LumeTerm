@@ -684,6 +684,22 @@ func (a *App) RenameConnectionGroup(oldName, newName string) error {
 	return a.configManager.RenameConnectionGroup(oldName, newName)
 }
 
+// ReorderConnections 按给定 ID 顺序重排服务器列表（顺序即 connections.json 数组顺序）
+func (a *App) ReorderConnections(orderedIDs []string) error {
+	return a.configManager.ReorderConnections(orderedIDs)
+}
+
+// MigrateLegacyGroupOrder 旧分组顺序一次性迁移：先拉取判断云端是否更新，
+// 返回 "skipped"/"applied"/"pending" 表示放弃、已推送、待下次重试
+func (a *App) MigrateLegacyGroupOrder(orderedIDs []string) (string, error) {
+	return a.configManager.MigrateLegacyGroupOrder(orderedIDs)
+}
+
+// MoveConnectionToGroup 把服务器移动到目标分组并按给定 ID 顺序重排列表
+func (a *App) MoveConnectionToGroup(id string, group string, orderedIDs []string) error {
+	return a.configManager.MoveConnectionToGroup(id, group, orderedIDs)
+}
+
 // SetConnectionOS 仅更新服务器操作系统
 func (a *App) SetConnectionOS(id string, os string) error {
 	return a.configManager.SetConnectionOS(id, os)

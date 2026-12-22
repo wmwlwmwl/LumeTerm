@@ -219,6 +219,7 @@ export default function FileEditor(props: FileEditorProps) {
       hideClose
       closeOnOverlay={false}
       closeOnEscape={false}
+      ariaLabel={t('编辑器')}
       panelClassName="flex flex-col"
       bodyClassName="p-0 gap-0 flex-1 min-h-0"
       panelStyle={{

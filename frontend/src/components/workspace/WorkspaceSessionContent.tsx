@@ -35,6 +35,8 @@ export interface WorkspaceSessionContentProps {
   startDrag: (event: React.MouseEvent<HTMLElement> | MouseEvent, direction: PanelResizeDirection) => void;
   shouldIgnoreResizerClick: () => boolean;
   connectingServers: ConnectingServer[];
+  hideSensitive?: boolean;
+  onHideSensitiveToggle?: () => void;
   sessionAuthPrompts: Record<string, SessionAuthPrompt>;
   handleCancelConnection: (sessionId: string) => void;
   resolvePasswordPrompt: (sessionId: string, connId: string, result: { value: string; persist: boolean } | null) => Promise<void>;
@@ -80,6 +82,8 @@ export default function WorkspaceSessionContent({
   startDrag,
   shouldIgnoreResizerClick,
   connectingServers,
+  hideSensitive = false,
+  onHideSensitiveToggle,
   sessionAuthPrompts,
   handleCancelConnection,
   resolvePasswordPrompt,
@@ -391,6 +395,8 @@ export default function WorkspaceSessionContent({
         {sessionConnectingServer && s.status === 'connecting' && !sessionAuthPrompt && (
           <ConnectingCard
             connectingServer={sessionConnectingServer}
+            hideSensitive={hideSensitive}
+            onHideSensitiveToggle={onHideSensitiveToggle}
             t={t}
             onCancel={() => handleCancelConnection(s.id || '')}
           />

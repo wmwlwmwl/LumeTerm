@@ -142,7 +142,7 @@ export default function UploadQueueCard({ item, isAbortable, onAbortItem, onRemo
               )
             ) : null}
             {compressedPhaseChunks && compressedPhaseChunks.chunks.length > 0 ? (
-              <div className="rounded-lg border border-line-subtle bg-[color-mix(in_srgb,var(--surface-sunken)_72%,transparent)] p-2 flex flex-col gap-[7px]">
+              <div className="rounded-[var(--radius-md)] border border-line-subtle bg-[color-mix(in_srgb,var(--surface-sunken)_72%,transparent)] p-2 flex flex-col gap-[7px]">
                 <div className="flex justify-between gap-2.5 text-xs text-tertiary">
                   <span>{t('分块进度')}: {compressedPhaseChunks.chunksDone}/{compressedPhaseChunks.chunks.length}</span>
                   <span>{compressedPhaseChunks.chunksFailed > 0 ? `${compressedPhaseChunks.chunksFailed} ${t('失败')}` : `${fmtSize(compressedPhaseChunks.chunkSizeBytes || 0)} / ${t('块')}`}</span>
@@ -168,7 +168,7 @@ export default function UploadQueueCard({ item, isAbortable, onAbortItem, onRemo
             <span className="text-right">{progress.toFixed(0)}%</span>
           </div>
           {chunks.length > 0 ? (
-            <div className="rounded-lg border border-line-subtle bg-sunken p-2 flex flex-col gap-[7px]">
+            <div className="rounded-[var(--radius-md)] border border-line-subtle bg-sunken p-2 flex flex-col gap-[7px]">
               <div className="flex justify-between gap-2.5 text-xs text-tertiary">
                 <span>{t('分块进度')}: {chunksDone}/{chunks.length}</span>
                 <span>{chunksFailed > 0 ? `${chunksFailed} ${t('失败')}` : `${fmtSize(item.chunkSizeBytes || 0)} / ${t('块')}`}</span>

@@ -130,6 +130,30 @@ export function DialogContent({ current, active, onClose, onConfirm, onChoice }:
         return;
       }
 
+      // 全局确认框是独立 portal，自己拦住 Tab，避免焦点跑到遮罩后的界面
+      if (e.key === 'Tab') {
+        const dialog = dialogRef.current;
+        if (!dialog) return;
+        const focusables = Array.from(dialog.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        )).filter((el) => el.getClientRects().length > 0);
+        const activeEl = document.activeElement as HTMLElement | null;
+        if (focusables.length === 0) {
+          e.preventDefault();
+          return;
+        }
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (e.shiftKey && (activeEl === first || !dialog.contains(activeEl))) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && (activeEl === last || !dialog.contains(activeEl))) {
+          e.preventDefault();
+          first.focus();
+        }
+        return;
+      }
+
       if (current.type === 'confirm' && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey) {
         const key = e.key.toLowerCase();
         if (key === 'c' || key === 'y') {

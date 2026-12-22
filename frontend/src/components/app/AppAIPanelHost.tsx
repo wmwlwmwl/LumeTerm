@@ -1,5 +1,6 @@
-import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { memo, useCallback, useMemo } from 'react';
 import type React from 'react';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
 import AIPanel from '../AIPanel.tsx';
 import {
   buildAIWorkspaceTerminalPanelKey,
@@ -7,6 +8,8 @@ import {
   type SessionLike,
   type WorkspaceContentTab,
 } from '../../utils/sessionWorkspace.ts';
+
+type WorkspaceTerminal = { id: string; label?: string };
 
 export interface AppAIPanelHostProps {
   sessions: SessionLike[];
@@ -17,7 +20,7 @@ export interface AppAIPanelHostProps {
   isActiveSessionConnected: boolean;
   collapseDragIntent: unknown;
   probePanelPosition: 'left' | 'right';
-  getEffectiveTerminals: (s: SessionLike) => Array<{ id: string; label?: string }>;
+  getEffectiveTerminals: (s: SessionLike) => WorkspaceTerminal[];
   addToast: (message: string | Error, type?: string, duration?: number) => number;
   setActiveAIWorkspaceTabs: React.Dispatch<React.SetStateAction<Record<string, string>>>;
   sessionsRef: React.RefObject<SessionLike[]>;
@@ -28,7 +31,91 @@ export interface AppAIPanelHostProps {
   setContentTab: (tab: WorkspaceContentTab) => void;
 }
 
-export default function AppAIPanelHost({
+interface AIPanelItemProps {
+  session: SessionLike;
+  terminal: WorkspaceTerminal;
+  sessionTerminals: WorkspaceTerminal[];
+  isPanelActive: boolean;
+  side: 'left' | 'right';
+  addToast: (message: string | Error, type?: string, duration?: number) => number;
+  setActiveAIWorkspaceTabs: React.Dispatch<React.SetStateAction<Record<string, string>>>;
+  sessionsRef: React.RefObject<SessionLike[]>;
+  markWorkspaceRestoreNavigationOverride: () => void;
+  setAIPanelVisibility: (visible: boolean) => void;
+  setActiveSessionId: (id: string | null) => void;
+  setActiveTerminalId: (id: string | null) => void;
+  setContentTab: (tab: WorkspaceContentTab) => void;
+}
+
+const AIPanelItem = memo(function AIPanelItem({
+  session,
+  terminal,
+  sessionTerminals,
+  isPanelActive,
+  side,
+  addToast,
+  setActiveAIWorkspaceTabs,
+  sessionsRef,
+  markWorkspaceRestoreNavigationOverride,
+  setAIPanelVisibility,
+  setActiveSessionId,
+  setActiveTerminalId,
+  setContentTab,
+}: AIPanelItemProps) {
+  const sessionId = String(session.id || '');
+  const sessionLabel = String(session.serverName || session.name || session.label || session.host || session.id || '');
+  const terminalLabel = String(terminal.label || terminal.id || '');
+
+  const handleActiveTabChange = useCallback((tabId: string) => {
+    const panelKey = buildAIWorkspaceTerminalPanelKey(sessionId, terminal.id);
+    if (!panelKey) return;
+    setActiveAIWorkspaceTabs((prev) => (
+      prev[panelKey] === tabId ? prev : { ...prev, [panelKey]: tabId }
+    ));
+  }, [sessionId, terminal.id, setActiveAIWorkspaceTabs]);
+
+  const handleActivateWorkspaceTab = useCallback((targetTerminalId: string, tabId: string) => {
+    const binding = resolveAIWorkspaceTerminalBindingByTerminalId(sessionsRef.current, targetTerminalId);
+    if (!binding) return;
+    markWorkspaceRestoreNavigationOverride();
+    setAIPanelVisibility(true);
+    setActiveSessionId(binding.sessionId);
+    setActiveTerminalId(binding.terminalId);
+    setContentTab('terminal');
+    const targetPanelKey = buildAIWorkspaceTerminalPanelKey(binding.sessionId, binding.terminalId);
+    if (targetPanelKey) {
+      setActiveAIWorkspaceTabs((prev) => (
+        prev[targetPanelKey] === tabId ? prev : { ...prev, [targetPanelKey]: tabId }
+      ));
+    }
+  }, [
+    sessionsRef,
+    markWorkspaceRestoreNavigationOverride,
+    setAIPanelVisibility,
+    setActiveSessionId,
+    setActiveTerminalId,
+    setContentTab,
+    setActiveAIWorkspaceTabs,
+  ]);
+
+  return (
+    <AIPanel
+      width="100%"
+      side={side}
+      sessionId={sessionId}
+      terminalId={terminal.id}
+      sessionLabel={sessionLabel}
+      terminalLabel={terminalLabel}
+      isPanelVisible={isPanelActive}
+      sessionTerminals={sessionTerminals}
+      addToast={addToast}
+      onActiveTabChange={handleActiveTabChange}
+      onActivateWorkspaceTab={handleActivateWorkspaceTab}
+    />
+  );
+});
+
+function AppAIPanelHost({
   sessions,
   activeSessionId,
   activeTerminalId,
@@ -47,12 +134,12 @@ export default function AppAIPanelHost({
   setActiveTerminalId,
   setContentTab,
 }: AppAIPanelHostProps) {
-  const aiKeepAliveSessions = sessions.filter((s) => (
+  const aiKeepAliveSessions = useMemo(() => sessions.filter((s) => (
     s.status === 'connected'
     || s.status === 'connecting'
     || s.status === 'closed'
     || s.status === 'error'
-  ));
+  )), [sessions]);
 
   if (aiKeepAliveSessions.length === 0) return null;
 
@@ -76,64 +163,45 @@ export default function AppAIPanelHost({
           {probePanelPosition === 'left' ? <ChevronRight size={14} /> : <ChevronLeft size={14} />}
         </div>
       )}
-      {aiKeepAliveSessions.flatMap((s) => (
-        getEffectiveTerminals(s).map((t) => {
+      {aiKeepAliveSessions.flatMap((s) => {
+        const terminals = getEffectiveTerminals(s);
+        return terminals.map((terminal) => {
           const isPanelActive =
             showAIPanel
             && isActiveSessionConnected
             && activeSessionId === s.id
-            && activeTerminalId === t.id;
+            && activeTerminalId === terminal.id;
 
           return (
             <div
-              key={`ai-panel-${s.id}-${t.id}`}
+              key={`ai-panel-${s.id}-${terminal.id}`}
               style={{
                 position: 'absolute',
                 inset: 0,
                 display: isPanelActive ? 'flex' : 'none',
               }}
             >
-              <AIPanel
-                width="100%"
+              <AIPanelItem
+                session={s}
+                terminal={terminal}
+                sessionTerminals={terminals}
+                isPanelActive={isPanelActive}
                 side={probePanelPosition}
-                sessionId={String(s.id ?? '')}
-                terminalId={t.id}
-                sessionLabel={String(s.serverName || s.name || s.label || s.host || s.id || '')}
-                terminalLabel={String(t.label || t.id || '')}
-                isPanelVisible={isPanelActive}
-                sessionTerminals={getEffectiveTerminals(s)}
                 addToast={addToast}
-                onActiveTabChange={(tabId: string) => {
-                  const panelKey = buildAIWorkspaceTerminalPanelKey(s.id || '', t.id);
-                  if (!panelKey) return;
-                  setActiveAIWorkspaceTabs((prev) => (
-                    prev[panelKey] === tabId
-                      ? prev
-                      : { ...prev, [panelKey]: tabId }
-                  ));
-                }}
-                onActivateWorkspaceTab={(targetTerminalId: string, tabId: string) => {
-                  const binding = resolveAIWorkspaceTerminalBindingByTerminalId(sessionsRef.current, targetTerminalId);
-                  if (!binding) return;
-                  markWorkspaceRestoreNavigationOverride();
-                  setAIPanelVisibility(true);
-                  setActiveSessionId(binding.sessionId);
-                  setActiveTerminalId(binding.terminalId);
-                  setContentTab('terminal');
-                  const targetPanelKey = buildAIWorkspaceTerminalPanelKey(binding.sessionId, binding.terminalId);
-                  if (targetPanelKey) {
-                    setActiveAIWorkspaceTabs((prev) => (
-                      prev[targetPanelKey] === tabId
-                        ? prev
-                        : { ...prev, [targetPanelKey]: tabId }
-                    ));
-                  }
-                }}
+                setActiveAIWorkspaceTabs={setActiveAIWorkspaceTabs}
+                sessionsRef={sessionsRef}
+                markWorkspaceRestoreNavigationOverride={markWorkspaceRestoreNavigationOverride}
+                setAIPanelVisibility={setAIPanelVisibility}
+                setActiveSessionId={setActiveSessionId}
+                setActiveTerminalId={setActiveTerminalId}
+                setContentTab={setContentTab}
               />
             </div>
           );
-        })
-      ))}
+        });
+      })}
     </div>
   );
 }
+
+export default memo(AppAIPanelHost);

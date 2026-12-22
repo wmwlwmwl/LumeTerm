@@ -273,7 +273,7 @@ export function AIComposerInputZone({
             {normalizedImages.map((image, index) => (
               <div
                 key={`composer-image-${index}`}
-                className="relative w-[72px] h-[72px] rounded-lg overflow-hidden border border-line bg-canvas">
+                className="relative w-[72px] h-[72px] rounded-[var(--radius-md)] overflow-hidden border border-line bg-canvas">
                 <img
                   src={image}
                   alt=""

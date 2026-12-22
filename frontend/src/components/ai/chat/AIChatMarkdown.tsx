@@ -241,7 +241,7 @@ function MarkdownCodeBlock({ children }: { children?: ReactNode }) {
 
   return (
     <div className="group/code relative mb-3">
-      <pre className="overflow-x-auto whitespace-pre-wrap rounded-lg border border-line bg-canvas p-3 text-primary [word-break:break-word]">
+      <pre className="overflow-x-auto whitespace-pre-wrap rounded-[var(--radius-md)] border border-line bg-canvas p-3 text-primary [word-break:break-word]">
         <PreContext.Provider value={true}>{children}</PreContext.Provider>
       </pre>
       <div

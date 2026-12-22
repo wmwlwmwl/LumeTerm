@@ -1,18 +1,25 @@
-import { Monitor, Radio, Loader2 } from 'lucide-react';
+import { Eye, EyeOff, Monitor, Radio, Loader2 } from 'lucide-react';
+import Tiptop from './Tiptop.tsx';
 import { Z } from '../constants/zIndex';
 import type { ConnectingServer } from '../hooks/useSessionConnections.ts';
 
 interface ConnectingCardProps {
   connectingServer: ConnectingServer | null;
+  hideSensitive?: boolean;
+  onHideSensitiveToggle?: () => void;
   t: (key: string, vars?: Record<string, unknown>) => string;
   onCancel: () => void;
 }
 
-export default function ConnectingCard({ connectingServer, t, onCancel }: ConnectingCardProps) {
+// 与首页服务器列表的隐藏规则保持一致：仅保留 @ . : / 空格 - 等分隔符
+const maskSensitive = (text: string) => String(text || '').replace(/[^@.:/\s-]/g, '*');
+
+export default function ConnectingCard({ connectingServer, hideSensitive = false, onHideSensitiveToggle, t, onCancel }: ConnectingCardProps) {
   if (!connectingServer) return null;
   const server = connectingServer.server;
   const host = server.host;
   const port = server.port || 22;
+  const displayHost = hideSensitive ? maskSensitive(host) : host;
   const isPostAuthSlow = connectingServer.status === 'post-auth-slow';
   const message = connectingServer.message || t('正在建立 SSH 连接，请稍候...');
 
@@ -29,13 +36,29 @@ export default function ConnectingCard({ connectingServer, t, onCancel }: Connec
           </div>
           <div className="flex-1 min-w-0">
             <div className="text-lg font-bold text-primary mb-[3px]">
-              {server.name || server.host}
+              {server.name || displayHost}
             </div>
             <div className="text-sm text-success font-mono">
-              {t('SSH')} {host}:{port || 22}
+              {t('SSH')} {hideSensitive ? displayHost : `${host}:${port}`}
             </div>
           </div>
           <div className="flex gap-2 shrink-0">
+            {onHideSensitiveToggle && (
+              <Tiptop text={hideSensitive ? t('显示敏感信息') : t('隐藏敏感信息')} placement="bottom">
+                <button
+                  className={`w-control h-8 flex items-center justify-center rounded-[var(--radius-sm)] cursor-pointer border transition-colors duration-[80ms] ${
+                    hideSensitive
+                      ? 'bg-warning-dim border-[rgba(var(--warning-rgb),0.35)] text-warning hover:bg-warning-dim'
+                      : 'bg-sunken hover:bg-hover border-line text-secondary'
+                  }`}
+                  onClick={onHideSensitiveToggle}
+                  aria-label={hideSensitive ? t('显示敏感信息') : t('隐藏敏感信息')}
+                  aria-pressed={hideSensitive}
+                >
+                  {hideSensitive ? <Eye size={15} /> : <EyeOff size={15} />}
+                </button>
+              </Tiptop>
+            )}
             <button
               className="px-3.5 py-[5px] text-sm rounded-[var(--radius-sm)] cursor-pointer bg-sunken hover:bg-hover border border-line text-secondary transition-colors duration-[80ms]"
               onClick={onCancel}

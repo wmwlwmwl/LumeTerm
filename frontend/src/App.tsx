@@ -1,12 +1,13 @@
-import { useCallback, useEffect } from 'react';
+import { lazy, Suspense, useCallback, useEffect } from 'react';
 import { initializeGlobalAppearance } from './utils/globalAppearance.ts';
 import AppTopbar from './components/AppTopbar.tsx';
 import AppOverlays from './components/AppOverlays.tsx';
 import AppMCPFloatingOverlay from './components/app/AppMCPFloatingOverlay.tsx';
 import AppWorkspaceView from './components/app/AppWorkspaceView.tsx';
 import WindowResizeBorders from './components/app/WindowResizeBorders.tsx';
-import BigScreenPage from './components/bigscreen/BigScreenPage.tsx';
 import useAppOrchestrator from './hooks/useAppOrchestrator.ts';
+
+const BigScreenPage = lazy(() => import('./components/bigscreen/BigScreenPage.tsx'));
 
 export default function App() {
   useEffect(() => initializeGlobalAppearance(), []);
@@ -25,13 +26,17 @@ export default function App() {
       <AppWorkspaceView orchestrator={orchestrator} />
       <AppOverlays {...orchestrator.overlaysProps} />
       <AppMCPFloatingOverlay {...orchestrator.mcpProps} />
-      <BigScreenPage
-        visible={orchestrator.bigScreen.visible}
-        servers={orchestrator.servers}
-        sessions={orchestrator.sessionState.connectedSessions}
-        onClose={orchestrator.bigScreen.close}
-        onGoHome={handleBigScreenGoHome}
-      />
+      {orchestrator.bigScreen.visible && (
+        <Suspense fallback={null}>
+          <BigScreenPage
+            visible
+            servers={orchestrator.servers}
+            sessions={orchestrator.sessionState.connectedSessions}
+            onClose={orchestrator.bigScreen.close}
+            onGoHome={handleBigScreenGoHome}
+          />
+        </Suspense>
+      )}
       <WindowResizeBorders />
     </div>
   );
