@@ -7,9 +7,7 @@
     "scripts/**/*.mjs"
   ],
   "project": ["src/**/*.{ts,tsx,css}", "tests/**/*.ts", "scripts/**/*.mjs"],
-  "ignoreIssues": {
-    "src/components/settings/runtimeEnvironmentBridge.ts": ["exports"]
-  },
+  "ignoreIssues": {},
   "ignoreExportsUsedInFile": true,
   "rules": {
     "types": "off"

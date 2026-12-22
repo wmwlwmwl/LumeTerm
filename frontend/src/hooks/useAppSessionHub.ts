@@ -76,8 +76,6 @@ export interface UseAppSessionHubOptions {
   removeChangeReviewsByRequestId: (id: string) => void;
   clearAIWorkspaceTabGroupAndReviews: (terminalId: string) => void;
   recordRecentConnection: (id: string) => void;
-  setSettingsInitialTab: (t: string) => void;
-  setShowSettings: (s: boolean) => void;
   showQuickCommandsRef: RefObject<boolean>;
   bottomSplitHeight: number;
   bottomSplitHeightRef: RefObject<number>;
@@ -108,8 +106,6 @@ export default function useAppSessionHub({
   removeChangeReviewsByRequestId,
   clearAIWorkspaceTabGroupAndReviews,
   recordRecentConnection,
-  setSettingsInitialTab,
-  setShowSettings,
   showQuickCommandsRef,
   bottomSplitHeight,
   bottomSplitHeightRef,
@@ -494,8 +490,6 @@ export default function useAppSessionHub({
     setSessionAuthPrompts,
     setSessionFileManagerWorkspace,
     setSessions,
-    setSettingsInitialTab,
-    setShowSettings,
     setSshChannelUsage,
     setSyncFailed: setSyncFailed as React.Dispatch<React.SetStateAction<unknown>>,
     setTabContextMenu: setTabContextMenu as (menu: unknown) => void,

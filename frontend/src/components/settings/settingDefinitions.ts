@@ -345,14 +345,6 @@ const settingsTreeSource = rootNode(
       ]),
     ], { targetId: 'fileManager.ask-download-every-time' }),
   ]),
-  tabNode('runtimeEnvironment', '运行环境', 'Database', [
-    sectionNode('runtimeEnvironment', 'environment', '环境依赖', [
-      panelNode('runtimeEnvironment.panel.environment', [
-        fieldNode('runtimeEnvironment.uv', 'uv', '环境依赖', '管理应用运行所需的二进制工具与运行时依赖', { control: 'status' }),
-        fieldNode('runtimeEnvironment.uv-binary', 'uvBinary', 'uv 可执行文件', '', { control: 'readonly' }),
-      ]),
-    ], { targetId: 'runtimeEnvironment.uv' }),
-  ]),
   tabNode('appearance', '外观', 'Palette', [
     sectionNode('appearance', 'terminal', '终端显示', [
       panelNode('appearance.panel.terminal', [
@@ -535,7 +527,7 @@ function buildSearchDefinitions(root: SettingsTreeNode): readonly SettingsSearch
   return Object.freeze(results);
 }
 
-export type SettingsTabId = 'general' | 'network' | 'fileManager' | 'runtimeEnvironment' | 'appearance' | 'shortcuts' | 'sync' | 'app';
+export type SettingsTabId = 'general' | 'network' | 'fileManager' | 'appearance' | 'shortcuts' | 'sync' | 'app';
 
 const SETTINGS_TREE: SettingsTreeNode = normalizeSettingsTree(settingsTreeSource);
 export const settings: Record<SettingsTabId, SettingsTabRegistry> = buildSettingsRegistry(SETTINGS_TREE);

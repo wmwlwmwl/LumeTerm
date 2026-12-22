@@ -37,8 +37,6 @@ import (
 	"lumeterm/internal/updatedownload"
 	"lumeterm/internal/wsbuffer"
 	"lumeterm/internal/wslocal"
-	runtimeenv "lumeterm/module/runtimeenv"
-	runtimeinstaller "lumeterm/module/runtimeinstaller"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
@@ -2107,36 +2105,6 @@ func (a *App) ResetTasksDir() error {
 	}
 	// 迁移成功后清除自定义路径，使其回到默认
 	return a.configManager.SetTasksDir("")
-}
-
-func (a *App) GetRuntimeEnvironmentSettings() runtimeenv.Settings {
-	if a == nil || a.configManager == nil {
-		return runtimeenv.DefaultSettings()
-	}
-	return a.configManager.GetRuntimeEnvironmentSettings()
-}
-
-func (a *App) SaveRuntimeEnvironmentSettings(jsonStr string) error {
-	if a == nil || a.configManager == nil {
-		return nil
-	}
-	settings := runtimeenv.DefaultSettings()
-	if strings.TrimSpace(jsonStr) != "" {
-		if err := json.Unmarshal([]byte(jsonStr), &settings); err != nil {
-			return err
-		}
-	}
-	return a.configManager.SaveRuntimeEnvironmentSettings(settings)
-}
-
-func (a *App) GetRuntimeEnvironmentStatus() runtimeenv.Status {
-	settings := a.GetRuntimeEnvironmentSettings()
-	return runtimeenv.DetectStatus(getProgramDirectory(), settings)
-}
-
-func (a *App) InstallRuntimeEnvironment(language string) (runtimeenv.Status, error) {
-	settings := a.GetRuntimeEnvironmentSettings()
-	return runtimeinstaller.InstallRuntimeEnvironment(getProgramDirectory(), settings, language)
 }
 
 func (a *App) GetLiveWorkspaceState() string {

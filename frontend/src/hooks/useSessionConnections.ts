@@ -125,8 +125,6 @@ export interface UseSessionConnectionsDeps {
   setSessionAuthPrompts: React.Dispatch<React.SetStateAction<Record<string, SessionAuthPrompt>>>;
   setSessionFileManagerWorkspace: (terminalId: string, state: FileManagerWorkspaceState) => FileManagerWorkspaceState;
   setSessions: React.Dispatch<React.SetStateAction<SessionLike[]>>;
-  setSettingsInitialTab: (tab: string) => void;
-  setShowSettings: (show: boolean) => void;
   setSshChannelUsage: React.Dispatch<React.SetStateAction<Record<string, SshChannelUsage>>>;
   setSyncFailed: React.Dispatch<React.SetStateAction<unknown>>;
   setTabContextMenu: (menu: unknown) => void;
@@ -287,7 +285,7 @@ export default function useSessionConnections(deps: UseSessionConnectionsDeps): 
     setConnectingServers, setContentTab, setCreatingTerminalSessionId, setCredentials,
     setMonitoringEnabled, setMountedSessions, setRestoringWorkspaceSessionIds, setServers,
     setServersLoaded, setSessionAuthPrompts, setSessionFileManagerWorkspace, setSessions,
-    setSettingsInitialTab, setShowSettings, setSshChannelUsage, setSyncFailed, setTabContextMenu,
+    setSshChannelUsage, setSyncFailed, setTabContextMenu,
     setTerminalPaneLayouts, setTerminalSubTabOverflow, setTerminalTabContextMenu,
     setWorkspaceRestoreReady, sortTerminalPaneCells, syncFailed, syncWithRecoveryPassword, t,
     terminalPaneLayoutsRef, terminalSubTabScrollBySessionRef, terminalSubTabScrollRef,
@@ -1435,26 +1433,6 @@ export default function useSessionConnections(deps: UseSessionConnectionsDeps): 
     const unbind = EventsOn('close-request', handleCloseWindow);
     return () => { if (unbind) unbind(); };
   }, [handleCloseWindow]);
-
-  useEffect(() => {
-    const handleOpenRuntimeEnvironmentSettings = (event: Event) => {
-      const detail = (event as CustomEvent<{ tab?: unknown; toast?: unknown; duration?: unknown; type?: unknown }>).detail || {};
-      const nextTab = typeof detail.tab === 'string' && detail.tab.trim()
-        ? detail.tab.trim()
-        : 'runtimeEnvironment';
-      setSettingsInitialTab(nextTab);
-      setShowSettings(true);
-      const toastMessage = typeof detail.toast === 'string' ? detail.toast.trim() : '';
-      if (toastMessage) {
-        const toastDuration = Number.isFinite(Number(detail.duration)) ? Number(detail.duration) : 6000;
-        const toastType = typeof detail.type === 'string' && detail.type.trim() ? detail.type.trim() : 'warning';
-        addToast(toastMessage, toastType, toastDuration);
-      }
-    };
-
-    window.addEventListener('open-runtime-environment-settings', handleOpenRuntimeEnvironmentSettings);
-    return () => window.removeEventListener('open-runtime-environment-settings', handleOpenRuntimeEnvironmentSettings);
-  }, [addToast]);
 
   // ── 监听云端同步失败事件 ──────────────────────────────────
   useEffect(() => {

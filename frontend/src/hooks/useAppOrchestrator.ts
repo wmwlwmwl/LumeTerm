@@ -133,8 +133,6 @@ export default function useAppOrchestrator() {
       removeChangeReviewsBySessionId(tId);
     },
     recordRecentConnection,
-    setSettingsInitialTab,
-    setShowSettings,
     showQuickCommandsRef,
     bottomSplitHeight,
     bottomSplitHeightRef,

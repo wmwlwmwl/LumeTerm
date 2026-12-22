@@ -10,7 +10,6 @@ import GeneralTab from './settings/GeneralTab';
 import NetworkTab from './settings/NetworkTab';
 import AppearanceTabPane from './settings/appearance/AppearanceTabPane';
 import FileManagerTabPane from './settings/fileManager/FileManagerTabPane';
-import RuntimeEnvironmentTab from './settings/RuntimeEnvironmentTab';
 import ShortcutsTab from './settings/ShortcutsTab';
 import SyncTabPane from './settings/sync/SyncTabPane';
 import SettingsSidebar from './settings/SettingsSidebar';
@@ -331,9 +330,6 @@ export default function SettingsModal({
               activeTab={activeTab}
               addToast={addToast}
             />
-            {activeTab === 'runtimeEnvironment' && (
-              <RuntimeEnvironmentTab />
-            )}
             <AppearanceTabPane
               activeTab={activeTab}
               addToast={addToast}
