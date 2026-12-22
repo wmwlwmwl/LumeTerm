@@ -129,7 +129,9 @@ export default function useAppServerOperations({
     }
     if (groups.has('')) orderedIDs.push(...(groups.get('') || []));
 
-    AppGo.ReorderConnections(orderedIDs)
+    // 迁移只调整本机顺序，不改 LastModified、不触发同步，
+    // 避免本地旧偏好冒充最新覆盖其它设备已排好的顺序
+    AppGo.MigrateLegacyGroupOrder(orderedIDs)
       .then(() => {
         try { localStorage.removeItem('serverGroupOrder'); } catch { /* ignore */ }
         loadServers();

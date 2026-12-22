@@ -1100,16 +1100,12 @@ func (c *ConfigManager) RenameConnectionGroup(oldName, newName string) error {
 	return nil
 }
 
-// ReorderConnections 按 orderedIDs 给出的顺序重排连接列表并写盘。
-// 顺序即数据文件顺序：重排时不新增排序字段，只调整数组位置并 bump LastModified，
-// 让同步把新顺序传播到其它设备（connsEqual 会感知 LastModified 变化）。
-func (c *ConfigManager) ReorderConnections(orderedIDs []string) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
+// reorderConnectionsLocked 按 orderedIDs 重排连接。bumpLastModified 为 true 表示用户主动重排，
+// 需要让同步感知新顺序；false 用于旧偏好迁移，避免本地旧顺序冒充最新时间戳。
+func (c *ConfigManager) reorderConnectionsLocked(orderedIDs []string, bumpLastModified bool) ([]Connection, error) {
 	conns := c.getConnectionsLocked()
 	if len(orderedIDs) != len(conns) {
-		return fmt.Errorf("重排服务器数量不一致：期望 %d，实际 %d", len(conns), len(orderedIDs))
+		return nil, fmt.Errorf("重排服务器数量不一致：期望 %d，实际 %d", len(conns), len(orderedIDs))
 	}
 
 	byID := make(map[string]Connection, len(conns))
@@ -1122,23 +1118,55 @@ func (c *ConfigManager) ReorderConnections(orderedIDs []string) error {
 	now := time.Now().UnixMilli()
 	for _, id := range orderedIDs {
 		if seen[id] {
-			return fmt.Errorf("重排服务器 ID 重复：%s", id)
+			return nil, fmt.Errorf("重排服务器 ID 重复：%s", id)
 		}
 		seen[id] = true
 		conn, ok := byID[id]
 		if !ok {
-			return fmt.Errorf("重排服务器 ID 不存在：%s", id)
+			return nil, fmt.Errorf("重排服务器 ID 不存在：%s", id)
 		}
-		conn.LastModified = now
+		if bumpLastModified {
+			conn.LastModified = now
+		}
 		reordered = append(reordered, conn)
 	}
+	return reordered, nil
+}
 
+// ReorderConnections 按 orderedIDs 给出的顺序重排连接列表并写盘。
+// 顺序即数据文件顺序：重排时不新增排序字段，只调整数组位置并 bump LastModified，
+// 让同步把新顺序传播到其它设备（connsEqual 会感知 LastModified 变化）。
+func (c *ConfigManager) ReorderConnections(orderedIDs []string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	reordered, err := c.reorderConnectionsLocked(orderedIDs, true)
+	if err != nil {
+		return err
+	}
 	if err := c.saveConnectionsFile(reordered); err != nil {
 		return err
 	}
 	c.bumpSnapshotTime()
 	c.connCacheDirty = true
 	go c.AutoSync()
+	return nil
+}
+
+// MigrateLegacyGroupOrder 旧分组顺序一次性迁移：只调整本机列表顺序，不改 LastModified、
+// 不触发同步，避免本地旧偏好冒充最新覆盖其它设备已排好的顺序；能否传播交给后续同步判断。
+func (c *ConfigManager) MigrateLegacyGroupOrder(orderedIDs []string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	reordered, err := c.reorderConnectionsLocked(orderedIDs, false)
+	if err != nil {
+		return err
+	}
+	if err := c.saveConnectionsFile(reordered); err != nil {
+		return err
+	}
+	c.connCacheDirty = true
 	return nil
 }
 

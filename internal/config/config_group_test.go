@@ -301,3 +301,32 @@ func TestMergeWithDeletionPropagation_OrderFollowsNewerSide(t *testing.T) {
 		}
 	}
 }
+
+func TestMigrateLegacyGroupOrder_KeepsLastModified(t *testing.T) {
+	cm := testConfigManagerForGroup(t)
+	cm.mu.Lock()
+	if err := cm.saveConnectionsFile([]Connection{
+		{ID: "1", Host: "a", Port: 22, Username: "u", LastModified: 100},
+		{ID: "2", Host: "b", Port: 22, Username: "u", LastModified: 200},
+	}); err != nil {
+		cm.mu.Unlock()
+		t.Fatal(err)
+	}
+	cm.connCacheDirty = true
+	cm.mu.Unlock()
+
+	if err := cm.MigrateLegacyGroupOrder([]string{"2", "1"}); err != nil {
+		t.Fatal(err)
+	}
+	got := cm.GetConnections()
+	if len(got) != 2 || got[0].ID != "2" || got[1].ID != "1" {
+		t.Fatalf("order = %+v", got)
+	}
+	// 迁移不得 bump LastModified，否则本地旧偏好会冒充最新覆盖其它设备顺序
+	if got[0].LastModified != 200 || got[1].LastModified != 100 {
+		t.Fatalf("LastModified changed by migration: %+v", got)
+	}
+	if err := cm.MigrateLegacyGroupOrder([]string{"1"}); err == nil {
+		t.Fatal("expected error for count mismatch")
+	}
+}

@@ -689,6 +689,11 @@ func (a *App) ReorderConnections(orderedIDs []string) error {
 	return a.configManager.ReorderConnections(orderedIDs)
 }
 
+// MigrateLegacyGroupOrder 旧分组顺序一次性迁移：只调整本机顺序，不改 LastModified、不触发同步
+func (a *App) MigrateLegacyGroupOrder(orderedIDs []string) error {
+	return a.configManager.MigrateLegacyGroupOrder(orderedIDs)
+}
+
 // MoveConnectionToGroup 把服务器移动到目标分组并按给定 ID 顺序重排列表
 func (a *App) MoveConnectionToGroup(id string, group string, orderedIDs []string) error {
 	return a.configManager.MoveConnectionToGroup(id, group, orderedIDs)
