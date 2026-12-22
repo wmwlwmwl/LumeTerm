@@ -15,7 +15,7 @@ const RULES = {
   numericFontSize: { re: /fontSize:\s*(\d+(?:\.\d+)?)\b/g, hint: '数字字号，改用语义字号工具类', exts: ['.tsx'] },
   magicZIndex: { re: /zIndex:\s*(\d{3,})\b/g, hint: 'zIndex 魔数，改用统一常量', exts: ['.tsx'] },
   roundedLg: { re: /rounded-lg/g, hint: '硬编码 16px 圆角，改用语义圆角工具类', exts: ['.tsx', '.ts'] },
-  magicSize34: { re: /(?:h|w)-\[34px\]/g, hint: '34px 尺寸魔数，改用 8.5 档工具类', exts: ['.tsx', '.ts'] },
+  magicSize34: { re: /(?:h|w)-\[34px\]/g, hint: '34px 尺寸魔数，改用控件尺寸令牌（h-control / w-control）', exts: ['.tsx', '.ts'] },
   radius10: { re: /border-radius:\s*10px/g, hint: '硬编码 10px 圆角，改用语义圆角变量', exts: ['.css'] },
 };
 

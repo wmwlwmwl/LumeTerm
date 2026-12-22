@@ -159,7 +159,7 @@ export default function SearchableGroupedSelect({
               value={search}
               onChange={(event) => setSearch(event.target.value)}
               placeholder={searchPlaceholder}
-              className="w-full h-8.5 pt-0 pb-0 pl-8 pr-2.5 rounded-[var(--radius-sm)] border border-line bg-sunken text-primary box-border outline-none"
+              className="w-full h-control pt-0 pb-0 pl-8 pr-2.5 rounded-[var(--radius-sm)] border border-line bg-sunken text-primary box-border outline-none"
             />
           </div>
 

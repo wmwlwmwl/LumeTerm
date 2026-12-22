@@ -158,7 +158,7 @@ export default function AIProviderQuickEditOverlay({
             <button
               type="button"
               onClick={handleSave}
-              className="h-8.5 inline-flex items-center justify-center gap-2 px-3 rounded-[var(--radius-sm)] border border-accent-border bg-[rgba(var(--accent-rgb),0.14)] text-accent text-sm font-bold transition-colors duration-[120ms] hover:bg-[rgba(var(--accent-rgb),0.22)]">
+              className="h-control inline-flex items-center justify-center gap-2 px-3 rounded-[var(--radius-sm)] border border-accent-border bg-[rgba(var(--accent-rgb),0.14)] text-accent text-sm font-bold transition-colors duration-[120ms] hover:bg-[rgba(var(--accent-rgb),0.22)]">
               <Save size={14} />
               {t('保存')}
             </button>
@@ -173,7 +173,7 @@ export default function AIProviderQuickEditOverlay({
                 key={tab}
                 type="button"
                 onClick={() => setActiveTab(tab)}
-                className={`h-8.5 border-solid border-x-0 border-t-0 border-b-2 text-sm transition-colors duration-[120ms] ${active ? 'border-b-accent bg-[rgba(var(--accent-rgb),0.10)] text-primary font-bold' : 'border-b-transparent bg-transparent text-secondary font-medium'}`}>
+                className={`h-control border-solid border-x-0 border-t-0 border-b-2 text-sm transition-colors duration-[120ms] ${active ? 'border-b-accent bg-[rgba(var(--accent-rgb),0.10)] text-primary font-bold' : 'border-b-transparent bg-transparent text-secondary font-medium'}`}>
                 {tab === 'basic' ? t('基本') : t('高级选项')}
               </button>
             );

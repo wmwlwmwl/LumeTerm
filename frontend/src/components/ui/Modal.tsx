@@ -11,6 +11,15 @@ export type ModalSize = 'sm' | 'md' | 'lg' | 'xl';
 // 弹窗可以叠加（例如表单上再开目录选择器），Esc 与 Tab 焦点陷阱只应作用于最上层那个。
 const modalStack: symbol[] = [];
 
+/** 把当前弹窗层压入栈顶，返回移除函数。独立 portal 的弹窗（如 GlobalDialog）也要入栈。 */
+export function pushModalLayer(id: symbol): () => void {
+  modalStack.push(id);
+  return () => {
+    const index = modalStack.lastIndexOf(id);
+    if (index >= 0) modalStack.splice(index, 1);
+  };
+}
+
 const FOCUSABLE_SELECTOR = [
   'a[href]',
   'button:not([disabled])',
@@ -73,11 +82,7 @@ export function Modal({
   // 入栈顺序即打开顺序，Esc 只关闭栈顶弹窗。
   useEffect(() => {
     if (!open) return undefined;
-    modalStack.push(modalId);
-    return () => {
-      const index = modalStack.lastIndexOf(modalId);
-      if (index >= 0) modalStack.splice(index, 1);
-    };
+    return pushModalLayer(modalId);
   }, [open, modalId]);
 
   useEffect(() => {
@@ -96,16 +101,21 @@ export function Modal({
   useEffect(() => {
     if (!open) return undefined;
     const previouslyFocused = document.activeElement as HTMLElement | null;
+    // 内容自身已用 autoFocus 把焦点放进来时保留该焦点，不要抢到首个控件
+    const focusAlreadyInside = Boolean(previouslyFocused && panelRef.current?.contains(previouslyFocused));
     const frame = requestAnimationFrame(() => {
       const panel = panelRef.current;
       if (!panel) return;
+      if (panel.contains(document.activeElement)) return;
       const first = Array.from(panel.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR))
         .find((element) => element.getClientRects().length > 0);
       (first ?? panel).focus({ preventScroll: true });
     });
     return () => {
       cancelAnimationFrame(frame);
-      if (previouslyFocused?.isConnected) previouslyFocused.focus({ preventScroll: true });
+      if (!focusAlreadyInside && previouslyFocused?.isConnected) {
+        previouslyFocused.focus({ preventScroll: true });
+      }
     };
   }, [open]);
 

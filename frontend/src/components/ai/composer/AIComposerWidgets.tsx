@@ -35,7 +35,7 @@ export function ActionButton({
         onContextMenu={onContextMenu}
         disabled={disabled}
         variant={primary ? 'primary' : 'secondary'}
-        className={cn('shrink-0', compact ? 'w-7 h-7 rounded-[var(--radius-sm)]' : 'w-8.5 h-8.5 rounded-[var(--radius-sm)]')}
+        className={cn('shrink-0', compact ? 'w-control-sm h-control-sm rounded-[var(--radius-sm)]' : 'w-control h-control rounded-[var(--radius-sm)]')}
       >
         {children}
       </Button>

@@ -1,7 +1,28 @@
-import { memo, useCallback, useMemo, useState, type Dispatch, type SetStateAction } from 'react';
+import { memo, useCallback, useMemo, useSyncExternalStore, type Dispatch, type SetStateAction } from 'react';
 import ProbePanel, { type ProbeSnapshot } from '../ProbePanel.tsx';
 import { isUnsupportedMonitorSession, resolveSessionLiveTerminalId, type SessionLike, type WorkspaceContentTab } from '../../utils/sessionWorkspace.ts';
 import type { SshChannelUsage } from '../../hooks/useSessionConnections.ts';
+
+// 快照存于模块级：监控面板换边会卸载宿主组件，放组件 state 会丢历史；
+// 放在这里既不随宿主卸载丢失，又只驱动订阅本组件的重渲染，不触发整个工作区。
+let probeSnapshots: Record<string, ProbeSnapshot> = {};
+const probeSnapshotListeners = new Set<() => void>();
+
+function subscribeProbeSnapshots(listener: () => void) {
+  probeSnapshotListeners.add(listener);
+  return () => {
+    probeSnapshotListeners.delete(listener);
+  };
+}
+
+function getProbeSnapshots() {
+  return probeSnapshots;
+}
+
+function setProbeSnapshot(sessionId: string, snapshot: ProbeSnapshot) {
+  probeSnapshots = { ...probeSnapshots, [sessionId]: snapshot };
+  probeSnapshotListeners.forEach((listener) => listener());
+}
 
 export interface AppProbePanelHostProps {
   sessions: SessionLike[];
@@ -20,7 +41,6 @@ interface ProbePanelItemProps {
   enabled: boolean;
   snapshot?: ProbeSnapshot;
   channelUsage?: SshChannelUsage;
-  setProbeSnapshots: Dispatch<SetStateAction<Record<string, ProbeSnapshot>>>;
   setMonitoringEnabled: Dispatch<SetStateAction<Record<string, boolean>>>;
   setContentTab: Dispatch<SetStateAction<WorkspaceContentTab>>;
   openPortForwardDialog: (sessionId: string, initialMapping?: unknown, initialTab?: string) => void;
@@ -32,7 +52,6 @@ const ProbePanelItem = memo(function ProbePanelItem({
   enabled,
   snapshot,
   channelUsage,
-  setProbeSnapshots,
   setMonitoringEnabled,
   setContentTab,
   openPortForwardDialog,
@@ -41,8 +60,8 @@ const ProbePanelItem = memo(function ProbePanelItem({
   const liveTerminalId = resolveSessionLiveTerminalId(session) || sessionId;
 
   const handleSnapshot = useCallback((next: ProbeSnapshot) => {
-    setProbeSnapshots((prev) => ({ ...prev, [sessionId]: next }));
-  }, [sessionId, setProbeSnapshots]);
+    setProbeSnapshot(sessionId, next);
+  }, [sessionId]);
   const handleEnable = useCallback(() => {
     setMonitoringEnabled((prev) => ({ ...prev, [sessionId]: true }));
   }, [sessionId, setMonitoringEnabled]);
@@ -82,7 +101,7 @@ function AppProbePanelHost({
   openPortForwardDialog,
 }: AppProbePanelHostProps) {
   // 快照高频更新只驱动探针面板自身，不再触发整个工作区重渲染。
-  const [probeSnapshots, setProbeSnapshots] = useState<Record<string, ProbeSnapshot>>({});
+  const probeSnapshots = useSyncExternalStore(subscribeProbeSnapshots, getProbeSnapshots);
 
   const probeSessions = useMemo(() => sessions.filter((s) => !s.isSerial && !isUnsupportedMonitorSession(s) && (
     s.status === 'connected' || (s.status === 'closed' && monitoringEnabled[s.id || ''])
@@ -117,7 +136,6 @@ function AppProbePanelHost({
               enabled={!!monitoringEnabled[s.id || '']}
               snapshot={probeSnapshots[s.id || '']}
               channelUsage={sshChannelUsage[s.id || '']}
-              setProbeSnapshots={setProbeSnapshots}
               setMonitoringEnabled={setMonitoringEnabled}
               setContentTab={setContentTab}
               openPortForwardDialog={openPortForwardDialog}

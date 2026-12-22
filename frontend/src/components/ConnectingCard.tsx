@@ -46,7 +46,7 @@ export default function ConnectingCard({ connectingServer, hideSensitive = false
             {onHideSensitiveToggle && (
               <Tiptop text={hideSensitive ? t('显示敏感信息') : t('隐藏敏感信息')} placement="bottom">
                 <button
-                  className={`w-8.5 h-8 flex items-center justify-center rounded-[var(--radius-sm)] cursor-pointer border transition-colors duration-[80ms] ${
+                  className={`w-control h-8 flex items-center justify-center rounded-[var(--radius-sm)] cursor-pointer border transition-colors duration-[80ms] ${
                     hideSensitive
                       ? 'bg-warning-dim border-[rgba(var(--warning-rgb),0.35)] text-warning hover:bg-warning-dim'
                       : 'bg-sunken hover:bg-hover border-line text-secondary'

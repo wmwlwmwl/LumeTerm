@@ -216,7 +216,16 @@ export default function SettingsModal({
 
 
   return (
-    <Modal open onClose={handleClose} hideClose closeOnOverlay={false} size="xl" panelClassName="flex flex-col h-[80vh]" bodyClassName="p-0 gap-0 flex-1 min-h-0">
+    <Modal
+      open
+      onClose={handleClose}
+      hideClose
+      closeOnOverlay={false}
+      size="xl"
+      ariaLabel={$t('设置')}
+      panelClassName="flex flex-col h-[80vh]"
+      bodyClassName="p-0 gap-0 flex-1 min-h-0"
+    >
 
         {/* Settings Header */}
         <div className="flex items-center justify-between px-4 py-3 border-b border-line-subtle">

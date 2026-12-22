@@ -119,9 +119,11 @@ export default function useAppServerOperations({
       if (!groups.has(group)) groups.set(group, []);
       groups.get(group)!.push(server.id);
     }
-    const ordered = legacyOrder.filter((group) => group !== '' && groups.has(group));
+    // 旧版重命名可能留下重复组名，按首次出现去重后再展开
+    const uniqueLegacyOrder = [...new Set(legacyOrder)];
+    const ordered = uniqueLegacyOrder.filter((group) => group !== '' && groups.has(group));
     const unordered = [...groups.keys()]
-      .filter((group) => group !== '' && !legacyOrder.includes(group))
+      .filter((group) => group !== '' && !uniqueLegacyOrder.includes(group))
       .sort((a, b) => a.localeCompare(b));
     const orderedIDs: string[] = [];
     for (const group of [...ordered, ...unordered]) {

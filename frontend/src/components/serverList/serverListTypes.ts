@@ -8,7 +8,7 @@ export const MENU_ESTIMATED_HEIGHT = 160;
 
 export type ReorderPosition = 'before' | 'after';
 
-/** 拖拽排序事件集合，挂到卡片/表格行/分组头上 */
+/** 拖拽排序事件集合 + 键盘等价操作，挂到卡片/表格行/分组头上 */
 export interface ServerDragProps {
   draggable?: boolean;
   className?: string;
@@ -17,6 +17,9 @@ export interface ServerDragProps {
   onDragOver?: React.DragEventHandler;
   onDrop?: React.DragEventHandler;
   onDragEnd?: React.DragEventHandler;
+  tabIndex?: number;
+  onKeyDown?: React.KeyboardEventHandler;
+  'aria-keyshortcuts'?: string;
 }
 
 export interface ServerListProps {

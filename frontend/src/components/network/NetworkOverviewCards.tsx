@@ -17,9 +17,9 @@ function Sparkline({ data, color }: SparklineProps) {
     const max = Math.max(...points, 1);
     return points.map((v, i) => `${(i / (points.length - 1)) * 100},${34 - (v / max) * 32}`).join(' ');
   }, [points]);
-  if (!path) return <div className="h-8.5" />;
+  if (!path) return <div className="h-control" />;
   return (
-    <svg viewBox="0 0 100 34" preserveAspectRatio="none" className="w-full h-8.5 block">
+    <svg viewBox="0 0 100 34" preserveAspectRatio="none" className="w-full h-control block">
       <polyline points={path} fill="none" stroke={color} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );

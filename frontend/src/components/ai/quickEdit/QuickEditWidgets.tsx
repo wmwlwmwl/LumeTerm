@@ -53,7 +53,7 @@ export function SelectMenu({
           }
           onToggle?.();
         }}
-        className={`h-8.5 w-full box-border flex items-center justify-between px-3 rounded-[var(--radius-sm)] border text-primary transition-[color,background-color,border-color,opacity] duration-[120ms] ${open ? 'border-accent-border bg-[rgba(var(--accent-rgb),0.10)]' : 'border-line bg-canvas'} ${disabled ? 'opacity-70 cursor-not-allowed' : 'cursor-pointer'}`}>
+        className={`h-control w-full box-border flex items-center justify-between px-3 rounded-[var(--radius-sm)] border text-primary transition-[color,background-color,border-color,opacity] duration-[120ms] ${open ? 'border-accent-border bg-[rgba(var(--accent-rgb),0.10)]' : 'border-line bg-canvas'} ${disabled ? 'opacity-70 cursor-not-allowed' : 'cursor-pointer'}`}>
         <span className="min-w-0 truncate text-base font-medium">
           {currentOption?.label || value}
         </span>

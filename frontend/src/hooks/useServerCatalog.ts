@@ -2,6 +2,15 @@ import { useCallback, useMemo } from 'react';
 import * as AppGo from '../../wailsjs/go/wailsapp/App.js';
 import type { config } from '../../wailsjs/go/models.ts';
 
+/** 用户手动排序后旧分组顺序偏好即失效，清掉待重试的迁移键。 */
+function clearLegacyGroupOrderKey() {
+  try {
+    localStorage.removeItem('serverGroupOrder');
+  } catch {
+    /* ignore */
+  }
+}
+
 /** 服务器表单数据（编辑器中输入，可能缺失部分字段） */
 export interface ServerFormData {
   id?: string;
@@ -196,6 +205,7 @@ export default function useServerCatalog({
 
   const handleReorder = useCallback(async (orderedIDs: string[]) => {
     if (orderedIDs.length === 0) return;
+    clearLegacyGroupOrderKey();
     try {
       await AppGo.ReorderConnections(orderedIDs);
       await loadServers();
@@ -206,6 +216,7 @@ export default function useServerCatalog({
 
   // 直接走 Wails 运行时绑定，避免 dev 模式下 wailsjs 绑定文件未刷新导致的 “is not a function”。
   const moveConnectionToGroup = async (id: string, group: string, orderedIDs: string[]) => {
+    clearLegacyGroupOrderKey();
     const runtimeFn = (globalThis as unknown as {
       go?: { wailsapp?: { App?: { MoveConnectionToGroup?: (a: string, b: string, c: string[]) => Promise<void> } } };
     }).go?.wailsapp?.App?.MoveConnectionToGroup;

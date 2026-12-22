@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
+import type React from 'react';
 import type { config } from '../../../wailsjs/go/models.ts';
 import { clampMenuPosition } from '../../utils/menuPosition.ts';
 import {
@@ -254,6 +255,23 @@ export function useServerList(props: ServerListProps) {
     window.setTimeout(() => { suppressClickRef.current = false; }, 0);
   }, []);
 
+  // 键盘等价操作：卡片/行可聚焦，Enter/Space 连接，Alt+↑/↓ 在同组内上下换位
+  const handleServerKeyDown = useCallback((e: React.KeyboardEvent, server: config.Connection) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      onConnect(server);
+      return;
+    }
+    if (!e.altKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
+    const group = server.group || '';
+    const siblings = servers.filter((item) => (item.group || '') === group);
+    const index = siblings.findIndex((item) => item.id === server.id);
+    const target = index >= 0 ? siblings[index + (e.key === 'ArrowUp' ? -1 : 1)] : undefined;
+    if (!target) return;
+    e.preventDefault();
+    onReorderServer?.(server.id, target.id, e.key === 'ArrowUp' ? 'before' : 'after');
+  }, [onConnect, onReorderServer, servers]);
+
   const getServerDragProps = useCallback((server: config.Connection): ServerDragProps => {
     if (selectionMode) return {};
     const payload: DragPayload = { type: 'server', id: server.id, group: server.group || '' };
@@ -263,12 +281,15 @@ export function useServerList(props: ServerListProps) {
     return {
       draggable: true,
       className: classes.join(' '),
+      tabIndex: 0,
+      'aria-keyshortcuts': 'Alt+ArrowUp Alt+ArrowDown',
+      onKeyDown: (e) => handleServerKeyDown(e, server),
       onDragStart: (e) => handleDragStart(e, payload),
       onDragOver: (e) => handleDragOver(e, payload),
       onDrop: (e) => handleDrop(e, payload),
       onDragEnd: handleDragEnd,
     };
-  }, [dragging, dragOver, handleDragEnd, handleDragOver, handleDragStart, handleDrop, selectionMode]);
+  }, [dragging, dragOver, handleDragEnd, handleDragOver, handleDragStart, handleDrop, handleServerKeyDown, selectionMode]);
 
   const getGroupDragProps = useCallback((groupName: string): ServerDragProps => {
     const payload: DragPayload = { type: 'group', id: groupName, group: groupName };
@@ -485,7 +506,8 @@ export function useServerList(props: ServerListProps) {
     const names = groupedServers.map(([n]) => n);
     const idx = names.indexOf(g);
     const target = names[idx + dir];
-    if (!target) return;
+    // 未分组组名是空串，不能当越界处理
+    if (target === undefined) return;
     onReorderGroup?.(g, target, dir < 0 ? 'before' : 'after');
   };
 

@@ -76,6 +76,11 @@
 
   --ease-spring: cubic-bezier(0.16, 1, 0.3, 1);
 
+  /* 控件尺寸：根字号 13px，Tailwind 数值档位按 0.25rem 缩放（8.5 档只有 27.6px），
+     这里显式给出原来的 34px / 28px，避免替换后控件变小 */
+  --spacing-control: 34px;
+  --spacing-control-sm: 28px;
+
   --space-1_5: 6px;
 
   --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;

@@ -1156,8 +1156,8 @@ func (c *ConfigManager) ReorderConnections(orderedIDs []string) error {
 }
 
 // MigrateLegacyGroupOrder 旧分组顺序一次性迁移：先拉取云端判断是否已有更新的顺序。
-// 返回 "skipped"（云端更新，放弃旧偏好）、"applied"（已应用并把顺序推上去）、
-// "pending"（无法判定，仅本机生效，保留偏好待下次重试）。
+// 返回 "skipped"（云端更新，放弃旧偏好）、"applied"（已应用且已成功上传新顺序）、
+// "pending"（无法判定或未能上传，仅本机生效，保留偏好待下次重试）。
 func (c *ConfigManager) MigrateLegacyGroupOrder(orderedIDs []string) (string, error) {
 	// 等启动中的自动同步结束，避免与它交叉读写顺序
 	for i := 0; i < 50 && c.syncRunning.Load(); i++ {
@@ -1176,65 +1176,51 @@ func (c *ConfigManager) MigrateLegacyGroupOrder(orderedIDs []string) (string, er
 		return "skipped", nil
 	}
 
+	// 只有在能真正把顺序推上去时才 bump，否则按 pending 仅本机生效
+	push := decided && c.GetAutoSyncEnabled()
+
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	// 判定云端不是更新时，迁移顺序即当前最新意图：bump 后随同步推上去，双端收敛；
-	// 无法判定时只改本机顺序，避免压掉看不见的云端新顺序。
-	reordered, err := c.reorderConnectionsLocked(orderedIDs, decided)
+	// 判定云端不是更新时，迁移顺序即当前最新意图：bump 后推上去，双端收敛；
+	// 无法判定/推送不了时只改本机顺序，避免压掉看不见的云端新顺序。
+	reordered, err := c.reorderConnectionsLocked(orderedIDs, push)
 	if err != nil {
+		c.mu.Unlock()
 		return "", err
 	}
 	if err := c.saveConnectionsFile(reordered); err != nil {
+		c.mu.Unlock()
 		return "", err
 	}
 	c.connCacheDirty = true
-	if !decided {
+	if push {
+		c.bumpSnapshotTime()
+	}
+	c.mu.Unlock()
+
+	if !push {
 		return "pending", nil
 	}
-	c.bumpSnapshotTime()
-	go c.AutoSync()
+	// 同步确认成功后才算 applied，失败则保留偏好下次重试
+	if !c.syncRunning.CompareAndSwap(false, true) {
+		return "pending", nil
+	}
+	msg := c.retrySync(false)
+	c.syncRunning.Store(false)
+	if msg != "" {
+		log.Printf("[MigrateLegacyGroupOrder] sync failed: %s", msg)
+		return "pending", nil
+	}
 	return "applied", nil
 }
 
-// noteSyncOrderOutcome 记录本地合并是否采用了远端顺序，供旧分组顺序迁移判定。
-func (c *ConfigManager) noteSyncOrderOutcome(localBefore, merged []Connection) {
+// noteSyncOrderOutcome 记录本次同步是否采用了远端顺序，供旧分组顺序迁移判定。
+// 直接按合并用的骨架判据（remoteOrderNewer）记录来源，而不是用合并结果是否变化推断。
+func (c *ConfigManager) noteSyncOrderOutcome(localBefore, remote []Connection) {
 	c.syncDoneSinceStart.Store(true)
 	// 粘性：一旦远端顺序胜出就保持，避免后续两端已一致时把结论冲掉
-	if !sameConnectionRelativeOrder(localBefore, merged) {
+	if remoteOrderNewer(localBefore, remote) {
 		c.lastSyncRemoteOrderWon.Store(true)
 	}
-}
-
-// sameConnectionRelativeOrder 仅比较两侧共同连接的相对顺序是否一致。
-func sameConnectionRelativeOrder(before, after []Connection) bool {
-	beforeIDs := make(map[string]bool, len(before))
-	for _, conn := range before {
-		beforeIDs[conn.ID] = true
-	}
-	afterIDs := make(map[string]bool, len(after))
-	for _, conn := range after {
-		afterIDs[conn.ID] = true
-	}
-	filterIDs := func(conns []Connection, keep map[string]bool) []string {
-		ids := make([]string, 0, len(conns))
-		for _, conn := range conns {
-			if keep[conn.ID] {
-				ids = append(ids, conn.ID)
-			}
-		}
-		return ids
-	}
-	a := filterIDs(before, afterIDs)
-	b := filterIDs(after, beforeIDs)
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
 }
 
 // remoteConnectionsOrderNewer 拉取已配置后端的最新备份，判断云端是否已有更新的连接顺序。
@@ -1247,10 +1233,6 @@ func (c *ConfigManager) remoteConnectionsOrderNewer(local []Connection) (newer b
 	}
 	defer closeProviders(providers)
 
-	localMap := make(map[string]Connection, len(local))
-	for _, conn := range local {
-		localMap[conn.ID] = conn
-	}
 	password := c.GetRecoveryPassword()
 	for _, p := range providers {
 		snap, err := c.fetchLatestBackup(p.storage, password)
@@ -1261,20 +1243,7 @@ func (c *ConfigManager) remoteConnectionsOrderNewer(local []Connection) (newer b
 			}
 			return false, false
 		}
-		var localMax, remoteMax int64
-		for _, rc := range snap.Connections {
-			lc, ok := localMap[rc.ID]
-			if !ok {
-				continue
-			}
-			if lc.LastModified > localMax {
-				localMax = lc.LastModified
-			}
-			if rc.LastModified > remoteMax {
-				remoteMax = rc.LastModified
-			}
-		}
-		if remoteMax > localMax {
+		if remoteOrderNewer(local, snap.Connections) {
 			return true, true
 		}
 	}

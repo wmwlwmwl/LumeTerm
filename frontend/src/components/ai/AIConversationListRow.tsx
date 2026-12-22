@@ -72,7 +72,7 @@ export function renderAIConversationListRow({
                 aria-pressed={selected}
                 onClick={() => toggleConversationSelection(item.id)}
                 className={cn(
-                  'w-8.5 self-stretch inline-flex items-center justify-center border-0 bg-transparent cursor-pointer shrink-0 transition-colors',
+                  'w-control self-stretch inline-flex items-center justify-center border-0 bg-transparent cursor-pointer shrink-0 transition-colors',
                   'hover:bg-hover focus-visible:text-accent',
                   selected ? 'text-accent' : 'text-muted',
                 )}>

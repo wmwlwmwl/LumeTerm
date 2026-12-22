@@ -153,7 +153,7 @@ export default function ImportExportDialog({ onClose, onExport, onImport, onDown
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     autoFocus
-                    className="w-full box-border pr-9 h-8.5 px-2.5 bg-sunken border border-line rounded-sm text-primary text-base outline-none transition-colors duration-[80ms] placeholder:text-muted focus:border-focus focus:shadow-[0_0_0_2px_var(--accent-dim)]"
+                    className="w-full box-border pr-9 h-control px-2.5 bg-sunken border border-line rounded-sm text-primary text-base outline-none transition-colors duration-[80ms] placeholder:text-muted focus:border-focus focus:shadow-[0_0_0_2px_var(--accent-dim)]"
                   />
                   <button
                     type="button"
@@ -173,7 +173,7 @@ export default function ImportExportDialog({ onClose, onExport, onImport, onDown
             </div>
           )}
 
-          <Button variant="primary" onClick={handleExportClick} disabled={!canExport()} className="h-8.5 text-base">
+          <Button variant="primary" onClick={handleExportClick} disabled={!canExport()} className="h-control text-base">
             <Download size={14} className="mr-1.5" />{t('导出')}
           </Button>
         </div>
@@ -189,7 +189,7 @@ export default function ImportExportDialog({ onClose, onExport, onImport, onDown
           <div className="text-xs text-tertiary leading-normal">
             {t('支持明文 JSON 与密文 .lumeterm2；密文会优先尝试恢复密码，失败时提示输入密码')}
           </div>
-          <Button variant="secondary" onClick={onImport} disabled={busy} className="h-8.5 text-base">
+          <Button variant="secondary" onClick={onImport} disabled={busy} className="h-control text-base">
             <Upload size={14} className="mr-1.5" />{t('选择文件并导入')}
           </Button>
           {/* 模板下载：隶属导入区，明文模板供用户照着填后导入 */}

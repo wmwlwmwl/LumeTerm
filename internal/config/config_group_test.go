@@ -335,3 +335,26 @@ func TestMigrateLegacyGroupOrder_KeepsLastModified(t *testing.T) {
 		t.Fatal("expected error for count mismatch")
 	}
 }
+
+func TestNoteSyncOrderOutcomeRecordsRemoteSourceNotOrderDiff(t *testing.T) {
+	cm := testConfigManagerForGroup(t)
+	local := []Connection{
+		{ID: "1", Host: "a", Port: 22, Username: "u", LastModified: 100},
+		{ID: "2", Host: "b", Port: 22, Username: "u", LastModified: 100},
+	}
+	remote := []Connection{
+		{ID: "1", Host: "a", Port: 22, Username: "u", LastModified: 200},
+		{ID: "2", Host: "b", Port: 22, Username: "u", LastModified: 200},
+	}
+	// 云端更新但顺序恰好与本地文件相同：也必须记成远端胜出，不能靠顺序是否变化推断
+	cm.noteSyncOrderOutcome(local, remote)
+	if !cm.syncDoneSinceStart.Load() || !cm.lastSyncRemoteOrderWon.Load() {
+		t.Fatal("cloud newer should record remote order won even when order matches local")
+	}
+
+	cmLocal := testConfigManagerForGroup(t)
+	cmLocal.noteSyncOrderOutcome(remote, local)
+	if !cmLocal.syncDoneSinceStart.Load() || cmLocal.lastSyncRemoteOrderWon.Load() {
+		t.Fatal("local newer must not record remote order won")
+	}
+}

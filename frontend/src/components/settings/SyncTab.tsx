@@ -87,7 +87,7 @@ export default function SyncTab({
             </>
           ) : (recoveryPasswordEditing ? (
             <>
-              <input id="sync-recovery-password" name="sync-recovery-password" className="input w-[200px] h-8.5 text-base" type="password" autoComplete="new-password" placeholder={$t('请输入恢复密码')} value={recoveryPasswordInput} disabled={recoveryPasswordChanging} onChange={(e) => setRecoveryPasswordInput(e.target.value)} autoFocus />
+              <input id="sync-recovery-password" name="sync-recovery-password" className="input w-[200px] h-control text-base" type="password" autoComplete="new-password" placeholder={$t('请输入恢复密码')} value={recoveryPasswordInput} disabled={recoveryPasswordChanging} onChange={(e) => setRecoveryPasswordInput(e.target.value)} autoFocus />
               <Button variant="primary" onClick={onSaveRecoveryPassword} disabled={!recoveryPasswordInput.trim() || recoveryPasswordChanging}>
                 {$t('开启加密')}
               </Button>
@@ -108,7 +108,7 @@ export default function SyncTab({
         </div>
         {hasRecoveryPassword && recoveryPasswordEditing ? (
           <div className="flex items-center gap-2 flex-wrap">
-            <input id="sync-recovery-new-password" name="sync-recovery-new-password" className="input w-[200px] h-8.5 text-base" type="password" autoComplete="new-password" placeholder={$t('请输入新恢复密码')} value={recoveryPasswordInput} disabled={recoveryPasswordChanging} onChange={(e) => setRecoveryPasswordInput(e.target.value)} autoFocus />
+            <input id="sync-recovery-new-password" name="sync-recovery-new-password" className="input w-[200px] h-control text-base" type="password" autoComplete="new-password" placeholder={$t('请输入新恢复密码')} value={recoveryPasswordInput} disabled={recoveryPasswordChanging} onChange={(e) => setRecoveryPasswordInput(e.target.value)} autoFocus />
             <Button variant="primary" onClick={onSaveRecoveryPassword} disabled={!recoveryPasswordInput.trim() || recoveryPasswordChanging}>
               {$t('保存')}
             </Button>

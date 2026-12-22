@@ -134,7 +134,7 @@ export default function AIConversationDiffOverlay({
       <div className="w-full h-full grid grid-rows-[64px_minmax(0,1fr)] rounded-[16px] border border-line bg-overlay shadow-xl overflow-hidden">
         <div className="flex items-center justify-between gap-3 px-[18px] border-b border-line bg-raised">
           <div className="min-w-0 flex items-center gap-3">
-            <div className="w-8.5 h-8.5 inline-flex items-center justify-center rounded-[var(--radius-sm)] bg-[rgba(var(--accent-rgb),0.14)] text-accent shrink-0">
+            <div className="w-control h-control inline-flex items-center justify-center rounded-[var(--radius-sm)] bg-[rgba(var(--accent-rgb),0.14)] text-accent shrink-0">
               <Columns2 size={18} />
             </div>
             <div className="min-w-0">
@@ -148,7 +148,7 @@ export default function AIConversationDiffOverlay({
             type="button"
             onClick={onClose}
             aria-label={t('关闭')}
-            className="w-8.5 h-8.5 inline-flex items-center justify-center rounded-[var(--radius-sm)] border border-line bg-transparent text-secondary cursor-pointer transition-colors duration-[80ms]">
+            className="w-control h-control inline-flex items-center justify-center rounded-[var(--radius-sm)] border border-line bg-transparent text-secondary cursor-pointer transition-colors duration-[80ms]">
             <X size={16} />
           </button>
         </div>

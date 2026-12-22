@@ -648,7 +648,7 @@ func (c *ConfigManager) syncFromProvider(s RemoteStorage, maxBackups int, passwo
 		localTombs.PrunedBefore, remoteSnap.TombstonePrunedBefore,
 	)
 	deduped, dedupTombs := c.mergeWithDeletionPropagation(localConns, remoteSnap.Connections, lastSyncTime, mergedConnTombs)
-	c.noteSyncOrderOutcome(localConns, deduped)
+	c.noteSyncOrderOutcome(localConns, remoteSnap.Connections)
 	mergedConnTombs = pruneConnectionTombstones(mergeConnectionTombstones(mergedConnTombs, dedupTombs), deduped)
 	// 加锁保存并失效缓存（saveConnectionsFile 要求调用方持有 c.mu）
 	c.mu.Lock()
@@ -1016,7 +1016,7 @@ func (c *ConfigManager) syncAllProviders(entries []providerEntry, password strin
 	} else {
 		mergedConns, dedupTombs = c.mergeWithDeletionPropagation(localConns, nil, lastSyncTime, mergedConnTombs)
 	}
-	c.noteSyncOrderOutcome(localConns, mergedConns)
+	c.noteSyncOrderOutcome(localConns, remoteConns)
 	mergedCreds := localCreds
 	var credInferred []SyncTombstone
 	if remoteHasCreds {
@@ -1205,7 +1205,7 @@ func (c *ConfigManager) autoSyncProvider(s RemoteStorage, maxBackups int, provid
 		localTombs.PrunedBefore, remoteSnap.TombstonePrunedBefore,
 	)
 	merged, dedupTombs := c.mergeWithDeletionPropagation(localConns, remoteSnap.Connections, lastSyncTime, mergedConnTombs)
-	c.noteSyncOrderOutcome(localConns, merged)
+	c.noteSyncOrderOutcome(localConns, remoteSnap.Connections)
 	mergedConnTombs = pruneConnectionTombstones(mergeConnectionTombstones(mergedConnTombs, dedupTombs), merged)
 
 	// 凭据合并
@@ -1402,6 +1402,28 @@ func inferredDeleteTombstoneAt(lastModified, lastSyncTime int64) int64 {
 	return at
 }
 
+// remoteOrderNewer 判断合并顺序骨架是否取远端：比较公共 ID 两侧 LastModified 的最大值。
+func remoteOrderNewer(localConns, remoteConns []Connection) bool {
+	remoteMap := make(map[string]Connection, len(remoteConns))
+	for _, rc := range remoteConns {
+		remoteMap[rc.ID] = rc
+	}
+	var localMax, remoteMax int64
+	for _, lc := range localConns {
+		rc, ok := remoteMap[lc.ID]
+		if !ok {
+			continue
+		}
+		if lc.LastModified > localMax {
+			localMax = lc.LastModified
+		}
+		if rc.LastModified > remoteMax {
+			remoteMax = rc.LastModified
+		}
+	}
+	return remoteMax > localMax
+}
+
 // mergeWithDeletionPropagation 合并本地和云端连接：
 // 1. 重叠连接（两边都有）→ 按 per-connection LastModified 取最新
 // 2. 单侧独有 → LastModified > lastSyncTime 则保留（新增），否则删除并写墓碑
@@ -1446,20 +1468,7 @@ func (c *ConfigManager) mergeWithDeletionPropagation(localConns, remoteConns []C
 	// LastModified，因此另一端的合并会采用新顺序，而不只是保留本地旧顺序。
 	first, second := localConns, remoteConns
 	firstPeer, secondPeer := remoteMap, localMap
-	var localMax, remoteMax int64
-	for _, lc := range localConns {
-		rc, ok := remoteMap[lc.ID]
-		if !ok {
-			continue
-		}
-		if lc.LastModified > localMax {
-			localMax = lc.LastModified
-		}
-		if rc.LastModified > remoteMax {
-			remoteMax = rc.LastModified
-		}
-	}
-	if remoteMax > localMax {
+	if remoteOrderNewer(localConns, remoteConns) {
 		first, second = remoteConns, localConns
 		firstPeer, secondPeer = localMap, remoteMap
 	}
