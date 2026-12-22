@@ -315,18 +315,23 @@ func TestMigrateLegacyGroupOrder_KeepsLastModified(t *testing.T) {
 	cm.connCacheDirty = true
 	cm.mu.Unlock()
 
-	if err := cm.MigrateLegacyGroupOrder([]string{"2", "1"}); err != nil {
+	status, err := cm.MigrateLegacyGroupOrder([]string{"2", "1"})
+	if err != nil {
 		t.Fatal(err)
+	}
+	// 未配置同步后端：无法判定云端是否更新，只在本机生效并保留偏好重试
+	if status != "pending" {
+		t.Fatalf("status = %s, want pending", status)
 	}
 	got := cm.GetConnections()
 	if len(got) != 2 || got[0].ID != "2" || got[1].ID != "1" {
 		t.Fatalf("order = %+v", got)
 	}
-	// 迁移不得 bump LastModified，否则本地旧偏好会冒充最新覆盖其它设备顺序
+	// 无法判定时不得 bump LastModified，否则本地旧偏好会冒充最新覆盖其它设备顺序
 	if got[0].LastModified != 200 || got[1].LastModified != 100 {
 		t.Fatalf("LastModified changed by migration: %+v", got)
 	}
-	if err := cm.MigrateLegacyGroupOrder([]string{"1"}); err == nil {
+	if _, err := cm.MigrateLegacyGroupOrder([]string{"1"}); err == nil {
 		t.Fatal("expected error for count mismatch")
 	}
 }

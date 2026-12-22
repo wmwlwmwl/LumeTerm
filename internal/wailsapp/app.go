@@ -689,8 +689,9 @@ func (a *App) ReorderConnections(orderedIDs []string) error {
 	return a.configManager.ReorderConnections(orderedIDs)
 }
 
-// MigrateLegacyGroupOrder 旧分组顺序一次性迁移：只调整本机顺序，不改 LastModified、不触发同步
-func (a *App) MigrateLegacyGroupOrder(orderedIDs []string) error {
+// MigrateLegacyGroupOrder 旧分组顺序一次性迁移：先拉取判断云端是否更新，
+// 返回 "skipped"/"applied"/"pending" 表示放弃、已推送、待下次重试
+func (a *App) MigrateLegacyGroupOrder(orderedIDs []string) (string, error) {
 	return a.configManager.MigrateLegacyGroupOrder(orderedIDs)
 }
 

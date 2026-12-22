@@ -207,6 +207,8 @@ type ConfigManager struct {
 	credCache                 []Credential // 缓存凭据列表
 	credCacheDirty            bool         // 凭据缓存是否需要刷新
 	syncRunning               atomic.Bool  // AutoSync 并发去重
+	syncDoneSinceStart        atomic.Bool  // 本次启动后已有同步完成（旧分组顺序迁移判定用）
+	lastSyncRemoteOrderWon    atomic.Bool  // 最近一次同步是否采用了远端连接顺序（粘性，判定后失效）
 	wailsCtx                  context.Context
 	syncEventForTest          func(string, map[string]interface{})
 	syncProvidersForTest      func() ([]providerEntry, []providerFailure)
@@ -1153,21 +1155,130 @@ func (c *ConfigManager) ReorderConnections(orderedIDs []string) error {
 	return nil
 }
 
-// MigrateLegacyGroupOrder 旧分组顺序一次性迁移：只调整本机列表顺序，不改 LastModified、
-// 不触发同步，避免本地旧偏好冒充最新覆盖其它设备已排好的顺序；能否传播交给后续同步判断。
-func (c *ConfigManager) MigrateLegacyGroupOrder(orderedIDs []string) error {
+// MigrateLegacyGroupOrder 旧分组顺序一次性迁移：先拉取云端判断是否已有更新的顺序。
+// 返回 "skipped"（云端更新，放弃旧偏好）、"applied"（已应用并把顺序推上去）、
+// "pending"（无法判定，仅本机生效，保留偏好待下次重试）。
+func (c *ConfigManager) MigrateLegacyGroupOrder(orderedIDs []string) (string, error) {
+	// 等启动中的自动同步结束，避免与它交叉读写顺序
+	for i := 0; i < 50 && c.syncRunning.Load(); i++ {
+		time.Sleep(100 * time.Millisecond)
+	}
+	var newer, decided bool
+	if c.syncDoneSinceStart.Load() {
+		// 已有同步跑完：直接用它的结果判定，避免同步后远端与本地时间戳相同导致误判
+		newer, decided = c.lastSyncRemoteOrderWon.Load(), true
+	} else {
+		newer, decided = c.remoteConnectionsOrderNewer(c.GetConnections())
+	}
+	if decided && newer {
+		// 云端顺序更新：放弃旧偏好，交给正常同步采用云端顺序
+		go c.AutoSync()
+		return "skipped", nil
+	}
+
 	c.mu.Lock()
 	defer c.mu.Unlock()
-
-	reordered, err := c.reorderConnectionsLocked(orderedIDs, false)
+	// 判定云端不是更新时，迁移顺序即当前最新意图：bump 后随同步推上去，双端收敛；
+	// 无法判定时只改本机顺序，避免压掉看不见的云端新顺序。
+	reordered, err := c.reorderConnectionsLocked(orderedIDs, decided)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if err := c.saveConnectionsFile(reordered); err != nil {
-		return err
+		return "", err
 	}
 	c.connCacheDirty = true
-	return nil
+	if !decided {
+		return "pending", nil
+	}
+	c.bumpSnapshotTime()
+	go c.AutoSync()
+	return "applied", nil
+}
+
+// noteSyncOrderOutcome 记录本地合并是否采用了远端顺序，供旧分组顺序迁移判定。
+func (c *ConfigManager) noteSyncOrderOutcome(localBefore, merged []Connection) {
+	c.syncDoneSinceStart.Store(true)
+	// 粘性：一旦远端顺序胜出就保持，避免后续两端已一致时把结论冲掉
+	if !sameConnectionRelativeOrder(localBefore, merged) {
+		c.lastSyncRemoteOrderWon.Store(true)
+	}
+}
+
+// sameConnectionRelativeOrder 仅比较两侧共同连接的相对顺序是否一致。
+func sameConnectionRelativeOrder(before, after []Connection) bool {
+	beforeIDs := make(map[string]bool, len(before))
+	for _, conn := range before {
+		beforeIDs[conn.ID] = true
+	}
+	afterIDs := make(map[string]bool, len(after))
+	for _, conn := range after {
+		afterIDs[conn.ID] = true
+	}
+	filterIDs := func(conns []Connection, keep map[string]bool) []string {
+		ids := make([]string, 0, len(conns))
+		for _, conn := range conns {
+			if keep[conn.ID] {
+				ids = append(ids, conn.ID)
+			}
+		}
+		return ids
+	}
+	a := filterIDs(before, afterIDs)
+	b := filterIDs(after, beforeIDs)
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// remoteConnectionsOrderNewer 拉取已配置后端的最新备份，判断云端是否已有更新的连接顺序。
+// decided=false 表示无法判定（未配置后端、拉取失败），调用方应退化为仅本机生效。
+func (c *ConfigManager) remoteConnectionsOrderNewer(local []Connection) (newer bool, decided bool) {
+	providers, failures := c.getSyncProviders()
+	if len(failures) > 0 || len(providers) == 0 {
+		closeProviders(providers)
+		return false, false
+	}
+	defer closeProviders(providers)
+
+	localMap := make(map[string]Connection, len(local))
+	for _, conn := range local {
+		localMap[conn.ID] = conn
+	}
+	password := c.GetRecoveryPassword()
+	for _, p := range providers {
+		snap, err := c.fetchLatestBackup(p.storage, password)
+		if err != nil {
+			if errors.Is(err, errNoRemoteBackup) {
+				// 云端没有备份：本地即权威，按「不更新」处理
+				continue
+			}
+			return false, false
+		}
+		var localMax, remoteMax int64
+		for _, rc := range snap.Connections {
+			lc, ok := localMap[rc.ID]
+			if !ok {
+				continue
+			}
+			if lc.LastModified > localMax {
+				localMax = lc.LastModified
+			}
+			if rc.LastModified > remoteMax {
+				remoteMax = rc.LastModified
+			}
+		}
+		if remoteMax > localMax {
+			return true, true
+		}
+	}
+	return false, true
 }
 
 // MoveConnectionToGroup 把指定连接移动到目标分组（空字符串表示未分组），

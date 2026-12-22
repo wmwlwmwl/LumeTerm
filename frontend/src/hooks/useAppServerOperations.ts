@@ -129,11 +129,13 @@ export default function useAppServerOperations({
     }
     if (groups.has('')) orderedIDs.push(...(groups.get('') || []));
 
-    // 迁移只调整本机顺序，不改 LastModified、不触发同步，
-    // 避免本地旧偏好冒充最新覆盖其它设备已排好的顺序
+    // 先拉取判断云端是否已有更新的顺序：云端更新则放弃旧偏好；
+    // 云端不更新则应用偏好并推上去；无法判定时仅本机生效，保留偏好下次启动重试
     AppGo.MigrateLegacyGroupOrder(orderedIDs)
-      .then(() => {
-        try { localStorage.removeItem('serverGroupOrder'); } catch { /* ignore */ }
+      .then((status) => {
+        if (status !== 'pending') {
+          try { localStorage.removeItem('serverGroupOrder'); } catch { /* ignore */ }
+        }
         loadServers();
       })
       .catch(() => {

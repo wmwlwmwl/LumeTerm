@@ -410,6 +410,9 @@ func isUnreadableBackupContentError(err error) bool {
 		strings.Contains(msg, "解析最新备份") && (strings.Contains(msg, "LUMETERM2") || strings.Contains(msg, "invalid") || strings.Contains(msg, "截断"))
 }
 
+// errNoRemoteBackup 云端没有任何备份文件（区别于网络/鉴权失败）。
+var errNoRemoteBackup = errors.New("云端没有备份文件")
+
 // fetchLatestBackup 从远端严格下载并解密最新备份，不回退旧文件。
 func (c *ConfigManager) fetchLatestBackup(s RemoteStorage, password string) (*SyncSnapshot, error) {
 	files, err := s.ListFiles()
@@ -424,7 +427,7 @@ func (c *ConfigManager) fetchLatestBackup(s RemoteStorage, password string) (*Sy
 		}
 	}
 	if len(backups) == 0 {
-		return nil, fmt.Errorf("云端没有备份文件")
+		return nil, errNoRemoteBackup
 	}
 	sort.Sort(sort.Reverse(sort.StringSlice(backups)))
 
@@ -645,6 +648,7 @@ func (c *ConfigManager) syncFromProvider(s RemoteStorage, maxBackups int, passwo
 		localTombs.PrunedBefore, remoteSnap.TombstonePrunedBefore,
 	)
 	deduped, dedupTombs := c.mergeWithDeletionPropagation(localConns, remoteSnap.Connections, lastSyncTime, mergedConnTombs)
+	c.noteSyncOrderOutcome(localConns, deduped)
 	mergedConnTombs = pruneConnectionTombstones(mergeConnectionTombstones(mergedConnTombs, dedupTombs), deduped)
 	// 加锁保存并失效缓存（saveConnectionsFile 要求调用方持有 c.mu）
 	c.mu.Lock()
@@ -1012,6 +1016,7 @@ func (c *ConfigManager) syncAllProviders(entries []providerEntry, password strin
 	} else {
 		mergedConns, dedupTombs = c.mergeWithDeletionPropagation(localConns, nil, lastSyncTime, mergedConnTombs)
 	}
+	c.noteSyncOrderOutcome(localConns, mergedConns)
 	mergedCreds := localCreds
 	var credInferred []SyncTombstone
 	if remoteHasCreds {
@@ -1200,6 +1205,7 @@ func (c *ConfigManager) autoSyncProvider(s RemoteStorage, maxBackups int, provid
 		localTombs.PrunedBefore, remoteSnap.TombstonePrunedBefore,
 	)
 	merged, dedupTombs := c.mergeWithDeletionPropagation(localConns, remoteSnap.Connections, lastSyncTime, mergedConnTombs)
+	c.noteSyncOrderOutcome(localConns, merged)
 	mergedConnTombs = pruneConnectionTombstones(mergeConnectionTombstones(mergedConnTombs, dedupTombs), merged)
 
 	// 凭据合并
