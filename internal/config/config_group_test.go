@@ -336,6 +336,41 @@ func TestMigrateLegacyGroupOrder_KeepsLastModified(t *testing.T) {
 	}
 }
 
+func TestMigrateLegacyGroupOrder_AbandonsWhenManualSortHappened(t *testing.T) {
+	cm := testSyncManager(t)
+	cm.mu.Lock()
+	if err := cm.saveConnectionsFile([]Connection{
+		{ID: "1", Host: "a", Port: 22, Username: "u", LastModified: 100},
+		{ID: "2", Host: "b", Port: 22, Username: "u", LastModified: 200},
+	}); err != nil {
+		cm.mu.Unlock()
+		t.Fatal(err)
+	}
+	cm.connCacheDirty = true
+	cm.mu.Unlock()
+
+	// 迁移读云端期间，用户保存了新的手动排序
+	cm.syncProvidersForTest = func() ([]providerEntry, []providerFailure) {
+		cm.syncProvidersForTest = nil
+		if err := cm.ReorderConnections([]string{"1", "2"}); err != nil {
+			t.Fatalf("手动排序失败：%v", err)
+		}
+		return nil, nil
+	}
+
+	status, err := cm.MigrateLegacyGroupOrder([]string{"2", "1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status != "skipped" {
+		t.Fatalf("status = %s, want skipped", status)
+	}
+	got := cm.GetConnections()
+	if len(got) != 2 || got[0].ID != "1" || got[1].ID != "2" {
+		t.Fatalf("旧迁移覆盖了更新的手动排序：%+v", got)
+	}
+}
+
 func TestNoteSyncOrderOutcomeRecordsRemoteSourceNotOrderDiff(t *testing.T) {
 	cm := testConfigManagerForGroup(t)
 	local := []Connection{

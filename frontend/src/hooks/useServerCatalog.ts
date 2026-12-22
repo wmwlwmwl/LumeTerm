@@ -205,9 +205,10 @@ export default function useServerCatalog({
 
   const handleReorder = useCallback(async (orderedIDs: string[]) => {
     if (orderedIDs.length === 0) return;
-    clearLegacyGroupOrderKey();
     try {
       await AppGo.ReorderConnections(orderedIDs);
+      // 保存成功才丢弃旧偏好：失败时保留它，下次启动还能重试迁移
+      clearLegacyGroupOrderKey();
       await loadServers();
     } catch (error) {
       addToast(error instanceof Error ? error : String(error), 'error');
@@ -216,14 +217,15 @@ export default function useServerCatalog({
 
   // 直接走 Wails 运行时绑定，避免 dev 模式下 wailsjs 绑定文件未刷新导致的 “is not a function”。
   const moveConnectionToGroup = async (id: string, group: string, orderedIDs: string[]) => {
-    clearLegacyGroupOrderKey();
     const runtimeFn = (globalThis as unknown as {
       go?: { wailsapp?: { App?: { MoveConnectionToGroup?: (a: string, b: string, c: string[]) => Promise<void> } } };
     }).go?.wailsapp?.App?.MoveConnectionToGroup;
-    if (typeof runtimeFn === 'function') {
-      return runtimeFn(id, group, orderedIDs);
-    }
-    return AppGo.MoveConnectionToGroup(id, group, orderedIDs);
+    const run = typeof runtimeFn === 'function'
+      ? runtimeFn(id, group, orderedIDs)
+      : AppGo.MoveConnectionToGroup(id, group, orderedIDs);
+    await run;
+    // 保存成功才丢弃旧偏好：失败时保留它，下次启动还能重试迁移
+    clearLegacyGroupOrderKey();
   };
 
   // 服务器拖拽落点：把 source 移到 target 的前/后；跨分组时同时改 group 并写回顺序。

@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
@@ -52,8 +53,8 @@ func TestAutoSyncProviderSkipsStaleWritebackWhenLocalChangedDuringSync(t *testin
 		cm.mu.Unlock()
 	}
 
-	if err := cm.autoSyncProvider(storage, 0, "webdav"); err != nil {
-		t.Fatal(err)
+	if err := cm.autoSyncProvider(storage, 0, "webdav"); !errors.Is(err, errSyncStale) {
+		t.Fatalf("丢弃轮次应返回 errSyncStale（AutoSync 视为安全跳过），得到 %v", err)
 	}
 	got := cm.GetConnections()
 	if got[0].Host != "a-local" || got[0].LastModified != 40 {
@@ -64,6 +65,46 @@ func TestAutoSyncProviderSkipsStaleWritebackWhenLocalChangedDuringSync(t *testin
 	}
 	if !cm.syncPending.Load() {
 		t.Fatal("放弃旧快照后应记录补跑")
+	}
+}
+
+func TestRetrySyncReportsUnfinishedRoundWhenLocalChangedDuringSync(t *testing.T) {
+	cm := testSyncManager(t)
+	if err := cm.saveConnectionsFile([]Connection{
+		{ID: "a", Host: "a", LastModified: 10},
+		{ID: "b", Host: "b", LastModified: 20},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := cm.SetRecoveryPassword("密码"); err != nil {
+		t.Fatal(err)
+	}
+	remote := &SyncSnapshot{Connections: []Connection{
+		{ID: "a", Host: "a", LastModified: 30},
+		{ID: "b", Host: "b", LastModified: 20},
+	}}
+	storage := &mutateOnReadStorage{
+		memoryStorage: &memoryStorage{files: map[string][]byte{
+			"connections_backup_20260101_000000.000_+0000.lumin2": encryptedSyncSnapshot(t, "密码", remote),
+		}},
+	}
+	storage.onRead = func() {
+		cm.mu.Lock()
+		_ = cm.saveConnectionsFile([]Connection{
+			{ID: "a", Host: "a-local", LastModified: 40},
+			{ID: "b", Host: "b", LastModified: 40},
+		})
+		cm.mu.Unlock()
+	}
+	cm.syncProvidersForTest = func() ([]providerEntry, []providerFailure) {
+		return []providerEntry{{provider: "webdav", storage: storage}}, nil
+	}
+
+	if msg := cm.RetrySync(); msg == "" {
+		t.Fatal("手动重试的丢弃轮次必须返回未完成提示，不能报成功")
+	}
+	if len(storage.writes) != 0 {
+		t.Fatalf("放弃的轮次不应上传旧快照：%v", storage.writes)
 	}
 }
 

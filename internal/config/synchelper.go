@@ -413,6 +413,17 @@ func isUnreadableBackupContentError(err error) bool {
 // errNoRemoteBackup 云端没有任何备份文件（区别于网络/鉴权失败）。
 var errNoRemoteBackup = errors.New("云端没有备份文件")
 
+// 同步轮次「安全放弃」的两类结果：AutoSync 视为正常（结束后补跑），手动入口必须报未完成，不能当成功。
+var (
+	errSyncStale                = errors.New("同步期间本地数据已变更，本轮未写入，请重新同步")
+	errSyncNeedsManualTombstone = errors.New("首次同步该云端且本地删除记录会删掉云端数据，请到设置中手动合并同步确认")
+)
+
+// isBenignSyncSkip 自动同步路径下可静默忽略的放弃结果。
+func isBenignSyncSkip(err error) bool {
+	return errors.Is(err, errSyncStale) || errors.Is(err, errSyncNeedsManualTombstone)
+}
+
 // fetchLatestBackup 从远端严格下载并解密最新备份，不回退旧文件。
 func (c *ConfigManager) fetchLatestBackup(s RemoteStorage, password string) (*SyncSnapshot, error) {
 	files, err := s.ListFiles()
@@ -949,12 +960,7 @@ func (c *ConfigManager) syncAllProviders(entries []providerEntry, password strin
 				"reason":   "tombstone_conflict_needs_manual_sync",
 				"provider": p.provider,
 			})
-			return map[string]interface{}{
-				"success":  true,
-				"skipped":  true,
-				"reason":   "tombstone_conflict_needs_manual_sync",
-				"provider": p.provider,
-			}, nil
+			return nil, errSyncNeedsManualTombstone
 		}
 		var remoteDedupTombs []SyncTombstone
 		remoteConns, remoteDedupTombs = c.mergeWithDeletionPropagation(remoteConns, remoteSnap.Connections, -1, remoteSnap.DeletedConnections)
@@ -1092,11 +1098,12 @@ func (c *ConfigManager) syncAllProviders(entries []providerEntry, password strin
 		return map[string]interface{}{"success": true, "action": "skip", "localCount": len(localConns), "remoteCount": downloaded, "mergedCount": len(mergedConns), "uploaded": 0, "skipped": true}, nil
 	}
 
-	// 同步期间本地数据又被改过：本轮基于旧快照算出的结果会覆盖新改动，放弃并补跑
+	// 同步期间本地数据又被改过：本轮基于旧快照算出的结果会覆盖新改动，放弃并补跑；
+	// 返回错误让手动入口（RetrySync / 迁移）知道自己没提交，不能显示为成功
 	if c.syncDataVersion.Load() != version {
 		log.Printf("[syncAllProviders] local data changed during sync, skip stale writeback")
 		c.syncPending.Store(true)
-		return map[string]interface{}{"success": true, "skipped": true, "reason": "local_changed_during_sync"}, nil
+		return nil, errSyncStale
 	}
 
 	final.SnapshotTime = time.Now().UnixMilli()
@@ -1203,7 +1210,7 @@ func (c *ConfigManager) autoSyncProvider(s RemoteStorage, maxBackups int, provid
 			"reason":   "tombstone_conflict_needs_manual_sync",
 			"provider": provider,
 		})
-		return nil
+		return errSyncNeedsManualTombstone
 	}
 
 	localConns := c.GetConnections()
@@ -1291,11 +1298,12 @@ func (c *ConfigManager) autoSyncProvider(s RemoteStorage, maxBackups int, provid
 		return nil
 	}
 
-	// 同步期间本地数据又被改过：本轮基于旧快照算出的 merged 会覆盖新改动，放弃并补跑
+	// 同步期间本地数据又被改过：本轮基于旧快照算出的 merged 会覆盖新改动，放弃并补跑；
+	// 返回错误让手动入口知道自己没提交，不能显示为成功
 	if c.syncDataVersion.Load() != version {
 		log.Printf("[autoSyncProvider] local data changed during sync, skip stale writeback")
 		c.syncPending.Store(true)
-		return nil
+		return errSyncStale
 	}
 
 	// 确定同步方向（用于前端通知）
@@ -2287,9 +2295,7 @@ func (c *ConfigManager) AutoSync() {
 		return
 	}
 	// ponytail: 并发去重，避免多入口同时触发浪费网络资源
-	if !c.syncRunning.CompareAndSwap(false, true) {
-		// 正在同步：记下这次请求，本轮结束后补跑，避免期间的新改动等不到下一次触发
-		c.syncPending.Store(true)
+	if !c.beginSync() {
 		return
 	}
 	defer c.releaseAutoSync()
@@ -2305,6 +2311,10 @@ func (c *ConfigManager) AutoSync() {
 			return
 		}
 		if _, err := c.syncAllProviders(providers, c.GetRecoveryPassword(), false, true); err != nil {
+			if isBenignSyncSkip(err) {
+				log.Printf("autoSync all skipped: %v", err)
+				return
+			}
 			log.Printf("autoSync all failed: %v", err)
 			c.emitSyncFailure("all", err)
 		}
@@ -2331,13 +2341,13 @@ func (c *ConfigManager) AutoSync() {
 					return
 				}
 				log.Printf("autoSync attempt %d/%d failed: %v", attempt+1, maxRetries, lastErr)
-				if errors.Is(lastErr, errRecoveryPassword) {
+				if errors.Is(lastErr, errRecoveryPassword) || isBenignSyncSkip(lastErr) {
 					break
 				}
 			}
 
 			// 全部重试失败，通知前端
-			if lastErr != nil {
+			if lastErr != nil && !isBenignSyncSkip(lastErr) {
 				log.Printf("autoSync all %d attempts failed for %s: %v", maxRetries, p.provider, lastErr)
 				c.emitSyncFailure(p.provider, lastErr)
 			}
@@ -2346,26 +2356,45 @@ func (c *ConfigManager) AutoSync() {
 	wg.Wait()
 }
 
+// beginSync 尝试接管一轮同步；已有同步在跑时登记补跑请求。
+// 与 releaseAutoSync 共用 syncStateMu：要么在释放前登记（释放方会消费并补跑），
+// 要么在释放后成功接管，不会留下无人消费的补跑标记。
+func (c *ConfigManager) beginSync() bool {
+	c.syncStateMu.Lock()
+	defer c.syncStateMu.Unlock()
+	if c.syncRunning.Load() {
+		c.syncPending.Store(true)
+		return false
+	}
+	c.syncRunning.Store(true)
+	return true
+}
+
 // releaseAutoSync 结束一轮自动同步：释放运行标记；期间攒下的新请求结束后补跑。
 func (c *ConfigManager) releaseAutoSync() {
+	c.syncStateMu.Lock()
 	c.syncRunning.Store(false)
-	if c.syncPending.Swap(false) {
+	again := c.syncPending.Swap(false)
+	c.syncStateMu.Unlock()
+	if again {
 		go c.AutoSync()
 	}
 }
 
 // RetrySync 前端手动重试同步，返回错误信息供前端展示
 func (c *ConfigManager) RetrySync() string {
-	return c.retrySync(false)
+	return c.retrySync(false, false)
 }
 
 // EnsureRemoteDirAndRetrySync 先尝试重建远端同步目录，再重试同步。
 // 用于「远程目录 404/被删除」场景；返回空字符串表示成功。
 func (c *ConfigManager) EnsureRemoteDirAndRetrySync() string {
-	return c.retrySync(true)
+	return c.retrySync(true, false)
 }
 
-func (c *ConfigManager) retrySync(ensureDir bool) string {
+// blockFirstContact 仅旧分组顺序迁移推送时开启：与 AutoSync 一样，首次接触云端且墓碑会删远端项时跳过，
+// 不能借迁移之名替用户决定删除云端数据。手动重试由用户在同步页确认后再执行。
+func (c *ConfigManager) retrySync(ensureDir, blockFirstContact bool) string {
 	providers, failures := c.getSyncProviders()
 	if c.GetSyncMode() == "all" {
 		if err := providerFailuresError(failures); err != nil {
@@ -2378,7 +2407,7 @@ func (c *ConfigManager) retrySync(ensureDir bool) string {
 				return err.Error()
 			}
 		}
-		_, err := c.syncAllProviders(providers, c.GetRecoveryPassword())
+		_, err := c.syncAllProviders(providers, c.GetRecoveryPassword(), false, blockFirstContact)
 		if err != nil {
 			return err.Error()
 		}

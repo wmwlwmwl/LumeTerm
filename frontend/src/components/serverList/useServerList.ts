@@ -257,6 +257,8 @@ export function useServerList(props: ServerListProps) {
 
   // 键盘等价操作：卡片/行可聚焦，Enter/Space 连接，Alt+↑/↓ 在同组内上下换位
   const handleServerKeyDown = useCallback((e: React.KeyboardEvent, server: config.Connection) => {
+    // 子按钮（编辑等）的键盘事件会冒泡上来：只处理根节点自身，保留子按钮原生激活
+    if (e.target !== e.currentTarget) return;
     if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault();
       onConnect(server);

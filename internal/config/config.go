@@ -208,7 +208,9 @@ type ConfigManager struct {
 	credCacheDirty            bool         // 凭据缓存是否需要刷新
 	syncRunning               atomic.Bool  // AutoSync 并发去重
 	syncPending               atomic.Bool  // 同步进行中又有新请求：结束后补跑
+	syncStateMu               sync.Mutex   // 协调 syncRunning/syncPending 交接，避免补跑标记无人消费
 	syncDataVersion           atomic.Int64 // 同步类数据（连接/凭据/快捷命令/AI/代理/墓碑）写入代次
+	orderIntentVersion        atomic.Int64 // 手动排序代次：旧分组顺序迁移写入前核对，避免覆盖更新的手动排序
 	syncDoneSinceStart        atomic.Bool  // 本次启动后已有同步完成（旧分组顺序迁移判定用）
 	lastSyncRemoteOrderWon    atomic.Bool  // 最近一次同步是否采用了远端连接顺序（粘性，判定后失效）
 	wailsCtx                  context.Context
@@ -1165,6 +1167,7 @@ func (c *ConfigManager) ReorderConnections(orderedIDs []string) error {
 	if err := c.saveConnectionsFile(reordered); err != nil {
 		return err
 	}
+	c.orderIntentVersion.Add(1)
 	c.bumpSnapshotTime()
 	c.connCacheDirty = true
 	go c.AutoSync()
@@ -1175,6 +1178,8 @@ func (c *ConfigManager) ReorderConnections(orderedIDs []string) error {
 // 返回 "skipped"（云端更新，放弃旧偏好）、"applied"（已应用且已成功上传新顺序）、
 // "pending"（无法判定或未能上传，仅本机生效，保留偏好待下次重试）。
 func (c *ConfigManager) MigrateLegacyGroupOrder(orderedIDs []string) (string, error) {
+	// 迁移可能在等同步/读远端期间让出执行；期间用户手动排序过就放弃这份旧排列
+	intent := c.orderIntentVersion.Load()
 	// 等启动中的自动同步结束，避免与它交叉读写顺序
 	for i := 0; i < 50 && c.syncRunning.Load(); i++ {
 		time.Sleep(100 * time.Millisecond)
@@ -1196,6 +1201,11 @@ func (c *ConfigManager) MigrateLegacyGroupOrder(orderedIDs []string) (string, er
 	push := decided && c.GetAutoSyncEnabled()
 
 	c.mu.Lock()
+	if c.orderIntentVersion.Load() != intent {
+		// 期间用户已保存新的手动排序：放弃旧偏好，别把它盖回去
+		c.mu.Unlock()
+		return "skipped", nil
+	}
 	// 判定云端不是更新时，迁移顺序即当前最新意图：bump 后推上去，双端收敛；
 	// 无法判定/推送不了时只改本机顺序，避免压掉看不见的云端新顺序。
 	reordered, err := c.reorderConnectionsLocked(orderedIDs, push)
@@ -1217,10 +1227,10 @@ func (c *ConfigManager) MigrateLegacyGroupOrder(orderedIDs []string) (string, er
 		return "pending", nil
 	}
 	// 同步确认成功后才算 applied，失败则保留偏好下次重试
-	if !c.syncRunning.CompareAndSwap(false, true) {
+	if !c.beginSync() {
 		return "pending", nil
 	}
-	msg := c.retrySync(false)
+	msg := c.retrySync(false, true)
 	c.releaseAutoSync()
 	if msg != "" {
 		log.Printf("[MigrateLegacyGroupOrder] sync failed: %s", msg)
@@ -1309,6 +1319,7 @@ func (c *ConfigManager) MoveConnectionToGroup(id, group string, orderedIDs []str
 	if err := c.saveConnectionsFile(reordered); err != nil {
 		return err
 	}
+	c.orderIntentVersion.Add(1)
 	c.bumpSnapshotTime()
 	c.connCacheDirty = true
 	go c.AutoSync()
