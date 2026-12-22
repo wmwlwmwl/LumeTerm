@@ -814,8 +814,19 @@ func (a *App) DisconnectSSHConnection(sessionId string, terminalIds []string) {
 	a.sshManager.DisconnectConnection(sessionId, terminalIds)
 }
 
+// DisconnectSSH 断开终端但保留可重连的状态。前端的重连流程（手动重连、断线自动重连、
+// 工作区恢复）会先拆掉旧连接，再用同一个 sessionId 重新拨号，用户明确选择的容器引擎
+// 偏好必须跨重连保留，因此这里不能回收引擎状态。永久关闭终端请使用 DisconnectAndForgetSSH。
 func (a *App) DisconnectSSH(sessionId string) {
 	a.sshManager.Disconnect(sessionId)
+}
+
+// DisconnectAndForgetSSH 永久关闭终端：除断开外，同时回收该 sessionId 的容器引擎
+// 偏好与探测缓存，并使在途探测的令牌失效。仅用于 id 不会再被复用的路径（关闭标签页/
+// 面板、清理未提交的终端）；关闭整条连接走 DisconnectSSHConnection，已经自行结束的终端
+// 走 DockerOperation 的 engine.forget（只回收引擎状态）。
+func (a *App) DisconnectAndForgetSSH(sessionId string) {
+	a.sshManager.DisconnectAndForget(sessionId)
 }
 
 // OpenRemoteFileInSystemEditor downloads a remote file to a local temp path and opens it

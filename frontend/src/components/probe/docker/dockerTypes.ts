@@ -2,6 +2,8 @@ import { t, type I18nKey } from '../../../i18n.ts';
 
 export interface DockerPayload {
   success?: boolean;
+  // 新建 Compose 时文件已写入、仅位置登记失败：表单据此只重试补登记。
+  fileSaved?: boolean;
   code?: string;
   message?: string;
   channelBusy?: boolean;
@@ -11,6 +13,8 @@ export interface DockerPayload {
   output?: string;
   content?: string;
   env?: string;
+  // 读取 compose 时 .env 是否存在（与“存在但为空”区分），保存时用作缺失校验基线。
+  envExists?: boolean;
   path?: string;
   mirrors?: string[];
   mirrorsKnown?: boolean;
@@ -25,6 +29,26 @@ export interface DockerPayload {
   count?: number;
   page?: number;
   pageSize?: number;
+  preference?: 'auto' | 'docker' | 'podman';
+  engine?: 'docker' | 'podman';
+  engineName?: string;
+  available?: boolean;
+  version?: string;
+  engineError?: string;
+  composeAvailable?: boolean;
+  composeProvider?: string;
+  composeListSupported?: boolean;
+  supportsRegistrySettings?: boolean;
+  supportsContainerUpdate?: boolean;
+  dockerInstalled?: boolean;
+  dockerReady?: boolean;
+  dockerVersion?: string;
+  dockerError?: string;
+  dockerIsPodman?: boolean;
+  podmanInstalled?: boolean;
+  podmanReady?: boolean;
+  podmanVersion?: string;
+  podmanError?: string;
 }
 
 export interface DockerContainerRow {
@@ -95,8 +119,12 @@ export interface DockerComposeRow {
   Path?: string;
   Status?: string;
   ConfigFiles?: string;
+  // 后端给出的无歧义配置文件列表：目录名/文件名本身可能含逗号，不能再拆分字符串。
+  ConfigFileList?: string[];
   CreatedAt?: number;
   Managed?: boolean;
+  // Podman 标签回退发现同名项目内存在不同的配置文件集，整行保持只读。
+  ConfigConflict?: boolean;
 }
 
 export interface DockerKeyValueRow {
@@ -182,8 +210,10 @@ const ERROR_CODE_KEYS: Record<string, I18nKey> = {
   DOCKER_UNAVAILABLE: 'Docker 未安装或不可用',
   DOCKER_DAEMON_UNAVAILABLE: '无法连接 Docker 守护进程',
   DOCKER_PERMISSION_DENIED: '无权限访问 Docker，请检查当前用户权限',
+  DOCKER_REGISTRY_AUTH_NETWORK: '无法连接 Docker Hub 认证服务，请检查服务器网络、代理或镜像加速配置后重试',
   DOCKER_COMPOSE_UNAVAILABLE: '当前服务器不支持 docker compose',
   DOCKER_NETWORK_IN_USE: '网络正在被容器使用，请先移除关联容器后再删除',
+  DOCKER_IMAGE_IN_USE: '镜像正在被容器使用，请先删除关联容器后再删除镜像',
 };
 
 export function dockerPayloadMessage(payload: DockerPayload | null | undefined): string {
@@ -213,7 +243,9 @@ export function dockerContainerName(row: DockerContainerRow): string {
 // compose 项目名来自 docker ps 的 Labels（逗号分隔的 key=value）。
 export function dockerContainerProject(row: DockerContainerRow): string {
   const labels = String(row.Labels || '');
-  const match = labels.match(/(?:^|,)com\.docker\.compose\.project=([^,]+)/);
+  // podman-compose 通常同时写 com.docker.compose.project 与
+  // io.podman.compose.project；后者是仅原生 Podman 项目可能保留的兼容标签。
+  const match = labels.match(/(?:^|,)(?:com\.docker\.compose\.project|io\.podman\.compose\.project)=([^,]+)/);
   return match ? match[1] : '';
 }
 
@@ -263,14 +295,6 @@ export function dockerNetworkGateway(row: DockerNetworkRow): string {
 
 export function dockerComposeDir(row: DockerComposeRow): string {
   return String(row.Path || '').replace(/\/+$/, '');
-}
-
-// 项目真正的 compose 文件：优先使用 docker compose ls 报告的 ConfigFiles。
-export function dockerComposeConfigFile(row: DockerComposeRow): string {
-  const first = String(row.ConfigFiles || '').split(',').map((item) => item.trim()).find(Boolean);
-  if (first) return first;
-  const dir = dockerComposeDir(row);
-  return dir ? `${dir}/docker-compose.yml` : '';
 }
 
 // 托管项目由本应用创建，可安全删除目录；外部项目只停止不删文件。

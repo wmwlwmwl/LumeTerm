@@ -295,6 +295,14 @@ func parseDockerProxyDropIn(content string) map[string]string {
 
 // dockerRegistryInfo 读取当前加速源、代理（运行中 dockerd 的实际环境）与相关配置文件。
 func (m *SSHManager) dockerRegistryInfo(sessionID string) map[string]interface{} {
+	engine, engineErr := m.containerEngine(sessionID)
+	if engineErr != nil {
+		// 引擎探测失败同样保留错误码与通道繁忙分类，不能降级成无码失败。
+		return dockerResult(false, dockerErrorCode("", engineErr), dockerErrorMessage("", engineErr), isChannelOpenUnavailableError(engineErr))
+	}
+	if engine.Kind == containerEnginePodman {
+		return dockerResult(false, containerRegistrySettingsUnsupported, "当前使用 Podman，镜像加速源与代理请在服务器上通过 registries.conf 与 containers.conf 配置；这里仅支持 Docker 守护进程。", false)
+	}
 	result := dockerResult(true, "", "", false)
 
 	daemonProbe := "sh -c 'if [ -f " + dockerDaemonConfig + " ]; then cat " + dockerDaemonConfig + "; else printf __LUMETERM_NO_DAEMON_JSON__; fi'"
@@ -308,7 +316,7 @@ func (m *SSHManager) dockerRegistryInfo(sessionID string) map[string]interface{}
 	// 优先用 docker info 的有效值；守护进程不可用时回落到 daemon.json。
 	mirrors := []string{}
 	loaded := false
-	if output, err := m.runDocker(sessionID, []string{"info", "--format", "{{json .RegistryConfig.Mirrors}}"}, dockerListTimeout); err == nil {
+	if output, err := m.runDockerWithEngine(sessionID, engine, []string{"info", "--format", "{{json .RegistryConfig.Mirrors}}"}, dockerListTimeout); err == nil {
 		if json.Unmarshal([]byte(strings.TrimSpace(output)), &mirrors) == nil {
 			loaded = true
 		}
@@ -387,20 +395,14 @@ printf '` + proxyReadOKMarker + `'`
 // dockerImageUpdates 逐个比对本地镜像与仓库最新 manifest，判断是否有新版本。
 // 远端摘要只信 buildx imagetools；拿不到就标记 unknown，不能拿 CLI 输出哈希冒充注册表摘要。
 func (m *SSHManager) dockerImageUpdates(sessionID string) map[string]interface{} {
-	script := `run_limit() {
-  if command -v timeout >/dev/null 2>&1; then timeout 10 "$@"; else "$@"; fi
-}
-images=$(docker image ls --format '{{.Repository}}:{{.Tag}}') || exit 1
-printf '%s\n' "$images" | while IFS= read -r ref; do
-  [ -n "$ref" ] || continue
-  case "$ref" in *"<none>"*) continue ;; esac
-  local_digests=$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$ref" 2>/dev/null)
-  if [ -z "$local_digests" ]; then printf '%s\tunknown\n' "$ref"; continue; fi
-  remote_digest=$(run_limit docker buildx imagetools inspect "$ref" 2>/dev/null | sed -n 's/^Digest: *//p' | head -n1)
-  if [ -z "$remote_digest" ]; then printf '%s\tunknown\n' "$ref"
-  elif printf '%s\n' "$local_digests" | grep -Fq "@$remote_digest"; then printf '%s\tlatest\n' "$ref"
-  else printf '%s\tupdate\n' "$ref"; fi
-done`
+	engine, engineErr := m.containerEngine(sessionID)
+	if engineErr != nil {
+		// 引擎探测失败保留错误码与通道繁忙分类，同时保留空 items 供前端渲染。
+		result := dockerResult(false, dockerErrorCode("", engineErr), dockerErrorMessage("", engineErr), isChannelOpenUnavailableError(engineErr))
+		result["items"] = []interface{}{}
+		return result
+	}
+	script := dockerImageUpdatesScript(engine)
 	output, err := m.runDockerShell(sessionID, script, dockerUpdateTimeout)
 	items := make([]interface{}, 0)
 	for _, line := range strings.Split(output, "\n") {
@@ -518,7 +520,10 @@ func dedupeDockerStrings(values []string) []string {
 
 // dockerRegistrySave 写入加速源（daemon.json）与代理（专用 drop-in），可选重启 Docker。
 // 写入前记录原文件；任一步失败（包括重启失败）都会尝试恢复原配置，避免把 Docker 留在停机状态。
-func (m *SSHManager) dockerRegistrySave(sessionID string, params map[string]interface{}) map[string]interface{} {
+func (m *SSHManager) dockerRegistrySave(sessionID string, engine containerEngine, params map[string]interface{}) map[string]interface{} {
+	if engine.Kind == containerEnginePodman {
+		return dockerResult(false, containerRegistrySettingsUnsupported, "当前使用 Podman，镜像加速源与代理请在服务器上通过 registries.conf 与 containers.conf 配置；这里仅支持 Docker 守护进程。", false)
+	}
 	mirrors := []string{}
 	_, hasMirrors := params["mirrors"]
 	if hasMirrors {

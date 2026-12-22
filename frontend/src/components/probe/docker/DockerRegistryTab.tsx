@@ -5,6 +5,8 @@ import { Button, Modal } from '../../ui';
 import { alertDockerError } from './dockerDialog.ts';
 import { listPopularDockerHub, runDockerOperation, searchDockerHub } from './dockerApi.ts';
 import DockerLogo from './DockerLogo.tsx';
+import { dockerHubPullReference, type DockerEngineKind } from './dockerEngine.ts';
+import { useDockerOperationPending } from './dockerOperationState.ts';
 import { dockerPayloadMessage, type DockerPayload } from './dockerTypes.ts';
 
 interface RegistryItem {
@@ -41,9 +43,11 @@ function formatCount(value: number): string {
 
 export default function DockerRegistryTab({
   sessionId,
+  engine = 'docker',
   addToast,
 }: {
   sessionId: string;
+  engine?: DockerEngineKind;
   addToast: (message: string | Error, type?: string, duration?: number) => number;
 }) {
   const [query, setQuery] = useState(() => registryCache?.query ?? '');
@@ -58,6 +62,7 @@ export default function DockerRegistryTab({
   const [pullOpen, setPullOpen] = useState(false);
   const [pulling, setPulling] = useState(false);
   const [restored] = useState(() => Boolean(registryCache));
+  const mutationPending = useDockerOperationPending(sessionId);
   const requestIdRef = useRef(0);
 
   useEffect(() => {
@@ -101,10 +106,11 @@ export default function DockerRegistryTab({
   const totalPages = pageSize > 0 ? Math.max(1, Math.ceil(count / pageSize)) : 1;
 
   const handlePull = async () => {
+    if (mutationPending) return;
     const ref = pullRef.trim();
     if (!ref) return;
     setPulling(true);
-    const payload: DockerPayload = await runDockerOperation(sessionId, 'image.pull', { ref });
+    const payload: DockerPayload = await runDockerOperation(sessionId, 'image.pull', { ref }, engine);
     setPulling(false);
     if (!payload.success) {
       await alertDockerError(dockerPayloadMessage(payload));
@@ -170,7 +176,8 @@ export default function DockerRegistryTab({
                 className="docker-icon-btn docker-icon-btn-success"
                 title={t('拉取镜像')}
                 aria-label={t('拉取镜像')}
-                onClick={() => { setPullRef(`${item.name}:latest`); setPullOpen(true); }}
+                disabled={pulling || mutationPending}
+                onClick={() => { setPullRef(dockerHubPullReference(engine, item.name, item.fullName)); setPullOpen(true); }}
               >
                 <Download size={14} />
               </button>
@@ -227,14 +234,14 @@ export default function DockerRegistryTab({
       </div>
       <Modal
         open={pullOpen}
-        onClose={() => (pulling ? undefined : setPullOpen(false))}
+        onClose={() => (pulling || mutationPending ? undefined : setPullOpen(false))}
         title={t('拉取镜像')}
         size="sm"
         footer={(
           <>
-            <Button size="sm" onClick={() => setPullOpen(false)} disabled={pulling}>{t('取消')}</Button>
-            <Button size="sm" variant="primary" onClick={() => void handlePull()} disabled={pulling || !pullRef.trim()}>
-              {pulling ? t('正在拉取...') : t('拉取')}
+          <Button size="sm" onClick={() => setPullOpen(false)} disabled={pulling || mutationPending}>{t('取消')}</Button>
+          <Button size="sm" variant="primary" onClick={() => void handlePull()} disabled={pulling || mutationPending || !pullRef.trim()}>
+            {pulling || mutationPending ? t('正在拉取...') : t('拉取')}
             </Button>
           </>
         )}

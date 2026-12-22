@@ -3,6 +3,7 @@ import { t } from '../../../i18n.ts';
 import { writeClipboardText } from '../../../utils/terminalHelpers.ts';
 import { Button, Modal, Select } from '../../ui';
 import { alertDockerError } from './dockerDialog.ts';
+import { dockerExecCommand, dockerExecMenuLabel, type DockerEngineKind } from './dockerEngine.ts';
 
 const SHELL_OPTIONS = ['/bin/sh', '/bin/ash', '/bin/bash'];
 
@@ -10,12 +11,14 @@ export default function DockerContainerCopyCommandModal({
   open,
   containerId,
   containerName,
+  engine = 'docker',
   onClose,
   addToast,
 }: {
   open: boolean;
   containerId: string;
   containerName: string;
+  engine?: DockerEngineKind;
   onClose: () => void;
   addToast: (message: string | Error, type?: string, duration?: number) => number;
 }) {
@@ -38,7 +41,7 @@ export default function DockerContainerCopyCommandModal({
       return;
     }
     try {
-      await writeClipboardText(`docker exec -it ${containerId} ${shell}`);
+      await writeClipboardText(dockerExecCommand(engine, containerId, shell));
       addToast(t('已复制'), 'success', 2000);
       onClose();
     } catch {
@@ -51,7 +54,7 @@ export default function DockerContainerCopyCommandModal({
     <Modal
       open={open}
       onClose={onClose}
-      title={`${t('复制 docker exec 命令')} ${containerName}`}
+      title={`${dockerExecMenuLabel(t('复制 docker exec 命令'), engine)} ${containerName}`}
       size="sm"
       footer={(
         <>
@@ -77,7 +80,7 @@ export default function DockerContainerCopyCommandModal({
           <input id="docker-container-copy-shell" className="docker-input" value={customShell} placeholder="/bin/sh" onChange={(event) => setCustomShell(event.target.value)} />
         </label>
       ) : null}
-      <p className="docker-hint">{`docker exec -it ${containerId} ${shell || '/bin/sh'}`}</p>
+      <p className="docker-hint">{dockerExecCommand(engine, containerId, shell)}</p>
     </Modal>
   );
 }

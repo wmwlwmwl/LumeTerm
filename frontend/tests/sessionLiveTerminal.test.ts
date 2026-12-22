@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { appendSessionTerminal, finishSessionConnect, resolveSessionIdByTerminalId, resolveSessionLiveTerminalId } from '../src/utils/sessionWorkspace.ts';
+import { appendSessionTerminal, finishSessionConnect, resolveSessionIdByTerminalId, resolveSessionLiveTerminalId, resolveSessionStableId } from '../src/utils/sessionWorkspace.ts';
 
 test('根终端存活时返回会话 id', () => {
   assert.equal(
@@ -18,6 +18,15 @@ test('根终端关闭后回退到第一个存活子终端', () => {
 
 test('没有终端列表时保持会话 id', () => {
   assert.equal(resolveSessionLiveTerminalId({ id: 's1' }), 's1');
+});
+
+test('根终端关闭后 liveTerminalId 变化，但稳定会话 id 不变（补登记快照按它存取）', () => {
+  const before = { id: 's1', terminals: [{ id: 's1' }, { id: 't2' }] };
+  const after = { id: 's1', terminals: [{ id: 't2' }] };
+  assert.equal(resolveSessionLiveTerminalId(before), 's1');
+  assert.equal(resolveSessionLiveTerminalId(after), 't2');
+  assert.equal(resolveSessionStableId(before), 's1');
+  assert.equal(resolveSessionStableId(after), 's1');
 });
 
 test('按终端 id 解析所属会话 id（根终端/子终端）', () => {

@@ -4,11 +4,12 @@ import ConnectingCard from '../ConnectingCard.tsx';
 import NetworkPage from '../NetworkPage.tsx';
 import ProcessPage from '../ProcessPage.tsx';
 import DockerPage from '../probe/DockerPage.tsx';
+import { dockerEngineDisplayName, dockerExecCommand } from '../probe/docker/dockerEngine.ts';
 import QuickCommands, { type QuickCommandsHandle } from '../QuickCommands.tsx';
 import SessionAuthCard from '../SessionAuthCard.tsx';
 import WorkspaceTerminalGrid from './WorkspaceTerminalGrid.tsx';
 import { Z } from '../../constants/zIndex.ts';
-import { isUnsupportedMonitorSession, resolveSessionLiveTerminalId, type SessionLike } from '../../utils/sessionWorkspace.ts';
+import { isUnsupportedMonitorSession, resolveSessionLiveTerminalId, resolveSessionStableId, type SessionLike } from '../../utils/sessionWorkspace.ts';
 import type { ConnectingServer, SessionAuthPrompt } from '../../hooks/useSessionConnections.ts';
 import type { PanelResizeDirection } from '../../hooks/useWorkspacePanelDocking.ts';
 import type { TerminalPaneLayout, TerminalPaneCellId } from '../../utils/terminalPaneLayout.ts';
@@ -374,12 +375,13 @@ export default function WorkspaceSessionContent({
           <div className="h-full flex-1 min-w-0 min-h-0" style={{ display: contentTab === 'docker' ? 'flex' : 'none' }}>
             <DockerPage
               sessionId={liveTerminalId}
+              sessionKey={resolveSessionStableId(s)}
               isConnected={s.status === 'connected'}
               active={contentTab === 'docker' && activeSessionId === s.id}
-              onOpenContainerTerminal={(containerId, containerName, shell) => {
+              onOpenContainerTerminal={(containerId, containerName, shell, engine) => {
                 void openNewTerminal(String(s.id || ''), {
-                  initialCommand: `docker exec -it ${containerId} ${shell}`,
-                  label: `Docker: ${containerName}`,
+                  initialCommand: dockerExecCommand(engine, containerId, shell),
+                  label: `${dockerEngineDisplayName(engine)}: ${containerName}`,
                 });
               }}
               addToast={addToast}

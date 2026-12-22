@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { t } from '../../../i18n.ts';
 import { Button, Modal, Select } from '../../ui';
+import { dockerExecCommand, type DockerEngineKind } from './dockerEngine.ts';
 
 const SHELL_OPTIONS = ['/bin/sh', '/bin/ash', '/bin/bash'];
 
@@ -8,12 +9,14 @@ export default function DockerContainerTerminalModal({
   open,
   containerId,
   containerName,
+  engine = 'docker',
   onOpen,
   onClose,
 }: {
   open: boolean;
   containerId: string;
   containerName: string;
+  engine?: DockerEngineKind;
   onOpen: (shell: string) => void;
   onClose: () => void;
 }) {
@@ -65,7 +68,7 @@ export default function DockerContainerTerminalModal({
           <input id="docker-container-shell" className="docker-input" value={customShell} placeholder="/bin/sh" onChange={(event) => setCustomShell(event.target.value)} />
         </label>
       ) : null}
-      <p className="docker-hint">{`docker exec -it ${containerId} ${shell || '/bin/sh'}`}</p>
+      <p className="docker-hint">{dockerExecCommand(engine, containerId, shell)}</p>
     </Modal>
   );
 }

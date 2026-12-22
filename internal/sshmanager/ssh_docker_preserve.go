@@ -123,12 +123,12 @@ func parseDockerImageHealthcheckOutput(output string) (string, *dockerHealthchec
 	return imageID, health, nil
 }
 
-func (m *SSHManager) dockerImageHealthcheck(sessionID string, imageRef string) (string, *dockerHealthcheck, error) {
+func (m *SSHManager) dockerImageHealthcheck(sessionID string, engine containerEngine, imageRef string) (string, *dockerHealthcheck, error) {
 	normalized, err := validateDockerImage(imageRef)
 	if err != nil {
 		return "", nil, err
 	}
-	output, err := m.runDocker(sessionID, []string{"image", "inspect", "--format", "{{.Id}}|{{json .Config.Healthcheck}}", normalized}, dockerActionTimeout)
+	output, err := m.runDockerWithEngine(sessionID, engine, []string{"image", "inspect", "--format", "{{.Id}}|{{json .Config.Healthcheck}}", normalized}, dockerActionTimeout)
 	if err != nil {
 		return "", nil, fmt.Errorf("%s", dockerErrorMessage(output, err))
 	}
@@ -482,7 +482,7 @@ func planDockerUpdateNetwork(inspect dockerInspectContainer, spec DockerContaine
 	return plan, nil
 }
 
-func (m *SSHManager) connectDockerUpdateNetworks(sessionID string, containerID string, plan dockerUpdatePlan) error {
+func (m *SSHManager) connectDockerUpdateNetworks(sessionID string, engine containerEngine, containerID string, plan dockerUpdatePlan) error {
 	if containerID == "" || len(plan.ExtraNetworks) == 0 {
 		return nil
 	}
@@ -511,7 +511,7 @@ func (m *SSHManager) connectDockerUpdateNetworks(sessionID string, containerID s
 			args = append(args, "--gw-priority", strconv.Itoa(attachment.GwPriority))
 		}
 		args = append(args, attachment.Network, containerID)
-		output, err := m.runDocker(sessionID, args, dockerActionTimeout)
+		output, err := m.runDockerWithEngine(sessionID, engine, args, dockerActionTimeout)
 		if err != nil {
 			return fmt.Errorf("连接原网络 %s 失败: %s", attachment.Network, dockerErrorMessage(output, err))
 		}
