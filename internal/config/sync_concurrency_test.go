@@ -1,0 +1,93 @@
+package config
+
+import (
+	"path/filepath"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+// mutateOnReadStorage 在第一次读云端备份时触发回调，用来模拟「同步进行中用户又改了本地」。
+type mutateOnReadStorage struct {
+	*memoryStorage
+	onRead func()
+}
+
+func (s *mutateOnReadStorage) ReadFile(name string) ([]byte, error) {
+	if s.onRead != nil {
+		fn := s.onRead
+		s.onRead = nil
+		fn()
+	}
+	return s.memoryStorage.ReadFile(name)
+}
+
+func TestAutoSyncProviderSkipsStaleWritebackWhenLocalChangedDuringSync(t *testing.T) {
+	cm := testSyncManager(t)
+	if err := cm.saveConnectionsFile([]Connection{
+		{ID: "a", Host: "a", LastModified: 10},
+		{ID: "b", Host: "b", LastModified: 20},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := cm.SetRecoveryPassword("密码"); err != nil {
+		t.Fatal(err)
+	}
+	remote := &SyncSnapshot{Connections: []Connection{
+		{ID: "a", Host: "a", LastModified: 30}, // 云端较新，本会触发本地回写
+		{ID: "b", Host: "b", LastModified: 20},
+	}}
+	storage := &mutateOnReadStorage{
+		memoryStorage: &memoryStorage{files: map[string][]byte{
+			"connections_backup_20260101_000000.000_+0000.lumin2": encryptedSyncSnapshot(t, "密码", remote),
+		}},
+	}
+	// 同步读取云端期间，用户又改了本地数据
+	storage.onRead = func() {
+		cm.mu.Lock()
+		_ = cm.saveConnectionsFile([]Connection{
+			{ID: "a", Host: "a-local", LastModified: 40},
+			{ID: "b", Host: "b", LastModified: 40},
+		})
+		cm.mu.Unlock()
+	}
+
+	if err := cm.autoSyncProvider(storage, 0, "webdav"); err != nil {
+		t.Fatal(err)
+	}
+	got := cm.GetConnections()
+	if got[0].Host != "a-local" || got[0].LastModified != 40 {
+		t.Fatalf("同步期间的新改动被旧快照覆盖：%+v", got)
+	}
+	if len(storage.writes) != 0 {
+		t.Fatalf("放弃的轮次不应上传旧快照：%v", storage.writes)
+	}
+	if !cm.syncPending.Load() {
+		t.Fatal("放弃旧快照后应记录补跑")
+	}
+}
+
+func TestAutoSyncRerunsWhenRequestedWhileRunning(t *testing.T) {
+	cm := testSyncManager(t)
+	cm.autoSyncEnabledFile = filepath.Join(cm.configDir, "auto_sync_enabled.json")
+	if err := cm.SetAutoSyncEnabled(true); err != nil {
+		t.Fatal(err)
+	}
+	var calls atomic.Int32
+	cm.syncProvidersForTest = func() ([]providerEntry, []providerFailure) {
+		calls.Add(1)
+		return nil, nil
+	}
+	// 运行中再次触发只会置 pending（这里手动模拟），结束后应自动补跑
+	cm.syncPending.Store(true)
+	cm.AutoSync()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if calls.Load() >= 2 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("pending 请求未补跑：getSyncProviders calls=%d", calls.Load())
+}

@@ -898,6 +898,8 @@ func (c *ConfigManager) syncAllProviders(entries []providerEntry, password strin
 	}
 	// 多后端合并时取最小 lastSync：任一后端从未同步过则返回 0，避免误删本地新增
 	lastSyncTime := c.loadLastSyncTimeMin(providerNames...)
+	// 记下读取本地数据前的写入代次，回写前比对，避免旧快照覆盖同步期间的新改动
+	version := c.syncDataVersion.Load()
 	localConns := c.GetConnections()
 	localCreds := c.GetCredentials()
 	localQuickCmds := c.loadRawFile(c.quickCmdFile)
@@ -1090,6 +1092,13 @@ func (c *ConfigManager) syncAllProviders(entries []providerEntry, password strin
 		return map[string]interface{}{"success": true, "action": "skip", "localCount": len(localConns), "remoteCount": downloaded, "mergedCount": len(mergedConns), "uploaded": 0, "skipped": true}, nil
 	}
 
+	// 同步期间本地数据又被改过：本轮基于旧快照算出的结果会覆盖新改动，放弃并补跑
+	if c.syncDataVersion.Load() != version {
+		log.Printf("[syncAllProviders] local data changed during sync, skip stale writeback")
+		c.syncPending.Store(true)
+		return map[string]interface{}{"success": true, "skipped": true, "reason": "local_changed_during_sync"}, nil
+	}
+
 	final.SnapshotTime = time.Now().UnixMilli()
 	var uploaded []uploadedSnapshot
 	for _, p := range uploadTargets {
@@ -1164,6 +1173,8 @@ func (c *ConfigManager) recordSyncCompleted(providers ...string) int64 {
 // - 所有方向：重叠连接/快捷命令按 per-item last_modified 取最新，单侧独有按 lastSyncTime 判断删除
 // - 无变化 → 静默跳过
 func (c *ConfigManager) autoSyncProvider(s RemoteStorage, maxBackups int, provider string) error {
+	// 记下读取本地数据前的写入代次，回写前比对，避免旧快照覆盖同步期间的新改动
+	version := c.syncDataVersion.Load()
 	remoteSnap, err := c.fetchLatestBackup(s, c.GetRecoveryPassword())
 	if err != nil {
 		if !isNoBackupError(err) {
@@ -1277,6 +1288,13 @@ func (c *ConfigManager) autoSyncProvider(s RemoteStorage, maxBackups int, provid
 	// 无变化 → 静默跳过
 	if !localChanged && !cloudChanged {
 		c.recordSyncCompleted(provider)
+		return nil
+	}
+
+	// 同步期间本地数据又被改过：本轮基于旧快照算出的 merged 会覆盖新改动，放弃并补跑
+	if c.syncDataVersion.Load() != version {
+		log.Printf("[autoSyncProvider] local data changed during sync, skip stale writeback")
+		c.syncPending.Store(true)
 		return nil
 	}
 
@@ -2270,9 +2288,11 @@ func (c *ConfigManager) AutoSync() {
 	}
 	// ponytail: 并发去重，避免多入口同时触发浪费网络资源
 	if !c.syncRunning.CompareAndSwap(false, true) {
+		// 正在同步：记下这次请求，本轮结束后补跑，避免期间的新改动等不到下一次触发
+		c.syncPending.Store(true)
 		return
 	}
-	defer c.syncRunning.Store(false)
+	defer c.releaseAutoSync()
 
 	providers, failures := c.getSyncProviders()
 	for _, failure := range failures {
@@ -2324,6 +2344,14 @@ func (c *ConfigManager) AutoSync() {
 		}(p)
 	}
 	wg.Wait()
+}
+
+// releaseAutoSync 结束一轮自动同步：释放运行标记；期间攒下的新请求结束后补跑。
+func (c *ConfigManager) releaseAutoSync() {
+	c.syncRunning.Store(false)
+	if c.syncPending.Swap(false) {
+		go c.AutoSync()
+	}
 }
 
 // RetrySync 前端手动重试同步，返回错误信息供前端展示

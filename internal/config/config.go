@@ -207,6 +207,8 @@ type ConfigManager struct {
 	credCache                 []Credential // 缓存凭据列表
 	credCacheDirty            bool         // 凭据缓存是否需要刷新
 	syncRunning               atomic.Bool  // AutoSync 并发去重
+	syncPending               atomic.Bool  // 同步进行中又有新请求：结束后补跑
+	syncDataVersion           atomic.Int64 // 同步类数据（连接/凭据/快捷命令/AI/代理/墓碑）写入代次
 	syncDoneSinceStart        atomic.Bool  // 本次启动后已有同步完成（旧分组顺序迁移判定用）
 	lastSyncRemoteOrderWon    atomic.Bool  // 最近一次同步是否采用了远端连接顺序（粘性，判定后失效）
 	wailsCtx                  context.Context
@@ -613,7 +615,11 @@ func (c *ConfigManager) saveConnectionsFile(conns []Connection) error {
 		return fmt.Errorf("marshal connections: %w", err)
 	}
 	// 原子写入：先写临时文件，再 rename 覆盖，避免中断损坏原文件
-	return atomicfile.Write(c.connFile, data, 0600)
+	if err := atomicfile.Write(c.connFile, data, 0600); err != nil {
+		return err
+	}
+	c.bumpSyncDataVersion()
+	return nil
 }
 
 // loadRawFile 读取配置文件的原始 JSON 字符串（用于同步快照）
@@ -643,6 +649,12 @@ func (c *ConfigManager) bumpSnapshotTime() int64 {
 	now := time.Now().UnixMilli()
 	atomicfile.Write(c.syncTimeFile, []byte(fmt.Sprintf("%d", now)), 0600)
 	return now
+}
+
+// bumpSyncDataVersion 递增同步类数据的写入代次（连接/凭据/快捷命令/AI/代理/墓碑）。
+// 同步流程开始时记下代次，回写前再比对：不一致说明期间本地被改过，旧快照不得覆盖。
+func (c *ConfigManager) bumpSyncDataVersion() {
+	c.syncDataVersion.Add(1)
 }
 
 // loadLastSyncTimeMap 读取各同步后端的上次同步时间。
@@ -795,7 +807,11 @@ func (c *ConfigManager) saveTombstoneStore(store syncTombstoneStore) error {
 	if err != nil {
 		return err
 	}
-	return atomicfile.Write(c.tombstoneFile, data, 0600)
+	if err := atomicfile.Write(c.tombstoneFile, data, 0600); err != nil {
+		return err
+	}
+	c.bumpSyncDataVersion()
+	return nil
 }
 
 func tombstoneMap(list []SyncTombstone) map[string]int64 {
@@ -1205,7 +1221,7 @@ func (c *ConfigManager) MigrateLegacyGroupOrder(orderedIDs []string) (string, er
 		return "pending", nil
 	}
 	msg := c.retrySync(false)
-	c.syncRunning.Store(false)
+	c.releaseAutoSync()
 	if msg != "" {
 		log.Printf("[MigrateLegacyGroupOrder] sync failed: %s", msg)
 		return "pending", nil
@@ -1654,7 +1670,11 @@ func (c *ConfigManager) saveCredentialsFile(creds []Credential) error {
 	if err != nil {
 		return fmt.Errorf("marshal credentials: %w", err)
 	}
-	return atomicfile.Write(c.credFile, data, 0600)
+	if err := atomicfile.Write(c.credFile, data, 0600); err != nil {
+		return err
+	}
+	c.bumpSyncDataVersion()
+	return nil
 }
 
 // ImportConnections 合并导入节点：按 host+port+username 判重，本地已存在则跳过，仅新增。
@@ -2467,6 +2487,7 @@ func (c *ConfigManager) SaveQuickCommands(jsonStr string) error {
 	defer c.mu.Unlock()
 	err := atomicfile.Write(c.quickCmdFile, []byte(jsonStr), 0600)
 	if err == nil {
+		c.bumpSyncDataVersion()
 		c.bumpSnapshotTime()
 		go c.AutoSync()
 	}
@@ -2480,7 +2501,11 @@ func (c *ConfigManager) SaveQuickCommandsLocal(jsonStr string) error {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return atomicfile.Write(c.quickCmdFile, []byte(jsonStr), 0600)
+	if err := atomicfile.Write(c.quickCmdFile, []byte(jsonStr), 0600); err != nil {
+		return err
+	}
+	c.bumpSyncDataVersion()
+	return nil
 }
 
 // GetParamHistory 读取参数历史
