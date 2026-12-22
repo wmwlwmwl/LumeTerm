@@ -1100,6 +1100,96 @@ func (c *ConfigManager) RenameConnectionGroup(oldName, newName string) error {
 	return nil
 }
 
+// ReorderConnections 按 orderedIDs 给出的顺序重排连接列表并写盘。
+// 顺序即数据文件顺序：重排时不新增排序字段，只调整数组位置并 bump LastModified，
+// 让同步把新顺序传播到其它设备（connsEqual 会感知 LastModified 变化）。
+func (c *ConfigManager) ReorderConnections(orderedIDs []string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	conns := c.getConnectionsLocked()
+	if len(orderedIDs) != len(conns) {
+		return fmt.Errorf("重排服务器数量不一致：期望 %d，实际 %d", len(conns), len(orderedIDs))
+	}
+
+	byID := make(map[string]Connection, len(conns))
+	for _, conn := range conns {
+		byID[conn.ID] = conn
+	}
+
+	reordered := make([]Connection, 0, len(conns))
+	seen := make(map[string]bool, len(orderedIDs))
+	now := time.Now().UnixMilli()
+	for _, id := range orderedIDs {
+		if seen[id] {
+			return fmt.Errorf("重排服务器 ID 重复：%s", id)
+		}
+		seen[id] = true
+		conn, ok := byID[id]
+		if !ok {
+			return fmt.Errorf("重排服务器 ID 不存在：%s", id)
+		}
+		conn.LastModified = now
+		reordered = append(reordered, conn)
+	}
+
+	if err := c.saveConnectionsFile(reordered); err != nil {
+		return err
+	}
+	c.bumpSnapshotTime()
+	c.connCacheDirty = true
+	go c.AutoSync()
+	return nil
+}
+
+// MoveConnectionToGroup 把指定连接移动到目标分组（空字符串表示未分组），
+// 并按 orderedIDs 重排整个列表；分组变更与顺序在一次写盘内完成。
+func (c *ConfigManager) MoveConnectionToGroup(id, group string, orderedIDs []string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	conns := c.getConnectionsLocked()
+	if len(orderedIDs) != len(conns) {
+		return fmt.Errorf("移动服务器数量不一致：期望 %d，实际 %d", len(conns), len(orderedIDs))
+	}
+
+	byID := make(map[string]Connection, len(conns))
+	for _, conn := range conns {
+		byID[conn.ID] = conn
+	}
+
+	reordered := make([]Connection, 0, len(conns))
+	seen := make(map[string]bool, len(orderedIDs))
+	now := time.Now().UnixMilli()
+	moved := false
+	for _, oid := range orderedIDs {
+		if seen[oid] {
+			return fmt.Errorf("移动服务器 ID 重复：%s", oid)
+		}
+		seen[oid] = true
+		conn, ok := byID[oid]
+		if !ok {
+			return fmt.Errorf("移动服务器 ID 不存在：%s", oid)
+		}
+		if oid == id {
+			conn.Group = group
+			moved = true
+		}
+		conn.LastModified = now
+		reordered = append(reordered, conn)
+	}
+	if !moved {
+		return fmt.Errorf("移动服务器 ID 不存在：%s", id)
+	}
+
+	if err := c.saveConnectionsFile(reordered); err != nil {
+		return err
+	}
+	c.bumpSnapshotTime()
+	c.connCacheDirty = true
+	go c.AutoSync()
+	return nil
+}
 // SetConnectionOS 更新服务器的操作系统字段；即使值未变化，也会触发一次同步。
 func (c *ConfigManager) SetConnectionOS(id string, osValue string) error {
 	c.mu.Lock()

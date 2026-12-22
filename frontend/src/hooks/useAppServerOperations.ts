@@ -1,4 +1,4 @@
-import { useCallback, useState, type Dispatch, type RefObject, type SetStateAction } from 'react';
+import { useCallback, useEffect, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from 'react';
 import * as AppGo from '../../wailsjs/go/wailsapp/App.js';
 import type { config } from '../../wailsjs/go/models.ts';
 import useServerCatalog, { type ServerFormData } from './useServerCatalog.ts';
@@ -68,6 +68,9 @@ export default function useAppServerOperations({
     filteredServers,
     allGroups,
     handleMoveGroup,
+    handleReorderServer,
+    handleReorderGroup,
+    handleMoveServerToGroup,
   } = useServerCatalog({
     servers,
     serversRef,
@@ -85,6 +88,57 @@ export default function useAppServerOperations({
     connectServer,
     t,
   });
+
+  // 一次性迁移：把旧 localStorage 分组顺序写回 connections.json，之后顺序完全由文件决定。
+  const groupOrderMigrationRef = useRef(false);
+  useEffect(() => {
+    if (groupOrderMigrationRef.current || servers.length === 0) return;
+    let raw: string | null = null;
+    try {
+      raw = localStorage.getItem('serverGroupOrder');
+    } catch {
+      return;
+    }
+    if (!raw) return;
+    groupOrderMigrationRef.current = true;
+
+    let legacyOrder: string[] = [];
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        legacyOrder = parsed.filter((item): item is string => typeof item === 'string');
+      }
+    } catch {
+      try { localStorage.removeItem('serverGroupOrder'); } catch { /* ignore */ }
+      return;
+    }
+
+    const groups = new Map<string, string[]>();
+    for (const server of servers) {
+      const group = server.group || '';
+      if (!groups.has(group)) groups.set(group, []);
+      groups.get(group)!.push(server.id);
+    }
+    const ordered = legacyOrder.filter((group) => group !== '' && groups.has(group));
+    const unordered = [...groups.keys()]
+      .filter((group) => group !== '' && !legacyOrder.includes(group))
+      .sort((a, b) => a.localeCompare(b));
+    const orderedIDs: string[] = [];
+    for (const group of [...ordered, ...unordered]) {
+      orderedIDs.push(...(groups.get(group) || []));
+    }
+    if (groups.has('')) orderedIDs.push(...(groups.get('') || []));
+
+    AppGo.ReorderConnections(orderedIDs)
+      .then(() => {
+        try { localStorage.removeItem('serverGroupOrder'); } catch { /* ignore */ }
+        loadServers();
+      })
+      .catch(() => {
+        // 写回失败时保留 localStorage，下次启动重试
+        groupOrderMigrationRef.current = false;
+      });
+  }, [servers, loadServers]);
 
   const handleSaveAndConnectServer = useCallback(async (data: ServerFormData, shouldClearAfterAdd = true) => {
     markWorkspaceRestoreNavigationOverride();
@@ -149,6 +203,9 @@ export default function useAppServerOperations({
     handleBatchConnect,
     handleBatchMoveGroup,
     handleMoveGroup,
+    handleReorderServer,
+    handleReorderGroup,
+    handleMoveServerToGroup,
     toggleBatchSelection,
   };
 }

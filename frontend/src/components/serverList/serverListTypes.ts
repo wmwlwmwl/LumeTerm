@@ -6,6 +6,19 @@ import type { ServerPingResult } from '../../hooks/useServerPing.ts';
 export const MENU_ESTIMATED_WIDTH = 196;
 export const MENU_ESTIMATED_HEIGHT = 160;
 
+export type ReorderPosition = 'before' | 'after';
+
+/** 拖拽排序事件集合，挂到卡片/表格行/分组头上 */
+export interface ServerDragProps {
+  draggable?: boolean;
+  className?: string;
+  onMouseDown?: React.MouseEventHandler;
+  onDragStart?: React.DragEventHandler;
+  onDragOver?: React.DragEventHandler;
+  onDrop?: React.DragEventHandler;
+  onDragEnd?: React.DragEventHandler;
+}
+
 export interface ServerListProps {
   servers: config.Connection[];
   credentials: config.Credential[];
@@ -20,6 +33,9 @@ export interface ServerListProps {
   onClone: (server: config.Connection, payload: unknown) => void;
   onDelete: (id: string) => void;
   onMoveGroup?: (id: string, group: string) => void;
+  onReorderServer?: (serverId: string, targetServerId: string, position: ReorderPosition) => void;
+  onReorderGroup?: (groupName: string, targetGroupName: string, position: ReorderPosition) => void;
+  onMoveServerToGroup?: (serverId: string, groupName: string) => void;
   addToast: (message: string | Error, type?: string, duration?: number, actions?: unknown[]) => number;
   saveFlowHighlights?: { serverId: string | null; rowPulse: unknown; fields: Record<string, unknown> };
   selectionMode?: boolean;

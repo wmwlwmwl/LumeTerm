@@ -172,3 +172,132 @@ func TestRenameConnectionGroup_NoMatchingGroupNoop(t *testing.T) {
 		t.Fatalf("unexpected change: %+v", got)
 	}
 }
+
+func TestReorderConnections_Success(t *testing.T) {
+	cm := testConfigManagerForGroup(t)
+	cm.mu.Lock()
+	if err := cm.saveConnectionsFile([]Connection{
+		{ID: "1", Host: "a", Port: 22, Username: "u"},
+		{ID: "2", Host: "b", Port: 22, Username: "u"},
+		{ID: "3", Host: "c", Port: 22, Username: "u"},
+	}); err != nil {
+		cm.mu.Unlock()
+		t.Fatal(err)
+	}
+	cm.connCacheDirty = true
+	cm.mu.Unlock()
+
+	if err := cm.ReorderConnections([]string{"3", "1", "2"}); err != nil {
+		t.Fatal(err)
+	}
+	got := cm.GetConnections()
+	want := []string{"3", "1", "2"}
+	if len(got) != len(want) {
+		t.Fatalf("reordered length = %d, want %d", len(got), len(want))
+	}
+	for i, id := range want {
+		if got[i].ID != id {
+			t.Fatalf("reordered[%d].ID = %s, want %s", i, got[i].ID, id)
+		}
+		if got[i].LastModified == 0 {
+			t.Fatalf("reordered[%d] LastModified should be bumped for sync", i)
+		}
+	}
+}
+
+func TestReorderConnections_Invalid(t *testing.T) {
+	cm := testConfigManagerForGroup(t)
+	cm.mu.Lock()
+	if err := cm.saveConnectionsFile([]Connection{
+		{ID: "1", Host: "a", Port: 22, Username: "u"},
+		{ID: "2", Host: "b", Port: 22, Username: "u"},
+	}); err != nil {
+		cm.mu.Unlock()
+		t.Fatal(err)
+	}
+	cm.connCacheDirty = true
+	cm.mu.Unlock()
+
+	cases := []struct {
+		name string
+		ids  []string
+	}{
+		{"count mismatch", []string{"1"}},
+		{"duplicate id", []string{"1", "1"}},
+		{"unknown id", []string{"1", "x"}},
+	}
+	for _, tc := range cases {
+		if err := cm.ReorderConnections(tc.ids); err == nil {
+			t.Errorf("%s: expected error", tc.name)
+		}
+		got := cm.GetConnections()
+		if len(got) != 2 || got[0].ID != "1" || got[1].ID != "2" {
+			t.Fatalf("%s: data should stay unchanged, got %+v", tc.name, got)
+		}
+	}
+}
+
+func TestMoveConnectionToGroup_Success(t *testing.T) {
+	cm := testConfigManagerForGroup(t)
+	cm.mu.Lock()
+	if err := cm.saveConnectionsFile([]Connection{
+		{ID: "1", Host: "a", Port: 22, Username: "u", Group: "G1"},
+		{ID: "2", Host: "b", Port: 22, Username: "u", Group: "G2"},
+		{ID: "3", Host: "c", Port: 22, Username: "u", Group: "G1"},
+	}); err != nil {
+		cm.mu.Unlock()
+		t.Fatal(err)
+	}
+	cm.connCacheDirty = true
+	cm.mu.Unlock()
+
+	if err := cm.MoveConnectionToGroup("3", "G2", []string{"2", "3", "1"}); err != nil {
+		t.Fatalf("MoveConnectionToGroup failed: %v", err)
+	}
+	got := cm.GetConnections()
+	wantIDs := []string{"2", "3", "1"}
+	wantGroups := []string{"G2", "G2", "G1"}
+	if len(got) != len(wantIDs) {
+		t.Fatalf("len = %d, want %d", len(got), len(wantIDs))
+	}
+	for i := range wantIDs {
+		if got[i].ID != wantIDs[i] || got[i].Group != wantGroups[i] {
+			t.Fatalf("got[%d] = {ID:%s Group:%s}, want {ID:%s Group:%s}", i, got[i].ID, got[i].Group, wantIDs[i], wantGroups[i])
+		}
+		if got[i].LastModified == 0 {
+			t.Fatalf("got[%d].LastModified = 0, want bumped", i)
+		}
+	}
+
+	if err := cm.MoveConnectionToGroup("missing", "G2", []string{"1", "2", "3"}); err == nil {
+		t.Fatal("expected error for unknown id")
+	}
+	if err := cm.MoveConnectionToGroup("1", "G2", []string{"1"}); err == nil {
+		t.Fatal("expected error for count mismatch")
+	}
+}
+
+func TestMergeWithDeletionPropagation_OrderFollowsNewerSide(t *testing.T) {
+	cm := testConfigManagerForGroup(t)
+	local := []Connection{
+		{ID: "1", Host: "a", Port: 22, Username: "u", LastModified: 100},
+		{ID: "2", Host: "b", Port: 22, Username: "u", LastModified: 100},
+		{ID: "3", Host: "c", Port: 22, Username: "u", LastModified: 100},
+	}
+	remote := []Connection{
+		{ID: "3", Host: "c", Port: 22, Username: "u", LastModified: 200},
+		{ID: "1", Host: "a", Port: 22, Username: "u", LastModified: 200},
+		{ID: "2", Host: "b", Port: 22, Username: "u", LastModified: 200},
+	}
+
+	merged, _ := cm.mergeWithDeletionPropagation(local, remote, 50)
+	want := []string{"3", "1", "2"}
+	if len(merged) != len(want) {
+		t.Fatalf("merged length = %d, want %d", len(merged), len(want))
+	}
+	for i, id := range want {
+		if merged[i].ID != id {
+			t.Fatalf("merged[%d].ID = %s, want %s", i, merged[i].ID, id)
+		}
+	}
+}

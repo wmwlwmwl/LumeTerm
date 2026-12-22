@@ -44,6 +44,9 @@ export interface UseServerCatalogResult {
   filteredServers: config.Connection[];
   allGroups: string[];
   handleMoveGroup: (serverId: string, group: string) => Promise<void>;
+  handleReorderServer: (serverId: string, targetServerId: string, position: 'before' | 'after') => Promise<void>;
+  handleReorderGroup: (groupName: string, targetGroupName: string, position: 'before' | 'after') => Promise<void>;
+  handleMoveServerToGroup: (serverId: string, groupName: string) => Promise<void>;
 }
 
 export default function useServerCatalog({
@@ -191,6 +194,141 @@ export default function useServerCatalog({
     ));
   }, [selectedServerIds, setSelectedServerIds]);
 
+  const handleReorder = useCallback(async (orderedIDs: string[]) => {
+    if (orderedIDs.length === 0) return;
+    try {
+      await AppGo.ReorderConnections(orderedIDs);
+      await loadServers();
+    } catch (error) {
+      addToast(error instanceof Error ? error : String(error), 'error');
+    }
+  }, [addToast, loadServers]);
+
+  // 直接走 Wails 运行时绑定，避免 dev 模式下 wailsjs 绑定文件未刷新导致的 “is not a function”。
+  const moveConnectionToGroup = async (id: string, group: string, orderedIDs: string[]) => {
+    const runtimeFn = (globalThis as unknown as {
+      go?: { wailsapp?: { App?: { MoveConnectionToGroup?: (a: string, b: string, c: string[]) => Promise<void> } } };
+    }).go?.wailsapp?.App?.MoveConnectionToGroup;
+    if (typeof runtimeFn === 'function') {
+      return runtimeFn(id, group, orderedIDs);
+    }
+    return AppGo.MoveConnectionToGroup(id, group, orderedIDs);
+  };
+
+  // 服务器拖拽落点：把 source 移到 target 的前/后；跨分组时同时改 group 并写回顺序。
+  // 写回时把各分组整理成连续块（分组顺序仍按首次出现，未分组最后），
+  // 避免文件里交错排列时移动一台服务器意外改变分组首次出现位置。
+  const handleReorderServer = useCallback(async (
+    serverId: string,
+    targetServerId: string,
+    position: 'before' | 'after',
+  ) => {
+    if (serverId === targetServerId) return;
+    const all = serversRef.current || [];
+    const groups = new Map<string, string[]>();
+    for (const server of all) {
+      const group = server.group || '';
+      if (!groups.has(group)) groups.set(group, []);
+      groups.get(group)!.push(server.id);
+    }
+    const source = all.find((server) => server.id === serverId);
+    const target = all.find((server) => server.id === targetServerId);
+    if (!source || !target) return;
+    const sourceGroup = source.group || '';
+    const targetGroup = target.group || '';
+    const sourceList = groups.get(sourceGroup);
+    const targetList = groups.get(targetGroup);
+    if (!sourceList || !targetList) return;
+    const sourceIdx = sourceList.indexOf(serverId);
+    if (sourceIdx < 0) return;
+    sourceList.splice(sourceIdx, 1);
+    let targetIdx = targetList.indexOf(targetServerId);
+    if (targetIdx < 0) return;
+    if (position === 'after') targetIdx += 1;
+    targetList.splice(targetIdx, 0, serverId);
+    if (sourceGroup !== targetGroup && sourceList.length === 0) {
+      groups.delete(sourceGroup);
+    }
+
+    const next: string[] = [];
+    for (const ids of groups.values()) next.push(...ids);
+
+    if (sourceGroup === targetGroup) {
+      await handleReorder(next);
+      return;
+    }
+    try {
+      await moveConnectionToGroup(serverId, targetGroup, next);
+      await loadServers();
+    } catch (error) {
+      addToast(error instanceof Error ? error : String(error), 'error');
+    }
+  }, [addToast, handleReorder, loadServers, serversRef]);
+
+  // 服务器拖到分组头：移动到该分组末尾（空分组名表示移出分组）。
+  const handleMoveServerToGroup = useCallback(async (serverId: string, groupName: string) => {
+    const all = serversRef.current || [];
+    const source = all.find((server) => server.id === serverId);
+    if (!source) return;
+    const sourceGroup = source.group || '';
+    if (sourceGroup === groupName) return;
+
+    const groups = new Map<string, string[]>();
+    for (const server of all) {
+      const group = server.group || '';
+      if (!groups.has(group)) groups.set(group, []);
+      groups.get(group)!.push(server.id);
+    }
+    const sourceList = groups.get(sourceGroup);
+    if (sourceList) {
+      const idx = sourceList.indexOf(serverId);
+      if (idx >= 0) sourceList.splice(idx, 1);
+      if (sourceList.length === 0 && sourceGroup !== '') groups.delete(sourceGroup);
+    }
+    if (!groups.has(groupName)) groups.set(groupName, []);
+    groups.get(groupName)!.push(serverId);
+
+    const next: string[] = [];
+    for (const ids of groups.values()) next.push(...ids);
+
+    try {
+      await moveConnectionToGroup(serverId, groupName, next);
+      await loadServers();
+    } catch (error) {
+      addToast(error instanceof Error ? error : String(error), 'error');
+    }
+  }, [addToast, loadServers, serversRef]);
+
+  // 分组拖拽落点：把整组服务器按文件顺序作为一块移到目标分组前/后（未分组同样参与换位）。
+  const handleReorderGroup = useCallback(async (
+    groupName: string,
+    targetGroupName: string,
+    position: 'before' | 'after',
+  ) => {
+    if (groupName === targetGroupName) return;
+    const all = serversRef.current || [];
+    const groups: string[] = [];
+    for (const server of all) {
+      const group = server.group || '';
+      if (!groups.includes(group)) groups.push(group);
+    }
+    const sourceIdx = groups.indexOf(groupName);
+    if (sourceIdx < 0) return;
+    groups.splice(sourceIdx, 1);
+    let targetIdx = groups.indexOf(targetGroupName);
+    if (targetIdx < 0) return;
+    if (position === 'after') targetIdx += 1;
+    groups.splice(targetIdx, 0, groupName);
+
+    const next: string[] = [];
+    for (const group of groups) {
+      for (const server of all) {
+        if ((server.group || '') === group) next.push(server.id);
+      }
+    }
+    await handleReorder(next);
+  }, [handleReorder, serversRef]);
+
   const filteredServers = useMemo(() => {
     if (!searchQuery) return servers;
     const query = searchQuery.toLowerCase();
@@ -226,5 +364,8 @@ export default function useServerCatalog({
     filteredServers,
     allGroups,
     handleMoveGroup,
+    handleReorderServer,
+    handleReorderGroup,
+    handleMoveServerToGroup,
   };
 }

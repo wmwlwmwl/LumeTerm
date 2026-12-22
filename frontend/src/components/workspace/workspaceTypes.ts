@@ -39,6 +39,9 @@ export interface SessionWorkspaceDashboardProps {
   handleDeleteServer: (id: string) => Promise<void>;
   handleGroupDelete: (groupName: string, ids: string[]) => Promise<void>;
   handleMoveGroup: (serverId: string, group: string) => Promise<void>;
+  handleReorderServer: (serverId: string, targetServerId: string, position: 'before' | 'after') => Promise<void>;
+  handleReorderGroup: (groupName: string, targetGroupName: string, position: 'before' | 'after') => Promise<void>;
+  handleMoveServerToGroup: (serverId: string, groupName: string) => Promise<void>;
   handleOpenImportExport: () => void;
   handleRefreshPing: () => void;
   handleRenameGroup: (groupName: string) => Promise<string | boolean>;

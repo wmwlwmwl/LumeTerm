@@ -57,6 +57,9 @@ export default function ServerList(props: ServerListProps) {
     openGroupHeaderMenu,
     handleRenameGroupFromMenu,
     moveGroup,
+    getServerDragProps,
+    getGroupDragProps,
+    groupDropLine,
     flatItems,
   } = useServerList(props);
 
@@ -114,6 +117,7 @@ export default function ServerList(props: ServerListProps) {
                 groupName={item.groupName}
                 count={item.count}
                 collapsed={item.collapsed}
+                dragProps={getGroupDragProps(item.groupName)}
                 {...groupHeaderProps}
               />
             ) : (
@@ -121,6 +125,7 @@ export default function ServerList(props: ServerListProps) {
                 key={item.server.id}
                 server={item.server}
                 flatIdx={idx}
+                dragProps={getServerDragProps(item.server)}
                 {...commonItemProps}
               />
             ),
@@ -149,6 +154,7 @@ export default function ServerList(props: ServerListProps) {
                     count={item.count}
                     collapsed={item.collapsed}
                     isTableView
+                    dragProps={getGroupDragProps(item.groupName)}
                     {...groupHeaderProps}
                   />
                 ) : (
@@ -156,6 +162,7 @@ export default function ServerList(props: ServerListProps) {
                     key={item.server.id}
                     server={item.server}
                     flatIdx={idx}
+                    dragProps={getServerDragProps(item.server)}
                     {...commonItemProps}
                   />
                 ),
@@ -163,6 +170,13 @@ export default function ServerList(props: ServerListProps) {
             </tbody>
           </table>
         </div>
+      )}
+
+      {groupDropLine && (
+        <div
+          className="group-drop-indicator"
+          style={{ top: groupDropLine.top, left: groupDropLine.left, width: groupDropLine.width }}
+        />
       )}
 
       <ServerContextMenu

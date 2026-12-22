@@ -1401,6 +1401,7 @@ func inferredDeleteTombstoneAt(lastModified, lastSyncTime int64) int64 {
 // 2. 单侧独有 → LastModified > lastSyncTime 则保留（新增），否则删除并写墓碑
 // 3. 若 tombstones 中 deleted_at 新于节点 LastModified，则删除（跨后端/设备真删）
 // 4. host:port+username 去重挤掉的 id → 写入 dedupTombs，避免对端再复活
+// 5. 顺序骨架取公共 ID 中 LastModified 较新的一侧（重排会 bump LM），让新顺序同步到对端
 // 返回值 dedupTombs 需并入调用方的连接墓碑列表。
 func (c *ConfigManager) mergeWithDeletionPropagation(localConns, remoteConns []Connection, lastSyncTime int64, tombstones ...[]SyncTombstone) (mergedOut []Connection, dedupTombs []SyncTombstone) {
 	deleted := map[string]int64{}
@@ -1430,45 +1431,64 @@ func (c *ConfigManager) mergeWithDeletionPropagation(localConns, remoteConns []C
 	for _, rc := range remoteConns {
 		remoteMap[rc.ID] = rc
 	}
+	localMap := make(map[string]Connection, len(localConns))
+	for _, lc := range localConns {
+		localMap[lc.ID] = lc
+	}
+
+	// 顺序骨架：取公共 ID 中 LastModified 较新的一侧。重排会 bump 所有连接的
+	// LastModified，因此另一端的合并会采用新顺序，而不只是保留本地旧顺序。
+	first, second := localConns, remoteConns
+	firstPeer, secondPeer := remoteMap, localMap
+	var localMax, remoteMax int64
+	for _, lc := range localConns {
+		rc, ok := remoteMap[lc.ID]
+		if !ok {
+			continue
+		}
+		if lc.LastModified > localMax {
+			localMax = lc.LastModified
+		}
+		if rc.LastModified > remoteMax {
+			remoteMax = rc.LastModified
+		}
+	}
+	if remoteMax > localMax {
+		first, second = remoteConns, localConns
+		firstPeer, secondPeer = localMap, remoteMap
+	}
 
 	merged := make([]Connection, 0, len(localConns)+len(remoteConns))
 	added := make(map[string]bool)
 
-	// 按本地原始顺序遍历
-	for _, lc := range localConns {
-		if added[lc.ID] {
-			continue
+	processConnection := func(conn Connection, peerMap map[string]Connection) {
+		if added[conn.ID] {
+			return
 		}
-		if rc, hasRemote := remoteMap[lc.ID]; hasRemote {
-			chosen := lc
-			if rc.LastModified > lc.LastModified {
-				chosen = rc
+		if peer, hasPeer := peerMap[conn.ID]; hasPeer {
+			chosen := conn
+			if peer.LastModified > chosen.LastModified {
+				chosen = peer
 			}
 			if !shouldDrop(chosen.ID, chosen.LastModified) {
 				merged = append(merged, chosen)
 			}
-			added[lc.ID] = true
-		} else {
-			if lc.LastModified > lastSyncTime && !shouldDrop(lc.ID, lc.LastModified) {
-				merged = append(merged, lc)
-			} else if !shouldDrop(lc.ID, lc.LastModified) {
-				// 本地独有且视为已删除：补墓碑，防止上传空墓碑包
-				noteInferredDelete(lc.ID, lc.LastModified)
+		} else if conn.LastModified > lastSyncTime {
+			if !shouldDrop(conn.ID, conn.LastModified) {
+				merged = append(merged, conn)
 			}
-			added[lc.ID] = true
+		} else if !shouldDrop(conn.ID, conn.LastModified) {
+			// 单侧独有且视为已删除：补墓碑，防止对端再合回来
+			noteInferredDelete(conn.ID, conn.LastModified)
 		}
+		added[conn.ID] = true
 	}
-	// 远程独有（按远程原始顺序）
-	for _, rc := range remoteConns {
-		if !added[rc.ID] {
-			if rc.LastModified > lastSyncTime && !shouldDrop(rc.ID, rc.LastModified) {
-				merged = append(merged, rc)
-			} else if !shouldDrop(rc.ID, rc.LastModified) {
-				// 远端独有且视为已删除：补墓碑，防止其它端再合回来
-				noteInferredDelete(rc.ID, rc.LastModified)
-			}
-			added[rc.ID] = true
-		}
+
+	for _, conn := range first {
+		processConnection(conn, firstPeer)
+	}
+	for _, conn := range second {
+		processConnection(conn, secondPeer)
 	}
 
 	// host:port+username 去重（按 LastModified 保留最新的）。
