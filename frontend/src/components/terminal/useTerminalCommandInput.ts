@@ -153,14 +153,15 @@ export function useTerminalCommandInput(deps: {
     const normalizedText = String(rawCommand ?? '').replace(/\r\n?/g, '\n');
     const text = normalizedText.trim();
     const isBlankSubmit = !text;
-    const lineCount = normalizedText.split('\n').length;
+    // 按 trim 后的内容计行：剪贴板尾部带换行的单行命令不能被当成多行去包裹
+    const lineCount = text.split('\n').length;
     prepareScreenScrollbackRef.current(text);
     if (isBlankSubmit) {
       AppGo.WriteTerminal(sessionId, '\r').catch((err) => {
         warnDev('WriteTerminal failed:', err);
       });
     } else if (multiLineWrapEnabled && lineCount > 1) {
-      AppGo.WriteTerminal(sessionId, buildWrappedMultiLineCommand(normalizedText)).catch((err) => {
+      AppGo.WriteTerminal(sessionId, buildWrappedMultiLineCommand(text)).catch((err) => {
         warnDev('WriteTerminal failed:', err);
       });
     } else if (lineCount > 1) {

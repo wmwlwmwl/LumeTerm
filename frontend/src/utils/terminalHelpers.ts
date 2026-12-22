@@ -601,13 +601,11 @@ export function getTextareaAutocompletePopupPosition(textarea: HTMLTextAreaEleme
   }
 }
 
+// 用一次 bash -c 隔离执行多行命令：heredoc 会把 stdin 从终端换成脚本文本，
+// 菜单脚本的 read 立即拿到 EOF 后会死循环刷「无效的选择」，交互式命令也全部失效。
 export function buildWrappedMultiLineCommand(command: string) {
   const source = String(command ?? '').replace(/\r\n?/g, '\n')
-  let marker = '__LUMIN_WRAP_EOF__'
-  while (source.includes(marker)) {
-    marker += '_X'
-  }
-  return `bash <<'${marker}'\n${source}\n${marker}\n`
+  return `bash -c '${source.replace(/'/g, `'\\''`)}'\n`
 }
 
 export const SCREEN_NON_INTERACTIVE_OPTIONS = new Set(['-ls', '-list', '-wipe', '-v', '-version', '--version', '-help', '--help']);
