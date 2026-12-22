@@ -1180,8 +1180,8 @@ func (c *ConfigManager) ReorderConnections(orderedIDs []string) error {
 func (c *ConfigManager) MigrateLegacyGroupOrder(orderedIDs []string) (string, error) {
 	// 迁移可能在等同步/读远端期间让出执行；期间用户手动排序过就放弃这份旧排列
 	intent := c.orderIntentVersion.Load()
-	// 判定所依据的同步目标：期间切换了同步模式/清空端点，这次判定不再代表新目标
-	mode := c.GetSyncMode()
+	// 判定所依据的同步目标：期间切换了同步模式或改了后端端点，这次判定不再代表新目标
+	target := c.syncTargetFingerprint()
 	// 等启动中的自动同步结束，避免与它交叉读写顺序
 	for i := 0; i < 50 && c.syncRunning.Load(); i++ {
 		time.Sleep(100 * time.Millisecond)
@@ -1193,14 +1193,14 @@ func (c *ConfigManager) MigrateLegacyGroupOrder(orderedIDs []string) (string, er
 	} else {
 		newer, decided = c.remoteConnectionsOrderNewer(c.GetConnections())
 	}
+	if c.syncTargetFingerprint() != target {
+		// 目标变了：不能把旧目标的判定结果（含 skipped）用于新目标，保留偏好下次重试
+		return "pending", nil
+	}
 	if decided && newer {
 		// 云端顺序更新：放弃旧偏好，交给正常同步采用云端顺序
 		go c.AutoSync()
 		return "skipped", nil
-	}
-	if c.GetSyncMode() != mode {
-		// 目标变了：不能把旧目标的判定结果拿去给新目标刷版本，保留偏好下次重试
-		return "pending", nil
 	}
 
 	// 只有在能真正把顺序推上去时才 bump，否则按 pending 仅本机生效
@@ -1232,7 +1232,7 @@ func (c *ConfigManager) MigrateLegacyGroupOrder(orderedIDs []string) (string, er
 	if !push {
 		return "pending", nil
 	}
-	if c.GetSyncMode() != mode {
+	if c.syncTargetFingerprint() != target {
 		return "pending", nil
 	}
 	// 同步确认成功后才算 applied，失败则保留偏好下次重试
@@ -1246,6 +1246,12 @@ func (c *ConfigManager) MigrateLegacyGroupOrder(orderedIDs []string) (string, er
 		return "pending", nil
 	}
 	return "applied", nil
+}
+
+// syncTargetFingerprint 同步目标身份：同步模式 + 各后端配置，用于发现判定期间目标被切换/改端点。
+func (c *ConfigManager) syncTargetFingerprint() string {
+	return fmt.Sprintf("%s|%v|%v|%v|%v", c.GetSyncMode(),
+		c.GetWebdavConfig(), c.GetR2Config(), c.GetFTPConfig(), c.GetSFTPConfig())
 }
 
 // noteSyncOrderOutcome 记录本次同步是否采用了远端顺序，供旧分组顺序迁移判定。

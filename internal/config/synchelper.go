@@ -673,7 +673,8 @@ func (c *ConfigManager) syncFromProvider(s RemoteStorage, maxBackups int, passwo
 		return nil, fmt.Errorf("保存连接失败: %w", err)
 	}
 	c.connCacheDirty = true
-
+	// 连接顺序已落盘：立即记录来源，后续上传失败重试也能继承该判定
+	c.noteSyncOrderOutcome(localConns, remoteSnap.Connections)
 	// 合并凭据
 	var mergedCreds []Credential
 	if remoteSnap.HasCredentials {
@@ -767,8 +768,6 @@ func (c *ConfigManager) syncFromProvider(s RemoteStorage, maxBackups int, passwo
 			return nil, fmt.Errorf("清理旧备份失败: %w", err)
 		}
 	}
-	// 本地写回/上传都成功后才记录本轮采用了哪侧顺序，供旧偏好迁移判定
-	c.noteSyncOrderOutcome(localConns, remoteSnap.Connections)
 	c.recordSyncCompleted(provider)
 
 	return map[string]interface{}{
@@ -1137,7 +1136,10 @@ func (c *ConfigManager) syncAllProviders(entries []providerEntry, password strin
 		c.syncPending.Store(true)
 		return nil, errSyncStale
 	}
-	if err := c.persistSyncSnapshot(final, version); err != nil {
+	if err := c.persistSyncSnapshotOnConnectionsSaved(final, func() {
+		// 连接顺序已落盘：立即记录来源，后续写盘/清理失败或重试都能继承该判定
+		c.noteSyncOrderOutcome(localConns, remoteConns)
+	}, version); err != nil {
 		rollbackUploadedSnapshots(uploaded)
 		if errors.Is(err, errSyncStale) {
 			log.Printf("[syncAllProviders] local data changed before commit, skip writeback")
@@ -1145,7 +1147,6 @@ func (c *ConfigManager) syncAllProviders(entries []providerEntry, password strin
 		}
 		return nil, err
 	}
-	c.noteSyncOrderOutcome(localConns, remoteConns)
 	for _, p := range uploadTargets {
 		if p.maxBackups > 0 {
 			if err := c.pruneOldBackups(p.storage, p.maxBackups); err != nil {
@@ -1384,6 +1385,8 @@ func (c *ConfigManager) autoSyncProvider(s RemoteStorage, maxBackups int, provid
 			}
 		}
 		c.CleanupOrphanedHistory()
+		// 连接顺序已落盘：立即记录来源，后续上传失败重试也能继承该判定
+		c.noteSyncOrderOutcome(localConns, remoteSnap.Connections)
 	}
 
 	// 云端有变化 → 上传（显式带合并墓碑，避免仅读本地文件时漏掉）
@@ -1416,7 +1419,7 @@ func (c *ConfigManager) autoSyncProvider(s RemoteStorage, maxBackups int, provid
 	if !syncTimeUpdated && remoteSnapTime > localSnapTime {
 		atomicfile.Write(c.syncTimeFile, []byte(fmt.Sprintf("%d", remoteSnapTime)), 0600)
 	}
-	// 本地写回/上传都成功后才记录本轮采用了哪侧顺序，供旧偏好迁移判定
+	// 本地写回路径已在落盘时记录来源；此处兜底「仅上传、无本地写回」的轮次
 	c.noteSyncOrderOutcome(localConns, remoteSnap.Connections)
 	c.recordSyncCompleted(provider)
 
@@ -2281,6 +2284,11 @@ func mergeSnapshot(c *ConfigManager, dst, src *SyncSnapshot) {
 }
 
 func (c *ConfigManager) persistSyncSnapshot(snap *SyncSnapshot, expectVersion ...int64) error {
+	return c.persistSyncSnapshotOnConnectionsSaved(snap, nil, expectVersion...)
+}
+
+// onConnectionsSaved 在连接顺序成功落盘后立即回调：之后凭据/快捷命令/AI 等写盘失败也不丢这次已提交的顺序来源。
+func (c *ConfigManager) persistSyncSnapshotOnConnectionsSaved(snap *SyncSnapshot, onConnectionsSaved func(), expectVersion ...int64) error {
 	c.mu.Lock()
 	// 与大锁同一临界区复查数据代次：校验在锁外时，校验后到加锁前保存的新改动仍会被旧快照覆盖
 	if len(expectVersion) > 0 && c.syncDataVersion.Load() != expectVersion[0] {
@@ -2290,6 +2298,9 @@ func (c *ConfigManager) persistSyncSnapshot(snap *SyncSnapshot, expectVersion ..
 	if err := c.saveConnectionsFile(snap.Connections); err != nil {
 		c.mu.Unlock()
 		return fmt.Errorf("保存连接失败：%w", err)
+	}
+	if onConnectionsSaved != nil {
+		onConnectionsSaved()
 	}
 	if err := c.saveCredentialsFile(snap.Credentials); err != nil {
 		c.mu.Unlock()

@@ -131,6 +131,38 @@ func TestRetrySyncReportsUnfinishedRoundWhenNoProviderAvailable(t *testing.T) {
 	}
 }
 
+func TestOrderSourceKeptWhenUploadFailsAfterLocalCommit(t *testing.T) {
+	cm := testSyncManager(t)
+	if err := cm.saveConnectionsFile([]Connection{
+		{ID: "a", Host: "a", LastModified: 100},
+		{ID: "b", Host: "b", LastModified: 100},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := cm.SetRecoveryPassword("密码"); err != nil {
+		t.Fatal(err)
+	}
+	remote := &SyncSnapshot{Connections: []Connection{
+		{ID: "b", Host: "b", LastModified: 200},
+		{ID: "a", Host: "a", LastModified: 200},
+	}}
+	storage := &memoryStorage{
+		files: map[string][]byte{
+			"connections_backup_20260101_000000.000_+0000.lumin2": encryptedSyncSnapshot(t, "密码", remote),
+		},
+		writeErr: errors.New("上传失败"),
+	}
+
+	if err := cm.autoSyncProvider(storage, 0, "webdav"); err == nil {
+		t.Fatal("上传失败应返回错误")
+	}
+	// 连接顺序已在本地按远端骨架落盘：来源必须已记录，重试成功后迁移不能重新压制它
+	if !cm.syncDoneSinceStart.Load() || !cm.lastSyncRemoteOrderWon.Load() {
+		t.Fatalf("落盘后即应记录远端顺序来源：done=%v remoteWon=%v",
+			cm.syncDoneSinceStart.Load(), cm.lastSyncRemoteOrderWon.Load())
+	}
+}
+
 func TestAutoSyncRerunsWhenRequestedWhileRunning(t *testing.T) {
 	cm := testSyncManager(t)
 	cm.autoSyncEnabledFile = filepath.Join(cm.configDir, "auto_sync_enabled.json")
