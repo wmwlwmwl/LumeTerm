@@ -170,6 +170,7 @@ export default function ServerList(props: ServerListProps) {
         setGroupHeaderMenu={setGroupHeaderMenu}
         handleRenameGroupFromMenu={handleRenameGroupFromMenu}
         menuServer={menuServer}
+        credentials={props.credentials}
         menuPos={menuPos}
         closeServerMenu={closeServerMenu}
         onConnect={onConnect}

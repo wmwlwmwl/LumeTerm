@@ -303,6 +303,7 @@ export default function Dashboard({
             <div className={`hosts-scroll-area ${selectionMode ? 'batch-mode-active' : ''}`}>
               <ServerList
                 servers={filteredServers}
+                credentials={credentials}
                 pingEnabled={pingEnabled}
                 pings={pings}
                 sessions={sessions}

@@ -8,6 +8,7 @@ export const MENU_ESTIMATED_HEIGHT = 160;
 
 export interface ServerListProps {
   servers: config.Connection[];
+  credentials: config.Credential[];
   pingEnabled: boolean;
   pings: Record<string, ServerPingResult>;
   sessions: Array<{ id?: string; serverId?: string; status?: string; osInfo?: unknown; [key: string]: unknown }>;

@@ -17,6 +17,7 @@ export interface ServerContextMenuProps {
   setGroupHeaderMenu: React.Dispatch<React.SetStateAction<{ groupName: string; x: number; y: number } | null>>;
   handleRenameGroupFromMenu: () => Promise<void>;
   menuServer: config.Connection | null;
+  credentials: config.Credential[];
   menuPos: { x: number; y: number };
   closeServerMenu: () => void;
   onConnect: (server: config.Connection) => void;
@@ -38,6 +39,7 @@ export function ServerContextMenu({
   setGroupHeaderMenu,
   handleRenameGroupFromMenu,
   menuServer,
+  credentials,
   menuPos,
   closeServerMenu,
   onConnect,
@@ -94,6 +96,16 @@ export function ServerContextMenu({
     await copyText(buildSSHLink(server, password));
   };
 
+  // 密码复制/SSH 链接仅对密码认证（含密码凭证引用）的服务器显示，与后端 GetConnectionPassword 的判定一致；
+  // 私钥认证时这两项没有意义，隐藏避免「显示却必失败」和暴露遗留密码
+  const isPasswordAuth = (() => {
+    if (!menuServer) return false;
+    if (menuServer.credentialId) {
+      return credentials.find((c) => c.id === menuServer.credentialId)?.authMethod === 'password';
+    }
+    return menuServer.authMethod === 'password';
+  })();
+
   const menuServerNode = menuServer ? (
     <>
       <div
@@ -118,9 +130,9 @@ export function ServerContextMenu({
               { label: t('编辑配置'), icon: <SquarePen size={14} />, onSelect: () => { triggerEdit(menuServer, menuSourceRef.current); } },
               { label: t('克隆'), icon: <Copy size={14} />, onSelect: () => { onClone(menuServer, getEditAnimationPayload(menuServer, menuSourceRef.current)); } },
               { label: t('复制主机地址'), icon: <Copy size={14} />, onSelect: () => { void copyText(menuServer.host); } },
-              { label: t('复制密码'), icon: <Copy size={14} />, onSelect: () => { void copyPassword(menuServer); } },
+              ...(isPasswordAuth ? [{ label: t('复制密码'), icon: <Copy size={14} />, onSelect: () => { void copyPassword(menuServer); } } as MenuItem] : []),
               { label: t('复制端口'), icon: <Copy size={14} />, onSelect: () => { void copyText(String(menuServer.port || 22)); } },
-              { label: t('复制 SSH 链接'), icon: <Link size={14} />, onSelect: () => { void copySSHLink(menuServer); } },
+              ...(isPasswordAuth ? [{ label: t('复制 SSH 链接'), icon: <Link size={14} />, onSelect: () => { void copySSHLink(menuServer); } } as MenuItem] : []),
               ...(onMoveGroup ? [{
                 label: t('移动到分组'),
                 icon: <Folder size={14} />,
