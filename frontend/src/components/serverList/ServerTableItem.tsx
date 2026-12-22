@@ -103,8 +103,8 @@ export function ServerTableItem({
         </td>
       )}
       <td>
-        <div className="flex items-center gap-2">
-          <div className="w-5 h-5" style={{ color: osInfo.accent }}>{osInfo.icon}</div>
+        <div className="flex items-center gap-2.5">
+          <div className="w-6 h-6 flex items-center justify-center shrink-0" style={{ color: osInfo.accent }}>{osInfo.icon}</div>
           <span className="text-sm text-tertiary">{osInfo.label}</span>
         </div>
       </td>
