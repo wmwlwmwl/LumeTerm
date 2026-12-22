@@ -120,7 +120,7 @@ export function ServerGroupHeader({
       {...dragHandlers}
       onContextMenu={(e) => openGroupHeaderMenu(e, groupName)}
       className={cn(
-        'server-group-header col-span-full flex items-center gap-1.5 py-1 pt-2 mt-1 border-t border-line-subtle text-sm text-secondary font-medium select-none',
+        'server-group-header col-span-full flex items-center gap-1.5 px-1.5 py-1 pt-2 mt-1 border-t border-line-subtle text-sm text-secondary font-medium select-none',
         collapsed ? 'mb-0' : 'mb-1',
         dragClassName,
       )}

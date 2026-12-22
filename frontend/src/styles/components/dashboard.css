@@ -69,11 +69,25 @@
   border-color: var(--accent);
   background: var(--accent-dim);
   border-radius: var(--radius-sm);
-  box-shadow: 0 0 0 2px var(--accent);
+  /* 用内描边：外扩阴影会被滚动容器左右边缘裁掉，看起来像卡片左边和列表右边缺了一块 */
+  box-shadow: inset 0 0 0 2px var(--accent);
 }
 .server-group-header.drag-over-group > td {
   background: var(--accent-dim);
   box-shadow: inset 2px 0 0 var(--accent);
+}
+/* 表格视图里 tr 的圆角/内描边渲染不完整，改由唯一单元格的内描边（outline）画完整一圈 */
+tr.server-group-header.drag-over-group {
+  border-color: transparent;
+  background: transparent;
+  border-radius: 0;
+  box-shadow: none;
+}
+tr.server-group-header.drag-over-group > td {
+  background: var(--accent-dim);
+  border-radius: var(--radius-sm);
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 .server-group-header.drag-over-group > span,
 .server-group-header.drag-over-group > span > span,
