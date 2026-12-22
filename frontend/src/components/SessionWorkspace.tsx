@@ -247,6 +247,10 @@ export default function SessionWorkspace({
                     startDrag={startDrag}
                     shouldIgnoreResizerClick={shouldIgnoreResizerClick}
                     connectingServers={connectingServers}
+                    hideSensitive={dashboard.hideSensitive || false}
+                    onHideSensitiveToggle={dashboard.setHideSensitive
+                      ? () => dashboard.setHideSensitive?.(!dashboard.hideSensitive)
+                      : undefined}
                     sessionAuthPrompts={sessionAuthPrompts}
                     handleCancelConnection={handleCancelConnection}
                     resolvePasswordPrompt={resolvePasswordPrompt}
