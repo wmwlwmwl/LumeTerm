@@ -6,7 +6,7 @@
 
 [![Release](https://img.shields.io/github/v/release/wmwlwmwl/LumeTerm?style=flat-square&color=0078D6&label=RELEASE)](https://github.com/wmwlwmwl/LumeTerm/releases)
 [![Platform](https://img.shields.io/badge/PLATFORM-WINDOWS%20%7C%20macOS%20%7C%20Linux-0078D6.svg?style=flat-square)](https://github.com/wmwlwmwl/LumeTerm/releases)
-[![License](https://img.shields.io/badge/LICENSE-Source%20License%201.1-8CBA00.svg?style=flat-square)](LICENSE)
+[![License](https://img.shields.io/badge/LICENSE-Source%20License%201.2-8CBA00.svg?style=flat-square)](LICENSE)
 
 [English](./README_EN.md) · [简体中文](./README.md)
 
@@ -376,16 +376,15 @@ Windows、macOS、Linux 原生构建。
 
 ## 许可证
 
-见 [LICENSE](LICENSE)（**LumeTerm Source License 1.1**，与 Android 端同族）：
+见 [LICENSE](LICENSE)（**LumeTerm Source License 1.2**）：
 
 | | |
 |--|--|
-| **可以** | 非商业使用、学习、研究、公开二开（保留许可与署名；对外发布须**源码可得**） |
-| **不可以** | 商用（出售、收费分发、商业内嵌、营利服务等，定义见 LICENSE） |
+| **可以** | 个人或组织**内部使用**（含公司内部部署与内部改造） |
+| **可以** | 学习、研究、非商业**公开二开**（保留许可与署名；对外发布须**源码可得**并说明修改） |
+| **不可以** | **对外商业使用**（出售、收费分发、付费托管/SaaS、外包交付客户、广告/订阅营利、作为独立竞品发布等，定义见 LICENSE 0.4） |
 | **不可以** | 仅以加密/加壳/强混淆形式对外发布且不提供对应可读源码 |
 
 **范围：** 本许可约束本仓**原创代码**；第三方依赖仍遵守其原许可证（不得用本许可去削弱第三方已授予的权利）。
 
-本许可为自定义条款，**非正式法律意见**。涉及商业边界时请自行咨询律师。
-
-> 桌面端与 Android **分仓分发**；本仓库 Release **仅 Desktop**。Android 见 [LumeTerm-Android](https://github.com/wmwlwmwl/LumeTerm-Android)。
+本许可为版权人自行拟定的自定义条款，不构成法律意见。涉及商业使用或法律争议时，请咨询具备资质的律师。

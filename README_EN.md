@@ -6,7 +6,7 @@
 
 [![Release](https://img.shields.io/github/v/release/wmwlwmwl/LumeTerm?style=flat-square&color=0078D6&label=RELEASE)](https://github.com/wmwlwmwl/LumeTerm/releases)
 [![Platform](https://img.shields.io/badge/PLATFORM-WINDOWS%20%7C%20macOS%20%7C%20Linux-0078D6.svg?style=flat-square)](https://github.com/wmwlwmwl/LumeTerm/releases)
-[![License](https://img.shields.io/badge/LICENSE-Source%20License%201.1-8CBA00.svg?style=flat-square)](LICENSE)
+[![License](https://img.shields.io/badge/LICENSE-Source%20License%201.2-8CBA00.svg?style=flat-square)](LICENSE)
 
 [English](./README_EN.md) · [简体中文](./README.md)
 
@@ -376,16 +376,15 @@ If you find LumeTerm useful, sponsorship is welcome:
 
 ## License
 
-See [LICENSE](LICENSE) (**LumeTerm Source License 1.1**, part of the same family as the Android license):
+See [LICENSE](LICENSE) (**LumeTerm Source License 1.2**):
 
 | | |
 |--|--|
-| **Allowed** | Non-commercial use, study, research, and public derivative works (retain the license and attribution; public distribution must make the source available) |
-| **Not allowed** | Commercial use (sale, paid distribution, commercial embedding, for-profit services, and similar activities; see LICENSE for the definition) |
+| **Allowed** | **Internal use** by an individual or an organization (including company-internal deployment and internal modification) |
+| **Allowed** | Study, research, and non-commercial **public derivative works** (retain the license and attribution; public distribution must make the source available and describe the changes) |
+| **Not allowed** | **External commercial use** (sale, paid distribution, paid hosting/SaaS, outsourcing/delivery to clients, ad/subscription monetization, releasing as an independent competing product, etc.; see LICENSE 0.4) |
 | **Not allowed** | Public distribution only in encrypted, packed, or heavily obfuscated form without providing the corresponding readable source |
 
 **Scope:** This license applies to **original code in this repository**. Third-party dependencies remain subject to their original licenses (this license must not be used to weaken rights granted by those licenses).
 
-This is a custom license, **not formal legal advice**. Consult a lawyer about commercial boundaries.
-
-> The desktop and Android clients are distributed from **separate repositories**; this repository's Releases are **Desktop only**. For Android, see [LumeTerm-Android](https://github.com/wmwlwmwl/LumeTerm-Android).
+This license is a custom license drafted by the copyright holder and **does not constitute legal advice**. For commercial use or legal disputes, please consult a qualified lawyer.
