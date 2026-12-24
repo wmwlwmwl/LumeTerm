@@ -10,7 +10,7 @@ reviews:
   auto_review:
     enabled: true
     drafts: false                   # 不审查 draft 状态的 PR
-    base: main
+    # 默认分支无需配置；如需额外基分支（如 dev），用 base_branches: ["dev"]（正则数组）
 
 chat:
   auto_reply: true         # 在 PR 里 @coderabbitai 可对话追问

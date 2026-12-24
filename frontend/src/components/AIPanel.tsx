@@ -64,6 +64,7 @@ export default function AIPanel({ width, side, sessionId, terminalId, sessionTer
             workspaceTabId={tab.id}
             isHomeView={tab.conversationId === ''}
             isWorkspaceTabActive={isPanelVisible && activeTabId === tab.id}
+            isActiveTab={activeTabId === tab.id}
             initialConversationId={tab.conversationId}
             tabBar={workspaceTabBar}
             onGoHomeRequested={() => returnWorkspaceTabHome(tab.id)}

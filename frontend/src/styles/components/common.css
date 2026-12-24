@@ -535,3 +535,23 @@ select option {
   color: var(--text-primary);
   border-color: var(--border);
 }
+
+/* ── AI 对话状态条 ───────────────────────────────────────────── */
+/* 面板变窄时按剩余空间逐级隐藏最旧的缓存命中油桶，避免挤压右侧搜索/变更按钮 */
+.ai-chat-status-strip {
+  container-type: inline-size;
+}
+@container (max-width: 380px) {
+  .ai-chat-status-strip .ai-chat-cache-dots {
+    column-gap: 4px;
+  }
+}
+@container (max-width: 360px) {
+  .ai-chat-status-strip .ai-chat-cache-dots {
+    column-gap: 3px;
+  }
+  .ai-chat-status-strip .ai-chat-cache-dots svg {
+    width: 13px;
+    height: 13px;
+  }
+}

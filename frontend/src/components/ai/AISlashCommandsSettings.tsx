@@ -67,13 +67,13 @@ function SlashCommandListItem({ command, onEdit, onDelete }: SlashCommandListIte
           <button
             type="button"
             onClick={onEdit}
-            className="w-7 h-7 inline-flex items-center justify-center rounded-lg border border-transparent bg-transparent text-secondary cursor-pointer">
+            className="w-7 h-7 inline-flex items-center justify-center rounded-[var(--radius-sm)] border border-transparent bg-transparent text-secondary cursor-pointer">
             <Pencil size={14} />
           </button>
           <button
             type="button"
             onClick={onDelete}
-            className="w-7 h-7 inline-flex items-center justify-center rounded-lg border border-transparent bg-transparent text-secondary cursor-pointer">
+            className="w-7 h-7 inline-flex items-center justify-center rounded-[var(--radius-sm)] border border-transparent bg-transparent text-secondary cursor-pointer">
             <Trash2 size={14} />
           </button>
         </div>

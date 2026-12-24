@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react';
-import { X } from 'lucide-react';
 import * as AppGo from '../../wailsjs/go/wailsapp/App.js';
 import type { sshmanager } from '../../wailsjs/go/models.ts';
 import { useTranslation } from '../i18n.ts';
@@ -147,22 +146,35 @@ export default function PortForwardDialog({
   };
 
   return (
-    <Modal open onClose={onClose} align="top" hideClose panelClassName="flex flex-col overflow-hidden max-h-[calc(100vh-80px)]" bodyClassName="p-0 gap-0">
-        <div className="px-5 pt-4 flex items-center justify-between gap-2">
-          <div>
-            <div className="flex items-center gap-2 text-md font-semibold text-primary mb-1">{t('端口映射')}</div>
-            <div className="text-secondary text-[0.92rem]">
-              {t('在本机与远程服务器之间建立端口转发通道。')}
-            </div>
+    <Modal
+      open
+      onClose={onClose}
+      panelClassName="flex flex-col overflow-hidden"
+      bodyClassName="px-0! py-0! gap-0! flex-1 min-h-0"
+      title={(
+        <div className="min-w-0">
+          <div className="mb-1">{t('端口映射')}</div>
+          <div className="text-secondary text-[0.92rem] font-normal">
+            {t('在本机与远程服务器之间建立端口转发通道。')}
           </div>
-          <Button variant="ghost" size="sm" type="button" onClick={onClose} aria-label={t('关闭')}>
-            <X size={16} />
-          </Button>
         </div>
-
-        <div className="flex gap-2 px-6 pt-2">
+      )}
+      footer={(
+        <>
+          <Button variant="secondary" size="sm" onClick={onClose} disabled={submitting}>
+            {t('关闭')}
+          </Button>
+          {activeTab === 'new' && (
+            <Button variant="primary" size="sm" onClick={() => void handleCreate()} disabled={submitting}>
+              {submitting ? t('创建中...') : t('创建映射')}
+            </Button>
+          )}
+        </>
+      )}
+    >
+        <div className="flex gap-2 px-5 pt-2">
           <Button
-            variant="ghost"
+            variant="secondary"
             size="sm"
             aria-pressed={activeTab === 'list'}
             onClick={() => setActiveTab('list')}
@@ -170,7 +182,7 @@ export default function PortForwardDialog({
             {t('当前映射')}
           </Button>
           <Button
-            variant="ghost"
+            variant="secondary"
             size="sm"
             aria-pressed={activeTab === 'new'}
             onClick={() => setActiveTab('new')}
@@ -179,7 +191,7 @@ export default function PortForwardDialog({
           </Button>
         </div>
 
-        <div className="p-6 overflow-y-auto flex-1 min-h-0">
+        <div className="px-5 py-4 overflow-y-auto flex-1 min-h-0">
           {activeTab === 'list' ? (
             <PortForwardListTab
               portForwards={portForwards}
@@ -202,9 +214,6 @@ export default function PortForwardDialog({
               remotePort={remotePort}
               setRemotePort={setRemotePort}
               error={error}
-              submitting={submitting}
-              onClose={onClose}
-              onCreate={handleCreate}
             />
           )}
         </div>

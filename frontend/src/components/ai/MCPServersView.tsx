@@ -231,7 +231,7 @@ export default function MCPServersView({
                     <button
                       type="button"
                       onClick={() => void onRestartServer?.(server.name, server.source)}
-                      className="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-line bg-transparent text-secondary cursor-pointer"
+                      className="w-8 h-8 inline-flex items-center justify-center rounded-[var(--radius-sm)] border border-line bg-transparent text-secondary cursor-pointer"
                     >
                       <RotateCcw size={14} />
                     </button>
@@ -242,7 +242,7 @@ export default function MCPServersView({
                         <button
                           type="button"
                           onClick={() => void onToggleServerDisabledForPrompts?.(server.name, server.source, !server.disabledForPrompts)}
-                          className={`w-8 h-8 inline-flex items-center justify-center rounded-lg border border-line bg-transparent cursor-pointer ${server.disabledForPrompts ? 'text-accent' : 'text-secondary'}`}
+                          className={`w-8 h-8 inline-flex items-center justify-center rounded-[var(--radius-sm)] border border-line bg-transparent cursor-pointer ${server.disabledForPrompts ? 'text-accent' : 'text-secondary'}`}
                         >
                           {server.disabledForPrompts ? <EyeOff size={14} /> : <Eye size={14} />}
                         </button>
@@ -251,7 +251,7 @@ export default function MCPServersView({
                       <button
                         type="button"
                         onClick={() => void onDeleteServer?.(server.name)}
-                        className="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-[rgba(var(--danger-rgb),0.28)] bg-[rgba(var(--danger-rgb),0.08)] text-danger cursor-pointer"
+                        className="w-8 h-8 inline-flex items-center justify-center rounded-[var(--radius-sm)] border border-[rgba(var(--danger-rgb),0.28)] bg-[rgba(var(--danger-rgb),0.08)] text-danger cursor-pointer"
                       >
                         <Trash2 size={14} />
                       </button>
@@ -274,7 +274,7 @@ export default function MCPServersView({
                       value={String(timeoutValue)}
                       onChange={(event) => void onUpdateServerTimeout?.(server.name, server.source, parseInt(event.target.value || '0', 10) || 0)}
                       onMouseLeave={handleInputDragSelectAll}
-                      className="w-[92px] h-8 px-2.5 rounded-lg border border-line bg-overlay text-primary text-sm outline-none"
+                      className="w-[92px] h-8 px-2.5 rounded-[var(--radius-sm)] border border-line bg-overlay text-primary text-sm outline-none"
                     />
                   ) : (
                     <span className="text-sm text-secondary font-mono">{String(timeoutValue)}</span>
@@ -295,7 +295,7 @@ export default function MCPServersView({
                       onChange={(event) => setFirecrawlApiKeyDraft(event.target.value)}
                       onBlur={() => void handleFirecrawlApiKeyBlur()}
                       onMouseLeave={handleInputDragSelectAll}
-                      className="flex-1 min-w-[220px] h-8 px-2.5 rounded-lg border border-line bg-overlay text-primary text-sm font-mono outline-none"
+                      className="flex-1 min-w-[220px] h-8 px-2.5 rounded-[var(--radius-sm)] border border-line bg-overlay text-primary text-sm font-mono outline-none"
                     />
                     <Tiptop text={t('在系统浏览器中打开 Firecrawl 控制台')}>
                       <span
@@ -323,7 +323,7 @@ export default function MCPServersView({
                   ) : (
                     <div className="grid gap-1.5">
                       {server.tools.map((tool) => (
-                        <div key={`${server.name}-${tool.name}`} className="px-3 py-2.5 rounded-lg border border-line-subtle bg-overlay grid gap-1">
+                        <div key={`${server.name}-${tool.name}`} className="px-3 py-2.5 rounded-[var(--radius-md)] border border-line-subtle bg-overlay grid gap-1">
                           <div className="flex items-center gap-2 flex-wrap">
                             <span className="text-sm font-bold text-primary font-mono">{tool.name}</span>
                             {tool.alwaysAllow ? (
@@ -358,7 +358,7 @@ export default function MCPServersView({
                 {server.errorHistory && server.errorHistory.length > 0 ? (
                   <div className="grid gap-1.5">
                     <div className="text-sm font-bold text-primary">{t('日志')}</div>
-                    <div className="px-3 py-2.5 rounded-lg border border-line-subtle bg-overlay grid gap-1.5 max-h-[180px] overflow-y-auto">
+                    <div className="px-3 py-2.5 rounded-[var(--radius-md)] border border-line-subtle bg-overlay grid gap-1.5 max-h-[180px] overflow-y-auto">
                       {[...server.errorHistory].slice().reverse().map((entry, index) => (
                         <div key={`${server.name}-${entry.timestamp}-${index}`} className="text-sm text-secondary leading-[1.65] whitespace-pre-wrap break-words">
                           {entry.message}

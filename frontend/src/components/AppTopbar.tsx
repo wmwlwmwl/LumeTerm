@@ -201,7 +201,8 @@ export default function AppTopbar({
                           >
                             <span
                               className={cn(
-                                'no-drag min-w-[15px] h-[15px] px-1 rounded-full text-[10px] font-bold leading-[15px] text-center shrink-0 cursor-default border',
+                                // 10px 字体下数字墨迹整体偏右约 0.4px：左内边距少 0.4、右侧多 0.4，徽标外径不变。
+                                'no-drag inline-flex items-center justify-center min-w-[15px] h-[15px] pl-[2.85px] pr-[3.65px] pb-[2px] rounded-full text-[10px] font-bold leading-none shrink-0 cursor-default border',
                                 nearLimit
                                   ? 'bg-warning-dim text-warning border-warning'
                                   : 'bg-sunken text-tertiary border-line',

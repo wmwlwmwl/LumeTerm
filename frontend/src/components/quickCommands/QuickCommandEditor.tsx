@@ -19,7 +19,7 @@ export interface QuickCommandEditorProps {
   sendEditorCommand: () => void;
   sendTarget: 'current' | 'all';
   setSendTarget: (target: 'current' | 'all') => void;
-  connectedSessions: Array<{ id: string }>;
+  connectedSessions: Array<{ id?: string }>;
 }
 
 export function QuickCommandEditor({

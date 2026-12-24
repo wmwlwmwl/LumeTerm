@@ -46,9 +46,6 @@ function installWindowMock() {
         App: {
           GetProxyNodes: async () => [{ id: 'p1', host: 'h', port: 1080 }],
           SaveProxyNodes: async () => {},
-          SaveRuntimeEnvironmentSettings: async () => {},
-          GetRuntimeEnvironmentStatus: async () => ({ environmentType: 'uv', ready: true, binaryPath: '/b' }),
-          InstallRuntimeEnvironment: async () => ({ environmentType: 'uv', ready: true, binaryPath: '/b' }),
           GetMCPSettingsState: async () => ({ service: { url: 'http://x', tools: ['t1'] }, client: { servers: [{ name: 's1', tools: [{ name: 'tool1', inputSchema: { a: 1 } }] }, { name: '' }], globalConfigPath: '/p', globalConfigText: '{}', embeddedServers: ['e1'], globalServerOrder: ['s1'] } }),
           SaveMCPGlobalServer: async () => {},
           ReloadMCPGlobalServers: async () => {},
@@ -183,19 +180,6 @@ for (const file of files) {
       await compare(`fallback#${i}`, (m) => m.runAIProviderPasteHandlerById('missing-handler', cases[i][0], cases[i][1]));
       await compare(`blank#${i}`, (m) => m.runAIProviderPasteHandlerById('', cases[i][0], cases[i][1]));
     }
-  } else if (idx === 'runtimeEnvironmentBridge') {
-    const cases = [undefined, null, {}, { enabled: true, environmentType: 'uv' }, { targetPathTemplate: ' /x ', modulePath: 'm' }, { environmentType: 'py' }];
-    for (let i = 0; i < cases.length; i++) {
-      await compare(`set#${i}`, (m) => m.normalizeRuntimeEnvironmentSettings(cases[i]));
-      await compare(`stat#${i}`, (m) => m.normalizeRuntimeEnvironmentStatus(cases[i]));
-    }
-    await compare('pathc', (m) => m.resolveRuntimeEnvironmentPathPreview('${APP_DIR}\\envs\\uv', 'C:\\App'));
-    await compare('pathu', (m) => m.resolveRuntimeEnvironmentPathPreview('%APP_DIR%/envs', '/opt/lumin'));
-    await compare('pathe', (m) => m.resolveRuntimeEnvironmentPathPreview('', ''));
-    await compare('gets', (m) => m.getRuntimeEnvironmentSettings());
-    await compare('save', (m) => m.saveRuntimeEnvironmentSettings({ environmentType: 'uv', targetPathTemplate: '/t' }));
-    await compare('getst', (m) => m.getRuntimeEnvironmentStatus());
-    await compare('inst', (m) => m.installRuntimeEnvironment());
   } else if (idx === 'aiSlashCommands') {
     const cmdCases = [undefined, null, [], [{ name: '/ls', prompt: 'list' }], [{ name: 'a b', prompt: 'x' }], [{ name: 'dup', prompt: '1' }, { name: 'DUP', prompt: '2' }], [{ name: 'ok', prompt: '' }], [{ name: '', prompt: 'p' }], 'str'];
     for (let i = 0; i < cmdCases.length; i++) {

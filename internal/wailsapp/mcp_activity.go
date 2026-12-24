@@ -8,8 +8,6 @@ import (
 	ai "lumeterm/internal/ai"
 	"lumeterm/internal/mcpserver"
 	"lumeterm/internal/wailsevents"
-
-	
 )
 
 const mcpApprovalTimeout = 5 * time.Minute
@@ -19,8 +17,8 @@ const mcpApprovalTimeout = 5 * time.Minute
 type mcpActivityReporter struct {
 	app *App
 
-	pendingMu  sync.Mutex
-	pending    map[string]chan bool // requestID → approval result
+	pendingMu sync.Mutex
+	pending   map[string]chan bool // requestID → approval result
 }
 
 func newMCPActivityReporter(app *App) *mcpActivityReporter {

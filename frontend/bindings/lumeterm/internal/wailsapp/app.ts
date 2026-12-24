@@ -31,9 +31,6 @@ import * as programfonts$0 from "../programfonts/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
 import * as sshmanager$0 from "../sshmanager/models.js";
-// eslint-disable-next-line @typescript-eslint/ban-ts-comment
-// @ts-ignore: Unused imports
-import * as runtimeenv$0 from "../../module/runtimeenv/models.js";
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -68,13 +65,6 @@ export function AbortFileOperation(operationId: string): $CancellablePromise<voi
  */
 export function AcceptHostKeyChange(sessionId: string, action: number): $CancellablePromise<void> {
     return $Call.ByID(3696618204, sessionId, action);
-}
-
-/**
- * AckClose 前端响应了关闭弹窗（tray/cancel），取消 5s 兜底强制退出
- */
-export function AckClose(): $CancellablePromise<void> {
-    return $Call.ByID(2077179644);
 }
 
 export function AddGitIgnoreEntries(sessionID: string, repoPath: string, filePaths: string[]): $CancellablePromise<void> {
@@ -265,6 +255,21 @@ export function DeleteThemePackage(themeID: string): $CancellablePromise<void> {
     return $Call.ByID(3903791855, themeID);
 }
 
+/**
+ * DisconnectAndForgetSSH 永久关闭终端：除断开外，同时回收该 sessionId 的容器引擎
+ * 偏好与探测缓存，并使在途探测的令牌失效。仅用于 id 不会再被复用的路径（关闭标签页/
+ * 面板、清理未提交的终端）；关闭整条连接走 DisconnectSSHConnection，已经自行结束的终端
+ * 走 DockerOperation 的 engine.forget（只回收引擎状态）。
+ */
+export function DisconnectAndForgetSSH(sessionId: string): $CancellablePromise<void> {
+    return $Call.ByID(3692157743, sessionId);
+}
+
+/**
+ * DisconnectSSH 断开终端但保留可重连的状态。前端的重连流程（手动重连、断线自动重连、
+ * 工作区恢复）会先拆掉旧连接，再用同一个 sessionId 重新拨号，用户明确选择的容器引擎
+ * 偏好必须跨重连保留，因此这里不能回收引擎状态。永久关闭终端请使用 DisconnectAndForgetSSH。
+ */
 export function DisconnectSSH(sessionId: string): $CancellablePromise<void> {
     return $Call.ByID(327040361, sessionId);
 }
@@ -281,6 +286,12 @@ export function DisconnectSSHConnection(sessionId: string, terminalIds: string[]
  */
 export function DoQuit(): $CancellablePromise<void> {
     return $Call.ByID(1676510489);
+}
+
+export function DockerOperation(sessionID: string, action: string, params: { [_ in string]?: any }): $CancellablePromise<{ [_ in string]?: any }> {
+    return $Call.ByID(4111932812, sessionID, action, params).then(($result: any) => {
+        return $$createType0($result);
+    });
 }
 
 export function DownloadDirectoryCompressed(sessionId: string, downloadID: string, remotePath: string, localDir: string, optionsJSON: string): $CancellablePromise<void> {
@@ -444,6 +455,12 @@ export function GetGitHubContributors(): $CancellablePromise<$models.GitHubContr
     });
 }
 
+export function GetGitRepositorySnapshot(sessionID: string, repoPath: string, includeLogs: boolean): $CancellablePromise<{ [_ in string]?: any }> {
+    return $Call.ByID(3487098067, sessionID, repoPath, includeLogs).then(($result: any) => {
+        return $$createType0($result);
+    });
+}
+
 /**
  * GetGlobalCommandHistory 获取全局命令历史
  */
@@ -453,6 +470,13 @@ export function GetGlobalCommandHistory(): $CancellablePromise<string> {
 
 export function GetLastSyncTime(): $CancellablePromise<number> {
     return $Call.ByID(959877099);
+}
+
+/**
+ * GetLinuxUpdatePackageSuffix 返回和发行资产命名一致的后缀；无法确认包格式时返回空串。
+ */
+export function GetLinuxUpdatePackageSuffix(): $CancellablePromise<string> {
+    return $Call.ByID(1925121841);
 }
 
 export function GetLiveWorkspaceState(): $CancellablePromise<string> {
@@ -553,18 +577,6 @@ export function GetRememberWorkspace(): $CancellablePromise<boolean> {
     return $Call.ByID(2196240183);
 }
 
-export function GetRuntimeEnvironmentSettings(): $CancellablePromise<runtimeenv$0.Settings> {
-    return $Call.ByID(756063949).then(($result: any) => {
-        return $$createType13($result);
-    });
-}
-
-export function GetRuntimeEnvironmentStatus(): $CancellablePromise<runtimeenv$0.Status> {
-    return $Call.ByID(3266660418).then(($result: any) => {
-        return $$createType14($result);
-    });
-}
-
 /**
  * SFTP Methods
  */
@@ -604,7 +616,7 @@ export function GetSyncMode(): $CancellablePromise<string> {
  */
 export function GetSyncTombstoneStats(): $CancellablePromise<config$0.SyncTombstoneStats> {
     return $Call.ByID(3867532900).then(($result: any) => {
-        return $$createType15($result);
+        return $$createType13($result);
     });
 }
 
@@ -637,7 +649,7 @@ export function GetThemePackagesDirectory(): $CancellablePromise<string> {
  */
 export function GetWebdavConfig(): $CancellablePromise<{ [_ in string]?: string }> {
     return $Call.ByID(4017678446).then(($result: any) => {
-        return $$createType16($result);
+        return $$createType14($result);
     });
 }
 
@@ -673,7 +685,7 @@ export function GetWsToken(): $CancellablePromise<string> {
 
 export function HandleThemeToolRequest(request: ai$0.ThemeToolRequest): $CancellablePromise<ai$0.ThemeToolResult> {
     return $Call.ByID(420721097, request).then(($result: any) => {
-        return $$createType17($result);
+        return $$createType15($result);
     });
 }
 
@@ -693,13 +705,13 @@ export function HasRecoveryPassword(): $CancellablePromise<boolean> {
  */
 export function ImportConnections(filePath: string, password: string): $CancellablePromise<config$0.ImportResult> {
     return $Call.ByID(1787004659, filePath, password).then(($result: any) => {
-        return $$createType18($result);
+        return $$createType16($result);
     });
 }
 
 export function ImportProgramFontFiles(paths: string[]): $CancellablePromise<programfonts$0.ProgramFontInfo[]> {
     return $Call.ByID(2881851518, paths).then(($result: any) => {
-        return $$createType20($result);
+        return $$createType18($result);
     });
 }
 
@@ -709,9 +721,9 @@ export function ImportThemePackageFiles(paths: string[]): $CancellablePromise<{ 
     });
 }
 
-export function InstallRuntimeEnvironment(language: string): $CancellablePromise<runtimeenv$0.Status> {
-    return $Call.ByID(3767924851, language).then(($result: any) => {
-        return $$createType14($result);
+export function InspectDockerResource(sessionID: string, kind: string, ref: string): $CancellablePromise<{ [_ in string]?: any }> {
+    return $Call.ByID(758498545, sessionID, kind, ref).then(($result: any) => {
+        return $$createType0($result);
     });
 }
 
@@ -743,7 +755,7 @@ export function KillProcess(sessionId: string, pid: string): $CancellablePromise
 
 export function ListConnectedSessions(): $CancellablePromise<mcpserver$0.ConnectedSession[]> {
     return $Call.ByID(3841364399).then(($result: any) => {
-        return $$createType22($result);
+        return $$createType20($result);
     });
 }
 
@@ -753,6 +765,12 @@ export function ListConnectedSessions(): $CancellablePromise<mcpserver$0.Connect
 export function ListDir(sessionId: string, path: string): $CancellablePromise<{ [_ in string]?: any }[]> {
     return $Call.ByID(1057779870, sessionId, path).then(($result: any) => {
         return $$createType5($result);
+    });
+}
+
+export function ListDockerResources(sessionID: string, kind: string): $CancellablePromise<{ [_ in string]?: any }> {
+    return $Call.ByID(1955189648, sessionID, kind).then(($result: any) => {
+        return $$createType0($result);
     });
 }
 
@@ -779,19 +797,28 @@ export function ListGitTerminalCandidates(sessionID: string): $CancellablePromis
 
 export function ListOwnershipCandidates(sessionId: string): $CancellablePromise<sshmanager$0.OwnershipCandidates> {
     return $Call.ByID(3037648650, sessionId).then(($result: any) => {
-        return $$createType23($result);
+        return $$createType21($result);
+    });
+}
+
+/**
+ * ListPopularDockerHub 列出 Docker Hub 官方镜像库（搜索框为空时的默认列表）。
+ */
+export function ListPopularDockerHub(page: number): $CancellablePromise<{ [_ in string]?: any }> {
+    return $Call.ByID(2656315759, page).then(($result: any) => {
+        return $$createType0($result);
     });
 }
 
 export function ListPortForwards(sessionId: string): $CancellablePromise<sshmanager$0.PortForwardInfo[]> {
     return $Call.ByID(1089120018, sessionId).then(($result: any) => {
-        return $$createType25($result);
+        return $$createType23($result);
     });
 }
 
 export function ListProgramFonts(): $CancellablePromise<programfonts$0.ProgramFontInfo[]> {
     return $Call.ByID(130909757).then(($result: any) => {
-        return $$createType20($result);
+        return $$createType18($result);
     });
 }
 
@@ -840,10 +867,25 @@ export function MigrateAITasksDir(targetDir: string): $CancellablePromise<void> 
 }
 
 /**
+ * MigrateLegacyGroupOrder 旧分组顺序一次性迁移：先拉取判断云端是否更新，
+ * 返回 "skipped"/"applied"/"pending" 表示放弃、已推送、待下次重试
+ */
+export function MigrateLegacyGroupOrder(orderedIDs: string[]): $CancellablePromise<string> {
+    return $Call.ByID(143630202, orderedIDs);
+}
+
+/**
  * Mkdir creates a directory via SFTP
  */
 export function Mkdir(sessionId: string, path: string): $CancellablePromise<void> {
     return $Call.ByID(3766475294, sessionId, path);
+}
+
+/**
+ * MoveConnectionToGroup 把服务器移动到目标分组并按给定 ID 顺序重排列表
+ */
+export function MoveConnectionToGroup(id: string, group: string, orderedIDs: string[]): $CancellablePromise<void> {
+    return $Call.ByID(3495205622, id, group, orderedIDs);
 }
 
 /**
@@ -896,6 +938,14 @@ export function OpenTerminal(sessionId: string): $CancellablePromise<string> {
 }
 
 /**
+ * OpenTerminalWithID 在当前服务器连接上以指定 id 打开终端。
+ * 断线重连沿用旧 id，前端终端实例不重建，滚动历史与分屏布局得以保留。
+ */
+export function OpenTerminalWithID(sessionId: string, terminalId: string): $CancellablePromise<string> {
+    return $Call.ByID(847456210, sessionId, terminalId);
+}
+
+/**
  * PingServer pings a server. mode 为延迟检测方式：auto / banner / tcp（见 ping.go normalizePingMode）。
  */
 export function PingServer(connId: string, mode: string): $CancellablePromise<{ [_ in string]?: any }> {
@@ -924,7 +974,7 @@ export function PreviewSmartUncompressItem(sessionId: string, remotePath: string
  */
 export function PreviewTombstoneConflicts(): $CancellablePromise<config$0.TombstoneConflictPreview> {
     return $Call.ByID(1138516391).then(($result: any) => {
-        return $$createType26($result);
+        return $$createType24($result);
     });
 }
 
@@ -934,7 +984,13 @@ export function PreviewTombstoneConflicts(): $CancellablePromise<config$0.Tombst
  */
 export function PruneSyncTombstones(days: number): $CancellablePromise<config$0.SyncTombstonePruneResult> {
     return $Call.ByID(440238486, days).then(($result: any) => {
-        return $$createType27($result);
+        return $$createType25($result);
+    });
+}
+
+export function ReadDockerCompose(sessionID: string, filePath: string): $CancellablePromise<{ [_ in string]?: any }> {
+    return $Call.ByID(1151035141, sessionID, filePath).then(($result: any) => {
+        return $$createType0($result);
     });
 }
 
@@ -976,6 +1032,13 @@ export function RenameConnectionGroup(oldName: string, newName: string): $Cancel
  */
 export function RenameItem(sessionId: string, oldPath: string, newPath: string): $CancellablePromise<void> {
     return $Call.ByID(2185131150, sessionId, oldPath, newPath);
+}
+
+/**
+ * ReorderConnections 按给定 ID 顺序重排服务器列表（顺序即 connections.json 数组顺序）
+ */
+export function ReorderConnections(orderedIDs: string[]): $CancellablePromise<void> {
+    return $Call.ByID(1802948323, orderedIDs);
 }
 
 export function ResetRecoveryPassword(newPassword: string): $CancellablePromise<void> {
@@ -1094,7 +1157,9 @@ export function SaveCommandHistory(sessionId: string, jsonStr: string): $Cancell
 }
 
 /**
- * SaveConnection saves a new or existing connection
+ * SaveConnection saves a new or existing connection.
+ * Wails bindings are a trust boundary: callers can bypass the React form, so
+ * reject malformed endpoints before they are persisted and later retried.
  */
 export function SaveConnection(conn: config$0.Connection, noSync: boolean): $CancellablePromise<config$0.Connection> {
     return $Call.ByID(747100326, conn, noSync).then(($result: any) => {
@@ -1160,10 +1225,6 @@ export function SaveR2Config(config: { [_ in string]?: string }): $CancellablePr
     return $Call.ByID(591619456, config);
 }
 
-export function SaveRuntimeEnvironmentSettings(jsonStr: string): $CancellablePromise<void> {
-    return $Call.ByID(2929463418, jsonStr);
-}
-
 export function SaveSFTPConfig(config: { [_ in string]?: string }): $CancellablePromise<void> {
     return $Call.ByID(11549969, config);
 }
@@ -1186,6 +1247,25 @@ export function SaveWorkspaceSessionState(serverId: string, jsonStr: string): $C
 
 export function SaveWorkspaceState(jsonStr: string): $CancellablePromise<void> {
     return $Call.ByID(3383830196, jsonStr);
+}
+
+/**
+ * SearchDockerHub 查询 Docker Hub 镜像仓库（联网操作，不依赖 SSH 会话）。
+ */
+export function SearchDockerHub(query: string, page: number): $CancellablePromise<{ [_ in string]?: any }> {
+    return $Call.ByID(1923549078, query, page).then(($result: any) => {
+        return $$createType0($result);
+    });
+}
+
+/**
+ * SelectAIComposerImages 通过系统对话框选择本地图片并返回 data URL。
+ * 不走 WebView2 内置文件选择器：其关闭时的焦点恢复会让 Wails 直接退出进程。
+ */
+export function SelectAIComposerImages(): $CancellablePromise<string[]> {
+    return $Call.ByID(1679175173).then(($result: any) => {
+        return $$createType8($result);
+    });
 }
 
 export function SelectDownloadDirectory(defaultDir: string): $CancellablePromise<string> {
@@ -1388,13 +1468,13 @@ export function SystemInfoLite(sessionId: string): $CancellablePromise<{ [_ in s
 
 export function TestFTPConnection(host: string, port: number, username: string, password: string, mode: string): $CancellablePromise<config$0.FTPConnectionTestResult | null> {
     return $Call.ByID(4168517731, host, port, username, password, mode).then(($result: any) => {
-        return $$createType29($result);
+        return $$createType27($result);
     });
 }
 
 export function TestFTPConnectionWithCertificateApproval(host: string, port: number, username: string, password: string, mode: string, approvedFingerprint: string, expectedPinnedFingerprint: string): $CancellablePromise<config$0.FTPConnectionTestResult | null> {
     return $Call.ByID(2677548505, host, port, username, password, mode, approvedFingerprint, expectedPinnedFingerprint).then(($result: any) => {
-        return $$createType29($result);
+        return $$createType27($result);
     });
 }
 
@@ -1404,13 +1484,13 @@ export function TestR2Connection(accessKeyId: string, secretAccessKey: string, b
 
 export function TestSFTPConnection(host: string, port: number, username: string, password: string, authMethod: string, privateKey: string, passphrase: string): $CancellablePromise<config$0.SFTPConnectionTestResult | null> {
     return $Call.ByID(1262008850, host, port, username, password, authMethod, privateKey, passphrase).then(($result: any) => {
-        return $$createType31($result);
+        return $$createType29($result);
     });
 }
 
 export function TestSFTPConnectionWithHostKeyApproval(host: string, port: number, username: string, password: string, authMethod: string, privateKey: string, passphrase: string, approvedFingerprint: string): $CancellablePromise<config$0.SFTPConnectionTestResult | null> {
     return $Call.ByID(3077064500, host, port, username, password, authMethod, privateKey, passphrase, approvedFingerprint).then(($result: any) => {
-        return $$createType31($result);
+        return $$createType29($result);
     });
 }
 
@@ -1420,19 +1500,19 @@ export function TestWebdavConnection(url: string, username: string, password: st
 
 export function ToggleMCPClientServer(name: string, source: string, disabled: boolean): $CancellablePromise<mcp$0.ServerRuntime> {
     return $Call.ByID(1491131477, name, source, disabled).then(($result: any) => {
-        return $$createType32($result);
+        return $$createType30($result);
     });
 }
 
 export function ToggleMCPClientServerDisabledForPrompts(name: string, source: string, disabledForPrompts: boolean): $CancellablePromise<mcp$0.ServerRuntime> {
     return $Call.ByID(1411042303, name, source, disabledForPrompts).then(($result: any) => {
-        return $$createType32($result);
+        return $$createType30($result);
     });
 }
 
 export function ToggleMCPClientServerToolDisabledForPrompts(name: string, source: string, toolName: string, disabledForPrompts: boolean): $CancellablePromise<mcp$0.ServerRuntime> {
     return $Call.ByID(3921181833, name, source, toolName, disabledForPrompts).then(($result: any) => {
-        return $$createType32($result);
+        return $$createType30($result);
     });
 }
 
@@ -1460,7 +1540,7 @@ export function UpdateApp(downloadUrl: string, filename: string, proxyFirst: boo
 
 export function UpdateMCPClientServerTimeout(name: string, source: string, timeout: number): $CancellablePromise<mcp$0.ServerRuntime> {
     return $Call.ByID(1198166097, name, source, timeout).then(($result: any) => {
-        return $$createType32($result);
+        return $$createType30($result);
     });
 }
 
@@ -1542,23 +1622,21 @@ const $$createType9 = $Create.Map($Create.Any, $Create.Any);
 const $$createType10 = sshmanager$0.PathOwnershipInfo.createFrom;
 const $$createType11 = aitypes$0.AIProxyNode.createFrom;
 const $$createType12 = $Create.Array($$createType11);
-const $$createType13 = runtimeenv$0.Settings.createFrom;
-const $$createType14 = runtimeenv$0.Status.createFrom;
-const $$createType15 = config$0.SyncTombstoneStats.createFrom;
-const $$createType16 = $Create.Map($Create.Any, $Create.Any);
-const $$createType17 = ai$0.ThemeToolResult.createFrom;
-const $$createType18 = config$0.ImportResult.createFrom;
-const $$createType19 = programfonts$0.ProgramFontInfo.createFrom;
+const $$createType13 = config$0.SyncTombstoneStats.createFrom;
+const $$createType14 = $Create.Map($Create.Any, $Create.Any);
+const $$createType15 = ai$0.ThemeToolResult.createFrom;
+const $$createType16 = config$0.ImportResult.createFrom;
+const $$createType17 = programfonts$0.ProgramFontInfo.createFrom;
+const $$createType18 = $Create.Array($$createType17);
+const $$createType19 = mcpserver$0.ConnectedSession.createFrom;
 const $$createType20 = $Create.Array($$createType19);
-const $$createType21 = mcpserver$0.ConnectedSession.createFrom;
-const $$createType22 = $Create.Array($$createType21);
-const $$createType23 = sshmanager$0.OwnershipCandidates.createFrom;
-const $$createType24 = sshmanager$0.PortForwardInfo.createFrom;
-const $$createType25 = $Create.Array($$createType24);
-const $$createType26 = config$0.TombstoneConflictPreview.createFrom;
-const $$createType27 = config$0.SyncTombstonePruneResult.createFrom;
-const $$createType28 = config$0.FTPConnectionTestResult.createFrom;
+const $$createType21 = sshmanager$0.OwnershipCandidates.createFrom;
+const $$createType22 = sshmanager$0.PortForwardInfo.createFrom;
+const $$createType23 = $Create.Array($$createType22);
+const $$createType24 = config$0.TombstoneConflictPreview.createFrom;
+const $$createType25 = config$0.SyncTombstonePruneResult.createFrom;
+const $$createType26 = config$0.FTPConnectionTestResult.createFrom;
+const $$createType27 = $Create.Nullable($$createType26);
+const $$createType28 = config$0.SFTPConnectionTestResult.createFrom;
 const $$createType29 = $Create.Nullable($$createType28);
-const $$createType30 = config$0.SFTPConnectionTestResult.createFrom;
-const $$createType31 = $Create.Nullable($$createType30);
-const $$createType32 = mcp$0.ServerRuntime.createFrom;
+const $$createType30 = mcp$0.ServerRuntime.createFrom;

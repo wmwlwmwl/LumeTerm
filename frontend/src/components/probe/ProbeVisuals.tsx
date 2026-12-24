@@ -223,3 +223,56 @@ export const MemDonut = React.memo(function MemDonut({
     </svg>
   );
 });
+
+export interface MemoryBreakdownItem {
+  id: string;
+  label: string;
+  value: number;
+  color: string;
+  hint?: string;
+}
+
+/** 内存详情分段环图：按分项占比绘制，悬停用原生 title 展示用量与占比。 */
+export const MemoryBreakdownDonut = React.memo(function MemoryBreakdownDonut({
+  items,
+  total,
+}: {
+  items: MemoryBreakdownItem[];
+  total: number;
+}) {
+  const r = 27;
+  const cx = 35;
+  const cy = 35;
+  const circ = 2 * Math.PI * r;
+  const usableTotal = Math.max(total, 1);
+  const gap = 3;
+  const visible = items.filter((item) => item.value / usableTotal > 0.005);
+  const drawable = Math.max(circ - visible.length * gap, 0);
+  let cursor = 0;
+  return (
+    <svg width={70} height={70} className="probe-mem-donut" role="img" aria-label="Memory breakdown">
+      <circle cx={cx} cy={cy} r={r} fill="none" stroke="var(--border)" strokeWidth={8} />
+      {visible.map((item) => {
+        const fraction = Math.min(Math.max(item.value / usableTotal, 0), 1);
+        const length = fraction * drawable;
+        const rotation = -90 + (cursor / circ) * 360;
+        cursor += length + gap;
+        return (
+          <circle
+            key={item.id}
+            cx={cx}
+            cy={cy}
+            r={r}
+            fill="none"
+            stroke={item.color}
+            strokeWidth={8}
+            strokeDasharray={`${length} ${circ}`}
+            transform={`rotate(${rotation} ${cx} ${cy})`}
+          >
+            <title>{`${item.label}: ${formatCapacity(item.value, 1)} (${(fraction * 100).toFixed(1)}%)`}</title>
+          </circle>
+        );
+      })}
+    </svg>
+  );
+});

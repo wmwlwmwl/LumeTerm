@@ -11,9 +11,12 @@ const srcDir = join(root, 'src');
 const baselinePath = join(root, 'scripts', 'style-baseline.json');
 
 const RULES = {
-  hexColor: { re: /['"`]#[0-9a-fA-F]{3,8}\b['"`]/g, hint: '内联 hex 颜色，改用语义工具类（text-primary/bg-raised…）或任意值 bg-[var(--xxx)]' },
-  numericFontSize: { re: /fontSize:\s*(\d+(?:\.\d+)?)\b/g, hint: '数字字号，11/12/13/14/15 用 text-xs/sm/base/md/lg，其余 text-[Npx]' },
-  magicZIndex: { re: /zIndex:\s*(\d{3,})\b/g, hint: 'zIndex 魔数，改用 constants/zIndex.ts 的 Z 常量' },
+  hexColor: { re: /['"`]#[0-9a-fA-F]{3,8}\b['"`]/g, hint: '内联 hex 颜色，改用语义颜色工具类', exts: ['.tsx'] },
+  numericFontSize: { re: /fontSize:\s*(\d+(?:\.\d+)?)\b/g, hint: '数字字号，改用语义字号工具类', exts: ['.tsx'] },
+  magicZIndex: { re: /zIndex:\s*(\d{3,})\b/g, hint: 'zIndex 魔数，改用统一常量', exts: ['.tsx'] },
+  roundedLg: { re: /rounded-lg/g, hint: '硬编码 16px 圆角，改用语义圆角工具类', exts: ['.tsx', '.ts'] },
+  magicSize34: { re: /(?:h|w)-\[34px\]/g, hint: '34px 尺寸魔数，改用控件尺寸令牌（h-control / w-control）', exts: ['.tsx', '.ts'] },
+  radius10: { re: /border-radius:\s*10px/g, hint: '硬编码 10px 圆角，改用语义圆角变量', exts: ['.css'] },
 };
 
 function walk(dir, out = []) {
@@ -21,7 +24,7 @@ function walk(dir, out = []) {
     const p = join(dir, name);
     const st = statSync(p);
     if (st.isDirectory()) walk(p, out);
-    else if (/\.(tsx)$/.test(name)) out.push(p);
+    else if (/\.(tsx|ts|css)$/.test(name)) out.push(p);
   }
   return out;
 }
@@ -33,7 +36,9 @@ let total = 0;
 for (const file of files) {
   const rel = file.slice(root.length + 1).replace(/\\/g, '/');
   const code = readFileSync(file, 'utf-8');
-  for (const [rule, { re }] of Object.entries(RULES)) {
+  const ext = rel.slice(rel.lastIndexOf('.'));
+  for (const [rule, { re, exts }] of Object.entries(RULES)) {
+    if (!exts.includes(ext)) continue;
     const matches = code.match(re) ?? [];
     if (matches.length > 0) {
       violations[rule] ??= {};

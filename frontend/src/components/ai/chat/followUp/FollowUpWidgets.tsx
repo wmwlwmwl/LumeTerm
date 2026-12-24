@@ -9,7 +9,7 @@ export const suggestionMarkdownComponents: Components = {
   ul: ({ children }) => <span className="grid gap-1 pl-[18px]">{children}</span>,
   ol: ({ children }) => <span className="grid gap-1 pl-[18px]">{children}</span>,
   li: ({ children }) => <span className="leading-[1.6] [display:list-item]">{children}</span>,
-  a: ({ children }) => <span className="text-accent underline">{children}</span>,
+  a: ({ children }) => <span className="text-accent underline underline-offset-[3px]">{children}</span>,
   code: ({ children }) => (
     <code className="rounded-md bg-[color-mix(in_srgb,var(--accent)_10%,var(--surface-overlay))] px-1.5 py-0.5 font-mono text-sm text-primary">
       {children}

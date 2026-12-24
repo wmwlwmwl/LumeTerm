@@ -1,10 +1,13 @@
-import { createContext, useCallback, useContext, useRef, type ReactNode } from 'react'
+import { createContext, isValidElement, memo, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import ReactMarkdown, { type Components } from 'react-markdown'
 import rehypeSanitize from 'rehype-sanitize'
 import remarkGfm from 'remark-gfm'
+import { Check, Copy, X } from 'lucide-react'
 import { useTranslation } from '../../../i18n.ts'
 import { openGlobalContextMenu } from '../../../utils/contextMenu.ts'
-import * as runtime from '../../../../wailsjs/runtime/runtime.js'
+import { cn } from '../../../utils/cn.ts'
+import Tiptop from '../../Tiptop.tsx'
+import { writeClipboardText } from '../../../utils/terminalHelpers.ts'
 import { useAIWorkspaceTabContext } from '../aiWorkspaceTabContext.ts'
 
 // 清理 GFM 自动链接中误吞的非 URL 字符
@@ -59,6 +62,10 @@ export function remarkCleanAutolinks() {
       if (!node.children) return
       const nextChildren: MarkdownAstNode[] = []
       for (const child of node.children) {
+        if ((child.type === 'link' || child.type === 'definition') && child.url) {
+          // rehype-sanitize 的协议白名单区分大小写。
+          child.url = child.url.replace(/^https?(?=:\/\/)/i, (scheme) => scheme.toLowerCase())
+        }
         if (child.type === 'link' && /^https?:\/\//.test(child.url || '')) {
           const { cleaned, removed } = cleanAutolinkUrl(child.url || '')
           if (cleaned !== child.url) {
@@ -82,23 +89,39 @@ export function remarkCleanAutolinks() {
   }
 }
 
-function openExternalLink(event: React.MouseEvent<HTMLAnchorElement>, href: unknown) {
-  const nextHref = typeof href === 'string' ? href.trim() : ''
-  if (!nextHref) {
-    return
+function MarkdownLink({ href, children }: { href?: string; children?: ReactNode }) {
+  if (!href || !/^https?:\/\/[^/?#]/i.test(href) || /[\s\\]/.test(href)) return children
+  let url: string
+  try {
+    url = new URL(href).href
+  } catch {
+    return children
   }
-  const openUrl = window?.runtime?.BrowserOpenURL
-  if (typeof openUrl === 'function') {
-    event.preventDefault()
-    openUrl(nextHref)
-  }
+
+  return (
+    <a
+      href={url}
+      target="_blank"
+      rel="noreferrer"
+      onClick={(event) => {
+        const openUrl = window.runtime?.BrowserOpenURL
+        if (typeof openUrl === 'function') {
+          event.preventDefault()
+          openUrl(url)
+        }
+      }}
+      className="text-accent underline underline-offset-[3px]"
+    >
+      {children}
+    </a>
+  )
 }
 
 // react-markdown v9 移除了 code 组件的 inline prop，用 Context 区分行内/块级代码
 const PreContext = createContext(false)
 
 // 代码块内 URL 高亮（remark-gfm 不会在 code/inlineCode 内自动链接）
-const CODE_URL_RE = /\bhttps?:\/\/[^\s]+/g
+const CODE_URL_RE = /\bhttps?:\/\/[^\s]+/gi
 
 function renderCodeChildren(children: ReactNode): ReactNode {
   const text = typeof children === 'string' ? children
@@ -113,18 +136,8 @@ function renderCodeChildren(children: ReactNode): ReactNode {
     if (match.index > lastIndex) parts.push(text.slice(lastIndex, match.index))
     const rawUrl = match[0]
     const { cleaned, removed } = cleanAutolinkUrl(rawUrl)
-    if (cleaned && /^https?:\/\//.test(cleaned)) {
-      parts.push(
-        <a key={`code-url-${match.index}`} href={cleaned} target="_blank" rel="noreferrer"
-          onClick={(event) => openExternalLink(event, cleaned)}
-          className="text-accent underline">
-          {cleaned}
-        </a>
-      )
-      if (removed) parts.push(removed)
-    } else {
-      parts.push(rawUrl)
-    }
+    parts.push(<MarkdownLink key={`code-url-${match.index}`} href={cleaned}>{cleaned}</MarkdownLink>)
+    if (removed) parts.push(removed)
     lastIndex = match.index + rawUrl.length
   }
   if (lastIndex < text.length) parts.push(text.slice(lastIndex))
@@ -158,15 +171,28 @@ async function copyTextToClipboard(text: string) {
     return
   }
   try {
-    await runtime.ClipboardSetText(nextText)
-    return
-  } catch {}
-  try {
-    await navigator.clipboard.writeText(nextText)
+    await writeClipboardText(nextText)
   } catch {}
 }
 
-function MarkdownCode({ children }: { children?: React.ReactNode }) {
+// 递归提取 React 节点里的纯文本（代码块复制用）
+function extractNodeText(node: ReactNode): string {
+  if (node === null || node === undefined || typeof node === 'boolean') {
+    return ''
+  }
+  if (typeof node === 'string' || typeof node === 'number') {
+    return String(node)
+  }
+  if (Array.isArray(node)) {
+    return node.map(extractNodeText).join('')
+  }
+  if (isValidElement<{ children?: ReactNode }>(node)) {
+    return extractNodeText(node.props.children)
+  }
+  return ''
+}
+
+function MarkdownCode({ children, className }: { children?: ReactNode; className?: string }) {
   const isBlock = useContext(PreContext)
   const content = renderCodeChildren(children)
   if (!isBlock) {
@@ -179,9 +205,75 @@ function MarkdownCode({ children }: { children?: React.ReactNode }) {
     )
   }
   return (
-    <code className="font-mono text-sm">
+    <code className={cn('font-mono text-sm', className)}>
       {content}
     </code>
+  )
+}
+
+// 代码块外壳：悬浮显示语言标签 + 复制按钮（复制反馈统一为绿勾/红叉约 2 秒）
+function MarkdownCodeBlock({ children }: { children?: ReactNode }) {
+  const { t } = useTranslation()
+  const [copyState, setCopyState] = useState<'idle' | 'success' | 'error'>('idle')
+  useEffect(() => {
+    if (copyState === 'idle') {
+      return undefined
+    }
+    const timer = window.setTimeout(() => setCopyState('idle'), 2000)
+    return () => window.clearTimeout(timer)
+  }, [copyState])
+
+  const codeChild = Array.isArray(children) ? children.find((child) => isValidElement(child)) : children
+  const codeClassName = isValidElement<{ className?: string }>(codeChild) ? codeChild.props.className || '' : ''
+  const language = (codeClassName.match(/language-([\w+#-]+)/)?.[1] || '').trim()
+  const codeText = extractNodeText(children).replace(/\n$/, '')
+  const copyLabel = copyState === 'success' ? t('已复制') : copyState === 'error' ? t('复制失败') : t('复制')
+
+  const handleCopy = async (event: React.MouseEvent) => {
+    event.stopPropagation()
+    try {
+      await writeClipboardText(codeText)
+      setCopyState('success')
+    } catch {
+      setCopyState('error')
+    }
+  }
+
+  return (
+    <div className="group/code relative mb-3">
+      <pre className="overflow-x-auto whitespace-pre-wrap rounded-[var(--radius-md)] border border-line bg-canvas p-3 text-primary [word-break:break-word]">
+        <PreContext.Provider value={true}>{children}</PreContext.Provider>
+      </pre>
+      <div
+        className={cn(
+          'absolute right-2 top-2 inline-flex items-center gap-1.5 rounded-[var(--radius-sm)] border border-line bg-overlay px-1.5 py-0.5 text-xs shadow-xs transition-opacity duration-[120ms]',
+          copyState === 'idle'
+            ? 'pointer-events-none opacity-0 group-hover/code:pointer-events-auto group-hover/code:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100'
+            : 'opacity-100',
+        )}
+      >
+        {language ? (
+          <>
+            <span className="select-none font-mono text-tertiary">{language}</span>
+            <span aria-hidden="true" className="h-3 w-px bg-line" />
+          </>
+        ) : null}
+        <Tiptop text={copyLabel}>
+          <button
+            type="button"
+            aria-label={copyLabel}
+            onClick={handleCopy}
+            className={cn(
+              'inline-flex cursor-pointer items-center gap-1 border-none bg-transparent p-0 text-xs',
+              copyState === 'success' ? 'text-success' : copyState === 'error' ? 'text-danger' : 'text-secondary',
+            )}
+          >
+            {copyState === 'success' ? <Check size={12} /> : copyState === 'error' ? <X size={12} /> : <Copy size={12} />}
+            {copyState === 'idle' ? null : <span>{copyLabel}</span>}
+          </button>
+        </Tiptop>
+      </div>
+    </div>
   )
 }
 
@@ -190,27 +282,9 @@ const markdownComponents: Components = {
   ul: ({ children }) => <ul className="mb-2.5 pl-5">{children}</ul>,
   ol: ({ children }) => <ol className="mb-2.5 pl-5">{children}</ol>,
   li: ({ children }) => <li className="my-0.5 leading-[1.7]">{children}</li>,
-  a: ({ href, children }) => (
-    <a
-      href={href}
-      target="_blank"
-      rel="noreferrer"
-      onClick={(event) => openExternalLink(event, href)}
-      className="text-accent underline"
-    >
-      {children}
-    </a>
-  ),
+  a: MarkdownLink,
   code: MarkdownCode,
-  pre: ({ children }) => (
-    <PreContext.Provider value={true}>
-      <pre
-        className="mb-3 overflow-x-auto whitespace-pre-wrap rounded-lg border border-line bg-canvas p-3 text-primary [word-break:break-word]"
-      >
-        {children}
-      </pre>
-    </PreContext.Provider>
-  ),
+  pre: MarkdownCodeBlock,
   blockquote: ({ children }) => (
     <blockquote
       className="mb-3 border-l-[3px] border-l-[rgba(var(--accent-rgb),0.4)] pb-1 pl-3 pt-1 text-secondary"
@@ -241,9 +315,10 @@ const markdownComponents: Components = {
 interface AIChatMarkdownProps {
   text?: string
   enableQuoteContextMenu?: boolean
+  className?: string
 }
 
-export default function AIChatMarkdown({ text, enableQuoteContextMenu = false }: AIChatMarkdownProps) {
+function AIChatMarkdown({ text, enableQuoteContextMenu = false, className }: AIChatMarkdownProps) {
   const { t, lang } = useTranslation()
   const { sessionId, terminalId, tabId } = useAIWorkspaceTabContext()
   const containerRef = useRef<HTMLDivElement | null>(null)
@@ -291,10 +366,12 @@ export default function AIChatMarkdown({ text, enableQuoteContextMenu = false }:
     <div
       ref={containerRef}
       onContextMenu={handleContextMenu}
-      className="relative min-w-0 text-base leading-[1.7] [word-break:break-word] text-primary">
+      className={cn('relative min-w-0 text-base leading-[1.7] [word-break:break-word] text-primary', className)}>
       <ReactMarkdown remarkPlugins={[remarkGfm, remarkCleanAutolinks]} rehypePlugins={[rehypeSanitize]} components={markdownComponents}>
         {text || ''}
       </ReactMarkdown>
     </div>
   )
 }
+
+export default memo(AIChatMarkdown)

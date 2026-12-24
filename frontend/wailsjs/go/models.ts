@@ -10,6 +10,5 @@ export * as mcp from '../../bindings/lumeterm/internal/mcp/models';
 export * as mcpserver from '../../bindings/lumeterm/internal/mcpserver/models';
 export * as programfonts from '../../bindings/lumeterm/internal/programfonts/models';
 export * as provider from '../../bindings/lumeterm/internal/ai/provider/models';
-export * as runtimeenv from '../../bindings/lumeterm/module/runtimeenv/models';
 export * as sshmanager from '../../bindings/lumeterm/internal/sshmanager/models';
 export * as wailsapp from '../../bindings/lumeterm/internal/wailsapp/models';

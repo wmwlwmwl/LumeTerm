@@ -11,6 +11,7 @@ import {
 } from './globalDialog/globalDialogTypes.ts';
 import { DialogContent } from './globalDialog/DialogContent.tsx';
 import { ModalDragStrip } from './ui';
+import { pushModalLayer } from './ui/Modal.tsx';
 
 interface GlobalDialogProps {
   suspendDefault?: boolean;
@@ -113,6 +114,19 @@ export default function GlobalDialog({ suspendDefault = false }: GlobalDialogPro
     };
     return () => {
       delete window.lumeDialog;
+      // Provider 被替换/卸载（开发期 StrictMode、窗口关闭）时，必须结清所有
+      // 已返回给调用方的 Promise；否则调用链会永久停在 await lumeDialog.*。
+      const pending = dialogsRef.current;
+      dialogsRef.current = [];
+      pending.forEach((dialog) => {
+        if (dialog.type === 'alert') {
+          dialog.onClose?.();
+        } else if (dialog.type === 'choice') {
+          dialog.onClose?.();
+        } else {
+          dialog.onCancel?.();
+        }
+      });
     };
   }, [pushDialog]);
 
@@ -120,6 +134,14 @@ export default function GlobalDialog({ suspendDefault = false }: GlobalDialogPro
   const currentSuspended = !!current && suspendDefault && current.priority === DIALOG_PRIORITY.default;
   const shouldLock = dialogs.length > 0 && !currentSuspended;
   useOverlayScrollLock(shouldLock);
+
+  // 全局确认框走独立 portal，也要进统一的弹窗层级栈，底下弹窗才不会继续拦截 Tab
+  const [globalDialogId] = useState(() => Symbol('global-dialog'));
+  const globalDialogLayerActive = dialogs.length > 0 && !currentSuspended;
+  useEffect(() => {
+    if (!globalDialogLayerActive) return undefined;
+    return pushModalLayer(globalDialogId);
+  }, [globalDialogLayerActive, globalDialogId]);
 
   if (dialogs.length === 0) return null;
 

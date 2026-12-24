@@ -1,9 +1,11 @@
+import { lazy, Suspense, useCallback, useMemo } from 'react';
 import SessionWorkspace from '../SessionWorkspace.tsx';
 import AppProbePanelHost from './AppProbePanelHost.tsx';
-import AppAIPanelHost from './AppAIPanelHost.tsx';
 import AppSessionFileManagers from './AppSessionFileManagers.tsx';
 import type { useAppOrchestratorResult } from '../../hooks/useAppOrchestrator.ts';
 import { isUnsupportedMonitorSession, type SessionLike } from '../../utils/sessionWorkspace.ts';
+
+const AppAIPanelHost = lazy(() => import('./AppAIPanelHost.tsx'));
 
 export interface AppWorkspaceViewProps {
   orchestrator: useAppOrchestratorResult;
@@ -15,7 +17,9 @@ export default function AppWorkspaceView({ orchestrator }: AppWorkspaceViewProps
     panelLayout,
     preferences,
     aiReview,
-    gitReview,
+    gitReviews,
+    gitReviewKeepOnSessionSwitch,
+    setGitReviewKeepOnSessionSwitch,
     animations,
     serverOps,
     quickCommands,
@@ -25,6 +29,15 @@ export default function AppWorkspaceView({ orchestrator }: AppWorkspaceViewProps
     sessionsRef,
     openPortForwardDialog,
   } = orchestrator;
+  const { addToast, removeToast } = shared;
+
+  const handleOpenPortForwardDialog = useCallback((
+    sId: string,
+    initialMapping?: unknown,
+    initialTab?: string,
+  ) => {
+    openPortForwardDialog(sId, initialMapping as string | number | null | undefined, initialTab);
+  }, [openPortForwardDialog]);
 
   const activeSession = sessionState.sessions.find((session) => session.id === sessionState.activeSessionId);
   const probePanelVisible = Boolean(
@@ -39,49 +52,56 @@ export default function AppWorkspaceView({ orchestrator }: AppWorkspaceViewProps
       sessions={sessionState.sessions}
       activeSessionId={sessionState.activeSessionId}
       monitoringEnabled={panelLayout.monitoringEnabled}
-      probeSnapshots={panelLayout.probeSnapshots}
       probePanelCollapsed={panelLayout.probePanelCollapsed}
-      setProbeSnapshots={panelLayout.setProbeSnapshots}
+      sshChannelUsage={sessionState.sshChannelUsage}
       setMonitoringEnabled={panelLayout.setMonitoringEnabled}
       setContentTab={sessionState.setContentTab}
-      openPortForwardDialog={(sId: string, initialMapping?: unknown, initialTab?: string) => openPortForwardDialog(sId, initialMapping as string | number | null | undefined, initialTab)}
-      addToast={shared.addToast}
+      openPortForwardDialog={handleOpenPortForwardDialog}
     />
   );
 
-  const aiPanelNode = (
-    <AppAIPanelHost
-      sessions={sessionState.sessions}
-      activeSessionId={sessionState.activeSessionId}
-      activeTerminalId={sessionState.activeTerminalId}
-      aiPanelWidth={panelLayout.aiPanelWidth}
-      showAIPanel={panelLayout.showAIPanel}
-      isActiveSessionConnected={sessionState.isActiveSessionConnected}
-      collapseDragIntent={sessionState.collapseDragIntent}
-      probePanelPosition={panelLayout.probePanelPosition}
-      getEffectiveTerminals={sessionState.getEffectiveTerminals}
-      addToast={shared.addToast}
-      setActiveAIWorkspaceTabs={aiReview.setActiveAIWorkspaceTabs}
-      sessionsRef={sessionsRef}
-      markWorkspaceRestoreNavigationOverride={sessionState.markWorkspaceRestoreNavigationOverride}
-      setAIPanelVisibility={panelLayout.setAIPanelVisibility}
-      setActiveSessionId={sessionState.setActiveSessionId}
-      setActiveTerminalId={sessionState.setActiveTerminalId}
-      setContentTab={sessionState.setContentTab}
-    />
-  );
+  const shouldMountAIPanel = useMemo(() => sessionState.sessions.some((s) => (
+    s.status === 'connected'
+    || s.status === 'connecting'
+    || s.status === 'closed'
+    || s.status === 'error'
+  )), [sessionState.sessions]);
 
-  const renderSessionFileManagers = (s: SessionLike) => (
+  const aiPanelNode = shouldMountAIPanel ? (
+    <Suspense fallback={null}>
+      <AppAIPanelHost
+        sessions={sessionState.sessions}
+        activeSessionId={sessionState.activeSessionId}
+        activeTerminalId={sessionState.activeTerminalId}
+        aiPanelWidth={panelLayout.aiPanelWidth}
+        showAIPanel={panelLayout.showAIPanel}
+        isActiveSessionConnected={sessionState.isActiveSessionConnected}
+        collapseDragIntent={sessionState.collapseDragIntent}
+        probePanelPosition={panelLayout.probePanelPosition}
+        getEffectiveTerminals={sessionState.getEffectiveTerminals}
+        addToast={addToast}
+        setActiveAIWorkspaceTabs={aiReview.setActiveAIWorkspaceTabs}
+        sessionsRef={sessionsRef}
+        markWorkspaceRestoreNavigationOverride={sessionState.markWorkspaceRestoreNavigationOverride}
+        setAIPanelVisibility={panelLayout.setAIPanelVisibility}
+        setActiveSessionId={sessionState.setActiveSessionId}
+        setActiveTerminalId={sessionState.setActiveTerminalId}
+        setContentTab={sessionState.setContentTab}
+      />
+    </Suspense>
+  ) : null;
+
+  const renderSessionFileManagers = useCallback((s: SessionLike) => (
     <AppSessionFileManagers
       session={s}
       servers={serversRef.current}
       activeSessionId={sessionState.activeSessionId}
       activeTerminalId={sessionState.activeTerminalId}
-      addToast={shared.addToast}
-      removeToast={shared.removeToast}
+      addToast={addToast}
+      removeToast={removeToast}
       getEffectiveTerminals={sessionState.getEffectiveTerminals}
     />
-  );
+  ), [serversRef, sessionState.activeSessionId, sessionState.activeTerminalId, sessionState.getEffectiveTerminals, addToast, removeToast]);
 
   return (
     <SessionWorkspace
@@ -105,6 +125,9 @@ export default function AppWorkspaceView({ orchestrator }: AppWorkspaceViewProps
         handleDeleteServer: serverOps.handleDeleteServer,
         handleGroupDelete: serverOps.handleGroupDelete,
         handleMoveGroup: serverOps.handleMoveGroup,
+        handleReorderServer: serverOps.handleReorderServer,
+        handleReorderGroup: serverOps.handleReorderGroup,
+        handleMoveServerToGroup: serverOps.handleMoveServerToGroup,
         handleOpenImportExport: orchestrator.handleOpenImportExport,
         handleRefreshPing: orchestrator.handleRefreshPing,
         handleRenameGroup: serverOps.handleRenameGroup,
@@ -205,7 +228,9 @@ export default function AppWorkspaceView({ orchestrator }: AppWorkspaceViewProps
         terminalToolbarIconOnly: globalEvents.terminalToolbarIconOnly,
       }}
       ai={{
-        gitReview,
+        gitReviews,
+        gitReviewKeepOnSessionSwitch,
+        setGitReviewKeepOnSessionSwitch,
         activeChangeReview: aiReview.activeChangeReview,
         activeChangeReviewQueue: aiReview.activeChangeReviewQueue,
         activeConversationDiffPanel: aiReview.activeConversationDiffPanel,

@@ -243,37 +243,9 @@
   height: 38px;
   padding: 0 8px;
   gap: 4px;
-  align-items: stretch;
+  align-items: center;
   background: var(--surface-raised);
   border-bottom: 1px solid var(--border);
-}
-.probe-tab-button {
-  position: relative;
-  min-width: 0;
-  padding: 0 10px;
-  border: 0;
-  background: transparent;
-  color: var(--text-tertiary);
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: color var(--transition);
-}
-.probe-tab-button:hover {
-  color: var(--text-primary);
-}
-.probe-tab-button.active {
-  color: var(--text-primary);
-}
-.probe-tab-button.active::after {
-  content: '';
-  position: absolute;
-  right: 8px;
-  bottom: 0;
-  left: 8px;
-  height: 2px;
-  border-radius: 2px 2px 0 0;
-  background: var(--accent);
 }
 .probe-tab-content {
   position: relative;
@@ -286,7 +258,7 @@
 .probe-tab-content[data-active-tab='monitor'] > .probe-extension-panel {
   display: none;
 }
-.probe-tab-content[data-active-tab='extensions'] > :not(.probe-extension-panel) {
+.probe-tab-content[data-active-tab='git'] > :not(.probe-extension-panel) {
   display: none;
 }
 .probe-tab-content > .probe-welcome,
@@ -309,17 +281,25 @@
 .probe-extension-subtabs {
   display: flex;
   flex-shrink: 0;
+  flex-wrap: nowrap;
   min-height: 34px;
   align-items: stretch;
   gap: 2px;
   padding: 0 8px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
   border-bottom: 1px solid var(--border);
   background: var(--surface-raised);
+}
+.probe-extension-subtabs::-webkit-scrollbar {
+  display: none;
 }
 .probe-extension-subtab {
   position: relative;
   display: inline-flex;
   min-width: 0;
+  flex: 0 0 auto;
   align-items: center;
   gap: 5px;
   padding: 0 9px;
@@ -328,7 +308,12 @@
   color: var(--text-tertiary);
   font-size: 11px;
   font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
   cursor: pointer;
+}
+.probe-extension-subtab > svg {
+  flex-shrink: 0;
 }
 .probe-extension-subtab:hover,
 .probe-extension-subtab.active {
@@ -443,7 +428,8 @@
 .git-repository-card {
   margin-top: 6px;
   margin-bottom: 0;
-  overflow: hidden;
+  /* 不裁切终端选择菜单，窄面板下折叠抽屉时菜单也能完整展开 */
+  overflow: visible;
 }
 .git-repository-uninitialized {
   display: flex;
@@ -549,8 +535,8 @@
 }
 .git-repository-icon-button:hover:not(:disabled),
 .git-repository-terminal-button:hover:not(:disabled),
-.git-repository-copy-button:hover,
-.git-repository-drawer-action:hover,
+.git-repository-copy-button:hover:not(:disabled),
+.git-repository-drawer-action:hover:not(:disabled),
 .git-repository-file-list button:hover:not(:disabled) {
   background: var(--surface-hover);
   color: var(--text-primary);
@@ -566,7 +552,8 @@
   box-shadow: inset 0 0 0 1px var(--accent-border);
   outline: none;
 }
-.git-repository-icon-button:disabled {
+.git-repository-icon-button:disabled,
+.git-repository-copy-button:disabled {
   cursor: not-allowed;
   opacity: 0.45;
 }
@@ -579,7 +566,14 @@
   line-height: 1.4;
   word-break: break-word;
 }
+.git-repository-channel-busy {
+  background: color-mix(in srgb, var(--warning) 10%, transparent);
+  border-left: 3px solid var(--warning);
+  color: var(--text-primary);
+  font-weight: 600;
+}
 .git-repository-terminal-row {
+  position: relative;
   display: flex;
   min-width: 0;
   align-items: center;
@@ -625,9 +619,10 @@
 .git-repository-terminal-menu {
   position: absolute;
   top: calc(100% + 4px);
-  right: 0;
+  right: 8px;
   z-index: 20;
-  width: min(290px, calc(100vw - 32px));
+  /* 以整行宽度为锚点，窄面板下也不会超出左右边界被裁切 */
+  width: min(290px, calc(100% - 16px));
   max-height: 260px;
   overflow: auto;
   padding: 4px;
@@ -777,16 +772,30 @@
   align-items: center;
   gap: 5px;
   padding: 0 8px;
-  border: 0;
-  background: transparent;
   color: var(--text-primary);
   font-size: 11px;
+  font-weight: 700;
+}
+.git-repository-drawer-header:hover {
+  background: var(--surface-hover);
+}
+.git-repository-drawer-toggle {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: 5px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
   font-weight: 700;
   text-align: left;
   cursor: pointer;
 }
-.git-repository-drawer-header:hover {
-  background: var(--surface-hover);
+.git-repository-drawer-toggle:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
 }
 .git-repository-drawer-action {
   display: inline-flex;
@@ -794,13 +803,20 @@
   height: 24px;
   align-items: center;
   justify-content: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
   border-radius: var(--radius-xs);
   color: var(--text-tertiary);
   cursor: pointer;
 }
-.git-repository-drawer-action:hover {
+.git-repository-drawer-action:hover:not(:disabled) {
   background: var(--surface-hover);
   color: var(--text-primary);
+}
+.git-repository-drawer-action:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
 }
 .git-repository-file-list,
 .git-repository-log-list {
@@ -895,15 +911,29 @@
   align-items: center;
   gap: 7px;
   padding: 7px 8px 1px;
-  border: 0;
-  background: transparent;
   color: var(--text-primary);
   font-size: 11px;
-  text-align: left;
-  cursor: pointer;
 }
 .git-repository-log-main:hover {
   background: var(--surface-hover);
+}
+.git-repository-log-toggle {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: center;
+  gap: 7px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.git-repository-log-toggle:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
 }
 .git-repository-log-files {
   display: flex;
@@ -922,6 +952,7 @@
 .git-repository-copy-button {
   width: 22px;
   height: 22px;
+  padding: 0;
   border-radius: var(--radius-xs);
 }
 .probe-panel {
@@ -1210,12 +1241,18 @@
 
 .probe-memory-layout { display: flex; gap: 10px; align-items: center; }
 .probe-mem-donut { flex-shrink: 0; }
+.probe-memory-mode { display: inline-flex; padding: 2px; border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); background: var(--surface-sunken); }
+.probe-memory-mode button { border: 0; border-radius: 3px; padding: 2px 5px; background: transparent; color: var(--probe-detail); font-size: 10px; line-height: 16px; cursor: pointer; transition: background-color 120ms, color 120ms; }
+.probe-memory-mode button:hover { color: var(--text-primary); background: var(--surface-hover); }
+.probe-memory-mode button.active { color: var(--text-primary); background: var(--surface-raised); box-shadow: 0 1px 2px color-mix(in srgb, var(--text-primary) 12%, transparent); }
 .probe-memory-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
 .probe-memory-total { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11px; color: var(--probe-detail); }
 .probe-memory-total b { font-size: 14px; font-family: var(--font-mono); font-weight: 700; color: var(--text-primary); }
 .probe-legend-list { display: flex; flex-direction: column; gap: 3px; }
+.probe-memory-detail-list { max-height: 180px; overflow-y: auto; padding-right: 2px; }
 .probe-legend-row { display: flex; align-items: center; gap: 5px; font-size: 11px; color: var(--probe-detail); min-width: 0; }
-.probe-legend-row b { margin-left: auto; font-size: 12px; font-family: var(--font-mono); color: var(--text-primary); font-weight: 600; }
+.probe-legend-row > span:nth-child(2) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.probe-legend-row b { margin-left: auto; flex-shrink: 0; font-size: 12px; font-family: var(--font-mono); color: var(--text-primary); font-weight: 600; }
 .probe-dot { width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; }
 .probe-swap-box { margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--border-subtle); }
 .probe-swap-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; font-size: 11px; color: var(--probe-detail); }
@@ -1334,4 +1371,947 @@
 }
 .probe-icon-btn:hover {
   color: var(--text-primary);
+}
+
+/* ── 连接通道已满提示 ── */
+.probe-channel-busy {
+  margin: 8px 10px 0;
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--warning) 45%, var(--border));
+  border-left: 3px solid var(--warning);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--warning) 10%, transparent);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+.probe-channel-busy-desc {
+  margin-top: 2px;
+  color: var(--text-tertiary);
+  font-size: 11px;
+  font-weight: 400;
+}
+
+/* ── Docker 页签 ── */
+.docker-page {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--surface-base);
+}
+.docker-panel-content {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--surface-base);
+}
+.docker-engine-bar {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-raised);
+}
+.docker-engine-label {
+  color: var(--text-secondary);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.docker-engine-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-secondary);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.docker-engine-status-dot {
+  flex-shrink: 0;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--success);
+}
+.docker-engine-status-error {
+  color: var(--danger);
+}
+.docker-engine-status-error .docker-engine-status-dot {
+  background: var(--danger);
+}
+.docker-engine-refresh {
+  margin-left: auto;
+}
+.docker-tab {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  overflow: hidden;
+}
+.docker-toolbar {
+  display: flex;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-raised);
+}
+.docker-search {
+  display: flex;
+  min-width: 140px;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  padding: 0 7px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-base);
+  color: var(--text-tertiary);
+}
+.docker-search-input {
+  min-width: 0;
+  flex: 1;
+  padding: 5px 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 12px;
+}
+.docker-table-wrap {
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
+}
+.docker-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.docker-table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 7px 8px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-base);
+  color: var(--text-tertiary);
+  font-weight: 600;
+  text-align: left;
+  white-space: nowrap;
+}
+.docker-table td {
+  padding: 7px 8px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-secondary);
+  vertical-align: middle;
+}
+.docker-table tbody tr:hover td {
+  background: var(--surface-raised);
+}
+.docker-cell-path {
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 11px;
+}
+.docker-actions-head {
+  width: 30px;
+  text-align: center;
+  white-space: nowrap;
+}
+.docker-expand-cell {
+  width: 30px;
+  padding: 4px 6px;
+  text-align: center;
+}
+.docker-expand-btn {
+  display: inline-flex;
+  width: 20px;
+  height: 20px;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+}
+.docker-expand-btn:hover {
+  background: var(--surface-raised);
+  color: var(--text-primary);
+}
+.docker-expand-row td {
+  padding: 0 8px 8px;
+  background: var(--surface-raised);
+}
+.docker-actions-panel {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 6px 0 2px;
+}
+.docker-name-cell,
+.docker-state-cell {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+.docker-name-cell strong {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+.docker-name-cell span,
+.docker-state-cell span {
+  color: var(--text-tertiary);
+  font-size: 11px;
+}
+.docker-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-raised);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+.docker-badge-running {
+  border-color: color-mix(in srgb, var(--success) 45%, var(--border));
+  background: color-mix(in srgb, var(--success) 12%, transparent);
+  color: var(--success);
+}
+.docker-badge-warning {
+  border-color: color-mix(in srgb, var(--warning) 45%, var(--border));
+  background: color-mix(in srgb, var(--warning) 12%, transparent);
+  color: var(--warning);
+}
+.docker-badge-danger {
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--border));
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  color: var(--danger);
+}
+/* ── Docker 容器卡片列表 ── */
+.docker-container-list {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  overflow-y: auto;
+}
+.docker-container-card {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+}
+.docker-container-card:hover {
+  border-color: color-mix(in srgb, var(--accent) 35%, var(--border));
+}
+.docker-container-avatar {
+  position: relative;
+  display: inline-flex;
+  width: 34px;
+  height: 34px;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent);
+}
+.docker-container-dot {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 9px;
+  height: 9px;
+  border: 2px solid var(--surface-raised);
+  border-radius: 50%;
+  background: var(--text-tertiary);
+}
+.docker-container-dot-running {
+  background: var(--success);
+}
+.docker-container-dot-paused {
+  background: var(--warning);
+}
+.docker-container-dot-danger {
+  background: var(--danger);
+}
+.docker-container-body {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 3px;
+}
+.docker-container-head {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+}
+.docker-container-name {
+  overflow: hidden;
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.docker-container-uptime {
+  overflow: hidden;
+  color: var(--text-tertiary);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.docker-container-meta {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  color: var(--text-tertiary);
+  font-size: 11px;
+}
+.docker-container-meta > span {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+  align-items: center;
+  gap: 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.docker-container-project {
+  color: var(--text-secondary);
+}
+.docker-container-image {
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+}
+.docker-net-rx {
+  color: var(--success);
+}
+.docker-net-tx {
+  color: var(--accent);
+}
+.docker-container-error {
+  color: var(--danger);
+}
+.docker-link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-size: 11px;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.docker-container-actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 3px;
+}
+.docker-icon-btn {
+  display: inline-flex;
+  width: 26px;
+  height: 26px;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.docker-icon-btn:hover:not(:disabled) {
+  border-color: var(--border);
+  background: var(--surface-base);
+  color: var(--text-primary);
+}
+.docker-icon-btn.active {
+  border-color: var(--border);
+  background: var(--surface-base);
+  color: var(--text-primary);
+}
+.docker-icon-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.docker-icon-btn-danger {
+  color: var(--danger);
+}
+.docker-icon-btn-danger:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--danger) 35%, var(--border));
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  color: var(--danger);
+}
+.docker-icon-btn-success {
+  color: var(--success);
+}
+.docker-icon-btn-success:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--success) 35%, var(--border));
+  background: color-mix(in srgb, var(--success) 12%, transparent);
+  color: var(--success);
+}
+.docker-container-footer {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-top: 1px solid var(--border);
+  color: var(--text-tertiary);
+  font-size: 11px;
+}
+.docker-stats-error {
+  color: var(--warning);
+}
+/* ── Compose 项目 ── */
+.docker-compose-card {
+  cursor: pointer;
+}
+.docker-compose-card:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.docker-compose-path {
+  max-width: 420px;
+}
+.docker-compose-project-head {
+  margin-bottom: 2px;
+}
+.docker-project-containers {
+  display: flex;
+  min-height: 0;
+  flex-direction: column;
+  gap: 6px;
+}
+.docker-project-container {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+}
+.docker-project-container .docker-container-avatar {
+  width: 28px;
+  height: 28px;
+}
+.docker-yaml-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.docker-compose-editor {
+  min-height: 260px;
+}
+.docker-env-editor {
+  min-height: 90px;
+}
+.docker-path-preview {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 7px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-base);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.docker-source-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 2px 0;
+}
+.docker-radio,
+.docker-checkbox {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+}
+.docker-path-input-row {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+}
+.docker-path-input-row .docker-input {
+  min-width: 0;
+  flex: 1;
+}
+.docker-path-toolbar {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+}
+.docker-path-toolbar .docker-input {
+  min-width: 0;
+  flex: 1;
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+.docker-path-list {
+  display: flex;
+  min-height: 220px;
+  max-height: 360px;
+  flex-direction: column;
+  gap: 2px;
+  overflow-y: auto;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-base);
+}
+.docker-path-item {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 7px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.docker-path-item:hover {
+  background: var(--surface-raised);
+  color: var(--text-primary);
+}
+.docker-path-item > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.docker-permission-hint {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border: 1px solid color-mix(in srgb, var(--warning) 35%, var(--border));
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--warning) 10%, transparent);
+  color: var(--warning);
+  font-size: 11px;
+}
+.docker-registry-desc {
+  max-width: 560px;
+  overflow: hidden;
+  color: var(--text-tertiary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.docker-pagination {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.docker-registry-suggestions {
+  display: flex;
+  max-width: 520px;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+}
+.docker-update-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.docker-update-dot {
+  width: 6px;
+  height: 6px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.docker-update-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--text-tertiary);
+  font-size: 11px;
+}
+button.docker-chip {
+  cursor: pointer;
+}
+button.docker-chip:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+/* ── Docker 网络列表 ── */
+.docker-network-head,
+.docker-network-summary {
+  display: grid;
+  grid-template-columns: 18px minmax(120px, 1.5fr) 110px 90px 30px;
+  align-items: center;
+  gap: 8px;
+}
+.docker-network-head {
+  flex-shrink: 0;
+  padding: 2px 20px 2px 18px;
+  color: var(--text-tertiary);
+  font-size: 11px;
+}
+.docker-network-list {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0 10px 8px;
+  overflow-y: auto;
+}
+.docker-network-row {
+  flex-shrink: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+}
+.docker-network-summary {
+  padding: 8px 10px;
+  color: var(--text-primary);
+  font-size: 12px;
+  cursor: pointer;
+}
+.docker-network-summary:hover {
+  background: var(--surface-base);
+}
+.docker-network-chevron {
+  color: var(--text-tertiary);
+  transition: transform 0.12s ease;
+}
+.docker-network-chevron.open {
+  transform: rotate(90deg);
+}
+.docker-network-name {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.docker-network-driver {
+  overflow: hidden;
+  color: var(--text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.docker-network-count {
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.docker-network-actions {
+  display: inline-flex;
+  justify-content: flex-end;
+}
+.docker-network-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px 10px 36px;
+  border-top: 1px solid var(--border);
+  background: var(--surface-base);
+}
+.docker-network-detail-row {
+  display: flex;
+  min-width: 0;
+  align-items: flex-start;
+  gap: 10px;
+}
+.docker-network-detail-label {
+  flex: 0 0 42px;
+  color: var(--text-tertiary);
+  font-size: 11px;
+  line-height: 20px;
+}
+.docker-network-chips {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.docker-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-raised);
+  color: var(--text-secondary);
+  font-size: 11px;
+  line-height: 1.6;
+}
+.docker-network-detail-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  color: var(--text-tertiary);
+  font-size: 11px;
+}
+
+
+
+.docker-state {
+  display: flex;
+  flex: 1;
+  min-height: 120px;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: 8px;
+  padding: 20px;
+  color: var(--text-tertiary);
+  font-size: 12px;
+  text-align: center;
+}
+.docker-state-error {
+  color: var(--danger);
+}
+.docker-error-text {
+  max-width: 560px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  text-align: left;
+}
+.docker-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.docker-input {
+  width: 100%;
+  padding: 5px 7px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  outline: none;
+  background: var(--surface-base);
+  color: var(--text-primary);
+  font-size: 12px;
+}
+.docker-input:focus {
+  border-color: var(--accent);
+}
+.docker-input:disabled {
+  opacity: 0.6;
+}
+.docker-textarea {
+  min-height: 320px;
+  resize: vertical;
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.docker-textarea-sm {
+  min-height: 68px;
+  resize: vertical;
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.docker-row {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+}
+.docker-row .docker-input {
+  min-width: 0;
+  flex: 1;
+}
+.docker-grid-2 {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.docker-inline-row {
+  flex-wrap: wrap;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.docker-switch-grid {
+  display: grid;
+  gap: 6px 12px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.docker-switch-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+}
+.docker-hint {
+  color: var(--text-tertiary);
+  font-size: 11px;
+  line-height: 1.5;
+}
+.docker-readonly {
+  overflow: hidden;
+  padding: 5px 7px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  color: var(--text-secondary);
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* 固定内容高度：切换弹窗页签时不改变弹窗尺寸，内容超出时内部滚动 */
+.docker-form-body {
+  height: min(62vh, 520px);
+  overflow-y: auto;
+}
+.docker-form-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+}
+.docker-form-tab {
+  padding: 4px 9px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-tertiary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.docker-form-tab:hover,
+.docker-form-tab.active {
+  background: var(--surface-hover, var(--surface-raised));
+  color: var(--text-primary);
+}
+.docker-form-tab.active {
+  color: var(--accent);
+}
+.docker-kv-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.docker-info {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.docker-info-grid {
+  display: grid;
+  gap: 8px 16px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.docker-info-item {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+}
+.docker-info-item span,
+.docker-info-kv span {
+  color: var(--text-tertiary);
+  font-size: 11px;
+}
+.docker-info-item strong,
+.docker-info-kv strong {
+  overflow: hidden;
+  color: var(--text-primary);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.docker-info-section h4 {
+  margin: 0 0 6px;
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 600;
+}
+.docker-info-kv {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.docker-info-kv > div {
+  display: flex;
+  gap: 10px;
+  font-size: 12px;
+}
+.docker-logs {
+  max-height: 60vh;
+  overflow: auto;
+  margin: 0;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-base);
+  color: var(--text-secondary);
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.docker-logs-sm {
+  max-height: 220px;
 }

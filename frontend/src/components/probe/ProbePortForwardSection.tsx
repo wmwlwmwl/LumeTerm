@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { ArrowLeftRight, ArrowRight, Play, Plus, Power, Trash2 } from 'lucide-react';
+import { ArrowLeftRight, ArrowRight, ExternalLink, Play, Plus, Power, Trash2 } from 'lucide-react';
 import * as AppGo from '../../../wailsjs/go/wailsapp/App.js';
 import type { sshmanager } from '../../../wailsjs/go/models.ts';
 import type { I18nKey } from '../../i18n.ts';
@@ -11,18 +11,14 @@ import type { DragHandleProps } from './probeTypes.ts';
 export interface ProbePortForwardSectionProps {
   t: (key: I18nKey) => string;
   sessionId: string;
-  active: boolean;
+  forwards: sshmanager.PortForwardInfo[];
+  refresh: () => Promise<void>;
   onOpenPortForward: () => void;
   dragHandleProps?: DragHandleProps | null;
 }
 
-export function PortForwardSection({
-  t,
-  sessionId,
-  active,
-  onOpenPortForward,
-  dragHandleProps,
-}: ProbePortForwardSectionProps) {
+/** 端口映射列表轮询：Header 计数与卡片共用同一份数据源。 */
+export function usePortForwards(sessionId: string, active: boolean) {
   const [forwards, setForwards] = useState<sshmanager.PortForwardInfo[]>([]);
   const activeRef = useRef(active);
   useEffect(() => { activeRef.current = active; }, [active]);
@@ -55,6 +51,17 @@ export function PortForwardSection({
     };
   }, [sessionId, active, refresh]);
 
+  return { forwards, refresh };
+}
+
+export function PortForwardSection({
+  t,
+  sessionId,
+  forwards,
+  refresh,
+  onOpenPortForward,
+  dragHandleProps,
+}: ProbePortForwardSectionProps) {
   const handleStop = useCallback(async (id: string) => {
     try {
       await AppGo.StopPortForwardForSession(sessionId, id);
@@ -76,7 +83,6 @@ export function PortForwardSection({
   const handleDelete = useCallback(async (id: string) => {
     try {
       await AppGo.DeletePortForwardForSession(sessionId, id);
-      setForwards((prev) => prev.filter((item) => item.ID !== id));
       refresh();
     } catch (_) {
       // 删除失败下次刷新自动纠正
@@ -93,6 +99,15 @@ export function PortForwardSection({
   const isLoopbackHost = (host: string) => {
     const h = String(host || '').trim().toLowerCase().replace(/^\[|\]$/g, '');
     return h === '' || h === '127.0.0.1' || h === 'localhost' || h === '::1' || h === '0.0.0.0' || h === '::';
+  };
+  const openLocalAddress = (info: sshmanager.PortForwardInfo) => {
+    const host = String(info.LocalHost || '').trim().replace(/^\[|\]$/g, '');
+    const port = String(info.LocalPort || '').trim();
+    if (!port) return;
+    // 通配绑定（空 / 0.0.0.0 / ::）用 localhost；具体回环地址原样保留，避免 IPv6-only 绑定失配。
+    const targetHost = host === '' || host === '0.0.0.0' || host === '::' ? 'localhost' : host;
+    const target = targetHost.includes(':') ? `[${targetHost}]` : targetHost;
+    window.runtime?.BrowserOpenURL?.(`http://${target}:${port}`);
   };
   const compactAddr = (host: string, port: string) => (isLoopbackHost(host) ? `:${port}` : `${host}:${port}`);
 
@@ -178,6 +193,7 @@ export function PortForwardSection({
                   </div>
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
+                  {!stopped && info.Kind === 'local' && info.LocalPort && iconBtn(() => openLocalAddress(info), t('打开本地地址'), 'var(--accent)', <ExternalLink size={13} />)}
                   {stopped
                     ? iconBtn(() => handleRestart(info.ID), t('重启'), 'var(--success)', <Play size={13} />)
                     : iconBtn(() => handleStop(info.ID), t('停止'), 'var(--warning)', <Power size={13} />)}

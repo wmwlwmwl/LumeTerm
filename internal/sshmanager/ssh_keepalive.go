@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	
 	"golang.org/x/crypto/ssh"
 	"lumeterm/internal/wailsevents"
 )

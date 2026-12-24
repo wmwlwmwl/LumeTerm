@@ -64,51 +64,6 @@
   background: var(--surface-base);
 }
 
-.history-list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.history-item-card {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 10px 12px;
-  background: var(--surface-base);
-  border-color: var(--border);
-}
-
-.history-command-row {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: var(--space-3);
-}
-
-.history-command-text {
-  font-family: var(--font-mono);
-  font-size: var(--text-sm);
-  color: var(--text-primary);
-  word-break: break-all;
-  font-weight: 500;
-}
-
-.history-time {
-  font-size: var(--text-xs);
-  color: var(--text-tertiary);
-  white-space: nowrap;
-  opacity: 0.85;
-}
-
-.history-actions {
-  display: flex;
-  gap: var(--space-1);
-  justify-content: flex-end;
-  border-top: 1px solid var(--border-subtle);
-  padding-top: 8px;
-}
-
 /* ── 文件管理器 ─────────────────────────────────────────────── */
 .file-manager {
   display: flex;

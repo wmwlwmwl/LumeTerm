@@ -601,13 +601,11 @@ export function getTextareaAutocompletePopupPosition(textarea: HTMLTextAreaEleme
   }
 }
 
+// 用一次 bash -c 隔离执行多行命令：heredoc 会把 stdin 从终端换成脚本文本，
+// 菜单脚本的 read 立即拿到 EOF 后会死循环刷「无效的选择」，交互式命令也全部失效。
 export function buildWrappedMultiLineCommand(command: string) {
   const source = String(command ?? '').replace(/\r\n?/g, '\n')
-  let marker = '__LUMIN_WRAP_EOF__'
-  while (source.includes(marker)) {
-    marker += '_X'
-  }
-  return `bash <<'${marker}'\n${source}\n${marker}\n`
+  return `bash -c '${source.replace(/'/g, `'\\''`)}'\n`
 }
 
 export const SCREEN_NON_INTERACTIVE_OPTIONS = new Set(['-ls', '-list', '-wipe', '-v', '-version', '--version', '-help', '--help']);
@@ -632,6 +630,42 @@ if (import.meta.env.DEV) {
   console.assert(startsInteractiveScreen('sudo /usr/bin/screen -r demo-session'), 'screen 恢复命令识别失败');
   console.assert(!startsInteractiveScreen('screen -ls'), 'screen 查询命令不应进入兼容模式');
   console.assert(!startsInteractiveScreen('screen -dmS demo-session command'), 'screen 后台命令不应进入兼容模式');
+}
+
+/** 会进入 tmux 交互界面的子命令；查询/控制类命令不算（避免把 tmux ls 当成进入界面）。 */
+const TMUX_INTERACTIVE_COMMANDS = new Set([
+  'new', 'new-session', 'attach', 'attach-session', 'a', 'at',
+  'next', 'next-window', 'previous', 'prev', 'previous-window',
+  'switch-client', 'choose-session', 'choose-client', 'choose-tree', 'menu',
+]);
+
+/** 识别会进入 tmux 界面的命令；用于在备用屏里继续记录 shell 命令历史。 */
+export function startsInteractiveTmux(command: string) {
+  const context = parseCommandInputContext(String(command ?? '').trim());
+  const tokens = context.tokens.map((token) => token.text.replace(/^['"]|['"]$/g, ''));
+  while (tokens.length && /^(?:sudo|env|command|exec)$/i.test(tokens[0])) tokens.shift();
+  while (tokens.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(tokens[0])) tokens.shift();
+  const executable = (tokens.shift() || '').replace(/\\/g, '/').split('/').pop()?.toLowerCase();
+  if (executable !== 'tmux') return false;
+  // 跳过前置全局选项；-L/-S/-f/-c/-T 带一个值（socket/配置/工作目录/特性），值一并跳过
+  let i = 0;
+  while (i < tokens.length && tokens[i].startsWith('-')) {
+    const flag = tokens[i];
+    i += 1;
+    if (/^-(?:L|S|f|c|T)$/.test(flag) && i < tokens.length) i += 1;
+  }
+  const sub = (tokens[i] || '').toLowerCase();
+  // 无子命令时裸 tmux（或仅附属全局选项）会打开会话，但 -V 只打印版本后退出
+  if (!sub) return !tokens.slice(0, i).includes('-V');
+  return TMUX_INTERACTIVE_COMMANDS.has(sub);
+}
+
+if (import.meta.env.DEV) {
+  console.assert(startsInteractiveTmux('tmux'), 'tmux 启动命令识别失败');
+  console.assert(startsInteractiveTmux('sudo tmux new -As work'), 'tmux new 识别失败');
+  console.assert(startsInteractiveTmux('tmux -L sock attach -t work'), 'tmux attach 识别失败');
+  console.assert(!startsInteractiveTmux('tmux ls'), 'tmux 查询命令不应标记');
+  console.assert(!startsInteractiveTmux('tmux -V'), 'tmux 版本查询不应标记');
 }
 
 /** 粘贴到终端：统一换行并清掉尾部连续回车，避免右键粘贴时直接连发多次执行 */
@@ -837,10 +871,9 @@ export async function readClipboardText(): Promise<string> {
 export async function writeClipboardText(text: string): Promise<void> {
   try {
     const { ClipboardSetText } = await import('../../wailsjs/runtime/runtime.js');
-    await ClipboardSetText(text);
-    return;
+    if (await ClipboardSetText(text)) return;
   } catch {
-    // 非 Wails 环境，回退
+    // 原生接口不可用时回退
   }
   await navigator.clipboard.writeText(text);
 }
@@ -853,22 +886,3 @@ export const TERMINAL_SIGNAL_BYTES: Record<string, Uint8Array<ArrayBuffer>> = Ob
   clearLine: new Uint8Array([0x15]),  // Ctrl+U (NAK)
 });
 
-// 命令栏按钮样式辅助函数
-export const btnStyle = (color: string) => ({
-  border: '1px solid var(--border)',
-  background: 'var(--surface-raised)',
-  color: color === 'red' ? 'var(--danger)' : 'var(--text-secondary)',
-  cursor: 'pointer',
-  borderRadius: 'var(--radius-xs)',
-  padding: '3px 8px',
-});
-export const iconBtnStyle = (color: string, background?: string) => ({
-  display: 'flex', alignItems: 'center', justifyContent: 'center',
-  width: 24, height: 24,
-  background: background || 'var(--surface-raised)',
-  border: '1px solid var(--border)',
-  borderRadius: 'var(--radius-xs)',
-  color,
-  cursor: 'pointer',
-  transition: 'var(--transition-fast)',
-});

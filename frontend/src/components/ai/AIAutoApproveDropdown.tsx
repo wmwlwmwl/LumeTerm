@@ -2,7 +2,9 @@ import { CheckCheck, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Z } from '../../constants/zIndex.ts';
 import { useTranslation } from '../../i18n.ts';
+import Tiptop from '../Tiptop.tsx';
 import {
+  buildTriggerCount,
   buildTriggerLabel,
   normalizeAutoApprovalSettings,
   PANEL_SHELL_CLASS,
@@ -189,18 +191,23 @@ export default function AIAutoApproveDropdown({ settings, onPatchSettings, disab
 
   return (
     <div ref={containerRef} className="relative shrink-0 overflow-visible" style={{ zIndex: open ? 40 : 'auto' }}>
-      <button
-        type="button"
-        disabled={disabled}
-        onClick={() => setOpen((prev) => !prev)}
-        className={`h-7 inline-flex items-center gap-1.5 px-2.5 rounded-[var(--radius-sm)] border text-sm font-medium transition-colors duration-[80ms] whitespace-nowrap ${
-          open ? 'border-accent-border bg-[rgba(var(--accent-rgb),0.12)]' : 'border-line bg-transparent'
-        } ${normalizedSettings.autoApprovalEnabled ? 'text-primary' : 'text-secondary'} ${
-          disabled ? 'opacity-45 cursor-not-allowed' : 'cursor-pointer'
-        }`}>
-        {normalizedSettings.autoApprovalEnabled ? <CheckCheck size={12} /> : <X size={12} />}
-        <span>{buildTriggerLabel(t, normalizedSettings, enabledCount)}</span>
-      </button>
+      <Tiptop text={buildTriggerLabel(t, normalizedSettings, enabledCount)}>
+        <button
+          type="button"
+          disabled={disabled}
+          aria-label={buildTriggerLabel(t, normalizedSettings, enabledCount)}
+          onClick={() => setOpen((prev) => !prev)}
+          className={`h-7 inline-flex items-center justify-center gap-1 px-1.5 rounded-[var(--radius-sm)] border text-sm font-medium transition-colors duration-[80ms] whitespace-nowrap ${
+            open ? 'border-accent-border bg-[rgba(var(--accent-rgb),0.12)]' : 'border-line bg-transparent'
+          } ${normalizedSettings.autoApprovalEnabled ? 'text-primary' : 'text-secondary'} ${
+            disabled ? 'opacity-45 cursor-not-allowed' : 'cursor-pointer'
+          }`}>
+          {normalizedSettings.autoApprovalEnabled ? <CheckCheck size={14} /> : <X size={14} />}
+          {normalizedSettings.autoApprovalEnabled ? (
+            <span className="text-xs font-bold tabular-nums">{buildTriggerCount(normalizedSettings, enabledCount)}</span>
+          ) : null}
+        </button>
+      </Tiptop>
       {open && triggerRect ? (
         <div
           className={`fixed ${PANEL_SHELL_CLASS}`}

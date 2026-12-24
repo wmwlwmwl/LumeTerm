@@ -12,7 +12,6 @@ import (
 	"sync"
 	"time"
 
-	
 	"lumeterm/internal/wailsevents"
 )
 
@@ -94,6 +93,11 @@ func (m *SSHManager) recordDisconnectedConn(connKey string, terminalIds []string
 		oldestParent := ""
 		var oldestTime time.Time
 		for parent, record := range m.recentDisconnects {
+			// Windows 的 time.Now 精度可能让同一批记录拥有相同时间戳。新记录与旧记录
+			// 并列时不能把刚写入的记录随机淘汰，否则后续替换它时也无法清理失败计数。
+			if parent == parentSessionId && len(m.recentDisconnects) > 1 {
+				continue
+			}
 			if oldestParent == "" || record.ClosedAt.Before(oldestTime) {
 				oldestParent = parent
 				oldestTime = record.ClosedAt
@@ -277,9 +281,18 @@ func (m *SSHManager) ReconnectDisconnectedSession(sessionId string) (ReconnectOu
 		if termErr != nil {
 			log.Printf("[mcp-reconnect] 重开子终端失败 parent=%s old=%s err=%v", record.ParentSessionId, oldId, termErr)
 			failedTerminals = append(failedTerminals, oldId)
+			// 这个终端不会再由本次重连重开，前端会移除对应标签页：回收它旧 id 上的引擎状态。
+			// 照例经过登记检查：万一这个 id 已被别的重连重建（例如用户自己的重连、按快照恢复），不动它。
+			m.forgetContainerEngineState(oldId)
 			continue
 		}
 		oldToNew[oldId] = newId
+		// 子终端换了新 id：复用统一迁移入口，在同一把 m.mu 下确认旧终端已退役、
+		// 新终端仍登记，再转移偏好；不能给刚退出的新终端写回状态，也不能清掉
+		// 并发重开的旧终端仍在使用的偏好。
+		if transferErr := m.transferContainerEnginePreference(oldId, newId); transferErr != nil {
+			log.Printf("[mcp-reconnect] 迁移终端引擎偏好失败 parent=%s old=%s new=%s err=%v", record.ParentSessionId, oldId, newId, transferErr)
+		}
 		terminalCount++
 	}
 
@@ -298,11 +311,11 @@ func (m *SSHManager) ReconnectDisconnectedSession(sessionId string) (ReconnectOu
 	}
 	log.Printf("[mcp-reconnect] 会话已重连 parent=%s connKey=%s terminals=%d failed=%d", record.ParentSessionId, record.ConnKey, terminalCount, len(failedTerminals))
 	return ReconnectOutcome{
-		SessionId:        record.ParentSessionId,
-		ConnKey:          record.ConnKey,
-		OldToNew:         oldToNew,
-		TerminalCount:    terminalCount,
-		FailedTerminals:  failedTerminals,
+		SessionId:       record.ParentSessionId,
+		ConnKey:         record.ConnKey,
+		OldToNew:        oldToNew,
+		TerminalCount:   terminalCount,
+		FailedTerminals: failedTerminals,
 	}, nil
 }
 

@@ -1,13 +1,21 @@
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { EventsOn, WindowHide } from '../../wailsjs/runtime/runtime.js';
 import * as AppGo from '../../wailsjs/go/wailsapp/App.js';
 import { warnDev } from '../utils/devLog';
 import type { config } from '../../wailsjs/go/models.ts';
-import type { SessionLike, WorkspaceContentTab } from '../utils/sessionWorkspace.ts';
-import type { TerminalPaneLayout } from '../utils/terminalPaneLayout.ts';
+import { appendSessionTerminal, finishSessionConnect, resolveRestoreRootTerminal, resolveRetiredTerminalAction, resolveRetiredTerminalIdsOnEnd, resolveRootTakeoverTerminalId, resolveSessionIdByTerminalId, type SessionLike, type WorkspaceContentTab } from '../utils/sessionWorkspace.ts';
+import { removeEndedRootTerminalPaneLayouts, type TerminalPaneLayout } from '../utils/terminalPaneLayout.ts';
 import { remapSessionFileManagerPathCaches, type FileManagerWorkspaceState } from '../utils/fileWorkbench.ts';
 import type { SnapshotOverrides, WorkspaceSessionSnapshot } from './useWorkspacePersistence.ts';
 import type { AIWorkspaceTabGroup } from '../utils/aiWorkspaceTabs.ts';
+import { forgetDockerEngineState, transferDockerEnginePreference } from '../components/probe/docker/dockerApi.ts';
+import { dockerPayloadMessage } from '../components/probe/docker/dockerTypes.ts';
+
+/** 后端终端通道额度不足（服务器 MaxSessions 接近上限）。 */
+const isTerminalChannelLimitError = (err: unknown) => String(err).includes('TERMINAL_CHANNEL_LIMIT');
+
+/** 终端结束后推迟这么久再回收它的引擎偏好（见 resolveRetiredTerminalAction），与取消连接的宽限窗口一致。 */
+const TERMINAL_RETIRE_DELAY_MS = 30000;
 
 /** 连接中的服务器卡片 */
 export interface ConnectingServer {
@@ -48,6 +56,7 @@ export interface UseSessionConnectionsDeps {
   cancelledConnectionsRef: React.RefObject<Set<string>>;
   clearSessionAuthPrompt: (sessionId: string) => void;
   cloneSessionFileManagerWorkspaceState: (workspace: unknown) => FileManagerWorkspaceState | null;
+  closeTerminalSessions: (ids: string[]) => Promise<unknown>;
   connectingServersRef: React.RefObject<ConnectingServer[]>;
   contentTabRef: React.RefObject<string>;
   creatingTerminalRef: React.RefObject<string | null>;
@@ -100,6 +109,7 @@ export interface UseSessionConnectionsDeps {
   restoringWorkspaceSessionIds: Set<string>;
   serversLoaded: boolean;
   serversRef: React.RefObject<config.Connection[]>;
+  sessions: SessionLike[];
   sessionsRef: React.RefObject<SessionLike[]>;
   setActiveSessionId: (id: string | null) => void;
   setActiveTerminalId: (id: string | null) => void;
@@ -115,8 +125,6 @@ export interface UseSessionConnectionsDeps {
   setSessionAuthPrompts: React.Dispatch<React.SetStateAction<Record<string, SessionAuthPrompt>>>;
   setSessionFileManagerWorkspace: (terminalId: string, state: FileManagerWorkspaceState) => FileManagerWorkspaceState;
   setSessions: React.Dispatch<React.SetStateAction<SessionLike[]>>;
-  setSettingsInitialTab: (tab: string) => void;
-  setShowSettings: (show: boolean) => void;
   setSshChannelUsage: React.Dispatch<React.SetStateAction<Record<string, SshChannelUsage>>>;
   setSyncFailed: React.Dispatch<React.SetStateAction<unknown>>;
   setTabContextMenu: (menu: unknown) => void;
@@ -178,6 +186,8 @@ export interface UseSessionConnectionsResult {
     sourceTerminalId?: string;
     cloneFileManagerWorkspace?: boolean;
     cloneCwd?: boolean;
+    initialCommand?: string;
+    label?: string;
   }) => Promise<void>;
   handleRenameTerminalTab: (sessionId: string, terminalId: string) => Promise<void>;
   closeTerminal: (sessionId: string, terminalId: string, e?: React.MouseEvent) => void;
@@ -260,7 +270,7 @@ export default function useSessionConnections(deps: UseSessionConnectionsDeps): 
   const {
     activeSessionIdRef, activeTerminalIdRef, addToast, authPromptTokenRef, awaitDisconnectTerminals,
     buildTerminalCloneCwdCommand, cancelledConnectionsRef, clearSessionAuthPrompt,
-    cloneSessionFileManagerWorkspaceState, connectingServersRef, contentTabRef, creatingTerminalRef,
+    cloneSessionFileManagerWorkspaceState, closeTerminalSessions, connectingServersRef, contentTabRef, creatingTerminalRef,
     credentials, disconnectSessionConnection, disconnectSessionTerminals, fileManagerPosition,
     getAllSessionFileManagerWorkspaces, getAllAIWorkspaceTabGroups, getSessionFileManagerWorkspace, isRecoveryPasswordError,
     isUnsupportedMonitorSession, lastContentTabRef, lastTerminalRef, loadServerWorkspaceSessionSnapshot,
@@ -271,11 +281,11 @@ export default function useSessionConnections(deps: UseSessionConnectionsDeps): 
     rememberWorkspace, rememberWorkspaceLoaded, removeChangeReviewsByRequestId,
     replaceAllSessionFileManagerWorkspaces, replaceAllAIWorkspaceTabGroups, clearAIWorkspaceTabGroup, resolveSessionRootTerminalId, restoringWorkspaceRef,
     restoringWorkspaceSessionIds,
-    serversLoaded, serversRef, sessionsRef, setActiveSessionId, setActiveTerminalId,
+    serversLoaded, serversRef, sessions, sessionsRef, setActiveSessionId, setActiveTerminalId,
     setConnectingServers, setContentTab, setCreatingTerminalSessionId, setCredentials,
     setMonitoringEnabled, setMountedSessions, setRestoringWorkspaceSessionIds, setServers,
     setServersLoaded, setSessionAuthPrompts, setSessionFileManagerWorkspace, setSessions,
-    setSettingsInitialTab, setShowSettings, setSshChannelUsage, setSyncFailed, setTabContextMenu,
+    setSshChannelUsage, setSyncFailed, setTabContextMenu,
     setTerminalPaneLayouts, setTerminalSubTabOverflow, setTerminalTabContextMenu,
     setWorkspaceRestoreReady, sortTerminalPaneCells, syncFailed, syncWithRecoveryPassword, t,
     terminalPaneLayoutsRef, terminalSubTabScrollBySessionRef, terminalSubTabScrollRef,
@@ -299,7 +309,7 @@ export default function useSessionConnections(deps: UseSessionConnectionsDeps): 
     const isHostKeyChange = errMsg.includes('主机密钥已变更');
     const isAuthFailed = errMsg.includes('认证失败');
     setSessions((prev) =>
-      prev.map((s) => (s.id === sessionId ? { ...s, status: (isHostKeyChange || isAuthFailed) ? 'connecting' : 'error' } : s))
+      prev.map((s) => (s.id === sessionId ? { ...s, status: (isHostKeyChange || isAuthFailed) ? 'connecting' : 'error', pendingMcpTerminals: undefined } : s))
     );
     if (!isHostKeyChange && !isAuthFailed) {
       setConnectingServers((prev) => prev.filter((s) => s.sessionId !== sessionId));
@@ -382,11 +392,13 @@ export default function useSessionConnections(deps: UseSessionConnectionsDeps): 
     const tab = normalizeWorkspaceContentTab(lastContentTabRef.current[sessionId] || 'terminal');
     // 文件管理器已停靠时，files 页签不可用，回落终端
     if (tab === 'files' && fileManagerPosition !== 'tab') return 'terminal';
-    // 串口会话不支持文件管理/进程/网络（无 SFTP/probe），回落终端
+    // 串口会话不支持文件管理/进程/网络/Docker（无 SFTP/probe），回落终端
     const sess = sessionsRef.current.find((s) => s.id === sessionId);
-    if (sess?.isSerial && (tab === 'files' || tab === 'process' || tab === 'network')) return 'terminal';
-    // PowerShell/CMD 无 probe 后端，进程/网络监控不可用（文件管理仍可用），回落终端
-    if (isUnsupportedMonitorSession(sess) && (tab === 'process' || tab === 'network')) return 'terminal';
+    if (sess?.isSerial && (tab === 'files' || tab === 'process' || tab === 'network' || tab === 'docker')) return 'terminal';
+    // 本地会话的内置 SSH 只提供 SFTP，Docker 走 exec 无法使用，回落终端。
+    if (sess?.isLocal && tab === 'docker') return 'terminal';
+    // PowerShell/CMD 无 probe 后端，进程/网络监控/Docker 不可用（文件管理仍可用），回落终端
+    if (isUnsupportedMonitorSession(sess) && (tab === 'process' || tab === 'network' || tab === 'docker')) return 'terminal';
     return tab;
   }, [fileManagerPosition]);
 
@@ -467,6 +479,62 @@ export default function useSessionConnections(deps: UseSessionConnectionsDeps): 
     }
   }, [addToast, t]);
 
+  // 待回收的终端引擎状态：terminalId → 所属会话 / 定时器（0 表示宽限期已到、等待会话
+  // 状态变化后重新判定）。同一终端重复登记只保留一个定时器，卸载时统一清理。
+  const retireTimersRef = useRef<Map<string, { sessionId: string; timer: number }>>(new Map());
+
+  const settleRetiredTerminal = useCallback((terminalId: string) => {
+    const pending = retireTimersRef.current.get(terminalId);
+    if (!pending) return;
+    const action = resolveRetiredTerminalAction(
+      sessionsRef.current.find((s) => s.id === pending.sessionId),
+      terminalId,
+    );
+    if (action === 'later') return;
+    if (pending.timer) window.clearTimeout(pending.timer);
+    retireTimersRef.current.delete(terminalId);
+    if (action === 'forget') {
+      void forgetDockerEngineState([terminalId]);
+    }
+  }, [sessionsRef]);
+
+  // 终端结束后延迟回收它的引擎偏好：紧接着发起的重连可能还拿着旧的终端列表、按同一个 id
+  // 把它重开，所以到点后才按当时的列表与连接状态决定（见 resolveRetiredTerminalAction）。
+  // 到点仍处于重连中时不重新排定时器，而是等 sessions 变化（重连结束）时再由下面的
+  // effect 结算，避免会话卡在 connecting 时每 30 秒无限重排。
+  const scheduleTerminalRetire = useCallback((sessionId: string, terminalIds: string[]) => {
+    terminalIds.forEach((terminalId) => {
+      if (!terminalId || retireTimersRef.current.has(terminalId)) return;
+      const timer = window.setTimeout(() => {
+        const pending = retireTimersRef.current.get(terminalId);
+        if (!pending) return;
+        pending.timer = 0;
+        if (!mountedRef.current) {
+          retireTimersRef.current.delete(terminalId);
+          return;
+        }
+        settleRetiredTerminal(terminalId);
+      }, TERMINAL_RETIRE_DELAY_MS);
+      retireTimersRef.current.set(terminalId, { sessionId, timer });
+    });
+  }, [mountedRef, settleRetiredTerminal]);
+
+  // 会话状态变化（如 connecting → connected/error/closed）时，立刻结算宽限期已到的退役
+  // 终端；宽限期未到的仍交给定时器，不提前回收。
+  useEffect(() => {
+    if (retireTimersRef.current.size === 0) return;
+    for (const [terminalId, pending] of Array.from(retireTimersRef.current.entries())) {
+      if (pending.timer === 0) settleRetiredTerminal(terminalId);
+    }
+  }, [sessions, settleRetiredTerminal]);
+
+  useEffect(() => () => {
+    retireTimersRef.current.forEach(({ timer }) => {
+      if (timer) window.clearTimeout(timer);
+    });
+    retireTimersRef.current.clear();
+  }, []);
+
   // 连接建立后恢复终端布局：重开子终端、重映射工作区/分屏并写回会话状态。
   // 重连与「主机密钥变更确认」两条路径共用——后者后端只重建根会话，
   // 若不在此补齐，第二个终端会一直停在断开态。
@@ -479,7 +547,8 @@ export default function useSessionConnections(deps: UseSessionConnectionsDeps): 
     const { requestingTerminalId } = options;
     const hasSavedTerminals = Array.isArray(session.terminals) && session.terminals.length > 0;
     const savedTerminals = hasSavedTerminals ? session.terminals! : [{ id: session.id!, label: `${t('终端')}1` }];
-    const rootTerminal = savedTerminals.find(term => term.id === session.id) || savedTerminals[0] || { id: session.id!, label: `${t('终端')}1` };
+    // 根标签页已不在（被关闭或自己结束）时，由第一个标签页顶替根终端、改用根 id。
+    const rootTerminal = resolveRestoreRootTerminal(savedTerminals, session.id!, `${t('终端')}1`);
     const subTerminals = savedTerminals.filter(term => term.id !== rootTerminal.id);
     const oldToNew: Record<string, string> = { [rootTerminal.id!]: session.id!, [session.id!]: session.id! };
     // 子终端逐个重开：沿用旧 id，前端 xterm 不重挂，滚动历史与布局保留。
@@ -489,8 +558,33 @@ export default function useSessionConnections(deps: UseSessionConnectionsDeps): 
         oldToNew[sub.id!] = await AppGo.OpenTerminalWithID(session.id!, sub.id!);
       } catch (err) {
         console.error('[reconnect] 子终端重开失败', sub.id, err);
+        // 这个标签页不再回到终端列表里：回收它旧 id 上留下的引擎偏好（延迟，见上）。万一这个
+        // id 之后又被别的重连重建（例如按快照恢复），后端的回收带登记检查，会跳过它。
+        if (sub.id) {
+          scheduleTerminalRetire(session.id!, [sub.id]);
+        }
         if (!suppressToast) {
-          addToast(`${t('重新连接失败')}: ${String(err)}`, 'error', 5000);
+          const limitError = isTerminalChannelLimitError(err);
+          addToast(
+            limitError
+              ? t('接近服务器通道上限后将无法建立新的终端或传输')
+              : `${t('重新连接失败')}: ${String(err)}`,
+            limitError ? 'warning' : 'error',
+            5000,
+          );
+        }
+      }
+    }
+    const takeoverFromId = resolveRootTakeoverTerminalId(rootTerminal.id, session.id);
+    if (takeoverFromId) {
+      // 顶替根终端的标签页选过的引擎偏好在旧 id 上：转到根 id，否则它会回到自动检测。
+      // 必须等迁移结束再发布连接/终端状态，避免恢复后的页面在迁移到达前开始探测或
+      // 接受用户的新选择，之后又被迟到的旧偏好覆盖；失败时保留 SSH 连接并明确提示。
+      const transferResult = await transferDockerEnginePreference(session.id!, takeoverFromId);
+      if (!transferResult.success) {
+        console.error('[reconnect] 容器引擎偏好迁移失败', transferResult);
+        if (!suppressToast) {
+          addToast(`${t('恢复失败')}: ${dockerPayloadMessage(transferResult)}`, 'warning', 5000);
         }
       }
     }
@@ -513,9 +607,7 @@ export default function useSessionConnections(deps: UseSessionConnectionsDeps): 
     }
 
     if (!deferState) {
-      setSessions((prev) =>
-        prev.map((s) => (s.id === session.id ? { ...s, status: 'connected', terminals: newTerminals } : s))
-      );
+      setSessions((prev) => finishSessionConnect(prev, session.id!, { terminals: newTerminals }));
     }
     setConnectingServers((prev) => prev.filter((s) => s.sessionId !== session.id));
 
@@ -525,7 +617,7 @@ export default function useSessionConnections(deps: UseSessionConnectionsDeps): 
 
     await postConnectSetup(session.id!, String(session.serverId));
     return { oldToNew, newTerminals };
-  }, [addToast, lastTerminalRef, postConnectSetup, remapAIWorkspaceTabGroups, remapSessionFileManagerWorkspaces, remapTerminalPaneLayouts, setActiveTerminalId, setConnectingServers, setSessions, setTerminalPaneLayouts, t, terminalPaneLayoutsRef]);
+  }, [addToast, lastTerminalRef, postConnectSetup, remapAIWorkspaceTabGroups, remapSessionFileManagerWorkspaces, remapTerminalPaneLayouts, scheduleTerminalRetire, setActiveTerminalId, setConnectingServers, setSessions, setTerminalPaneLayouts, t, terminalPaneLayoutsRef]);
 
   // ── 重连会话核心逻辑 ────────────────────────────────────────
   const reconnectSession = useCallback(async (
@@ -607,7 +699,8 @@ export default function useSessionConnections(deps: UseSessionConnectionsDeps): 
       setConnectingServers((prev) => [...prev, { server: serverObj, sessionId: session.id!, startTime: Date.now() }]);
     }
     try {
-      // 先拆旧 SSH（保留前端 terminals 列表用于恢复），避免脏 connTerminals / 重复登记
+      // 先拆旧 SSH（保留前端 terminals 列表用于恢复），避免脏 connTerminals / 重复登记。
+      // 必须用可重连的断开：下面沿用同一个 session id 重新拨号，用户选择的容器引擎偏好要保留。
       const priorTerminals = session.terminals?.length
         ? session.terminals
         : [{ id: session.id! }];
@@ -621,7 +714,7 @@ export default function useSessionConnections(deps: UseSessionConnectionsDeps): 
       const errMsg = String(err);
       const isHostKeyChange = errMsg.includes('主机密钥已变更');
       setSessions((prev) =>
-        prev.map((s) => (s.id === session.id ? { ...s, status: isHostKeyChange ? 'connecting' : 'error' } : s))
+        prev.map((s) => (s.id === session.id ? { ...s, status: isHostKeyChange ? 'connecting' : 'error', pendingMcpTerminals: undefined } : s))
       );
       if (!isHostKeyChange) {
         setConnectingServers((prev) => prev.filter((s) => s.sessionId !== session.id));
@@ -854,12 +947,8 @@ export default function useSessionConnections(deps: UseSessionConnectionsDeps): 
             lastTerminalRef.current[sessionWithActive.id!] = resolvedTermId;
           }
           // ponytail: 用函数式更新而非整体覆盖，避免恢复期间用户新建/关闭的 session 被丢失或复活
-          sessionsRef.current = sessionsRef.current.map((session) => (
-            session.id === savedSession.id ? sessionWithActive : session
-          ));
-          setSessions((prev) => prev.map((session) => (
-            session.id === savedSession.id ? sessionWithActive : session
-          )));
+          sessionsRef.current = finishSessionConnect(sessionsRef.current, savedSession.id!, sessionWithActive);
+          setSessions((prev) => finishSessionConnect(prev, savedSession.id!, sessionWithActive));
           terminalPaneLayoutsRef.current = { ...terminalPaneLayoutsRef.current, ...restoredSessionLayouts };
           setTerminalPaneLayouts((prev) => ({ ...prev, ...restoredSessionLayouts }));
         }
@@ -947,7 +1036,7 @@ export default function useSessionConnections(deps: UseSessionConnectionsDeps): 
 
       const transportDead = reason === 'transport' || reason === 'keepalive';
       if (connectionClosed || transportDead) {
-        setSessions((prev) => prev.map((s) => (s.id === parentId ? { ...s, status: 'closed' } : s)));
+        setSessions((prev) => prev.map((s) => (s.id === parentId ? { ...s, status: 'closed', pendingMcpTerminals: undefined } : s)));
         // 仅传输/保活导致的整机断开视为「意外」；最后一终端正常 exit 只标 closed，不误报
         if (transportDead) {
           addToast(t('SSH 连接已意外断开'), 'error', 4000);
@@ -958,25 +1047,60 @@ export default function useSessionConnections(deps: UseSessionConnectionsDeps): 
       }
 
       // 单终端 channel 结束：只移除该终端；若已无终端再标 closed
+      // 不是根终端的，标签页移除后这个 id 不再使用：延迟回收它的引擎偏好。不能在这里
+      // 立刻回收——紧接着发起的重连可能还拿着旧的终端列表把它重开（见 scheduleTerminalRetire）。
+      const retiredTerminalIds = resolveRetiredTerminalIdsOnEnd(endedTerminalIds, parentId);
+      if (retiredTerminalIds.length > 0) {
+        scheduleTerminalRetire(parentId, retiredTerminalIds);
+      }
       endedTerminalIds.forEach((terminalId) => clearAIWorkspaceTabGroup(terminalId));
+      // 根终端自然退出后不能再用 session.id 充当幽灵标签；其分屏布局一并移除，子终端回归独立标签
+      const { layouts: nextLayouts, changed: layoutsChanged } = removeEndedRootTerminalPaneLayouts(
+        terminalPaneLayoutsRef.current,
+        parentId,
+        endedTerminalIds,
+      );
+      if (layoutsChanged) {
+        terminalPaneLayoutsRef.current = nextLayouts;
+        setTerminalPaneLayouts(nextLayouts);
+      }
+      const remainingTerminals = (matchedSession.terminals || [])
+        .filter((term) => !endedTerminalIds.includes(term.id!));
+      if (
+        activeSessionIdRef.current === parentId
+        && activeTerminalIdRef.current
+        && endedTerminalIds.includes(activeTerminalIdRef.current)
+      ) {
+        const nextTerminalId = resolveSessionRootTerminalId(
+          { ...matchedSession, terminals: remainingTerminals },
+          lastTerminalRef.current[parentId],
+          nextLayouts,
+        );
+        if (nextTerminalId) {
+          lastTerminalRef.current[parentId] = nextTerminalId;
+          setActiveTerminalId(nextTerminalId);
+        }
+      }
       setSessions((prev) => prev.map((s) => {
-        if (s.id !== parentId) return s;
+        if (s.id !== parentId || (s.status !== 'connected' && s.status !== 'connecting')) return s;
         const nextTerminals = (s.terminals || []).filter((term) => !endedTerminalIds.includes(term.id!));
+        if (s.status === 'connecting') {
+          return {
+            ...s,
+            terminals: nextTerminals,
+            pendingMcpTerminals: s.pendingMcpTerminals?.filter((term) => !endedTerminalIds.includes(term.id)),
+          };
+        }
         if (nextTerminals.length === 0) {
           return { ...s, status: 'closed', terminals: [{ id: s.id!, label: `${t('终端')}1` }] };
         }
-        // 根终端 id 常等于 session.id；若根 shell 结束但子终端还在，保留子终端
-        const stillHasRoot = nextTerminals.some((term) => term.id === s.id);
-        const terminals = stillHasRoot
-          ? nextTerminals
-          : [{ id: s.id!, label: String(nextTerminals[0]?.label || `${t('终端')}1`) }, ...nextTerminals.filter((term) => term.id !== s.id)];
-        return { ...s, status: 'connected', terminals };
+        return { ...s, status: 'connected', terminals: nextTerminals };
       }));
     });
     return () => {
       if (unbind) unbind();
     };
-  }, [addToast, clearAIWorkspaceTabGroup, scheduleAutoReconnect, t]);
+  }, [addToast, clearAIWorkspaceTabGroup, resolveSessionRootTerminalId, scheduleAutoReconnect, scheduleTerminalRetire, setActiveTerminalId, setTerminalPaneLayouts, t]);
 
   // ── 外部 AI 通过 MCP 代为重连成功:后端已复用原会话 id 重新拨号,前端收编状态 ──
   useEffect(() => {
@@ -1023,7 +1147,12 @@ export default function useSessionConnections(deps: UseSessionConnectionsDeps): 
       const remappedLayouts = remapTerminalPaneLayouts(terminalPaneLayoutsRef.current, oldToNew, parentId);
       terminalPaneLayoutsRef.current = remappedLayouts;
       setTerminalPaneLayouts(remappedLayouts);
-      setSessions((prev) => prev.map((s) => (s.id === parentId ? { ...s, status: 'connected', terminals: newTerminals } : s)));
+      setSessions((prev) => {
+        const finished = finishSessionConnect(prev, parentId, { terminals: newTerminals });
+        return finished !== prev ? finished : prev.map((s) => (
+          s.id === parentId ? { ...s, status: 'connected', terminals: newTerminals } : s
+        ));
+      });
       void postConnectSetup(parentId, String(session.serverId));
       addToast(t('外部 AI 已重新连接该服务器'), 'info', 4000);
     });
@@ -1031,6 +1160,27 @@ export default function useSessionConnections(deps: UseSessionConnectionsDeps): 
       if (unbind) unbind();
     };
   }, [addToast, clearAIWorkspaceTabGroup, getAllSessionFileManagerWorkspaces, postConnectSetup, remapAIWorkspaceTabGroups, remapTerminalPaneLayouts, replaceAllSessionFileManagerWorkspaces, t]);
+
+  // ── 外部 AI 通过 MCP 新建终端:后端已建好 SSH 通道,前端补上标签页 ──
+  useEffect(() => {
+    const unbind = EventsOn('ssh-mcp-terminal-created', (payload: unknown) => {
+      const data = (payload && typeof payload === 'object' ? payload : {}) as {
+        sessionId?: unknown;
+        terminalId?: unknown;
+        label?: unknown;
+      };
+      const sessionId = typeof data.sessionId === 'string' ? data.sessionId.trim() : '';
+      const terminalId = typeof data.terminalId === 'string' ? data.terminalId.trim() : '';
+      if (!sessionId || !terminalId) return;
+      const title = typeof data.label === 'string' ? data.label.trim() : '';
+      const fallbackLabel = t('终端');
+      // 外部 AI 新建终端时不抢用户焦点。
+      setSessions((prev) => appendSessionTerminal(prev, sessionId, terminalId, fallbackLabel, { title }));
+    });
+    return () => {
+      if (unbind) unbind();
+    };
+  }, [t]);
 
   // ── 外部 AI 连续重连失败达到阈值:提醒用户手动处理 ──────────────
   useEffect(() => {
@@ -1048,6 +1198,7 @@ export default function useSessionConnections(deps: UseSessionConnectionsDeps): 
   // chosen: 0=取消, 1=仅本次接受, 2=接受并保存
   const resolveHostKeyChoice = useCallback(async (sessionId: string, chosen: number) => {
     clearSessionAuthPrompt(sessionId);
+    if (chosen >= 1) updateSessionStatus(sessionId, 'connecting');
     try {
       await AppGo.AcceptHostKeyChange(sessionId, chosen);
       if (chosen >= 1) {
@@ -1057,11 +1208,7 @@ export default function useSessionConnections(deps: UseSessionConnectionsDeps): 
         if (matched) {
           await restoreSessionTerminals(matched, { suppressToast: true });
         } else {
-          setSessions((prev) =>
-            prev.map((s) =>
-              s.id === sessionId ? { ...s, status: 'connected' } : s
-            )
-          );
+          setSessions((prev) => finishSessionConnect(prev, sessionId));
           setConnectingServers((prev) => prev.filter((s) => s.sessionId !== sessionId));
           await postConnectSetup(sessionId, '');
         }
@@ -1180,9 +1327,7 @@ export default function useSessionConnections(deps: UseSessionConnectionsDeps): 
 
     try {
       await AppGo.ReconnectWithPassword(sessionId, connId, newPassword, persist);
-      setSessions((prev) =>
-        prev.map((s) => (s.id === sessionId ? { ...s, status: 'connected' } : s))
-      );
+      setSessions((prev) => finishSessionConnect(prev, sessionId));
       setConnectingServers((prev) => prev.filter((s) => s.sessionId !== sessionId));
       addToast(persist ? t('密码已保存，连接成功') : t('连接成功'), 'success', 3000);
 
@@ -1226,84 +1371,68 @@ export default function useSessionConnections(deps: UseSessionConnectionsDeps): 
   }, [t]);
 
   // ── 关闭窗口通用处理 ──────────────────────────────────────────
+  const closingWindowRef = useRef(false);
   const handleCloseWindow = useCallback(async () => {
-    if (syncFailed) {
-      const choice = await window.lumeDialog?.choice?.(
-        t('云端同步未完成，确定退出吗？'),
-        t('同步未完成'),
+    if (closingWindowRef.current) return;
+    closingWindowRef.current = true;
+    try {
+      if (syncFailed) {
+        const choice = await window.lumeDialog?.choice?.(
+          t('云端同步未完成，确定退出吗？'),
+          t('同步未完成'),
+          [
+            { label: t('仍然退出'), value: 'quit', primary: true },
+            { label: t('重试同步'), value: 'retry', secondary: true },
+            { label: t('取消'), value: 'cancel', secondary: true },
+          ],
+          '',
+          { priority: 'system' },
+        );
+        if (choice === 'quit') {
+          await AppGo.DoQuit();
+        } else if (choice === 'retry') {
+          const err = await AppGo.RetrySync();
+          if (!err) {
+            setSyncFailed(null);
+            addToast(t('同步成功'), 'success', 3000);
+          }
+        }
+        return;
+      }
+      const savedAction = localStorage.getItem('windowCloseAction');
+      if (savedAction === 'quit') { await AppGo.DoQuit(); return; }
+      if (savedAction === 'tray') { WindowHide(); return; }
+      const result = await window.lumeDialog?.choice?.(
+        t('请选择操作'),
+        t('关闭窗口'),
         [
-          { label: t('仍然退出'), value: 'quit', primary: true },
-          { label: t('重试同步'), value: 'retry', secondary: true },
-          { label: t('取消'), value: 'cancel', secondary: true },
+          { label: t('退出'), value: 'quit', shortcut: 'q', primary: true },
+          { label: t('系统托盘'), value: 'tray', shortcut: 't', secondary: true },
+          { label: t('取消'), value: 'cancel', shortcut: 'c', secondary: true },
         ],
-        '',
+        t('记住选择'),
         { priority: 'system' },
       );
-      if (choice === 'quit') {
-        AppGo.DoQuit();
-      } else if (choice === 'retry') {
-        const err = await AppGo.RetrySync();
-        if (!err) {
-          setSyncFailed(null);
-          addToast(t('同步成功'), 'success', 3000);
-        }
+      if (!result) return;
+      const { value, checked } = result as { value?: string; checked?: boolean };
+      if (checked && (value === 'quit' || value === 'tray')) {
+        localStorage.setItem('windowCloseAction', value);
       }
-      return;
+      if (value === 'quit') {
+        await AppGo.DoQuit();
+      } else if (value === 'tray') {
+        WindowHide();
+      }
+    } finally {
+      closingWindowRef.current = false;
     }
-    const savedAction = localStorage.getItem('windowCloseAction');
-    if (savedAction === 'quit') { AppGo.DoQuit(); return; }
-    if (savedAction === 'tray') { AppGo.AckClose(); WindowHide(); return; }
-    const result = await window.lumeDialog?.choice?.(
-      t('请选择操作'),
-      t('关闭窗口'),
-      [
-        { label: t('退出'), value: 'quit', shortcut: 'q', primary: true },
-        { label: t('系统托盘'), value: 'tray', shortcut: 't', secondary: true },
-        { label: t('取消'), value: 'cancel', shortcut: 'c', secondary: true },
-      ],
-      t('记住选择'),
-      { priority: 'system' },
-    );
-    if (!result) return;
-    const { value, checked } = result as { value?: string; checked?: boolean };
-    if (checked && (value === 'quit' || value === 'tray')) {
-      localStorage.setItem('windowCloseAction', value);
-    }
-    if (value === 'quit') {
-      AppGo.DoQuit();
-    } else if (value === 'tray') {
-      AppGo.AckClose();
-      WindowHide();
-    } else if (value === 'cancel') {
-      AppGo.AckClose();
-    }
-  }, [t, syncFailed, addToast]);
+  }, [t, syncFailed, addToast, setSyncFailed]);
 
   // ── 监听关闭窗口请求，弹出选择对话框 ──────────────────────────
   useEffect(() => {
     const unbind = EventsOn('close-request', handleCloseWindow);
     return () => { if (unbind) unbind(); };
   }, [handleCloseWindow]);
-
-  useEffect(() => {
-    const handleOpenRuntimeEnvironmentSettings = (event: Event) => {
-      const detail = (event as CustomEvent<{ tab?: unknown; toast?: unknown; duration?: unknown; type?: unknown }>).detail || {};
-      const nextTab = typeof detail.tab === 'string' && detail.tab.trim()
-        ? detail.tab.trim()
-        : 'runtimeEnvironment';
-      setSettingsInitialTab(nextTab);
-      setShowSettings(true);
-      const toastMessage = typeof detail.toast === 'string' ? detail.toast.trim() : '';
-      if (toastMessage) {
-        const toastDuration = Number.isFinite(Number(detail.duration)) ? Number(detail.duration) : 6000;
-        const toastType = typeof detail.type === 'string' && detail.type.trim() ? detail.type.trim() : 'warning';
-        addToast(toastMessage, toastType, toastDuration);
-      }
-    };
-
-    window.addEventListener('open-runtime-environment-settings', handleOpenRuntimeEnvironmentSettings);
-    return () => window.removeEventListener('open-runtime-environment-settings', handleOpenRuntimeEnvironmentSettings);
-  }, [addToast]);
 
   // ── 监听云端同步失败事件 ──────────────────────────────────
   useEffect(() => {
@@ -1353,11 +1482,14 @@ export default function useSessionConnections(deps: UseSessionConnectionsDeps): 
         total: Number(data.total) || 0,
         maxSessions: Number(data.maxSessions) || 10,
       };
-      setSshChannelUsage((prev) => {
-        const next = { ...prev };
-        sessionIds.forEach((id) => { next[id] = usage; });
-        return next;
+      // 事件携带的是存活终端 id；顶栏按会话展示，统一归一到会话 id，
+      // 避免根终端被单独关闭后徽标仍查旧 id 而停止更新。
+      const usageBySession: Record<string, SshChannelUsage> = {};
+      sessionIds.forEach((terminalId) => {
+        const sessionId = resolveSessionIdByTerminalId(sessionsRef.current, terminalId);
+        usageBySession[sessionId || terminalId] = usage;
       });
+      setSshChannelUsage((prev) => ({ ...prev, ...usageBySession }));
     });
     return () => { if (unbind) unbind(); };
   }, []);
@@ -1572,12 +1704,8 @@ export default function useSessionConnections(deps: UseSessionConnectionsDeps): 
           ...currentAITabWorkspaces,
           ...remappedSnapshotAITabWorkspaces,
         });
-        sessionsRef.current = sessionsRef.current.map((item) => (
-          item.id === sessionId ? restoredSession : item
-        ));
-        setSessions((prev) => prev.map((item) => (
-          item.id === sessionId ? restoredSession : item
-        )));
+        sessionsRef.current = finishSessionConnect(sessionsRef.current, sessionId, restoredSession);
+        setSessions((prev) => finishSessionConnect(prev, sessionId, restoredSession));
         terminalPaneLayoutsRef.current = mergedLayouts;
         setTerminalPaneLayouts((prev) => ({ ...prev, ...restoredLayouts }));
         const preferredTerminalId = result.oldToNew[String(sessionSnapshot.activeTerminalId)] || result.newTerminals[0]?.id || sessionId;
@@ -1600,9 +1728,7 @@ export default function useSessionConnections(deps: UseSessionConnectionsDeps): 
       }
 
       await AppGo.ConnectSSH(sessionId, server.id);
-      setSessions((prev) =>
-        prev.map((s) => (s.id === sessionId ? { ...s, status: 'connected' } : s))
-      );
+      setSessions((prev) => finishSessionConnect(prev, sessionId));
       setConnectingServers((prev) => prev.filter((s) => s.sessionId !== sessionId));
       await postConnectSetup(sessionId, server.id);
     } catch (err) {
@@ -1812,10 +1938,67 @@ export default function useSessionConnections(deps: UseSessionConnectionsDeps): 
   }, [clearAIWorkspaceTabGroup, disconnectSessionConnection, persistServerWorkspaceSessionSnapshot, registerServerDisconnect, t]);
 
   // ── 在当前服务器上新建终端标签 ──────────────────────────────
+  const [pendingTerminal, setPendingTerminal] = useState<{
+    sessionId: string;
+    terminalId: string;
+    sourceWorkspace: FileManagerWorkspaceState | null;
+    sourceCwdPromise: Promise<string>;
+    initialCommand: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!pendingTerminal) return;
+    const { sessionId, terminalId, sourceWorkspace, sourceCwdPromise, initialCommand } = pendingTerminal;
+    setPendingTerminal(null);
+    creatingTerminalRef.current = null;
+    setCreatingTerminalSessionId(null);
+
+    // 只为已提交到 React 状态的标签执行复制、选中等副作用。
+    const session = sessions.find((s) => s.id === sessionId);
+    if (session?.status !== 'connected' || !session.terminals?.some((term) => term.id === terminalId)) {
+      void closeTerminalSessions([terminalId]);
+      return;
+    }
+    if (sourceWorkspace) {
+      setSessionFileManagerWorkspace(terminalId, sourceWorkspace);
+    }
+    void sourceCwdPromise.then((sourceCwd) => {
+      const command = buildTerminalCloneCwdCommand(sourceCwd);
+      if (command) {
+        window.setTimeout(() => { void AppGo.WriteTerminal(terminalId, command).catch(() => {}); }, 80);
+      }
+    });
+    if (initialCommand) {
+      window.setTimeout(() => { void AppGo.WriteTerminal(terminalId, `${initialCommand}\n`).catch(() => {}); }, 120);
+    }
+
+    lastTerminalRef.current[sessionId] = terminalId;
+    if (activeSessionIdRef.current !== sessionId) return;
+    setActiveTerminalId(terminalId);
+    setContentTab('terminal');
+    terminalSubTabScrollBySessionRef.current[sessionId] = Number.MAX_SAFE_INTEGER;
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        const el = terminalSubTabScrollRef.current;
+        if (!el || activeSessionIdRef.current !== sessionId) return;
+        const maxLeft = Math.max(0, el.scrollWidth - el.clientWidth);
+        terminalSubTabScrollBySessionRef.current[sessionId] = maxLeft;
+        terminalSubTabScrollTargetRef.current = maxLeft;
+        el.scrollLeft = maxLeft;
+        setTerminalSubTabOverflow(maxLeft > 1);
+      });
+    });
+  }, [activeSessionIdRef, buildTerminalCloneCwdCommand, closeTerminalSessions, creatingTerminalRef, lastTerminalRef,
+    pendingTerminal, sessions, setActiveTerminalId, setContentTab, setCreatingTerminalSessionId,
+    setSessionFileManagerWorkspace, setTerminalSubTabOverflow, terminalSubTabScrollBySessionRef,
+    terminalSubTabScrollRef, terminalSubTabScrollTargetRef]);
+
   const openNewTerminal = useCallback(async (sessionId: string, options: {
     sourceTerminalId?: string;
     cloneFileManagerWorkspace?: boolean;
     cloneCwd?: boolean;
+    initialCommand?: string;
+    label?: string;
   } = {}) => {
     markWorkspaceRestoreNavigationOverride();
     if (creatingTerminalRef.current) return;
@@ -1832,6 +2015,8 @@ export default function useSessionConnections(deps: UseSessionConnectionsDeps): 
       : baseTermId;
     const cloneFileManagerWorkspace = options?.cloneFileManagerWorkspace === true;
     const cloneCwd = options?.cloneCwd === true;
+    const initialCommand = typeof options?.initialCommand === 'string' ? options.initialCommand.trim() : '';
+    const terminalLabel = typeof options?.label === 'string' ? options.label.trim() : '';
     const sourceWorkspace = cloneFileManagerWorkspace
       ? cloneSessionFileManagerWorkspaceState(getSessionFileManagerWorkspace(sourceTerminalId))
       : null;
@@ -1841,93 +2026,25 @@ export default function useSessionConnections(deps: UseSessionConnectionsDeps): 
         .catch(() => '')
       : Promise.resolve('');
 
-    // 新 tab 命名为 "<serverName> <序号>"。序号取所有现有标签中最大的「编号后缀」+1,
-    // 目的是无论历史标签是哪种格式都不重名：
-    //   - 本地终端根标签 == serverName（如 "PowerShell 7"），后续 tab 为 "PowerShell 7 2/3…"；
-    //   - SSH 根标签是 "终端N"（与 serverName 不同），旧逻辑用 ^serverName\s+\d+$ 一个都匹配不上，
-    //     导致新 tab 永远叫 "serverName 2" 甚至和已有的 "终端2" 重名。
-    // 编号后缀的判定以 serverName 为参照前缀：去掉前缀后剩余部分是纯数字才算编号
-    // （避免把 serverName 自带的数字，如 "PowerShell 7" 的 7，误当成编号）；
-    // 与 serverName 完全无关的标签（历史 "终端N" 或用户改的 "test2"）则直接取其尾部数字，
-    // 取全局最大值，保证新 tab 不与任何已有标签重名。
-    const baseName = String(session.serverName || t('终端'));
-    let maxNum = 0; // 无任何带编号 tab 时，首个新 tab 落在 2
-    (session.terminals || []).forEach(term => {
-      const label = String(term?.label || '').trim();
-      if (!label) return;
-      let n: number | null = null;
-      if (label === baseName) {
-        n = null; // 根标签，无编号后缀
-      } else if (label.startsWith(baseName)) {
-        // 形如 "<baseName> 2" / "<baseName>2" / "<baseName>-2"，去掉前缀后剩纯数字才算编号
-        const rest = label.slice(baseName.length);
-        const m = rest.match(/^\s*(\d+)$/);
-        n = m ? parseInt(m[1], 10) : null;
-      } else {
-        // 与 serverName 无关的标签（历史 "终端N" 或用户改名），直接取尾部数字
-        const m = label.match(/(\d+)\s*$/);
-        n = m ? parseInt(m[1], 10) : null;
-      }
-      if (n != null) maxNum = Math.max(maxNum, n);
-    });
-    const termLabel = `${baseName} ${Math.max(1, maxNum) + 1}`;
-
     try {
-      const newTermId = await AppGo.OpenTerminal(baseTermId);
-      const nextSessions = sessionsRef.current.map((s) => (
-        s.id === sessionId
-          ? {
-            ...s,
-            terminals: [...(s.terminals || []), { id: newTermId, label: termLabel }],
-            activeTerminalId: newTermId,
-            activeTerminalLabel: termLabel,
-          }
-          : s
-      ));
-      sessionsRef.current = nextSessions;
-      terminalSubTabScrollBySessionRef.current[sessionId] = Number.MAX_SAFE_INTEGER;
-      setSessions(nextSessions);
-      setActiveTerminalId(newTermId);
-      setContentTab('terminal');
-      lastTerminalRef.current[sessionId] = newTermId;
-      if (sourceWorkspace) {
-        setSessionFileManagerWorkspace(newTermId, sourceWorkspace);
+      const terminalId = await AppGo.OpenTerminal(baseTermId);
+      if (mountedRef.current) {
+        // 自定义标签必须走 title，fallbackLabel 会被服务器名编号算法覆盖。
+        setSessions((prev) => appendSessionTerminal(prev, sessionId, terminalId, t('终端'), { activate: true, title: terminalLabel }));
+        setPendingTerminal({ sessionId, terminalId, sourceWorkspace, sourceCwdPromise, initialCommand });
+        return;
       }
-      void sourceCwdPromise.then((sourceCwd) => {
-        const command = buildTerminalCloneCwdCommand(sourceCwd);
-        if (!command) {
-          return;
-        }
-        window.setTimeout(() => {
-          try {
-            AppGo.WriteTerminal(newTermId, command);
-          } catch { }
-        }, 80);
-      });
-      persistWorkspaceSnapshotRef.current?.({
-        sessions: nextSessions,
-        activeSessionId: sessionId,
-        activeTerminalId: newTermId,
-      });
-      requestAnimationFrame(() => {
-        requestAnimationFrame(() => {
-          const el = terminalSubTabScrollRef.current;
-          if (!el) return;
-          const maxLeft = Math.max(0, el.scrollWidth - el.clientWidth);
-          const nextLeft = maxLeft;
-          terminalSubTabScrollBySessionRef.current[sessionId] = nextLeft;
-          terminalSubTabScrollTargetRef.current = nextLeft;
-          el.scrollLeft = nextLeft;
-          setTerminalSubTabOverflow(maxLeft > 1);
-        });
-      });
+      void closeTerminalSessions([terminalId]);
     } catch (err) {
-      addToast(`${t('新建终端失败')}: ${String(err)}`, 'error', 5000);
-    } finally {
-      creatingTerminalRef.current = null;
-      if (mountedRef.current) setCreatingTerminalSessionId(null);
+      if (isTerminalChannelLimitError(err)) {
+        addToast(t('接近服务器通道上限后将无法建立新的终端或传输'), 'warning', 6000);
+      } else {
+        addToast(`${t('新建终端失败')}: ${String(err)}`, 'error', 5000);
+      }
     }
-  }, [addToast, markWorkspaceRestoreNavigationOverride, t]);
+    creatingTerminalRef.current = null;
+    if (mountedRef.current) setCreatingTerminalSessionId(null);
+  }, [addToast, closeTerminalSessions, markWorkspaceRestoreNavigationOverride, t]);
 
   const handleRenameTerminalTab = useCallback(async (sessionId: string, terminalId: string) => {
     const session = sessionsRef.current.find((item) => item.id === sessionId);

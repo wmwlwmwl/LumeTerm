@@ -290,6 +290,7 @@ export default function AIConversationBackupSettings({
       <div className="flex items-center gap-2 shrink-0">
         <input
           type="number"
+          id="ai-backup-retention-count"
           min={1}
           max={MAX_CONVERSATION_AUTO_BACKUP_RETENTION_COUNT}
           step={1}

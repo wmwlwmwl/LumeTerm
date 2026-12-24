@@ -126,7 +126,6 @@ export default function AIComposer({
     setValue: _setValue,
     textareaRef,
     highlightLayerRef,
-    fileInputRef,
     mentionMenuListRef,
     terminalAssignmentRef,
     collaborationToggleRef,
@@ -172,7 +171,6 @@ export default function AIComposer({
     handleMentionItemSelect,
     handleToggleAssistantCollaboration,
     handleSelectImages,
-    handleImageInputChange,
     handleInsertRemotePathFromClipboard,
     handleRemoveImage,
     handlePaste,
@@ -252,10 +250,10 @@ export default function AIComposer({
         ]
   ), [commandActionButtonOrder, onContinueTool, onTerminateTool, t]);
 
-  const composerTextPadding = editModeLabel ? '8px 14px 10px' : '14px 14px 10px';
+  const composerTextPadding = editModeLabel ? '8px 12px 8px' : '12px 12px 8px';
 
   return (
-    <div className="shrink-0 p-0 border-t border-line bg-raised">
+    <div className="shrink-0 border-t border-line bg-raised px-3.5 pb-3 pt-2">
       <AIComposerTopBar
         showToolResumeBar={showToolResumeBar}
         onResumeTask={onResumeTask}
@@ -280,91 +278,84 @@ export default function AIComposer({
         onTerminateTool={onTerminateTool}
       />
 
-      <div data-ai-composer-root="true" className="w-full border-none rounded-none bg-raised shadow-none">
+      <div data-ai-composer-root="true" className="w-full">
         {collaborationStatusAssistant ? (
-          collaborationStatusReasoning.length > 0 ? (
-            <div className="flex flex-col items-start gap-2 pt-2 px-3">
-              <div className="flex justify-start">
+          <div className="mb-2 rounded-[var(--radius-sm)] border border-line bg-overlay px-3 py-2">
+            {collaborationStatusReasoning.length > 0 ? (
+              <div className="flex flex-col items-start gap-2">
+                <div className="flex justify-start">
+                  <AIChatRequestStatusRow assistant={collaborationStatusAssistant} reasoning={collaborationStatusReasoning} />
+                </div>
+                <div className="w-full min-w-0">
+                  <AIChatReasoningBlock
+                    text={collaborationStatusReasoning[0]?.text || ''}
+                    duration=""
+                    isStreaming={true}
+                    isLast={true}
+                  />
+                </div>
+              </div>
+            ) : (
+              <div className="flex min-h-10 items-center justify-end">
                 <AIChatRequestStatusRow assistant={collaborationStatusAssistant} reasoning={collaborationStatusReasoning} />
               </div>
-              <div className="w-full min-w-0">
-                <AIChatReasoningBlock
-                  text={collaborationStatusReasoning[0]?.text || ''}
-                  duration=""
-                  isStreaming={true}
-                  isLast={true}
-                />
-              </div>
-            </div>
-          ) : (
-            <div className="min-h-12 flex items-center justify-end px-3">
-              <AIChatRequestStatusRow assistant={collaborationStatusAssistant} reasoning={collaborationStatusReasoning} />
-            </div>
-          )
+            )}
+          </div>
         ) : null}
 
-        <input
-          name="ai-composer-file-input"
-          autoComplete="off"
-          ref={fileInputRef}
-          type="file"
-          accept="image/*"
-          multiple={true}
-          onChange={handleImageInputChange}
-          className="hidden"
-        />
-
-        <AIComposerInputZone
-          isDraggingOver={isDraggingOver}
-          handleDragEnter={handleDragEnter}
-          handleDragOver={handleDragOver}
-          handleDragLeave={handleDragLeave}
-          handleDrop={handleDrop}
-          activeInlineMenu={activeInlineMenu}
-          mentionMenu={mentionMenu}
-          currentCwd={currentCwd}
-          mentionMenuListRef={mentionMenuListRef}
-          setSlashCommandMenu={setSlashCommandMenu}
-          setMentionMenu={setMentionMenu}
-          loadMentionSuggestions={loadMentionSuggestions}
-          handleMentionItemSelect={handleMentionItemSelect}
-          value={value}
-          textareaRef={textareaRef}
-          isQueuedSubmissionBlocked={isQueuedSubmissionBlocked}
-          isCollaborationBlocked={isCollaborationBlocked}
-          canClickQueuedSubmissionOverlay={canClickQueuedSubmissionOverlay}
-          onCancelQueuedSubmission={onCancelQueuedSubmission}
-          onInterruptCollaboration={onInterruptCollaboration}
-          queuedSubmissionVisualLabel={queuedSubmissionVisualLabel}
-          queuedSubmissionCancelHint={queuedSubmissionCancelHint}
-          isComposerInteractionLocked={isComposerInteractionLocked}
-          composerInteractionLockedLabel={composerInteractionLockedLabel}
-          editModeLabel={editModeLabel}
-          onCancelEdit={onCancelEdit}
-          highlightLayerRef={highlightLayerRef}
-          composerTextPadding={composerTextPadding}
-          handleTextareaChange={handleTextareaChange}
-          handleKeyDown={handleKeyDown}
-          handleTextareaKeyUp={handleTextareaKeyUp}
-          updateCursorPosition={updateCursorPosition}
-          syncInlineMenusWithCursor={syncInlineMenusWithCursor}
-          closeInlineMenus={closeInlineMenus}
-          handlePaste={handlePaste}
-          syncHighlightScroll={syncHighlightScroll}
-          normalizedImages={normalizedImages}
-          handleRemoveImage={handleRemoveImage}
-          isComposerBlocked={isComposerBlocked}
-          handleSelectImages={handleSelectImages}
-          handleInsertRemotePathFromClipboard={handleInsertRemotePathFromClipboard}
-          skipNextAutomaticRequestTitle={skipNextAutomaticRequestTitle}
-          skipNextAutomaticRequest={skipNextAutomaticRequest}
-          onToggleSkipNextAutomaticRequest={onToggleSkipNextAutomaticRequest}
-          isSending={isSending}
-          canSend={canSend}
-          onCancel={onCancel}
-          handleSubmit={handleSubmit}
-          onStopAndResume={onStopAndResume}
-        />
+        <div className="rounded-[var(--radius-md)] border border-line bg-overlay">
+          <AIComposerInputZone
+            isDraggingOver={isDraggingOver}
+            handleDragEnter={handleDragEnter}
+            handleDragOver={handleDragOver}
+            handleDragLeave={handleDragLeave}
+            handleDrop={handleDrop}
+            activeInlineMenu={activeInlineMenu}
+            mentionMenu={mentionMenu}
+            currentCwd={currentCwd}
+            mentionMenuListRef={mentionMenuListRef}
+            setSlashCommandMenu={setSlashCommandMenu}
+            setMentionMenu={setMentionMenu}
+            loadMentionSuggestions={loadMentionSuggestions}
+            handleMentionItemSelect={handleMentionItemSelect}
+            value={value}
+            textareaRef={textareaRef}
+            isQueuedSubmissionBlocked={isQueuedSubmissionBlocked}
+            isCollaborationBlocked={isCollaborationBlocked}
+            canClickQueuedSubmissionOverlay={canClickQueuedSubmissionOverlay}
+            onCancelQueuedSubmission={onCancelQueuedSubmission}
+            onInterruptCollaboration={onInterruptCollaboration}
+            queuedSubmissionVisualLabel={queuedSubmissionVisualLabel}
+            queuedSubmissionCancelHint={queuedSubmissionCancelHint}
+            isComposerInteractionLocked={isComposerInteractionLocked}
+            composerInteractionLockedLabel={composerInteractionLockedLabel}
+            editModeLabel={editModeLabel}
+            onCancelEdit={onCancelEdit}
+            highlightLayerRef={highlightLayerRef}
+            composerTextPadding={composerTextPadding}
+            handleTextareaChange={handleTextareaChange}
+            handleKeyDown={handleKeyDown}
+            handleTextareaKeyUp={handleTextareaKeyUp}
+            updateCursorPosition={updateCursorPosition}
+            syncInlineMenusWithCursor={syncInlineMenusWithCursor}
+            closeInlineMenus={closeInlineMenus}
+            handlePaste={handlePaste}
+            syncHighlightScroll={syncHighlightScroll}
+            normalizedImages={normalizedImages}
+            handleRemoveImage={handleRemoveImage}
+            isComposerBlocked={isComposerBlocked}
+            handleSelectImages={handleSelectImages}
+            handleInsertRemotePathFromClipboard={handleInsertRemotePathFromClipboard}
+            skipNextAutomaticRequestTitle={skipNextAutomaticRequestTitle}
+            skipNextAutomaticRequest={skipNextAutomaticRequest}
+            onToggleSkipNextAutomaticRequest={onToggleSkipNextAutomaticRequest}
+            isSending={isSending}
+            canSend={canSend}
+            onCancel={onCancel}
+            handleSubmit={handleSubmit}
+            onStopAndResume={onStopAndResume}
+          />
+        </div>
 
         <AIComposerBottomBar
           currentProviderId={currentProviderId}

@@ -498,7 +498,7 @@ function buildTabsComponent(modeHint: unknown): ThemeComponentStyle {
       activeBg: 'color-mix(in srgb, var(--accent) 14%, #ffffff)',
       activeBorder: 'color-mix(in srgb, var(--accent) 42%, var(--border))',
       activeText: '#0f172a',
-      radius: '0',
+      radius: 'var(--radius-sm)',
     };
   }
   return {
@@ -509,7 +509,7 @@ function buildTabsComponent(modeHint: unknown): ThemeComponentStyle {
     activeBg: 'color-mix(in srgb, var(--accent) 18%, var(--surface-raised))',
     activeBorder: 'color-mix(in srgb, var(--accent) 48%, var(--border))',
     activeText: 'var(--text-primary)',
-    radius: '0',
+    radius: 'var(--radius-sm)',
   };
 }
 
@@ -1106,10 +1106,6 @@ export async function saveThemePackageSettings(nextSettings: ThemePackageSetting
 
 export function listThemePackages(): ThemePackage[] {
   return themePackagesCache.map((item) => ({ ...item }));
-}
-
-export function getThemeComponentTheme(name: string): ThemeComponentStyle {
-  return getResolvedThemeComponentTheme(getActiveThemePackage(), String(name || '').trim());
 }
 
 export function setThemeToolPreviewPackage(record: unknown): void {

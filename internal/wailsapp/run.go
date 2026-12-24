@@ -4,6 +4,8 @@ package wailsapp
 // main.go 仅保留 //go:embed（路径相对根目录）并把资源注入 Run。
 // v2 的 OnStartup/OnBeforeClose 分别由 App.ServiceStartup 与
 // 窗口 WindowClosing 钩子（e.Cancel 拦截）承接；Bind 改为 Services。
+// 回调与 App 同包，可直接访问未导出字段（quitting/configManager 等），
+// 无需为迁移新增导出方法，绑定结构体方法集零变化。
 
 import (
 	"embed"
@@ -13,7 +15,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"sync"
-	"time"
 
 	"lumeterm/internal/apppaths"
 	"lumeterm/internal/mcpbridge"
@@ -348,18 +349,9 @@ func Run(assets embed.FS, icon []byte) {
 		if app.quitting.Load() {
 			return // 用户确认退出，放行
 		}
-		app.closeAck.Store(false) // 重置，等待本次前端响应
 		wailsApp.Event.Emit("close-request")
-		// 超时兜底：仅当前端 5 秒内无响应（崩溃/JS 异常）时强制退出；
-		// 前端选 tray/cancel 会调 AckClose 置位 closeAck，跳过强制退出
-		go func() {
-			time.Sleep(5 * time.Second)
-			if !app.quitting.Load() && !app.closeAck.Load() {
-				// 前端无响应时也必须复用统一退出清理，先断开 SSH 再退出。
-				log.Println("[Quit] 5s fallback fired (frontend did not ack close-request)")
-				app.DoQuit()
-			}
-		}()
+		// 等待用户确认，前端未响应也不默认退出（与上游 main 行为对齐）。
+		// 用户确认退出走 DoQuit → quitting=true → 再次 WindowClosing 直接放行。
 		e.Cancel()
 	})
 

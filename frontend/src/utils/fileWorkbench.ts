@@ -1,4 +1,3 @@
-const WORKBENCH_STATE_KEY = '__luminFileWorkbenchState';
 const UPLOAD_QUEUE_STATE_KEY = '__luminFileUploadQueueState';
 const UPLOAD_PANEL_STATE_KEY = '__luminFileUploadPanelState';
 const FILE_MANAGER_WORKSPACE_STATE_KEY = '__luminFileManagerWorkspaceState';
@@ -17,10 +16,6 @@ function getRoot(): Window & typeof globalThis {
 
 function normalizeSessionGroupId(sessionGroupId: unknown): string {
   return String(sessionGroupId || 'default');
-}
-
-function workbenchEventName(sessionGroupId: unknown): string {
-  return `lumin-file-workbench:${normalizeSessionGroupId(sessionGroupId)}`;
 }
 
 function uploadQueueEventName(sessionGroupId: unknown): string {
@@ -47,10 +42,6 @@ function ensureStore(host: StoreHost, key: string): Record<string, unknown> {
     return next;
   }
   return current as Record<string, unknown>;
-}
-
-function ensureWorkbenchStore(): Record<string, unknown> {
-  return ensureStore(getRoot(), WORKBENCH_STATE_KEY);
 }
 
 function ensureUploadQueueStore(): Record<string, unknown> {
@@ -267,51 +258,6 @@ function normalizeFileManagerWorkspaceState(state: unknown): FileManagerWorkspac
     },
     tabs,
   };
-}
-
-/** 会话工作台 UI 状态 */
-export interface WorkbenchState {
-  activeTab: string;
-  uploadOpen: boolean;
-  editorSplitOpen: boolean;
-  editorOwnerId: string;
-  [key: string]: unknown;
-}
-
-export function getSessionWorkbenchState(sessionGroupId: unknown): WorkbenchState {
-  const store = ensureWorkbenchStore();
-  const key = normalizeSessionGroupId(sessionGroupId);
-  return {
-    activeTab: 'upload',
-    uploadOpen: false,
-    editorSplitOpen: false,
-    editorOwnerId: '',
-    ...(store[key] as Partial<WorkbenchState> | undefined),
-  };
-}
-
-export function setSessionWorkbenchState(
-  sessionGroupId: unknown,
-  patch: Partial<WorkbenchState> | ((current: WorkbenchState) => Partial<WorkbenchState>),
-): WorkbenchState {
-  const root = getRoot();
-  const store = ensureWorkbenchStore();
-  const key = normalizeSessionGroupId(sessionGroupId);
-  const current = getSessionWorkbenchState(key);
-  const nextPatch = typeof patch === 'function' ? patch(current) : patch;
-  const next: WorkbenchState = { ...current, ...(nextPatch || {}) };
-  store[key] = next;
-  root.dispatchEvent(new CustomEvent<WorkbenchState>(workbenchEventName(key), { detail: next }));
-  return next;
-}
-
-export function subscribeSessionWorkbenchState(sessionGroupId: unknown, callback: (state: WorkbenchState) => void): () => void {
-  const root = getRoot();
-  const key = normalizeSessionGroupId(sessionGroupId);
-  const handler = (event: Event) => callback((event as CustomEvent<WorkbenchState>).detail);
-  callback(getSessionWorkbenchState(key));
-  root.addEventListener(workbenchEventName(key), handler);
-  return () => root.removeEventListener(workbenchEventName(key), handler);
 }
 
 /** 传输分块（FileManager 上报的宽松结构） */

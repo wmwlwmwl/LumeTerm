@@ -29,6 +29,7 @@
 
 # ── WorkBuddy 本地数据 ──
 .workbuddy/
+.workbuddy-ai/
 
 # ── 编辑器 / IDE ──
 .trae/

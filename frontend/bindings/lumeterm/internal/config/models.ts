@@ -47,6 +47,12 @@ export class Connection {
     "proxyPassword"?: string;
 
     /**
+     * ProxyAllowInsecureTLS 允许 HTTPS 代理使用自签/不受信任证书：仅跳过代理本身的 TLS 校验，
+     * 隧道内的 SSH 握手与 AI 请求的目标证书仍正常校验。
+     */
+    "proxyAllowInsecureTls"?: boolean;
+
+    /**
      * Unix 毫秒时间戳，合并时判断新旧
      */
     "last_modified"?: number;

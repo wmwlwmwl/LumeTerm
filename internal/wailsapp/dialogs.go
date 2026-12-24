@@ -52,10 +52,10 @@ func openMultipleFilesDialog(title, defaultDirectory string, filters []applicati
 		return nil, err
 	}
 	return app.Dialog.OpenFileWithOptions(&application.OpenFileDialogOptions{
-		Title:                  title,
-		Directory:              defaultDirectory,
-		Filters:                filters,
-		CanChooseFiles:         true,
+		Title:                   title,
+		Directory:               defaultDirectory,
+		Filters:                 filters,
+		CanChooseFiles:          true,
 		AllowsMultipleSelection: true,
 	}).PromptForMultipleSelection()
 }
@@ -67,9 +67,9 @@ func openDirectoryDialog(title, defaultDirectory string) (string, error) {
 		return "", err
 	}
 	return app.Dialog.OpenFileWithOptions(&application.OpenFileDialogOptions{
-		Title:               title,
-		Directory:           defaultDirectory,
+		Title:                title,
+		Directory:            defaultDirectory,
 		CanChooseDirectories: true,
-		CanChooseFiles:      false,
+		CanChooseFiles:       false,
 	}).PromptForSingleSelection()
 }

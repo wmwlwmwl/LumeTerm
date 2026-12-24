@@ -18,7 +18,7 @@ import (
 	"lumeterm/internal/wailsevents"
 
 	"github.com/pkg/sftp"
-	
+
 	"golang.org/x/crypto/ssh"
 )
 

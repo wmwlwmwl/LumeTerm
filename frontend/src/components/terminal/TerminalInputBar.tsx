@@ -119,7 +119,7 @@ export function TerminalInputBar({
             </div>
             {altOpenHistoryEnabled && (
               <div className="flex items-center justify-between gap-3">
-                <span className="text-secondary">{t('搜索历史指令')}</span>
+                <span className="text-secondary">{t('搜索历史命令')}</span>
                 <kbd className="bg-overlay border border-line rounded-xs px-[5px] py-px text-[10px] font-mono">Alt</kbd>
               </div>
             )}
@@ -264,6 +264,8 @@ export function TerminalInputBar({
                 return;
               }
               e.preventDefault();
+              // 从历史搜索回填后，长按回车产生的重复按键不能执行命令。
+              if (e.repeat) return;
               closeCommandAutocomplete();
               executeCommand();
             }
@@ -271,7 +273,7 @@ export function TerminalInputBar({
           placeholder={(() => {
             if (cmdInputWidth >= 520) {
               return altOpenHistoryEnabled
-                ? `${t('输入命令')} (/ ${t('快捷命令')}) · Shift+Enter ${t('换行')} · Alt → ${t('历史指令')}`
+                ? `${t('输入命令')} (/ ${t('快捷命令')}) · Shift+Enter ${t('换行')} · Alt → ${t('历史命令')}`
                 : `${t('输入命令')} (/ ${t('快捷命令')}) · Shift+Enter ${t('换行')}`;
             }
             if (cmdInputWidth >= 360) {
@@ -290,7 +292,7 @@ export function TerminalInputBar({
       </Tiptop>
 
       {/* 历史按钮 */}
-      <Tiptop text={t('历史指令')}>
+      <Tiptop text={t('历史命令')}>
         <button
           ref={historyBtnRef}
           type="button"
@@ -299,7 +301,8 @@ export function TerminalInputBar({
             e.stopPropagation();
             toggleHistory();
           }}
-          aria-label={t('历史指令')}
+          aria-label={t('历史命令')}
+          aria-expanded={showHistory}
           className={`term-btn${showHistory ? ' active' : ''}`}
         >
           <Clock size={13} />

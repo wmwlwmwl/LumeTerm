@@ -187,13 +187,13 @@ export default function Terminal({
 
   // ── 历史指令弹窗 ──
   const {
-    setHistoryList, historyMode, setHistoryMode, searchQuery, setSearchQuery, historySelectedIndex,
+    historyStatus, canEditHistory, historyMode, setHistoryMode, searchQuery, setSearchQuery, historySelectedIndex,
     historyBtnRef, historySearchInputRef, historyScrollRef, historyPopupRef,
-    filteredHistory, displayHistory, handleHistorySearchKeyDown,
-    toggleHistory, openHistoryAndFocusSearch, toggleCommands, selectHistoryCmd, deleteHistoryItem,
+    displayHistory, handleHistorySearchKeyDown,
+    toggleHistory, openHistoryAndFocusSearch, closeHistory, toggleCommands, selectHistoryCmd, clearHistory, deleteHistoryItem,
   } = useTerminalHistory({
     showHistory, setShowHistory, setHistoryPopupPos, historyServerId, serverId, showCommands,
-    onQuickCommandsOpenChange, quickCmdsRef, setCmdInput, cmdInputRef,
+    onQuickCommandsOpenChange, quickCmdsRef, setCmdInput, cmdInputRef, wrapperRef, t,
   });
 
   // ── 终端缓冲区查找 ──
@@ -302,18 +302,17 @@ export default function Terminal({
         />
       )}
 
-      {/* ── 历史指令弹窗（fixed 定位，不受 overflow:hidden 裁剪） ── */}
+      {/* ── 历史指令弹窗 ── */}
       {showHistory && historyPopupPos && (
         <TerminalHistoryPopup
           historyPopupPos={historyPopupPos} historyPopupRef={historyPopupRef} historyScrollRef={historyScrollRef}
           historySearchInputRef={historySearchInputRef} altOpenHistoryEnabled={altOpenHistoryEnabled}
           setAltOpenHistoryEnabled={setAltOpenHistoryEnabled} historyMode={historyMode} setHistoryMode={setHistoryMode}
-          setHistoryList={setHistoryList} setShowHistory={setShowHistory} setHistoryPopupPos={setHistoryPopupPos}
-          filteredHistory={filteredHistory} displayHistory={displayHistory} searchQuery={searchQuery}
+          historyStatus={historyStatus} canEditHistory={canEditHistory}
+          closeHistory={closeHistory} displayHistory={displayHistory} searchQuery={searchQuery}
           setSearchQuery={setSearchQuery} historySelectedIndex={historySelectedIndex}
           handleHistorySearchKeyDown={handleHistorySearchKeyDown} selectHistoryCmd={selectHistoryCmd}
-          executeCommand={executeCommand} deleteHistoryItem={deleteHistoryItem}
-          serverId={serverId} historyServerId={historyServerId} t={t}
+          executeCommand={executeCommand} clearHistory={clearHistory} deleteHistoryItem={deleteHistoryItem} t={t}
         />
       )}
 

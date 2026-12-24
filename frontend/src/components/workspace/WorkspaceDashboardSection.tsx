@@ -34,6 +34,9 @@ export default function WorkspaceDashboardSection({
     handleDeleteServer = async () => {},
     handleGroupDelete = async () => {},
     handleMoveGroup = async () => {},
+    handleReorderServer = async () => {},
+    handleReorderGroup = async () => {},
+    handleMoveServerToGroup = async () => {},
     handleOpenImportExport = () => {},
     handleRefreshPing = () => {},
     handleRenameGroup = async () => false,
@@ -112,6 +115,9 @@ export default function WorkspaceDashboardSection({
         }}
         onDelete={handleDeleteServer as (id: string) => void}
         onMoveGroup={handleMoveGroup as (id: string, group: string) => void}
+        onReorderServer={handleReorderServer}
+        onReorderGroup={handleReorderGroup}
+        onMoveServerToGroup={handleMoveServerToGroup}
         addToast={addToast}
         onOpenCredentials={() => setShowCredentials(true)}
         onOpenImportExport={handleOpenImportExport}

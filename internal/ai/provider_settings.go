@@ -8,6 +8,7 @@ import (
 
 	aiprovider "lumeterm/internal/ai/provider"
 	"lumeterm/internal/aitypes"
+	"lumeterm/internal/atomicfile"
 )
 
 type AIProviderProfile = aitypes.AIProviderProfile
@@ -57,7 +58,7 @@ func (c *configBridge) SaveAIProviderRegistry(registry AIProviderRegistry) error
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return atomicWriteFile(c.aiProviderRegistryPath(), data, 0600)
+	return atomicfile.Write(c.aiProviderRegistryPath(), data, 0600)
 }
 
 func (c *configBridge) GetAIProviderState() AIProviderState {

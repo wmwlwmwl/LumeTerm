@@ -106,15 +106,18 @@ export default function TabContextMenuOverlay({
           >
             <Copy size={14} /> {t('复制端口')}
           </div>
-          <div
-            className="tab-context-menu-item"
-            onClick={() => {
-              setTabContextMenu(null);
-              void copySSHLink();
-            }}
-          >
-            <Link size={14} /> {t('复制 SSH 链接')}
-          </div>
+          {/* SSH 链接带密码段，仅密码认证会话有意义，与「复制密码」共用判定 */}
+          {showCopySessionPassword && (
+            <div
+              className="tab-context-menu-item"
+              onClick={() => {
+                setTabContextMenu(null);
+                void copySSHLink();
+              }}
+            >
+              <Link size={14} /> {t('复制 SSH 链接')}
+            </div>
+          )}
           <div className="h-px my-1 bg-line" />
         </>
       )}

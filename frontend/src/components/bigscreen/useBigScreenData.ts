@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import * as AppGo from '../../../wailsjs/go/wailsapp/App.js';
 import { useTranslation } from '../../i18n.ts';
-import { translateProbeError, type ProbeInfo } from '../probe/probeTypes.ts';
+import { isProbeChannelBusyError, translateProbeError, type ProbeInfo } from '../probe/probeTypes.ts';
 import {
   BIG_SCREEN_FETCH_TIMEOUT_MS,
   BIG_SCREEN_HISTORY,
@@ -119,6 +119,11 @@ export function useBigScreenData(targets: BigScreenTarget[], enabled: boolean) {
     } catch (err) {
       if (runId !== runIdRef.current) return;
       const rawMessage = err instanceof Error ? err.message : String(err || '');
+      if (isProbeChannelBusyError(rawMessage)) {
+        // 通道被上传/多终端占满属于暂时状态：保留上一轮数据，通道释放后自动恢复
+        mergePoint(target.serverId, { loading: false, error: '', errorCount: 0 });
+        return;
+      }
       const prevPoint = dataRef.current[target.serverId] || createEmptyPoint();
       mergePoint(target.serverId, {
         loading: false,

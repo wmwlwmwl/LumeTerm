@@ -1,5 +1,6 @@
 import { useState, useEffect, useId, useRef } from 'react';
-import { Eye, EyeOff, Clipboard } from 'lucide-react';
+import { Check, CircleAlert, Eye, EyeOff, Clipboard } from 'lucide-react';
+import { writeClipboardText } from '../../utils/terminalHelpers.ts';
 import { useTranslation } from '../../i18n.ts';
 import Tiptop from '../Tiptop.tsx';
 import { Button } from '../ui';
@@ -26,6 +27,15 @@ export function DialogContent({ current, active, onClose, onConfirm, onChoice }:
   const [submitting, setSubmitting] = useState(false);
   const [checked, setChecked] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+  const [copyFeedback, setCopyFeedback] = useState<{ success: boolean } | null>(null);
+  const copyFeedbackText = copyFeedback && t(copyFeedback.success ? '已复制' : '复制失败');
+  const CopyIcon = copyFeedback ? (copyFeedback.success ? Check : CircleAlert) : Clipboard;
+
+  useEffect(() => {
+    if (!copyFeedback) return undefined;
+    const timer = window.setTimeout(() => setCopyFeedback(null), 2000);
+    return () => window.clearTimeout(timer);
+  }, [copyFeedback]);
   // confirm: 默认落在「取消」，避免回车误关连接；左右切换后回车确认
   const [focusAction, setFocusAction] = useState<number | 'cancel' | 'confirm'>(() => {
     if (current.type === 'confirm') return 'cancel';
@@ -120,6 +130,30 @@ export function DialogContent({ current, active, onClose, onConfirm, onChoice }:
         return;
       }
 
+      // 全局确认框是独立 portal，自己拦住 Tab，避免焦点跑到遮罩后的界面
+      if (e.key === 'Tab') {
+        const dialog = dialogRef.current;
+        if (!dialog) return;
+        const focusables = Array.from(dialog.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        )).filter((el) => el.getClientRects().length > 0);
+        const activeEl = document.activeElement as HTMLElement | null;
+        if (focusables.length === 0) {
+          e.preventDefault();
+          return;
+        }
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (e.shiftKey && (activeEl === first || !dialog.contains(activeEl))) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && (activeEl === last || !dialog.contains(activeEl))) {
+          e.preventDefault();
+          first.focus();
+        }
+        return;
+      }
+
       if (current.type === 'confirm' && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey) {
         const key = e.key.toLowerCase();
         if (key === 'c' || key === 'y') {
@@ -190,14 +224,13 @@ export function DialogContent({ current, active, onClose, onConfirm, onChoice }:
     if (!messageText) {
       return;
     }
+    setCopyFeedback(null);
     try {
-      await navigator.clipboard.writeText(messageText);
-      return;
-    } catch {}
-    try {
-      const { ClipboardSetText } = await import('../../../wailsjs/runtime/runtime.js');
-      await ClipboardSetText(messageText);
-    } catch {}
+      await writeClipboardText(messageText);
+      setCopyFeedback({ success: true });
+    } catch {
+      setCopyFeedback({ success: false });
+    }
   };
 
   return (
@@ -217,16 +250,22 @@ export function DialogContent({ current, active, onClose, onConfirm, onChoice }:
           {current.title}
         </div>
         {showCopyButton ? (
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            className="shrink-0"
-            onClick={handleCopyMessage}
-          >
-            <Clipboard size={14} />
-            {t('复制')}
-          </Button>
+          <>
+            <span role="status" className="sr-only">{copyFeedbackText}</span>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="shrink-0"
+              onClick={handleCopyMessage}
+            >
+              <CopyIcon
+                size={14}
+                className={copyFeedback ? (copyFeedback.success ? 'text-success' : 'text-danger') : undefined}
+              />
+              {copyFeedbackText ?? t('复制')}
+            </Button>
+          </>
         ) : null}
       </div>
       {isLongTextAlert ? (

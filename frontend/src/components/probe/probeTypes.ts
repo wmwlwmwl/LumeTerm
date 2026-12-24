@@ -43,6 +43,7 @@ export interface ProbeInfo {
   netDownTotal?: number;
   networkInterfaces?: Array<{ name?: string; uploadSpeed?: number; downloadSpeed?: number }>;
   processes?: Array<{ pid?: number | string; cpu?: number; mem?: number; cmd?: string }>;
+  memProcesses?: Array<{ pid?: number | string; cpu?: number; mem?: number; cmd?: string }>;
 }
 
 export interface ProbeSnapshot {
@@ -50,15 +51,24 @@ export interface ProbeSnapshot {
   hist: ProbeHist;
 }
 
+export interface ProbeChannelUsage {
+  terminals?: number;
+  sharedSftp?: number;
+  uploadPool?: number;
+  total?: number;
+  maxSessions?: number;
+}
+
 export interface ProbePanelProps {
   sessionId: string;
   serverId?: string;
   isConnected?: boolean;
   host: string;
-  addToast: (message: string | Error, type?: string, duration?: number, actions?: unknown[]) => number;
   enabled: boolean;
   active: boolean;
   snapshot?: ProbeSnapshot;
+  channelUsage?: ProbeChannelUsage;
+  terminals?: Array<{ id?: string; label?: string }>;
   onSnapshot: (snapshot: ProbeSnapshot) => void;
   onEnable: () => void;
   onShowAllProcesses: () => void;
@@ -87,12 +97,11 @@ export const clampPct = (value: number) => Math.min(Math.max(Number(value) || 0,
 export const pctColor = (pct: number, warn = 60, danger = 85) => (pct >= danger ? 'var(--danger)' : (pct >= warn ? 'var(--warning)' : 'var(--success)'));
 export const createEmptyHist = (): ProbeHist => ({ cpu: Array(HISTORY_SIZE).fill(0), up: Array(HISTORY_SIZE).fill(0), down: Array(HISTORY_SIZE).fill(0) });
 
-export type ProbeSidebarTab = 'monitor' | 'extensions';
+export type ProbeSidebarTab = 'monitor' | 'git';
 
 export interface ProbeSidebarState {
   version: 1;
   activeTab: ProbeSidebarTab;
-  activeExtensionTab: string;
 }
 
 export const PROBE_SIDEBAR_STATE_PREFIX = 'lumin.probe.sidebar.';
@@ -101,6 +110,8 @@ export const PROBE_CARD_ORDER_CHANGED_EVENT = 'probeCardOrderChanged';
 export const DEFAULT_PROBE_CARD_ORDER = ['overview', 'cpu', 'memory', 'network', 'disk', 'process', 'portforward'];
 export const PROBE_HIDE_IP_KEY = 'probeHideIP';
 export const PROBE_HIDE_IP_CHANGED_EVENT = 'probeHideIPChanged';
+export const PROBE_MEMORY_MODE_KEY = 'probeMemoryMode';
+export const PROBE_MEMORY_MODE_CHANGED_EVENT = 'probeMemoryModeChanged';
 
 export const normalizeProbeCardOrder = (value: unknown): string[] => {
   const source = Array.isArray(value) ? value : [];
@@ -143,12 +154,10 @@ export const reorderProbeCard = (order: string[], activeId: string, targetId: st
 
 export const normalizeProbeSidebarState = (value: unknown): ProbeSidebarState => {
   const source = value && typeof value === 'object' ? value as Record<string, unknown> : {};
+  const activeTab = source.activeTab === 'git' ? source.activeTab : 'monitor';
   return {
     version: 1,
-    activeTab: source.activeTab === 'extensions' ? 'extensions' : 'monitor',
-    activeExtensionTab: typeof source.activeExtensionTab === 'string' && source.activeExtensionTab.trim()
-      ? source.activeExtensionTab.trim()
-      : 'git',
+    activeTab,
   };
 };
 
@@ -210,6 +219,9 @@ export const maskAddress = (addr: string) => {
   if (/^\d{1,3}(\.\d{1,3}){3}$/.test(addr)) return '***.***.***.***';
   return '*'.repeat(Math.min(addr.length, 16));
 };
+
+/** 通道被多终端/上传占满：等待通道释放后会自动恢复，不应累计为采集错误。 */
+export const isProbeChannelBusyError = (error: string) => error.includes('PROBE_CHANNEL_BUSY');
 
 export function translateProbeError(error: string): string {
   if (!error || !error.startsWith('PROBE_')) return error;

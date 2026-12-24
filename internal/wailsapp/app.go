@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -36,8 +38,6 @@ import (
 	"lumeterm/internal/wailsevents"
 	"lumeterm/internal/wsbuffer"
 	"lumeterm/internal/wslocal"
-	runtimeenv "lumeterm/module/runtimeenv"
-	runtimeinstaller "lumeterm/module/runtimeinstaller"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
@@ -110,7 +110,6 @@ type App struct {
 	mainLivenessLockPath    string
 	mainLivenessLockRelease func()
 	quitting                atomic.Bool
-	closeAck                atomic.Bool
 	shutdownOnce            sync.Once
 	quitOnce                sync.Once
 	onBeforeQuit            func()
@@ -150,6 +149,15 @@ const githubContributorsRefererURL = githubRepoURL + "/graphs/contributors"
 const githubContributorsRequestTimeout = 10 * time.Second
 
 const githubContributorsMaxRetries = 5
+
+const oldExecutableSuffix = ".old"
+
+func cleanupOldExecutable(exePath string) {
+	backupPath := exePath + oldExecutableSuffix
+	if info, err := os.Lstat(backupPath); err == nil && info.Mode().IsRegular() {
+		_ = os.Remove(backupPath)
+	}
+}
 
 // NewApp creates a new App application struct
 func NewApp() *App {
@@ -197,6 +205,7 @@ func (a *App) ServiceShutdown() error {
 	a.shutdown()
 	return nil
 }
+
 // startup 初始化各管理器与后台服务（由 ServiceStartup 调用）。
 func (a *App) startup(ctx context.Context) {
 	a.sshManager.SetCtx(ctx) // Give SSH manager access to Wails events
@@ -216,18 +225,8 @@ func (a *App) startup(ctx context.Context) {
 		a.wsServer = wsServer
 	}
 
-	// Clean up old executable from a previous auto-update
-	exePath, err := os.Executable()
-	if err == nil {
-		dir := filepath.Dir(exePath)
-		files, err := os.ReadDir(dir)
-		if err == nil {
-			for _, file := range files {
-				if !file.IsDir() && strings.HasSuffix(file.Name(), ".old") {
-					os.Remove(filepath.Join(dir, file.Name()))
-				}
-			}
-		}
+	if exePath, err := os.Executable(); err == nil {
+		cleanupOldExecutable(exePath)
 	}
 
 	a.configManager.CleanupOrphanedHistory()
@@ -235,11 +234,6 @@ func (a *App) startup(ctx context.Context) {
 	mcpbridge.InitOutputCompression(a.configManager.GetConfigDir())
 	// MCP 客户端会连远端（内置 context7），同步握手会拖慢首屏；后台启动即可。
 	go mcpbridge.StartServer(a.configManager.GetConfigDir(), newMCPHost(a))
-}
-
-// AckClose 前端响应了关闭弹窗（tray/cancel），取消 5s 兜底强制退出
-func (a *App) AckClose() {
-	a.closeAck.Store(true)
 }
 
 // shutdown 清理应用持有的资源，可由主动退出和 Wails OnShutdown 重复调用。
@@ -332,6 +326,73 @@ func (a *App) GetArch() string {
 	return goruntime.GOARCH
 }
 
+// GetLinuxUpdatePackageSuffix 返回和发行资产命名一致的后缀；无法确认包格式时返回空串。
+func (a *App) GetLinuxUpdatePackageSuffix() string {
+	if goruntime.GOOS != "linux" {
+		return ""
+	}
+	data, err := os.ReadFile("/etc/os-release")
+	if errors.Is(err, os.ErrNotExist) {
+		data, err = os.ReadFile("/usr/lib/os-release")
+	}
+	if err != nil {
+		return ""
+	}
+	return linuxUpdatePackageSuffix(string(data), goruntime.GOARCH, exec.LookPath)
+}
+
+func linuxUpdatePackageSuffix(osRelease, arch string, lookPath func(string) (string, error)) string {
+	var id, idLike string
+	for line := range strings.SplitSeq(osRelease, "\n") {
+		key, value, _ := strings.Cut(strings.TrimSpace(line), "=")
+		switch key {
+		case "ID":
+			id = strings.Trim(value, `"'`)
+		case "ID_LIKE":
+			idLike = strings.Trim(value, `"'`)
+		}
+	}
+
+	family := func(id string) string {
+		switch id {
+		case "debian", "ubuntu":
+			return "deb"
+		case "fedora", "rhel", "centos", "suse", "opensuse", "opensuse-leap", "opensuse-tumbleweed":
+			return "rpm"
+		}
+		return ""
+	}
+	format := family(id)
+	if format == "" {
+		for _, id := range strings.Fields(idLike) {
+			if like := family(id); like != "" {
+				if format != "" && format != like {
+					return ""
+				}
+				format = like
+			}
+		}
+	}
+	var tool string
+	switch format {
+	case "deb":
+		tool = "dpkg"
+	case "rpm":
+		tool = "rpm"
+	default:
+		return ""
+	}
+	if _, err := lookPath(tool); err != nil {
+		return ""
+	}
+	if _, err := lookPath("pkexec"); err != nil {
+		if _, err := lookPath("sudo"); err != nil {
+			return ""
+		}
+	}
+	return "-linux-" + arch + "." + format
+}
+
 // ClipboardGetText 读取系统剪贴板文本。前端在 WKWebView（macOS）下通过它绕开
 // navigator.clipboard.readText 触发的 WebKit "Paste" 提示气泡（issue #263）。
 func (a *App) ClipboardGetText() (string, error) {
@@ -382,9 +443,30 @@ func (a *App) GetConnectionPassword(id string) (string, error) {
 	return resolvedConn.Password, nil
 }
 
-// SaveConnection saves a new or existing connection
-func (a *App) SaveConnection(conn config.Connection, noSync bool) config.Connection {
-	return a.configManager.SaveConnection(conn, noSync)
+// SaveConnection saves a new or existing connection.
+// Wails bindings are a trust boundary: callers can bypass the React form, so
+// reject malformed endpoints before they are persisted and later retried.
+func (a *App) SaveConnection(conn config.Connection, noSync bool) (config.Connection, error) {
+	if a == nil || a.configManager == nil {
+		return config.Connection{}, fmt.Errorf("config manager unavailable")
+	}
+	if err := validateConnectionForSave(conn); err != nil {
+		return config.Connection{}, err
+	}
+	return a.configManager.SaveConnectionWithError(conn, noSync)
+}
+
+func validateConnectionForSave(conn config.Connection) error {
+	if strings.TrimSpace(conn.Host) == "" {
+		return fmt.Errorf("host is required")
+	}
+	if conn.Port < 1 || conn.Port > 65535 {
+		return fmt.Errorf("port must be between 1 and 65535")
+	}
+	if strings.TrimSpace(conn.CredentialID) == "" && strings.TrimSpace(conn.Username) == "" {
+		return fmt.Errorf("username is required when no credential is selected")
+	}
+	return nil
 }
 
 // DeleteConnection removes a connection by ID
@@ -626,6 +708,22 @@ func (a *App) RenameConnectionGroup(oldName, newName string) error {
 	return a.configManager.RenameConnectionGroup(oldName, newName)
 }
 
+// ReorderConnections 按给定 ID 顺序重排服务器列表（顺序即 connections.json 数组顺序）
+func (a *App) ReorderConnections(orderedIDs []string) error {
+	return a.configManager.ReorderConnections(orderedIDs)
+}
+
+// MigrateLegacyGroupOrder 旧分组顺序一次性迁移：先拉取判断云端是否更新，
+// 返回 "skipped"/"applied"/"pending" 表示放弃、已推送、待下次重试
+func (a *App) MigrateLegacyGroupOrder(orderedIDs []string) (string, error) {
+	return a.configManager.MigrateLegacyGroupOrder(orderedIDs)
+}
+
+// MoveConnectionToGroup 把服务器移动到目标分组并按给定 ID 顺序重排列表
+func (a *App) MoveConnectionToGroup(id string, group string, orderedIDs []string) error {
+	return a.configManager.MoveConnectionToGroup(id, group, orderedIDs)
+}
+
 // SetConnectionOS 仅更新服务器操作系统
 func (a *App) SetConnectionOS(id string, os string) error {
 	return a.configManager.SetConnectionOS(id, os)
@@ -633,6 +731,12 @@ func (a *App) SetConnectionOS(id string, os string) error {
 
 // ConnectSSH establishes an SSH connection
 func (a *App) ConnectSSH(sessionId string, connId string) error {
+	if strings.TrimSpace(sessionId) == "" || strings.TrimSpace(connId) == "" {
+		return fmt.Errorf("sessionId and connId are required")
+	}
+	if a == nil || a.configManager == nil || a.sshManager == nil {
+		return fmt.Errorf("SSH service unavailable")
+	}
 	conn, ok := a.configManager.GetConnectionByID(connId)
 	if !ok {
 		return fmt.Errorf("connection not found")
@@ -750,8 +854,19 @@ func (a *App) DisconnectSSHConnection(sessionId string, terminalIds []string) {
 	a.sshManager.DisconnectConnection(sessionId, terminalIds)
 }
 
+// DisconnectSSH 断开终端但保留可重连的状态。前端的重连流程（手动重连、断线自动重连、
+// 工作区恢复）会先拆掉旧连接，再用同一个 sessionId 重新拨号，用户明确选择的容器引擎
+// 偏好必须跨重连保留，因此这里不能回收引擎状态。永久关闭终端请使用 DisconnectAndForgetSSH。
 func (a *App) DisconnectSSH(sessionId string) {
 	a.sshManager.Disconnect(sessionId)
+}
+
+// DisconnectAndForgetSSH 永久关闭终端：除断开外，同时回收该 sessionId 的容器引擎
+// 偏好与探测缓存，并使在途探测的令牌失效。仅用于 id 不会再被复用的路径（关闭标签页/
+// 面板、清理未提交的终端）；关闭整条连接走 DisconnectSSHConnection，已经自行结束的终端
+// 走 DockerOperation 的 engine.forget（只回收引擎状态）。
+func (a *App) DisconnectAndForgetSSH(sessionId string) {
+	a.sshManager.DisconnectAndForget(sessionId)
 }
 
 // OpenRemoteFileInSystemEditor downloads a remote file to a local temp path and opens it
@@ -888,12 +1003,45 @@ func (a *App) ListSerialPorts() ([]string, error) {
 
 // ConnectLocal spawns a local command process and pipes it to the WebSocket path.
 func (a *App) ConnectLocal(sessionId string, name string, shellPath string, cwd string) error {
+	if strings.TrimSpace(sessionId) == "" || strings.TrimSpace(shellPath) == "" {
+		return fmt.Errorf("sessionId and shellPath are required")
+	}
+	if a == nil || a.sshManager == nil {
+		return fmt.Errorf("SSH service unavailable")
+	}
 	return a.sshManager.ConnectLocal(sessionId, name, shellPath, cwd)
 }
 
 // ConnectSerial connects to a local serial port and pipes it to the WebSocket path.
 func (a *App) ConnectSerial(sessionId string, name string, portName string, baudRate int, dataBits int, stopBits float64, parity string) error {
+	if err := validateSerialConfig(sessionId, portName, baudRate, dataBits, stopBits, parity); err != nil {
+		return err
+	}
+	if a == nil || a.sshManager == nil {
+		return fmt.Errorf("SSH service unavailable")
+	}
 	return a.sshManager.ConnectSerial(sessionId, name, portName, baudRate, dataBits, stopBits, parity)
+}
+
+func validateSerialConfig(sessionID, portName string, baudRate, dataBits int, stopBits float64, parity string) error {
+	if strings.TrimSpace(sessionID) == "" || strings.TrimSpace(portName) == "" {
+		return fmt.Errorf("sessionId and portName are required")
+	}
+	if baudRate <= 0 {
+		return fmt.Errorf("baudRate must be positive")
+	}
+	if dataBits < 5 || dataBits > 8 {
+		return fmt.Errorf("dataBits must be between 5 and 8")
+	}
+	if stopBits != 1 && stopBits != 1.5 && stopBits != 2 {
+		return fmt.Errorf("stopBits must be 1, 1.5, or 2")
+	}
+	switch strings.ToLower(strings.TrimSpace(parity)) {
+	case "none", "odd", "even", "mark", "space":
+		return nil
+	default:
+		return fmt.Errorf("unsupported parity %q", parity)
+	}
 }
 
 // SystemInfo retrieves basic system probe info
@@ -1204,6 +1352,26 @@ func (a *App) UploadFile(sessionId string, remotePath string) error {
 
 func (a *App) SelectUploadFiles() ([]string, error) {
 	return openMultipleFilesDialog("Select Files to Upload", "", nil)
+}
+
+// SelectAIComposerImages 通过系统对话框选择本地图片并返回 data URL。
+// 不走 WebView2 内置文件选择器：其关闭时的焦点恢复会让 Wails 直接退出进程。
+func (a *App) SelectAIComposerImages() ([]string, error) {
+	paths, err := openMultipleFilesDialog("Select Images", "", []application.FileFilter{
+		{DisplayName: "Images", Pattern: "*.png;*.jpg;*.jpeg;*.gif;*.webp;*.bmp"},
+	})
+	if err != nil {
+		return nil, err
+	}
+	images := make([]string, 0, len(paths))
+	for _, path := range paths {
+		content, readErr := os.ReadFile(path)
+		if readErr != nil {
+			continue
+		}
+		images = append(images, "data:"+http.DetectContentType(content)+";base64,"+base64.StdEncoding.EncodeToString(content))
+	}
+	return images, nil
 }
 
 func (a *App) SelectUploadDirectory() (string, error) {
@@ -1934,36 +2102,6 @@ func (a *App) ResetTasksDir() error {
 	return a.configManager.SetTasksDir("")
 }
 
-func (a *App) GetRuntimeEnvironmentSettings() runtimeenv.Settings {
-	if a == nil || a.configManager == nil {
-		return runtimeenv.DefaultSettings()
-	}
-	return a.configManager.GetRuntimeEnvironmentSettings()
-}
-
-func (a *App) SaveRuntimeEnvironmentSettings(jsonStr string) error {
-	if a == nil || a.configManager == nil {
-		return nil
-	}
-	settings := runtimeenv.DefaultSettings()
-	if strings.TrimSpace(jsonStr) != "" {
-		if err := json.Unmarshal([]byte(jsonStr), &settings); err != nil {
-			return err
-		}
-	}
-	return a.configManager.SaveRuntimeEnvironmentSettings(settings)
-}
-
-func (a *App) GetRuntimeEnvironmentStatus() runtimeenv.Status {
-	settings := a.GetRuntimeEnvironmentSettings()
-	return runtimeenv.DetectStatus(getProgramDirectory(), settings)
-}
-
-func (a *App) InstallRuntimeEnvironment(language string) (runtimeenv.Status, error) {
-	settings := a.GetRuntimeEnvironmentSettings()
-	return runtimeinstaller.InstallRuntimeEnvironment(getProgramDirectory(), settings, language)
-}
-
 func (a *App) GetLiveWorkspaceState() string {
 	if a == nil {
 		return ""
@@ -2079,6 +2217,13 @@ func (a *App) UpdateApp(downloadUrl string, filename string, proxyFirst bool) er
 	filename = filepath.Base(strings.TrimSpace(filename))
 	if !platformupdate.IsAllowedFilename(filename) {
 		return fmt.Errorf("更新文件名无效或不受支持: %s", filename)
+	}
+	if goruntime.GOOS == "linux" {
+		suffix := a.GetLinuxUpdatePackageSuffix()
+		assetURL, err := url.Parse(downloadUrl)
+		if suffix == "" || !strings.HasSuffix(strings.ToLower(filename), suffix) || err != nil || filepath.Base(assetURL.Path) != filename {
+			return fmt.Errorf("未找到可安装的更新包，已取消自动替换")
+		}
 	}
 	// 2. 下载新文件（带超时，防止慢网络永久阻塞）
 	// ponytail: 对每个 URL 尝试完整的 下载→写入磁盘 流程，失败再试下一个。
@@ -2279,9 +2424,8 @@ func (a *App) UpdateApp(downloadUrl string, filename string, proxyFirst bool) er
 		return nil
 	}
 
-	oldPath := exePath + ".old"
-	// 清理上次更新残留的 .old 文件
-	os.Remove(oldPath)
+	oldPath := exePath + oldExecutableSuffix
+	cleanupOldExecutable(exePath)
 	if err := os.Rename(exePath, oldPath); err != nil {
 		os.Remove(targetPath)
 		return fmt.Errorf("failed to rename current executable: %w", err)

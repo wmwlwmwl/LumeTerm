@@ -39,6 +39,9 @@ export interface SessionWorkspaceDashboardProps {
   handleDeleteServer: (id: string) => Promise<void>;
   handleGroupDelete: (groupName: string, ids: string[]) => Promise<void>;
   handleMoveGroup: (serverId: string, group: string) => Promise<void>;
+  handleReorderServer: (serverId: string, targetServerId: string, position: 'before' | 'after') => Promise<void>;
+  handleReorderGroup: (groupName: string, targetGroupName: string, position: 'before' | 'after') => Promise<void>;
+  handleMoveServerToGroup: (serverId: string, groupName: string) => Promise<void>;
   handleOpenImportExport: () => void;
   handleRefreshPing: () => void;
   handleRenameGroup: (groupName: string) => Promise<string | boolean>;
@@ -91,6 +94,8 @@ export interface SessionWorkspaceSessionProps {
     sourceTerminalId?: string;
     cloneFileManagerWorkspace?: boolean;
     cloneCwd?: boolean;
+    initialCommand?: string;
+    label?: string;
   }) => Promise<void>;
   persistWorkspaceSnapshotRef: React.RefObject<((overrides?: Record<string, unknown>) => void) | null>;
   rememberSessionActiveTerminal: (sessionId: string, terminalId: string, label: string) => void;
@@ -147,7 +152,9 @@ export interface SessionWorkspaceTerminalTabsProps {
 }
 
 export interface SessionWorkspaceAIProps {
-  gitReview: unknown;
+  gitReviews: Record<string, unknown>;
+  gitReviewKeepOnSessionSwitch: boolean;
+  setGitReviewKeepOnSessionSwitch: (next: boolean) => void;
   activeChangeReview: unknown;
   activeChangeReviewQueue: unknown[];
   activeConversationDiffPanel: unknown;

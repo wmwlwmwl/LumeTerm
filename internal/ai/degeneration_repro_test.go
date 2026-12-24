@@ -374,7 +374,6 @@ func loadReproConversationHistory(t *testing.T, configDir string, conversationID
 }
 
 var (
-	reproUserMessagePattern = regexp.MustCompile(`(?s)<user_message>.*?</user_message>`)
 	reproEnvironmentDetails = regexp.MustCompile(`(?s)<environment_details>.*?</environment_details>`)
 	reproUTCTimePattern     = regexp.MustCompile(`UTC时间:[^\n]*`)
 	reproSessionIDPattern   = regexp.MustCompile(`session_[0-9]+`)

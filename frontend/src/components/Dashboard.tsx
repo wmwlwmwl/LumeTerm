@@ -52,6 +52,9 @@ export interface DashboardProps {
   onClone: (server: config.Connection, payload: unknown) => void;
   onDelete: (id: string) => void;
   onMoveGroup: (id: string, group: string) => void;
+  onReorderServer?: (serverId: string, targetServerId: string, position: 'before' | 'after') => void;
+  onReorderGroup?: (groupName: string, targetGroupName: string, position: 'before' | 'after') => void;
+  onMoveServerToGroup?: (serverId: string, groupName: string) => void;
   addToast: (message: string | Error, type?: string, duration?: number, actions?: unknown[]) => number;
   onOpenImportExport: () => void;
   selectionMode?: boolean;
@@ -107,6 +110,9 @@ export default function Dashboard({
   onClone,
   onDelete,
   onMoveGroup,
+  onReorderServer,
+  onReorderGroup,
+  onMoveServerToGroup,
   addToast,
   onOpenImportExport,
   selectionMode = false,
@@ -304,6 +310,7 @@ export default function Dashboard({
             <div className={`hosts-scroll-area ${selectionMode ? 'batch-mode-active' : ''}`}>
               <ServerList
                 servers={filteredServers}
+                credentials={credentials}
                 pingEnabled={pingEnabled}
                 pings={pings}
                 sessions={sessions}
@@ -316,6 +323,9 @@ export default function Dashboard({
                 onClone={onClone}
                 onDelete={onDelete}
                 onMoveGroup={onMoveGroup}
+                onReorderServer={onReorderServer}
+                onReorderGroup={onReorderGroup}
+                onMoveServerToGroup={onMoveServerToGroup}
                 addToast={addToast}
                 selectionMode={selectionMode}
                 selectedIds={selectedIds}

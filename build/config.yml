@@ -11,7 +11,7 @@ info:
   description: "Lightweight Terminal Client"
   copyright: "Copyright 2026 LumeTerm"
   comments: "Lightweight Terminal Client"
-  version: "1.3.7"
+  version: "1.4.1"
 
 # Dev mode configuration
 dev_mode:

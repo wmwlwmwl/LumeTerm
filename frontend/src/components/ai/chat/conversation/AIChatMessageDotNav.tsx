@@ -144,7 +144,7 @@ export default function AIChatMessageDotNav({
           onMouseLeave={scheduleClose}
           style={{ top: listTop, zIndex: Z.POPUP }}
           className={cn(
-            'absolute max-h-full w-max min-w-[180px] max-w-[320px] overflow-y-auto rounded-lg bg-[rgba(30,35,42,0.96)] py-1 shadow-lg',
+            'absolute max-h-full w-max min-w-[180px] max-w-[320px] overflow-y-auto rounded-[var(--radius-md)] bg-[rgba(30,35,42,0.96)] py-1 shadow-lg',
             isLeftSide ? 'right-full mr-2.5' : 'left-full ml-2.5',
           )}>
           {userMessageEntries.map(({ entry, index }) => {

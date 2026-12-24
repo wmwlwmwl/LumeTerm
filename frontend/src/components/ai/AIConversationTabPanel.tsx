@@ -27,7 +27,7 @@ import type { ConversationSummary } from './aiConversationSummary.ts'
 // ============================================================
 // ============================================================
 
-export function AIConversationTabPanel({ width, side, terminalId = 'global', sessionId = '', sessionTerminals = [], workspaceTabId = '', isHomeView = false, isWorkspaceTabActive = true, showComposer = true, initialConversationId = '', tabBar = null, onGoHomeRequested, onOpenConversationRequested, onWorkspaceTabDisplaySettingsChange, onWorkspaceTabStateChange, addToast }: AIPanelProps) {
+export function AIConversationTabPanel({ width, side, terminalId = 'global', sessionId = '', sessionTerminals = [], workspaceTabId = '', isHomeView = false, isWorkspaceTabActive = true, isActiveTab = true, showComposer = true, initialConversationId = '', tabBar = null, onGoHomeRequested, onOpenConversationRequested, onWorkspaceTabDisplaySettingsChange, onWorkspaceTabStateChange, addToast }: AIPanelProps) {
   const { t } = useTranslation()
   const [conversationList, setConversationList] = useState<ConversationSummary[]>([])
   useEffect(() => subscribeAIWorkspaceTabGroups(() => setConversationList((current) => [...current])), [])
@@ -44,7 +44,7 @@ export function AIConversationTabPanel({ width, side, terminalId = 'global', ses
     isAwaitingCommandAction, isAwaitingTerminalAssignment, isQueueBlocked,
     setPanelState, truncateConversationAfterMessage, rebuildAIConversationTokenLedger,
     saveConversationSnapshot,
-  } = useAIPanelCoreState({ terminalId, sessionId, workspaceTabId, initialConversationId, isWorkspaceTabActive, onWorkspaceTabStateChange, setConversationList })
+  } = useAIPanelCoreState({ terminalId, sessionId, workspaceTabId, initialConversationId, isActiveTab, onWorkspaceTabStateChange, setConversationList })
 
   const {
     globalSearchOpen, globalSearchQuery, setGlobalSearchQuery, globalSearchLoading,
@@ -286,9 +286,9 @@ export function AIConversationTabPanel({ width, side, terminalId = 'global', ses
       />
       {isWorkspaceTabActive ? tabBar : null}
       {activeConversation && !isConversationLoading ? (
-        <div className="h-[26px] shrink-0 grid grid-cols-[minmax(0,1fr)_auto_auto_minmax(0,1fr)] items-center gap-2 px-2 border-b border-line bg-raised leading-none">
+        <div className="ai-chat-status-strip h-[26px] shrink-0 grid grid-cols-[minmax(0,1fr)_minmax(0,auto)_auto_minmax(min-content,1fr)] items-center gap-2 px-2 border-b border-line bg-raised leading-none">
           <div />
-          <div className="justify-self-center flex items-center gap-2">
+          <div className="ai-chat-cache-dots justify-self-center flex min-w-0 items-center justify-end gap-2 overflow-hidden py-2 -my-2">
             {(() => {
               const recentAssistantMessages = Array.isArray(panelState.messages)
                 ? panelState.messages.filter((message) => message.kind === 'assistant').slice(-8)
@@ -343,7 +343,7 @@ export function AIConversationTabPanel({ width, side, terminalId = 'global', ses
               </span>
             </Tiptop>
           ) : <div />}
-          <div className="justify-self-end flex items-center gap-1">
+          <div className="justify-self-end flex shrink-0 items-center gap-1">
             <Tiptop text={t('当前对话搜索')} placement="bottom">
               <button
                 type="button"

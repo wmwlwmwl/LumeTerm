@@ -20,24 +20,25 @@ type GetWorkPathResult struct {
 }
 
 type workPathStateSnapshot struct {
-	ActiveSessionID       string                     `json:"activeSessionId"`
-	ActiveTerminalID      string                     `json:"activeTerminalId"`
-	Sessions              []workPathStateSession     `json:"sessions"`
-	FileManagerWorkspaces map[string]workPathEntry   `json:"fileManagerWorkspaces"`
+	ActiveSessionID       string                   `json:"activeSessionId"`
+	ActiveTerminalID      string                   `json:"activeTerminalId"`
+	Sessions              []workPathStateSession   `json:"sessions"`
+	FileManagerWorkspaces map[string]workPathEntry `json:"fileManagerWorkspaces"`
 }
 
 type workPathStateSession struct {
-	ID        string                   `json:"id"`
-	Terminals []workPathStateTerminal  `json:"terminals"`
+	ID        string                  `json:"id"`
+	Terminals []workPathStateTerminal `json:"terminals"`
 }
 
 type workPathStateTerminal struct {
-	ID string `json:"id"`
+	ID    string `json:"id"`
+	Label string `json:"label,omitempty"`
 }
 
 type workPathEntry struct {
-	ActiveTabID string                `json:"activeTabId"`
-	Tabs        []workPathTab         `json:"tabs"`
+	ActiveTabID string        `json:"activeTabId"`
+	Tabs        []workPathTab `json:"tabs"`
 }
 
 type workPathTab struct {
@@ -52,13 +53,13 @@ type workPathCandidate struct {
 
 func getWorkPathToolDefinition() ToolDefinition {
 	return ToolDefinition{
-		Name: "get_work_path",
+		Name:        "get_work_path",
 		Description: "Get the authoritative current work path from the active file manager tab. Use this instead of inferring cwd from the terminal prompt or running pwd, unless the user explicitly asks for the terminal's cwd. If session_id is provided, the tool tries that terminal workspace first and then falls back to the globally active workspace. Returns the resolved session_id that owns the work path.",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"session_id": map[string]any{
-					"type": "string",
+					"type":        "string",
 					"description": "Optional terminal session identifier. If provided, try that file manager workspace before falling back to the active workspace.",
 				},
 			},

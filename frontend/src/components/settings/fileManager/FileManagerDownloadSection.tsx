@@ -2,7 +2,12 @@ import { t as $t } from '../../../i18n.ts';
 import { Button } from '../../ui';
 import { RadioOption, ToggleSwitch, SettingRow, SettingsDivider, SettingsPanel, SettingsSectionTitle } from '../SharedComponents';
 import { settings } from '../settingDefinitions';
-import { DEFAULT_FILE_MANAGER_DOWNLOAD_DIR } from '../../../utils/fileManagerTransfer';
+import {
+  DEFAULT_FILE_MANAGER_DOWNLOAD_DIR,
+  DOWNLOAD_RENAME_SUFFIX_RANDOM,
+  DOWNLOAD_RENAME_SUFFIX_SEQUENCE,
+  DOWNLOAD_RENAME_SUFFIX_TIMESTAMP,
+} from '../../../utils/fileManagerTransfer';
 import type { FileManagerTabProps } from './fileManagerTabTypes';
 
 export default function FileManagerDownloadSection({
@@ -102,24 +107,24 @@ export default function FileManagerDownloadSection({
               <div className="grid grid-cols-[repeat(auto-fit,minmax(220px,1fr))] gap-2">
                 <RadioOption
                   definition={fmSettings.fields.timestampSuffix}
-                  selected={fileManagerDownloadRenameSuffixMode === 'timestamp'}
+                  selected={fileManagerDownloadRenameSuffixMode === DOWNLOAD_RENAME_SUFFIX_TIMESTAMP}
                   label={$t('高精度时间戳')}
                   description={$t('格式：name_yyyymmdd_hhmmss_nnnnnnnnn.ext')}
-                  onClick={() => onFileManagerDownloadRenameSuffixModeChange('timestamp')}
+                  onClick={() => onFileManagerDownloadRenameSuffixModeChange(DOWNLOAD_RENAME_SUFFIX_TIMESTAMP)}
                 />
                 <RadioOption
                   definition={fmSettings.fields.randomSuffix}
-                  selected={fileManagerDownloadRenameSuffixMode === 'random'}
+                  selected={fileManagerDownloadRenameSuffixMode === DOWNLOAD_RENAME_SUFFIX_RANDOM}
                   label={$t('随机数')}
                   description={$t('格式：name_ab12cd34.ext')}
-                  onClick={() => onFileManagerDownloadRenameSuffixModeChange('random')}
+                  onClick={() => onFileManagerDownloadRenameSuffixModeChange(DOWNLOAD_RENAME_SUFFIX_RANDOM)}
                 />
                 <RadioOption
                   definition={fmSettings.fields.sequenceSuffix}
-                  selected={fileManagerDownloadRenameSuffixMode === 'sequence'}
+                  selected={fileManagerDownloadRenameSuffixMode === DOWNLOAD_RENAME_SUFFIX_SEQUENCE}
                   label={$t('顺序号 +1')}
                   description={$t('格式：name_1.ext、name_2.ext，自动在已有最大序号上加 1')}
-                  onClick={() => onFileManagerDownloadRenameSuffixModeChange('sequence')}
+                  onClick={() => onFileManagerDownloadRenameSuffixModeChange(DOWNLOAD_RENAME_SUFFIX_SEQUENCE)}
                 />
               </div>
             </div>

@@ -295,7 +295,7 @@ export default function AIPanelSettingsOverlay({
               onClick={onClose}
               disabled={tasksDirMigrating}
               aria-label={t('关闭设置面板')}
-              className={`w-[30px] h-[30px] inline-flex items-center justify-center rounded-lg text-secondary bg-transparent border border-transparent transition-colors duration-[80ms] ${tasksDirMigrating ? 'opacity-40 cursor-not-allowed' : 'cursor-pointer'}`}
+              className={`w-[30px] h-[30px] inline-flex items-center justify-center rounded-[var(--radius-sm)] text-secondary bg-transparent border border-transparent transition-colors duration-[80ms] ${tasksDirMigrating ? 'opacity-40 cursor-not-allowed' : 'cursor-pointer'}`}
             >
               <X size={16} />
             </button>

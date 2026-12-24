@@ -120,7 +120,9 @@ Section "uninstall"
     RMDir /r "$AppData\LumeTerm" # Remove the WebView2 DataPath and app data
     RMDir /r "$LocalAppData\LumeTerm" # Clean local app data as well
 
-    RMDir /r $INSTDIR
+    ; 自选安装目录可能还有用户文件，只删除安装器部署的文件。
+    Delete "$INSTDIR\${PRODUCT_EXECUTABLE}"
+    Delete "$INSTDIR\icon.ico"
 
     Delete "$SMPROGRAMS\${INFO_PRODUCTNAME}.lnk"
     Delete "$DESKTOP\${INFO_PRODUCTNAME}.lnk"
@@ -129,7 +131,9 @@ Section "uninstall"
     !insertmacro wails.unassociateCustomProtocols
 
     !insertmacro wails.deleteUninstaller
-    
+    SetOutPath "$TEMP"
+    RMDir "$INSTDIR"
+
     ; Clear install directory memory on uninstall
     DeleteRegKey HKCU "Software\${INFO_PRODUCTNAME}"
 SectionEnd

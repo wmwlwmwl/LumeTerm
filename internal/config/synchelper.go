@@ -14,8 +14,8 @@ import (
 	"time"
 
 	aitypes "lumeterm/internal/aitypes"
+	"lumeterm/internal/atomicfile"
 
-	
 	"lumeterm/internal/wailsevents"
 )
 
@@ -53,29 +53,29 @@ type storageCloser interface {
 
 // SyncSnapshot 同步快照，包含连接和快捷命令等所有可同步数据
 type SyncSnapshot struct {
-	Connections            []Connection           `json:"connections"`
-	Credentials            []Credential           `json:"credentials"`
-	QuickCommands          string                 `json:"quick_commands"`
-	AIProviders            []aitypes.AIProviderProfile `json:"ai_providers"`
-	AIGlobalSettings       *aitypes.AIGlobalSettings   `json:"-"` // ponytail: ai_global_settings 不再同步, 字段保留仅供本地读写
-	ProxyNodes             []aitypes.AIProxyNode       `json:"proxy_nodes"`
+	Connections      []Connection                `json:"connections"`
+	Credentials      []Credential                `json:"credentials"`
+	QuickCommands    string                      `json:"quick_commands"`
+	AIProviders      []aitypes.AIProviderProfile `json:"ai_providers"`
+	AIGlobalSettings *aitypes.AIGlobalSettings   `json:"-"` // ponytail: ai_global_settings 不再同步, 字段保留仅供本地读写
+	ProxyNodes       []aitypes.AIProxyNode       `json:"proxy_nodes"`
 	// PortForwards 端口映射持久化(按 serverId 分组)。不同设备端口占用不同, 不同步。
 	PortForwards map[string][]PersistedPortForward `json:"-"` // ponytail: 端口映射不同步, 设备运行时状态
 	// deleted_* 始终写出（含 []），与安卓 desktopSnapshotJson 一致，避免「字段缺失 vs 空数组」语义分叉。
 	DeletedConnections []SyncTombstone `json:"deleted_connections"`
 	DeletedCredentials []SyncTombstone `json:"deleted_credentials"`
 	// TombstonePrunedBefore：清理删除记录水位线。合并时远端 deleted_at 早于此值的墓碑丢弃。
-	TombstonePrunedBefore int64 `json:"tombstone_pruned_before,omitempty"`
-	SnapshotTime          int64 `json:"snapshot_time,omitempty"` // 快照总时间戳（Unix 毫秒），用于判断同步方向
-	HasCredentials         bool                   `json:"-"`
-	HasQuickCommands       bool                   `json:"-"`
-	HasAIProviders         bool                   `json:"-"`
-	HasAIGlobalSettings    bool                   `json:"-"`
-	HasProxyNodes          bool                   `json:"-"`
-	HasPortForwards        bool                   `json:"-"`
-	HasDeletedConnections  bool                   `json:"-"`
-	HasDeletedCredentials  bool                   `json:"-"`
-	HasTombstonePrunedBefore bool                 `json:"-"`
+	TombstonePrunedBefore    int64 `json:"tombstone_pruned_before,omitempty"`
+	SnapshotTime             int64 `json:"snapshot_time,omitempty"` // 快照总时间戳（Unix 毫秒），用于判断同步方向
+	HasCredentials           bool  `json:"-"`
+	HasQuickCommands         bool  `json:"-"`
+	HasAIProviders           bool  `json:"-"`
+	HasAIGlobalSettings      bool  `json:"-"`
+	HasProxyNodes            bool  `json:"-"`
+	HasPortForwards          bool  `json:"-"`
+	HasDeletedConnections    bool  `json:"-"`
+	HasDeletedCredentials    bool  `json:"-"`
+	HasTombstonePrunedBefore bool  `json:"-"`
 }
 
 func (s *SyncSnapshot) UnmarshalJSON(data []byte) error {
@@ -410,6 +410,20 @@ func isUnreadableBackupContentError(err error) bool {
 		strings.Contains(msg, "解析最新备份") && (strings.Contains(msg, "LUMETERM2") || strings.Contains(msg, "invalid") || strings.Contains(msg, "截断"))
 }
 
+// errNoRemoteBackup 云端没有任何备份文件（区别于网络/鉴权失败）。
+var errNoRemoteBackup = errors.New("云端没有备份文件")
+
+// 同步轮次「安全放弃」的两类结果：AutoSync 视为正常（结束后补跑），手动入口必须报未完成，不能当成功。
+var (
+	errSyncStale                = errors.New("同步期间本地数据已变更，本轮未写入，请重新同步")
+	errSyncNeedsManualTombstone = errors.New("首次同步该云端且本地删除记录会删掉云端数据，请到设置中手动合并同步确认")
+)
+
+// isBenignSyncSkip 自动同步路径下可静默忽略的放弃结果。
+func isBenignSyncSkip(err error) bool {
+	return errors.Is(err, errSyncStale) || errors.Is(err, errSyncNeedsManualTombstone)
+}
+
 // fetchLatestBackup 从远端严格下载并解密最新备份，不回退旧文件。
 func (c *ConfigManager) fetchLatestBackup(s RemoteStorage, password string) (*SyncSnapshot, error) {
 	files, err := s.ListFiles()
@@ -424,7 +438,7 @@ func (c *ConfigManager) fetchLatestBackup(s RemoteStorage, password string) (*Sy
 		}
 	}
 	if len(backups) == 0 {
-		return nil, fmt.Errorf("云端没有备份文件")
+		return nil, errNoRemoteBackup
 	}
 	sort.Sort(sort.Reverse(sort.StringSlice(backups)))
 
@@ -630,6 +644,7 @@ func (c *ConfigManager) listBackupFiles(s RemoteStorage) ([]map[string]interface
 
 // syncFromProvider 手动合并同步：下载远端 → 合并连接+命令 → 保存本地 → 条件上传
 func (c *ConfigManager) syncFromProvider(s RemoteStorage, maxBackups int, password string, provider string) (map[string]interface{}, error) {
+	version := c.syncDataVersion.Load()
 	remoteSnap, err := c.fetchLatestBackup(s, password)
 	if err != nil {
 		return nil, err
@@ -648,12 +663,18 @@ func (c *ConfigManager) syncFromProvider(s RemoteStorage, maxBackups int, passwo
 	mergedConnTombs = pruneConnectionTombstones(mergeConnectionTombstones(mergedConnTombs, dedupTombs), deduped)
 	// 加锁保存并失效缓存（saveConnectionsFile 要求调用方持有 c.mu）
 	c.mu.Lock()
+	// 持锁复查代次：读云端期间本地被改过就放弃，不能拿旧合并结果覆盖刚保存的新改动
+	if c.syncDataVersion.Load() != version {
+		c.mu.Unlock()
+		return nil, errSyncStale
+	}
 	if err := c.saveConnectionsFile(deduped); err != nil {
 		c.mu.Unlock()
 		return nil, fmt.Errorf("保存连接失败: %w", err)
 	}
 	c.connCacheDirty = true
-
+	// 连接顺序已落盘：立即记录来源，后续上传失败重试也能继承该判定
+	c.noteSyncOrderOutcome(localConns, remoteSnap.Connections)
 	// 合并凭据
 	var mergedCreds []Credential
 	if remoteSnap.HasCredentials {
@@ -682,7 +703,7 @@ func (c *ConfigManager) syncFromProvider(s RemoteStorage, maxBackups int, passwo
 	mergedQuickCmds := localQuickCmds
 	if remoteSnap.HasQuickCommands {
 		mergedQuickCmds = c.mergeQuickCommands(localQuickCmds, remoteSnap.QuickCommands, lastSyncTime)
-		if err := atomicWriteFile(c.quickCmdFile, []byte(mergedQuickCmds), 0600); err != nil {
+		if err := atomicfile.Write(c.quickCmdFile, []byte(mergedQuickCmds), 0600); err != nil {
 			log.Printf("[syncFromProvider] failed to write quick commands: %v", err)
 		}
 	}
@@ -894,6 +915,8 @@ func (c *ConfigManager) syncAllProviders(entries []providerEntry, password strin
 	}
 	// 多后端合并时取最小 lastSync：任一后端从未同步过则返回 0，避免误删本地新增
 	lastSyncTime := c.loadLastSyncTimeMin(providerNames...)
+	// 记下读取本地数据前的写入代次，回写前比对，避免旧快照覆盖同步期间的新改动
+	version := c.syncDataVersion.Load()
 	localConns := c.GetConnections()
 	localCreds := c.GetCredentials()
 	localQuickCmds := c.loadRawFile(c.quickCmdFile)
@@ -943,12 +966,7 @@ func (c *ConfigManager) syncAllProviders(entries []providerEntry, password strin
 				"reason":   "tombstone_conflict_needs_manual_sync",
 				"provider": p.provider,
 			})
-			return map[string]interface{}{
-				"success":  true,
-				"skipped":  true,
-				"reason":   "tombstone_conflict_needs_manual_sync",
-				"provider": p.provider,
-			}, nil
+			return nil, errSyncNeedsManualTombstone
 		}
 		var remoteDedupTombs []SyncTombstone
 		remoteConns, remoteDedupTombs = c.mergeWithDeletionPropagation(remoteConns, remoteSnap.Connections, -1, remoteSnap.DeletedConnections)
@@ -1085,6 +1103,14 @@ func (c *ConfigManager) syncAllProviders(entries []providerEntry, password strin
 		return map[string]interface{}{"success": true, "action": "skip", "localCount": len(localConns), "remoteCount": downloaded, "mergedCount": len(mergedConns), "uploaded": 0, "skipped": true}, nil
 	}
 
+	// 同步期间本地数据又被改过：本轮基于旧快照算出的结果会覆盖新改动，放弃并补跑；
+	// 返回错误让手动入口（RetrySync / 迁移）知道自己没提交，不能显示为成功
+	if c.syncDataVersion.Load() != version {
+		log.Printf("[syncAllProviders] local data changed during sync, skip stale writeback")
+		c.syncPending.Store(true)
+		return nil, errSyncStale
+	}
+
 	final.SnapshotTime = time.Now().UnixMilli()
 	var uploaded []uploadedSnapshot
 	for _, p := range uploadTargets {
@@ -1103,8 +1129,22 @@ func (c *ConfigManager) syncAllProviders(entries []providerEntry, password strin
 		}
 		return nil, fmt.Errorf("%s 上传合并快照失败：%w", p.provider, err)
 	}
-	if err := c.persistSyncSnapshot(final); err != nil {
+	// 上传期间本地可能又被改过：先回滚云端已上传文件，再放弃本轮
+	if c.syncDataVersion.Load() != version {
+		log.Printf("[syncAllProviders] local data changed during upload, rollback and skip")
 		rollbackUploadedSnapshots(uploaded)
+		c.syncPending.Store(true)
+		return nil, errSyncStale
+	}
+	if err := c.persistSyncSnapshotOnConnectionsSaved(final, func() {
+		// 连接顺序已落盘：立即记录来源，后续写盘/清理失败或重试都能继承该判定
+		c.noteSyncOrderOutcome(localConns, remoteConns)
+	}, version); err != nil {
+		rollbackUploadedSnapshots(uploaded)
+		if errors.Is(err, errSyncStale) {
+			log.Printf("[syncAllProviders] local data changed before commit, skip writeback")
+			c.syncPending.Store(true)
+		}
 		return nil, err
 	}
 	for _, p := range uploadTargets {
@@ -1159,6 +1199,8 @@ func (c *ConfigManager) recordSyncCompleted(providers ...string) int64 {
 // - 所有方向：重叠连接/快捷命令按 per-item last_modified 取最新，单侧独有按 lastSyncTime 判断删除
 // - 无变化 → 静默跳过
 func (c *ConfigManager) autoSyncProvider(s RemoteStorage, maxBackups int, provider string) error {
+	// 记下读取本地数据前的写入代次，回写前比对，避免旧快照覆盖同步期间的新改动
+	version := c.syncDataVersion.Load()
 	remoteSnap, err := c.fetchLatestBackup(s, c.GetRecoveryPassword())
 	if err != nil {
 		if !isNoBackupError(err) {
@@ -1187,7 +1229,7 @@ func (c *ConfigManager) autoSyncProvider(s RemoteStorage, maxBackups int, provid
 			"reason":   "tombstone_conflict_needs_manual_sync",
 			"provider": provider,
 		})
-		return nil
+		return errSyncNeedsManualTombstone
 	}
 
 	localConns := c.GetConnections()
@@ -1274,6 +1316,14 @@ func (c *ConfigManager) autoSyncProvider(s RemoteStorage, maxBackups int, provid
 		return nil
 	}
 
+	// 同步期间本地数据又被改过：本轮基于旧快照算出的 merged 会覆盖新改动，放弃并补跑；
+	// 返回错误让手动入口知道自己没提交，不能显示为成功
+	if c.syncDataVersion.Load() != version {
+		log.Printf("[autoSyncProvider] local data changed during sync, skip stale writeback")
+		c.syncPending.Store(true)
+		return errSyncStale
+	}
+
 	// 确定同步方向（用于前端通知）
 	var action string
 	if cloudChanged && localChanged {
@@ -1285,16 +1335,25 @@ func (c *ConfigManager) autoSyncProvider(s RemoteStorage, maxBackups int, provid
 	}
 	if localChanged {
 		c.mu.Lock()
+		// 持锁复查代次：检查放锁外时，检查后用户刚保存的新改动仍会被旧 merged 覆盖
+		if c.syncDataVersion.Load() != version {
+			c.mu.Unlock()
+			c.syncPending.Store(true)
+			return errSyncStale
+		}
 		if err := c.saveConnectionsFile(merged); err != nil {
-			log.Printf("[autoSyncProvider] save: %v", err)
+			c.mu.Unlock()
+			return fmt.Errorf("保存连接失败：%w", err)
 		}
 		c.connCacheDirty = true
 		if err := c.saveTombstoneStore(syncTombstoneStore{Connections: mergedConnTombs, Credentials: mergedCredTombs, PrunedBefore: mergedPrunedBefore}); err != nil {
-			log.Printf("[autoSyncProvider] save tombstones: %v", err)
+			c.mu.Unlock()
+			return fmt.Errorf("保存同步墓碑失败：%w", err)
 		}
 		if credsChanged || tombLocalChanged {
 			if err := c.saveCredentialsFile(mergedCreds); err != nil {
-				log.Printf("[autoSyncProvider] save creds: %v", err)
+				c.mu.Unlock()
+				return fmt.Errorf("保存凭据失败：%w", err)
 			}
 			c.credCacheDirty = true
 		}
@@ -1303,26 +1362,31 @@ func (c *ConfigManager) autoSyncProvider(s RemoteStorage, maxBackups int, provid
 			// ponytail: 已持写锁，不能再调 loadRawFile（它会 RLock 自死锁），直接 os.ReadFile
 			data, _ := os.ReadFile(c.quickCmdFile)
 			if quickCmdsEqual(string(data), localQuickCmds) {
-				atomicWriteFile(c.quickCmdFile, []byte(mergedQuickCmds), 0600)
+				if err := atomicfile.Write(c.quickCmdFile, []byte(mergedQuickCmds), 0600); err != nil {
+					c.mu.Unlock()
+					return fmt.Errorf("保存快捷命令失败：%w", err)
+				}
 			}
 		}
 		c.mu.Unlock()
 		if aiProvidersChanged {
 			if err := c.SaveAIProviderRegistry(aitypes.AIProviderRegistry{Providers: mergedAIProviders}); err != nil {
-				log.Printf("[autoSyncProvider] save AI providers: %v", err)
+				return fmt.Errorf("保存 AI 供应商失败：%w", err)
 			}
 		}
 		if aiGlobalSettingsChanged {
 			if err := c.SaveAIGlobalSettings(mergedAIGlobalSettings); err != nil {
-				log.Printf("[autoSyncProvider] save AI global settings: %v", err)
+				return fmt.Errorf("保存 AI 全局设置失败：%w", err)
 			}
 		}
 		if proxyNodesChanged {
 			if err := c.SaveAIProxyNodes(mergedProxyNodes); err != nil {
-				log.Printf("[autoSyncProvider] save AI proxy nodes: %v", err)
+				return fmt.Errorf("保存 AI 代理节点失败：%w", err)
 			}
 		}
 		c.CleanupOrphanedHistory()
+		// 连接顺序已落盘：立即记录来源，后续上传失败重试也能继承该判定
+		c.noteSyncOrderOutcome(localConns, remoteSnap.Connections)
 	}
 
 	// 云端有变化 → 上传（显式带合并墓碑，避免仅读本地文件时漏掉）
@@ -1353,8 +1417,10 @@ func (c *ConfigManager) autoSyncProvider(s RemoteStorage, maxBackups int, provid
 
 	// 仅在本轮没有生成新本地快照时，才用较新的远端时间校准本地时间戳。
 	if !syncTimeUpdated && remoteSnapTime > localSnapTime {
-		atomicWriteFile(c.syncTimeFile, []byte(fmt.Sprintf("%d", remoteSnapTime)), 0600)
+		atomicfile.Write(c.syncTimeFile, []byte(fmt.Sprintf("%d", remoteSnapTime)), 0600)
 	}
+	// 本地写回路径已在落盘时记录来源；此处兜底「仅上传、无本地写回」的轮次
+	c.noteSyncOrderOutcome(localConns, remoteSnap.Connections)
 	c.recordSyncCompleted(provider)
 
 	c.emitSyncEvent("sync-status", map[string]interface{}{
@@ -1396,11 +1462,34 @@ func inferredDeleteTombstoneAt(lastModified, lastSyncTime int64) int64 {
 	return at
 }
 
+// remoteOrderNewer 判断合并顺序骨架是否取远端：比较公共 ID 两侧 LastModified 的最大值。
+func remoteOrderNewer(localConns, remoteConns []Connection) bool {
+	remoteMap := make(map[string]Connection, len(remoteConns))
+	for _, rc := range remoteConns {
+		remoteMap[rc.ID] = rc
+	}
+	var localMax, remoteMax int64
+	for _, lc := range localConns {
+		rc, ok := remoteMap[lc.ID]
+		if !ok {
+			continue
+		}
+		if lc.LastModified > localMax {
+			localMax = lc.LastModified
+		}
+		if rc.LastModified > remoteMax {
+			remoteMax = rc.LastModified
+		}
+	}
+	return remoteMax > localMax
+}
+
 // mergeWithDeletionPropagation 合并本地和云端连接：
 // 1. 重叠连接（两边都有）→ 按 per-connection LastModified 取最新
 // 2. 单侧独有 → LastModified > lastSyncTime 则保留（新增），否则删除并写墓碑
 // 3. 若 tombstones 中 deleted_at 新于节点 LastModified，则删除（跨后端/设备真删）
 // 4. host:port+username 去重挤掉的 id → 写入 dedupTombs，避免对端再复活
+// 5. 顺序骨架取公共 ID 中 LastModified 较新的一侧（重排会 bump LM），让新顺序同步到对端
 // 返回值 dedupTombs 需并入调用方的连接墓碑列表。
 func (c *ConfigManager) mergeWithDeletionPropagation(localConns, remoteConns []Connection, lastSyncTime int64, tombstones ...[]SyncTombstone) (mergedOut []Connection, dedupTombs []SyncTombstone) {
 	deleted := map[string]int64{}
@@ -1430,45 +1519,51 @@ func (c *ConfigManager) mergeWithDeletionPropagation(localConns, remoteConns []C
 	for _, rc := range remoteConns {
 		remoteMap[rc.ID] = rc
 	}
+	localMap := make(map[string]Connection, len(localConns))
+	for _, lc := range localConns {
+		localMap[lc.ID] = lc
+	}
+
+	// 顺序骨架：取公共 ID 中 LastModified 较新的一侧。重排会 bump 所有连接的
+	// LastModified，因此另一端的合并会采用新顺序，而不只是保留本地旧顺序。
+	first, second := localConns, remoteConns
+	firstPeer, secondPeer := remoteMap, localMap
+	if remoteOrderNewer(localConns, remoteConns) {
+		first, second = remoteConns, localConns
+		firstPeer, secondPeer = localMap, remoteMap
+	}
 
 	merged := make([]Connection, 0, len(localConns)+len(remoteConns))
 	added := make(map[string]bool)
 
-	// 按本地原始顺序遍历
-	for _, lc := range localConns {
-		if added[lc.ID] {
-			continue
+	processConnection := func(conn Connection, peerMap map[string]Connection) {
+		if added[conn.ID] {
+			return
 		}
-		if rc, hasRemote := remoteMap[lc.ID]; hasRemote {
-			chosen := lc
-			if rc.LastModified > lc.LastModified {
-				chosen = rc
+		if peer, hasPeer := peerMap[conn.ID]; hasPeer {
+			chosen := conn
+			if peer.LastModified > chosen.LastModified {
+				chosen = peer
 			}
 			if !shouldDrop(chosen.ID, chosen.LastModified) {
 				merged = append(merged, chosen)
 			}
-			added[lc.ID] = true
-		} else {
-			if lc.LastModified > lastSyncTime && !shouldDrop(lc.ID, lc.LastModified) {
-				merged = append(merged, lc)
-			} else if !shouldDrop(lc.ID, lc.LastModified) {
-				// 本地独有且视为已删除：补墓碑，防止上传空墓碑包
-				noteInferredDelete(lc.ID, lc.LastModified)
+		} else if conn.LastModified > lastSyncTime {
+			if !shouldDrop(conn.ID, conn.LastModified) {
+				merged = append(merged, conn)
 			}
-			added[lc.ID] = true
+		} else if !shouldDrop(conn.ID, conn.LastModified) {
+			// 单侧独有且视为已删除：补墓碑，防止对端再合回来
+			noteInferredDelete(conn.ID, conn.LastModified)
 		}
+		added[conn.ID] = true
 	}
-	// 远程独有（按远程原始顺序）
-	for _, rc := range remoteConns {
-		if !added[rc.ID] {
-			if rc.LastModified > lastSyncTime && !shouldDrop(rc.ID, rc.LastModified) {
-				merged = append(merged, rc)
-			} else if !shouldDrop(rc.ID, rc.LastModified) {
-				// 远端独有且视为已删除：补墓碑，防止其它端再合回来
-				noteInferredDelete(rc.ID, rc.LastModified)
-			}
-			added[rc.ID] = true
-		}
+
+	for _, conn := range first {
+		processConnection(conn, firstPeer)
+	}
+	for _, conn := range second {
+		processConnection(conn, secondPeer)
 	}
 
 	// host:port+username 去重（按 LastModified 保留最新的）。
@@ -1706,7 +1801,7 @@ type TombstoneConflictItem struct {
 
 // TombstoneConflictPreview 合并同步前预检结果：先读远端再算「墓碑 ∩ 远端仍在」。
 type TombstoneConflictPreview struct {
-	Providers             []string                `json:"providers"`
+	Providers              []string                `json:"providers"`
 	WouldDeleteConnections []TombstoneConflictItem `json:"wouldDeleteConnections"`
 	WouldDeleteCredentials []TombstoneConflictItem `json:"wouldDeleteCredentials"`
 }
@@ -1894,7 +1989,7 @@ func (c *ConfigManager) PruneSyncTombstones(days int) (SyncTombstonePruneResult,
 	}
 	for _, p := range providers {
 		// 清理删除记录：严格按本机已裁剪的墓碑上传，禁止再与远端并集
-			if _, err := c.uploadSnapshot(p.storage, c.localSyncSnapshot(), password, p.maxBackups, false); err != nil {
+		if _, err := c.uploadSnapshot(p.storage, c.localSyncSnapshot(), password, p.maxBackups, false); err != nil {
 			uploadErrs = append(uploadErrs, fmt.Errorf("%s 上传失败：%w", p.provider, err))
 			continue
 		}
@@ -2188,17 +2283,30 @@ func mergeSnapshot(c *ConfigManager, dst, src *SyncSnapshot) {
 	}
 }
 
-func (c *ConfigManager) persistSyncSnapshot(snap *SyncSnapshot) error {
+func (c *ConfigManager) persistSyncSnapshot(snap *SyncSnapshot, expectVersion ...int64) error {
+	return c.persistSyncSnapshotOnConnectionsSaved(snap, nil, expectVersion...)
+}
+
+// onConnectionsSaved 在连接顺序成功落盘后立即回调：之后凭据/快捷命令/AI 等写盘失败也不丢这次已提交的顺序来源。
+func (c *ConfigManager) persistSyncSnapshotOnConnectionsSaved(snap *SyncSnapshot, onConnectionsSaved func(), expectVersion ...int64) error {
 	c.mu.Lock()
+	// 与大锁同一临界区复查数据代次：校验在锁外时，校验后到加锁前保存的新改动仍会被旧快照覆盖
+	if len(expectVersion) > 0 && c.syncDataVersion.Load() != expectVersion[0] {
+		c.mu.Unlock()
+		return errSyncStale
+	}
 	if err := c.saveConnectionsFile(snap.Connections); err != nil {
 		c.mu.Unlock()
 		return fmt.Errorf("保存连接失败：%w", err)
+	}
+	if onConnectionsSaved != nil {
+		onConnectionsSaved()
 	}
 	if err := c.saveCredentialsFile(snap.Credentials); err != nil {
 		c.mu.Unlock()
 		return fmt.Errorf("保存凭据失败：%w", err)
 	}
-	if err := atomicWriteFile(c.quickCmdFile, []byte(snap.QuickCommands), 0600); err != nil {
+	if err := atomicfile.Write(c.quickCmdFile, []byte(snap.QuickCommands), 0600); err != nil {
 		c.mu.Unlock()
 		return fmt.Errorf("保存快捷命令失败：%w", err)
 	}
@@ -2220,7 +2328,7 @@ func (c *ConfigManager) persistSyncSnapshot(snap *SyncSnapshot) error {
 	if err := c.SaveAIProxyNodes(snap.ProxyNodes); err != nil {
 		return fmt.Errorf("保存 AI 代理节点失败：%w", err)
 	}
-	if err := atomicWriteFile(c.syncTimeFile, []byte(fmt.Sprintf("%d", snap.SnapshotTime)), 0600); err != nil {
+	if err := atomicfile.Write(c.syncTimeFile, []byte(fmt.Sprintf("%d", snap.SnapshotTime)), 0600); err != nil {
 		return fmt.Errorf("保存同步时间失败：%w", err)
 	}
 	return nil
@@ -2234,10 +2342,10 @@ func (c *ConfigManager) AutoSync() {
 		return
 	}
 	// ponytail: 并发去重，避免多入口同时触发浪费网络资源
-	if !c.syncRunning.CompareAndSwap(false, true) {
+	if !c.beginSync() {
 		return
 	}
-	defer c.syncRunning.Store(false)
+	defer c.releaseAutoSync()
 
 	providers, failures := c.getSyncProviders()
 	for _, failure := range failures {
@@ -2250,6 +2358,10 @@ func (c *ConfigManager) AutoSync() {
 			return
 		}
 		if _, err := c.syncAllProviders(providers, c.GetRecoveryPassword(), false, true); err != nil {
+			if isBenignSyncSkip(err) {
+				log.Printf("autoSync all skipped: %v", err)
+				return
+			}
 			log.Printf("autoSync all failed: %v", err)
 			c.emitSyncFailure("all", err)
 		}
@@ -2276,13 +2388,13 @@ func (c *ConfigManager) AutoSync() {
 					return
 				}
 				log.Printf("autoSync attempt %d/%d failed: %v", attempt+1, maxRetries, lastErr)
-				if errors.Is(lastErr, errRecoveryPassword) {
+				if errors.Is(lastErr, errRecoveryPassword) || isBenignSyncSkip(lastErr) {
 					break
 				}
 			}
 
 			// 全部重试失败，通知前端
-			if lastErr != nil {
+			if lastErr != nil && !isBenignSyncSkip(lastErr) {
 				log.Printf("autoSync all %d attempts failed for %s: %v", maxRetries, p.provider, lastErr)
 				c.emitSyncFailure(p.provider, lastErr)
 			}
@@ -2291,18 +2403,45 @@ func (c *ConfigManager) AutoSync() {
 	wg.Wait()
 }
 
+// beginSync 尝试接管一轮同步；已有同步在跑时登记补跑请求。
+// 与 releaseAutoSync 共用 syncStateMu：要么在释放前登记（释放方会消费并补跑），
+// 要么在释放后成功接管，不会留下无人消费的补跑标记。
+func (c *ConfigManager) beginSync() bool {
+	c.syncStateMu.Lock()
+	defer c.syncStateMu.Unlock()
+	if c.syncRunning.Load() {
+		c.syncPending.Store(true)
+		return false
+	}
+	c.syncRunning.Store(true)
+	return true
+}
+
+// releaseAutoSync 结束一轮自动同步：释放运行标记；期间攒下的新请求结束后补跑。
+func (c *ConfigManager) releaseAutoSync() {
+	c.syncStateMu.Lock()
+	c.syncRunning.Store(false)
+	again := c.syncPending.Swap(false)
+	c.syncStateMu.Unlock()
+	if again {
+		go c.AutoSync()
+	}
+}
+
 // RetrySync 前端手动重试同步，返回错误信息供前端展示
 func (c *ConfigManager) RetrySync() string {
-	return c.retrySync(false)
+	return c.retrySync(false, false)
 }
 
 // EnsureRemoteDirAndRetrySync 先尝试重建远端同步目录，再重试同步。
 // 用于「远程目录 404/被删除」场景；返回空字符串表示成功。
 func (c *ConfigManager) EnsureRemoteDirAndRetrySync() string {
-	return c.retrySync(true)
+	return c.retrySync(true, false)
 }
 
-func (c *ConfigManager) retrySync(ensureDir bool) string {
+// blockFirstContact 仅旧分组顺序迁移推送时开启：与 AutoSync 一样，首次接触云端且墓碑会删远端项时跳过，
+// 不能借迁移之名替用户决定删除云端数据。手动重试由用户在同步页确认后再执行。
+func (c *ConfigManager) retrySync(ensureDir, blockFirstContact bool) string {
 	providers, failures := c.getSyncProviders()
 	if c.GetSyncMode() == "all" {
 		if err := providerFailuresError(failures); err != nil {
@@ -2315,11 +2454,15 @@ func (c *ConfigManager) retrySync(ensureDir bool) string {
 				return err.Error()
 			}
 		}
-		_, err := c.syncAllProviders(providers, c.GetRecoveryPassword())
+		_, err := c.syncAllProviders(providers, c.GetRecoveryPassword(), false, blockFirstContact)
 		if err != nil {
 			return err.Error()
 		}
 		return ""
+	}
+	// 没有任何可用目标时不能当成功：迁移据此会误判已推送并丢掉旧偏好
+	if len(providers) == 0 && len(failures) == 0 {
+		return "没有可用同步目标"
 	}
 	var errs []string
 	for _, failure := range failures {
@@ -2694,7 +2837,7 @@ func (c *ConfigManager) restoreSnapshotToLocal(snap *SyncSnapshot) {
 	}
 	c.mu.Unlock()
 	if snap.HasQuickCommands {
-		if err := atomicWriteFile(c.quickCmdFile, []byte(snap.QuickCommands), 0600); err != nil {
+		if err := atomicfile.Write(c.quickCmdFile, []byte(snap.QuickCommands), 0600); err != nil {
 			log.Printf("[restoreSnapshotToLocal] failed to write quick commands: %v", err)
 		}
 	}
@@ -2731,7 +2874,7 @@ func (c *ConfigManager) restoreFromProvider(s RemoteStorage, filename string, ma
 	restoreTime := time.Now().UnixMilli()
 	markSnapshotRestored(snap, restoreTime)
 	c.restoreSnapshotToLocal(snap)
-	atomicWriteFile(c.syncTimeFile, []byte(fmt.Sprintf("%d", restoreTime)), 0600)
+	atomicfile.Write(c.syncTimeFile, []byte(fmt.Sprintf("%d", restoreTime)), 0600)
 	c.saveLastSyncTime(provider, restoreTime-1)
 	if _, err := c.backupConnections(s, maxBackups); err != nil {
 		return err

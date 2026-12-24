@@ -11,11 +11,14 @@ const AIChangeReviewWorkbench = lazy(() => ensureMonacoNls().then(() => import('
 export interface WorkspaceDiffModalsProps {
   ai: Partial<SessionWorkspaceAIProps>;
   sessions: SessionLike[];
+  activeSessionId: string | null;
 }
 
-export default function WorkspaceDiffModals({ ai, sessions }: WorkspaceDiffModalsProps) {
+export default function WorkspaceDiffModals({ ai, sessions, activeSessionId }: WorkspaceDiffModalsProps) {
   const {
-    gitReview,
+    gitReviews = {},
+    gitReviewKeepOnSessionSwitch = true,
+    setGitReviewKeepOnSessionSwitch = () => {},
     activeChangeReview,
     activeChangeReviewQueue = [],
     activeRestorePreviewReview,
@@ -30,27 +33,45 @@ export default function WorkspaceDiffModals({ ai, sessions }: WorkspaceDiffModal
   } = ai;
   return (
     <>
+      {Object.entries(gitReviews)
+        .filter(([reviewSessionId]) => sessions.some((session) => session.id === reviewSessionId))
+        .map(([reviewSessionId, review]) => {
+          const reviewActive = reviewSessionId === activeSessionId;
+          return (
+            <div
+              key={`git-review-${reviewSessionId}`}
+              className="absolute inset-0"
+              // 仅隐藏不卸载：切回服务器时保留 Monaco 的滚动位置与差异视图状态。
+              // 用 opacity 而非 visibility：Monaco 会给编辑器面板写内联 visibility:visible，会覆盖父级 hidden
+              style={{
+                opacity: reviewActive ? 1 : 0,
+                pointerEvents: reviewActive ? undefined : 'none',
+              }}
+              aria-hidden={!reviewActive}>
+              <Suspense fallback={null}>
+                <AIChangeReviewWorkbench
+                  review={review as Parameters<typeof AIChangeReviewWorkbench>[0]['review']}
+                  queueLength={1}
+                  previewOnly={true}
+                  keepOnSessionSwitch={gitReviewKeepOnSessionSwitch}
+                  onKeepOnSessionSwitchChange={() => setGitReviewKeepOnSessionSwitch(!gitReviewKeepOnSessionSwitch)}
+                  onClose={() => {
+                    window.dispatchEvent(new CustomEvent('git-change-review-clear', {
+                      detail: {
+                        reviewId: String((review as { reviewId?: unknown }).reviewId || ''),
+                      },
+                    }));
+                  }}
+                />
+              </Suspense>
+            </div>
+          );
+        })}
       {activeChangeReview ? (
         <Suspense fallback={null}>
           <AIChangeReviewWorkbench
             review={activeChangeReview as Parameters<typeof AIChangeReviewWorkbench>[0]['review']}
             queueLength={activeChangeReviewQueue.length}
-          />
-        </Suspense>
-      ) : null}
-      {gitReview ? (
-        <Suspense>
-          <AIChangeReviewWorkbench
-            review={gitReview as Parameters<typeof AIChangeReviewWorkbench>[0]['review']}
-            queueLength={1}
-            previewOnly={true}
-            onClose={() => {
-              window.dispatchEvent(new CustomEvent('git-change-review-clear', {
-                detail: {
-                  reviewId: String((gitReview as { reviewId?: unknown }).reviewId || ''),
-                },
-              }));
-            }}
           />
         </Suspense>
       ) : null}

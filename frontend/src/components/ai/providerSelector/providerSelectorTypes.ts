@@ -44,7 +44,6 @@ export interface AppBridgeShape {
   RequestAIProviderModels?: (baseUrl: string, apiKey: string) => Promise<unknown>;
 }
 
-export const defaultProviders: AIProviderLike[] = [];
 export const summaryTooltipDelay = 300;
 
 export const cacheStrategyLabelKeys: Record<string, I18nKey> = {

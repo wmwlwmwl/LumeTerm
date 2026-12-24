@@ -164,9 +164,39 @@ func buildAIChatToolPromptSection(sessionID string, profile AIProviderProfile) s
 		if isAIChatHiddenToolName(definition.Name) {
 			continue
 		}
-		sections = append(sections, formatAIChatToolDefinition(definition, sessionID))
+		sections = append(sections, formatAIChatToolDefinition(adaptAIChatToolDefinitionForBuiltin(definition), sessionID))
 	}
 	return "# Tools\n\n" + strings.Join(sections, "\n\n")
+}
+
+// adaptAIChatToolDefinitionForBuiltin 让内置提示只描述真实能力:内置 AI 始终在对话
+// 绑定的终端里执行命令,不支持外部 MCP 的 terminal_id 严格选址,也不提供新建终端。
+// 这里只影响内置提示文本,外部 tools/list 仍使用原始定义。
+func adaptAIChatToolDefinitionForBuiltin(definition mcpserver.ToolDefinition) mcpserver.ToolDefinition {
+	switch strings.TrimSpace(definition.Name) {
+	case "execute_command":
+		schema := make(map[string]any, len(definition.InputSchema))
+		for key, value := range definition.InputSchema {
+			schema[key] = value
+		}
+		if properties, ok := definition.InputSchema["properties"].(map[string]any); ok {
+			pruned := make(map[string]any, len(properties))
+			for name, value := range properties {
+				if name == "terminal_id" {
+					continue
+				}
+				pruned[name] = value
+			}
+			schema["properties"] = pruned
+		}
+		definition.InputSchema = schema
+		definition.Description = "Execute a command inside the real connected SSH terminal bound to this conversation. This keeps the command visible and interactive for the user while still capturing output and exit code. Always pass the target working directory via cwd instead of embedding cd or similar directory-changing syntax inside the command. The user can reassign the command to another terminal from the UI, including while it is queued."
+	case "list_terminals":
+		definition.Description = "List every live terminal with its runtime status and human-readable tab title. Each entry contains terminal_id, the parent session_id, title, cwd, busy, prompt_ready and is_latest_terminal. Use it to inspect which terminals are open and how busy they are."
+	case "list_connected_sessions":
+		definition.Description = "List currently connected SSH terminal sessions and return the session_id required by subsequent MCP tools. Each session includes an address field (user@host:port) that distinguishes servers sharing the same display name. When a server has several terminal tabs, the entry marked is_latest_terminal is the most recently opened one; prefer it. If the follow-latest-terminal setting is enabled on the server, requests targeting an older terminal of the same server automatically run in the latest one."
+	}
+	return definition
 }
 
 func writeAIChatToolUsage(builder *strings.Builder, definition mcpserver.ToolDefinition, paramNames []string, properties map[string]map[string]any, sessionID string) {

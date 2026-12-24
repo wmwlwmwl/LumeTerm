@@ -170,7 +170,7 @@ export default function QuickEditBasicTab({
             onChange={(event) => setDraft((prev) => ({ ...prev, name: event.target.value }))}
             onMouseLeave={handleInputDragSelectAll}
             placeholder={t('输入配置名')}
-            className="h-[34px] w-full rounded-[var(--radius-sm)] border border-line bg-sunken text-primary px-2.5 box-border outline-none"
+            className="h-control w-full rounded-[var(--radius-sm)] border border-line bg-sunken text-primary px-2.5 box-border outline-none"
           />
         </div>
 
@@ -225,7 +225,7 @@ export default function QuickEditBasicTab({
                   key={option.value}
                   type="button"
                   onClick={() => setDraft((prev) => ({ ...prev, cacheStrategy: option.value }))}
-                  className={`h-[34px] border-solid text-sm transition-colors duration-[120ms] ${index < promptCacheOptions.length - 1 ? 'border-y-0 border-l-0 border-r border-line-subtle' : 'border-0'} ${selected ? 'bg-[rgba(var(--accent-rgb),0.14)] text-primary font-bold' : 'bg-transparent text-secondary font-medium'}`}>
+                  className={`h-control border-solid text-sm transition-colors duration-[120ms] ${index < promptCacheOptions.length - 1 ? 'border-y-0 border-l-0 border-r border-line-subtle' : 'border-0'} ${selected ? 'bg-[rgba(var(--accent-rgb),0.14)] text-primary font-bold' : 'bg-transparent text-secondary font-medium'}`}>
                   {t(option.labelKey as I18nKey)}
                 </button>
               );
@@ -249,7 +249,7 @@ export default function QuickEditBasicTab({
           onChange={(event) => setDraft((prev) => ({ ...prev, baseUrl: event.target.value }))}
           onMouseLeave={handleInputDragSelectAll}
           placeholder="https://api.example.com/v1"
-          className="h-[34px] w-full rounded-[var(--radius-sm)] border border-line bg-sunken text-primary px-2.5 box-border outline-none"
+          className="h-control w-full rounded-[var(--radius-sm)] border border-line bg-sunken text-primary px-2.5 box-border outline-none"
         />
       </div>
 
@@ -265,7 +265,7 @@ export default function QuickEditBasicTab({
           onChange={(event) => setDraft((prev) => ({ ...prev, apiKey: event.target.value }))}
           onMouseLeave={handleInputDragSelectAll}
           placeholder={t('输入 API Key')}
-          className="h-[34px] w-full rounded-[var(--radius-sm)] border border-line bg-sunken text-primary px-2.5 box-border outline-none"
+          className="h-control w-full rounded-[var(--radius-sm)] border border-line bg-sunken text-primary px-2.5 box-border outline-none"
         />
       </div>
 

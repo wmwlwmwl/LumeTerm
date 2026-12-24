@@ -273,7 +273,7 @@
   min-height: 28px;
   padding: 0 12px;
   font-size: var(--text-sm);
-  border-radius: 10px 10px 0 0;
+  border-radius: var(--tab-radius) var(--tab-radius) 0 0;
   margin: 0;
   cursor: pointer;
   user-select: none;
@@ -332,7 +332,7 @@
   padding-bottom: 1px;
   box-shadow: none;
   font-weight: 600;
-  border-radius: 10px 10px 0 0;
+  border-radius: var(--tab-radius) var(--tab-radius) 0 0;
   z-index: 2;
 }
 body.theme-light .terminal-sub-tab.active {

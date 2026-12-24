@@ -241,6 +241,9 @@ export function useTerminalMenus(deps: {
       case 'sendToAssistant': {
         const selectedText = termRef.current.getSelection() || contextMenu?.selText || '';
         if (selectedText) {
+          // 先清选区再派发：面板展开会改布局触发 fit，先清避免这一帧把高亮带着重绘
+          termRef.current.clearSelection();
+          lastSelectionRef.current = null;
           window.dispatchEvent(new CustomEvent('ai-terminal-send-to-assistant', {
             detail: {
               sessionId: serverIdRef.current,
@@ -248,8 +251,6 @@ export function useTerminalMenus(deps: {
               text: selectedText,
             },
           }));
-          termRef.current.clearSelection();
-          lastSelectionRef.current = null;
         }
         termRef.current.focus();
         break;
