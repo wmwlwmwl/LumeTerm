@@ -9,7 +9,7 @@ import type { useFileManagerTransfers } from './useFileManagerTransfers.ts';
 import type { useFileManagerItemOps } from './useFileManagerItemOps.ts';
 
 // 滚动同步与原生拖放：文件列表滚动防抖回写 workspace、
-// Wails 原生 OnFileDrop 上传桥接
+// Wails 原生 wails:file-drop 上传桥接
 export function useFileManagerScrollSync(deps: ReturnType<typeof useFileManagerCore> & ReturnType<typeof useFileManagerWorkspaceSync> & ReturnType<typeof useFileManagerPaneView> & ReturnType<typeof useFileManagerUploadPanel> & ReturnType<typeof useFileManagerTransfers> & ReturnType<typeof useFileManagerItemOps>) {
   const {
     isActive,

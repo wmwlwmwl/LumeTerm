@@ -71,7 +71,7 @@ applyStoredThemePackage();
 document.addEventListener('contextmenu', (e) => e.preventDefault());
 
 // Wails v3 拖放机制：只有带 data-file-drop-target 属性的元素才接受文件拖放。
-// 挂在 body 上等效 v2 的全局 OnFileDrop 通配模式，具体落点由各处回调自行判定。
+// 挂在 body 上作为全局拖放目标，具体落点由各处回调自行判定。
 document.body.setAttribute('data-file-drop-target', 'true');
 
 // 全局未捕获错误捕获，帮助定位白屏原因

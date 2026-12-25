@@ -59,7 +59,6 @@ export default function FileManager({ sessionId, sessionGroupId = sessionId, add
       className={`file-manager${isDualPaneLayout ? ' file-manager-dual' : ''}${contextMenu ? ' file-manager-context-menu-open' : ''}`}
       style={{
         position: 'relative',
-        '--wails-drop-target': 'drop',
         '--file-col-name-min': `${FILE_LIST_NAME_MIN_WIDTH}px`,
         '--file-col-size': `${fileListColumnWidths.size}px`,
         '--file-col-permission': `${fileListColumnWidths.permission}px`,
