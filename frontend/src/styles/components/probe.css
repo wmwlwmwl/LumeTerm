@@ -510,6 +510,14 @@
   font-family: var(--font-mono);
   font-size: 10px;
 }
+.git-repository-branch {
+  min-width: 0;
+  max-width: 100%;
+  flex-shrink: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .git-repository-icon-button,
 .git-repository-terminal-button,
 .git-repository-copy-button {
