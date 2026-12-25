@@ -112,12 +112,11 @@ type App struct {
 	quitting                atomic.Bool
 	shutdownOnce            sync.Once
 	quitOnce                sync.Once
-	onBeforeQuit            func()
+	onBeforeQuit            func() // 退出清理前钩子（仅测试注入，用于验证 shutdown 幂等；生产路径不再需要托盘清理）
 	liveWorkspaceStateMu    sync.RWMutex
 	liveWorkspaceState      string
 	externalEdit            *externaledit.Manager
 	icon                    []byte
-	tray                    *application.SystemTray // wails 内置托盘（替代 energye/systray），由 run.go setupSystray 填充
 	mcpReporter             *mcpActivityReporter
 }
 
@@ -239,7 +238,6 @@ func (a *App) startup(ctx context.Context) {
 // shutdown 清理应用持有的资源，可由主动退出和 Wails OnShutdown 重复调用。
 func (a *App) shutdown() {
 	a.shutdownOnce.Do(func() {
-		// 在 runtime.Quit 之前清理托盘，确保 Windows 消息循环仍在运行。
 		if a.onBeforeQuit != nil {
 			a.onBeforeQuit()
 		}

@@ -25,7 +25,7 @@ import (
 )
 
 // forceShowWindow 唤醒隐藏到托盘/久置最小化的窗口。
-// 不先 Restore 再 Show 会失败的场景：久置后 Show 失败会把窗口永久卡在隐藏态。
+// 不先恢复再显示：久置后直接 Show 失败会把窗口永久卡在隐藏态。
 // 先走平台原生激活抢前台（Windows 久置后 SetForeground 常被拒），再异步走 Wails 恢复。
 // 原生激活放前后各一次：覆盖「仅最小化」和「托盘隐藏」两种状态。
 // ponytail: 托盘回调只做调度，绝不在这里同步执行窗口调用。
@@ -99,7 +99,6 @@ func setupSystray(app *App, wailsApp *application.App) {
 			log.Println("[Systray] Windows/Linux OnClick configured, right click defaults to menu")
 		}
 
-		app.tray = tray
 		log.Println("[Systray] setupSystray completed successfully")
 	})
 }
@@ -247,23 +246,14 @@ func Run(assets embed.FS, icon []byte) {
 	app := NewApp()
 	app.icon = icon
 
-	// 退出编排：托盘 Destroy 内部同步 NIM_DELETE 删图标再拆窗，避免幽灵图标
-	// （等价旧 RemoveTrayIconSync + systray.Quit）。tray 由 setupSystray 稍后填充，
-	// 闭包在退出时才读，因此可先声明。
+	// 托盘销毁交给 Wails v3：应用 destroy 会在主线程先执行 OnShutdown、再统一销毁
+	// systemTrays（Windows 下同步 NIM_DELETE 删图标后拆窗，等价旧 RemoveTrayIconSync）。
+	// 不再在 DoQuit/shutdown 里手动调 SystemTray.Destroy：DoQuit 由前端绑定或托盘菜单的
+	// goroutine 触发，而 v3 的 Destroy 不经 InvokeSync 派发主线程，跨线程销毁窗口不安全，
+	// 且会与 v3 自身的托盘销毁重复。
 	// [Quit] 系列埋点：退出竞态卡死（wails#6375）的定位日志——
-	// 正常应依次出现 Destroy begin→done → OnShutdown begin→done → Run returned → main 收尾。
+	// 正常应依次出现 OnShutdown begin→done → Run returned → main 收尾。
 	// 若停在某一行为其后，即卡在该段；全部打完仍僵死 = 卡在 runtime.exit/ExitProcess 内。
-	var trayCleanupOnce sync.Once
-	cleanupTray := func() {
-		trayCleanupOnce.Do(func() {
-			if app.tray != nil {
-				log.Println("[Quit] cleanupTray: tray.Destroy begin")
-				app.tray.Destroy()
-				log.Println("[Quit] cleanupTray: tray.Destroy done")
-			}
-		})
-	}
-	app.onBeforeQuit = cleanupTray
 
 	// v3：窗口级 GPU 禁用改由 WebView2 启动参数实现（v2 的 WebviewGpuIsDisabled 已移除）
 	gpuDisabled := app.configManager != nil && app.configManager.GetWebviewGpuDisabled()
@@ -291,7 +281,6 @@ func Run(assets embed.FS, icon []byte) {
 			app.shutdown()
 			platformruntime.StopSingletonServer()
 			mcpbridge.StopServer(newMCPHost(app))
-			cleanupTray()
 			log.Println("[Quit] OnShutdown done")
 		},
 	})
