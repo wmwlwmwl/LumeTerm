@@ -14,8 +14,8 @@ require (
 	github.com/studio-b12/gowebdav v0.13.0
 	github.com/wailsapp/wails/v3 v3.2.0
 	go.bug.st/serial v1.8.0
-	go.yaml.in/yaml/v3 v3.0.5
-	golang.org/x/crypto v0.61.0
+	go.yaml.in/yaml/v3 v3.0.6
+	golang.org/x/crypto v0.62.0
 	golang.org/x/net v0.65.0
 	golang.org/x/text v0.45.0
 	modernc.org/sqlite v1.64.0
