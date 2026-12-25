@@ -33,6 +33,7 @@ var (
 	procRedrawWindow             = user32.NewProc("RedrawWindow")
 	procUpdateWindow             = user32.NewProc("UpdateWindow")
 	procSendMessageTimeoutW      = user32.NewProc("SendMessageTimeoutW")
+	procGetWindowLongW           = user32.NewProc("GetWindowLongW")
 	procGetCurrentThreadId       = kernel32.NewProc("GetCurrentThreadId")
 	procGetCurrentProcessId      = kernel32.NewProc("GetCurrentProcessId")
 	procIsZoomed                 = user32.NewProc("IsZoomed")
@@ -69,9 +70,16 @@ const (
 	asfwAny         = ^uint32(0)
 	mainWindowTitle = "LumeTerm"
 	// wails v3 主窗口类名（application.Options.Windows.WndClass 默认值）。
-	// v2 时代是 "winc_Form"，v3 已改名；托盘隐藏窗虽共用此类名，
-	// 但它挂在 HWND_MESSAGE 下（消息专用窗），EnumWindows 枚举不到，无需排除。
+	// v2 时代是 "winc_Form"，v3 已改名。
+	// 注意：wails v3 的隐藏主线程消息窗（mainthread_windows.go 里的
+	// "__wails_hidden_mainthread"）与托盘窗不同，它是 hWndParent=0 的顶层窗、
+	// 复用同一个窗口类、仅带 WS_DISABLED 而无 WS_VISIBLE，EnumWindows 能枚举到，
+	// 必须用 isWailsHelperWindow 排除，否则会被 ForceShowWindow 当成主窗 restore 显示。
 	wailsFormClass = "WailsWebviewWindow"
+	// GetWindowLongW（GWL_STYLE = -16，按 uintptr 传参用补码表示）
+	gwlStyle = ^uintptr(15)
+	// Wails v3 隐藏辅助窗样式（WS_DISABLED）：真正的 WebView 主窗不带该样式。
+	wsDisabled = 0x08000000
 	// SendMessageTimeoutW
 	wmGetText       = 13
 	wmGetTextLength = 14
@@ -108,6 +116,17 @@ func windowClass(hwnd syscall.Handle) string {
 func isTopLevelWindow(hwnd syscall.Handle) bool {
 	owner, _, _ := procGetWindow.Call(uintptr(hwnd), uintptr(gwOwner))
 	return owner == 0
+}
+
+// isWailsHelperWindow 判断是否 wails v3 内部的隐藏辅助窗（如主线程消息窗
+// "__wails_hidden_mainthread"，见 wails v3 pkg/application/mainthread_windows.go）。
+// 该窗是顶层窗且与主窗共用窗口类 WailsWebviewWindow，但创建时只带 WS_DISABLED、
+// 不带 WS_VISIBLE；若被当成主窗候选，ShowWindowAsync(SW_RESTORE) 会把它显示出来，
+// 在 Alt+Tab / 任务栏里多出一个空白窗。
+// 只用 GetWindowLongW(GWL_STYLE) 读样式，不向目标线程发消息，主线程卡死也不会阻塞托盘。
+func isWailsHelperWindow(hwnd syscall.Handle) bool {
+	style, _, _ := procGetWindowLongW.Call(uintptr(hwnd), uintptr(gwlStyle))
+	return style&wsDisabled != 0
 }
 
 // activateHWND 久置后强拉主窗到前台。
@@ -236,7 +255,7 @@ var mainWindowEnumCallback = syscall.NewCallback(func(hwnd syscall.Handle, lPara
 	// 可能向卡死的目标窗口线程同步取值，反而阻塞托盘消息线程。
 	hit := false
 	if ctx.matchPID != 0 {
-		hit = class == wailsFormClass
+		hit = class == wailsFormClass && !isWailsHelperWindow(hwnd)
 	} else {
 		// 跨进程二次启动：只认标题，避免误激活其他 Wails 应用。
 		hit = windowText(hwnd) == mainWindowTitle
@@ -330,7 +349,7 @@ func ForceShowWindow() {
 	// 多次点击可能留下多个最小化条目：一并 restore，减少「点了没反应/点到空白副本」
 	// 只用 ShowWindowAsync（非阻塞），避免主线程卡死时 ShowWindow 同步发送阻塞托盘
 	for _, hwnd := range cands {
-		if hwnd == 0 || hwnd == best {
+		if hwnd == 0 || hwnd == best || isWailsHelperWindow(hwnd) {
 			continue
 		}
 		iconic, _, _ := procIsIconic.Call(uintptr(hwnd))
