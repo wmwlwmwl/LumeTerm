@@ -51,6 +51,29 @@ jobs:
           fetch-depth: 0
           fetch-tags: true
 
+      - name: Verify version consistency
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          fail=0
+          check() {
+            if ! grep -qF "$2" "$1"; then
+              echo "::error file=$1::版本不一致，期望包含: $2"
+              fail=1
+            fi
+          }
+          check build/config.yml "version: \"${VERSION}\""
+          check build/linux/nfpm/nfpm.yaml "version: \"${VERSION}\""
+          check build/windows/nsis/wails_tools.nsh "INFO_PRODUCTVERSION \"${VERSION}\""
+          check build/windows/wails.exe.manifest "version=\"${VERSION}\""
+          check build/windows/info.json "\"ProductVersion\": \"${VERSION}\""
+          check build/darwin/Info.plist "<string>${VERSION}</string>"
+          check build/darwin/Info.dev.plist "<string>${VERSION}</string>"
+          check frontend/src/config.ts "APP_VERSION = '${VERSION}'"
+          node -e "const p=require('./frontend/package.json'); if (p.version !== process.env.VERSION) { console.error('frontend/package.json version mismatch'); process.exit(1); }"
+          exit $fail
+
       - name: Create draft release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

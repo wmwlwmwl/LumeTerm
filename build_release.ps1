@@ -40,8 +40,8 @@ if (-not $Fast -and -not (Get-Command upx -ErrorAction SilentlyContinue)) {
 
 # Sync version to build/config.yml + v3 build assets (Windows exe 版本资源来自
 # build/windows/info.json，macOS Info.plist / Linux nfpm.yaml 同样派生自 config.yml)
-# 以及 frontend 版本文件。不调用 `wails3 update build-assets`：它会重写模板
-# 并生成未跟踪文件，这里只做版本字段的定点替换。
+# 以及 frontend 版本文件。不调用 `wails3 update build-assets`：它会重写模板；
+# 这里只做版本字段的定点替换（wails_tools.nsh 随仓库提交）。
 $syncVersionScript = Join-Path $env:TEMP "lumeterm-sync-version-$PID.cjs"
 @'
 const fs = require('fs');
@@ -73,7 +73,8 @@ for (const plist of ['build/darwin/Info.plist', 'build/darwin/Info.dev.plist']) 
 }
 mustReplace('build/linux/nfpm/nfpm.yaml', /^version:\s*"[^"]*"/m, 'version: "' + v + '"', 'nfpm version');
 mustReplace('build/windows/wails.exe.manifest', /(<assemblyIdentity[^>]*version=")[^"]*(")/, '$1' + v + '$2', 'manifest version');
-console.log('Synced version ' + v + ' to build/config.yml, build assets (info.json/Info.plist/nfpm.yaml/manifest), config.ts, package.json, package-lock.json');
+mustReplace('build/windows/nsis/wails_tools.nsh', /(!define INFO_PRODUCTVERSION ")[^"]*(")/, '$1' + v + '$2', 'wails_tools version');
+console.log('Synced version ' + v + ' to build/config.yml, build assets (info.json/Info.plist/nfpm.yaml/manifest/wails_tools.nsh), config.ts, package.json, package-lock.json');
 '@ | Set-Content -Path $syncVersionScript -Encoding UTF8
 try {
     node $syncVersionScript "$version"
