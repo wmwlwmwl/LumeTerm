@@ -1172,15 +1172,13 @@ func (c *ConfigManager) syncAllProviders(entries []providerEntry, password strin
 	}, nil
 }
 
-// emitSyncEvent 向前端发送同步状态事件（ponytail: wailsCtx 可能为 nil，静默跳过）
+// emitSyncEvent 向前端发送同步状态事件（应用未启动时由 wailsevents 静默丢弃）
 func (c *ConfigManager) emitSyncEvent(event string, data map[string]interface{}) {
 	if c.syncEventForTest != nil {
 		c.syncEventForTest(event, data)
 		return
 	}
-	if c.wailsCtx != nil {
-		wailsevents.Emit(event, data)
-	}
+	wailsevents.Emit(event, data)
 }
 
 // recordSyncCompleted 记录指定后端的同步完成时间；多后端时批量写入同一时间戳。

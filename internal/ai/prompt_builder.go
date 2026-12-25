@@ -1,7 +1,6 @@
 package ai
 
 import (
-	"context"
 	"embed"
 	"fmt"
 	"regexp"
@@ -110,7 +109,7 @@ func buildAIUserCompensationTemplateVariables() map[string]string {
 	return buildAIBaseTemplateVariables(aiTemplateLanguageCode)
 }
 
-func BuildChatSystemPromptWithProfile(appCtx context.Context, conversationID string, sessionID string, copyToClipboard bool, profile AIProviderProfile) string {
+func BuildChatSystemPromptWithProfile(conversationID string, sessionID string, copyToClipboard bool, profile AIProviderProfile) string {
 	templateVariables := buildPromptBuilderTemplateVariables(sessionID, profile)
 	templateText := readAIEmbeddedTemplate("prompt_builder")
 	return strings.TrimSpace(renderPromptBuilderTemplate(templateText, templateVariables))

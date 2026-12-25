@@ -78,14 +78,12 @@ func (m *SSHManager) CreateTerminalForMCP(ctx context.Context, sessionID string,
 	if err != nil {
 		return MCPTerminalCreationOutcome{}, err
 	}
-	if m.ctx != nil {
-		wailsevents.Emit("ssh-mcp-terminal-created", map[string]interface{}{
-			"sessionId":  parentSessionID,
-			"terminalId": newTerminalID,
-			"label":      strings.TrimSpace(title),
-			"connKey":    connKey,
-		})
-	}
+	wailsevents.Emit("ssh-mcp-terminal-created", map[string]interface{}{
+		"sessionId":  parentSessionID,
+		"terminalId": newTerminalID,
+		"label":      strings.TrimSpace(title),
+		"connKey":    connKey,
+	})
 	return MCPTerminalCreationOutcome{
 		ParentSessionID: parentSessionID,
 		TerminalID:      newTerminalID,

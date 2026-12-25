@@ -1,11 +1,9 @@
 package wailsapp
 
-// ponytail: 应用入口逻辑（v3 迁移：wails.Run(options) → application.New + Window + Run）。
+// ponytail: 应用入口逻辑（application.New + Window + Run）。
 // main.go 仅保留 //go:embed（路径相对根目录）并把资源注入 Run。
-// v2 的 OnStartup/OnBeforeClose 分别由 App.ServiceStartup 与
-// 窗口 WindowClosing 钩子（e.Cancel 拦截）承接；Bind 改为 Services。
-// 回调与 App 同包，可直接访问未导出字段（quitting/configManager 等），
-// 无需为迁移新增导出方法，绑定结构体方法集零变化。
+// 启动/关闭分别由 App.ServiceStartup 与窗口 WindowClosing 钩子承接；绑定改为 Services。
+// 回调与 App 同包，可直接访问未导出字段（quitting/configManager 等）。
 
 import (
 	"embed"
@@ -29,7 +27,7 @@ import (
 // 先走平台原生激活抢前台（Windows 久置后 SetForeground 常被拒），再异步走 Wails 恢复。
 // 原生激活放前后各一次：覆盖「仅最小化」和「托盘隐藏」两种状态。
 // ponytail: 托盘回调只做调度，绝不在这里同步执行窗口调用。
-// wails 内置托盘（此前为 energye/systray）的点击回调在托盘/主消息线程上同步触发；
+// wails 内置托盘的点击回调在托盘/主消息线程上同步触发；
 // 若同步执行 platformruntime.ForceShowWindow（内部含 EnumWindows/ShowWindow/
 // SetWindowPos/SetForegroundWindow/RedrawWindow 等向主窗口线程的
 // 消息发送，无超时），主线程一旦卡死（SSH 断线等）消息泵会无限期阻塞，
@@ -44,8 +42,8 @@ func forceShowWindow() {
 	go func() {
 		defer func() { recover() }()
 		if app := application.Get(); app != nil {
-			if w := app.Window.Current(); w != nil {
-				w.Restore() // 等价 v2 WindowUnminimise
+			if w, ok := app.Window.GetByName("main"); ok && w != nil {
+				w.Restore()
 				w.Show()
 			}
 		}
@@ -58,10 +56,10 @@ func forceShowWindow() {
 
 var systrayOnce sync.Once
 
-// setupSystray 用 wails 内置 SystemTray 创建托盘，替代第三方 energye/systray
+// setupSystray 用 wails 内置 SystemTray 创建托盘
 // （上游 wails#6375 判定第三方托盘引发的退出竞态不在支持范围，只支持内置托盘）。
 // 须在 wailsApp.Run 之前调用：SystemTray.New 经 runOrDeferToAppRun 挂起，
-// 事件循环启动后自动 Run，图标出现时机与旧实现（ServiceStartup 内启动）基本一致。
+// 事件循环启动后自动 Run。
 func setupSystray(app *App, wailsApp *application.App) {
 	systrayOnce.Do(func() {
 		log.Println("[Systray] setupSystray initializing... (wails built-in SystemTray)")
@@ -240,9 +238,6 @@ func Run(assets embed.FS, icon []byte) {
 	// 日志落盘：先于一切业务日志，保证 [channel-diag] 等诊断可追溯
 	closeLogs := initLogFile()
 
-	// 单实例检查（平台特定实现）
-	platformruntime.EnsureSingleInstance()
-
 	app := NewApp()
 	app.icon = icon
 
@@ -255,7 +250,7 @@ func Run(assets embed.FS, icon []byte) {
 	// 正常应依次出现 OnShutdown begin→done → Run returned → main 收尾。
 	// 若停在某一行为其后，即卡在该段；全部打完仍僵死 = 卡在 runtime.exit/ExitProcess 内。
 
-	// v3：窗口级 GPU 禁用改由 WebView2 启动参数实现（v2 的 WebviewGpuIsDisabled 已移除）
+	// 窗口级 GPU 禁用由 WebView2 启动参数实现
 	gpuDisabled := app.configManager != nil && app.configManager.GetWebviewGpuDisabled()
 
 	wailsApp := application.New(application.Options{
@@ -270,29 +265,39 @@ func Run(assets embed.FS, icon []byte) {
 		Assets: application.AssetOptions{
 			Handler: application.AssetFileServerFS(assets),
 		},
+		SingleInstance: &application.SingleInstanceOptions{
+			UniqueID: "com.wmwlwmwl.lumeterm",
+			OnSecondInstanceLaunch: func(application.SecondInstanceData) {
+				forceShowWindow()
+			},
+		},
 		Windows: application.WindowsOptions{
 			// 固定 WebView2 用户数据根目录（apppaths.DataRoot，含旧目录迁移），避免便携包改名后
 			// 按 exe 名多出 LumeTerm-x.y.z-portable.exe/EBWebView。引擎会在其下自建 EBWebView，与 config 同级。
 			WebviewUserDataPath:   platformruntime.WebviewUserDataPath(),
 			AdditionalBrowserArgs: platformruntime.WebviewGPUArgs(gpuDisabled),
+			WndProcInterceptor:    platformruntime.WndProcInterceptor(),
 		},
 		OnShutdown: func() {
 			log.Println("[Quit] OnShutdown begin")
 			app.shutdown()
-			platformruntime.StopSingletonServer()
 			mcpbridge.StopServer(newMCPHost(app))
 			log.Println("[Quit] OnShutdown done")
 		},
 	})
 
-	// 托盘改用 wails 内置 SystemTray（替代 energye/systray，见 setupSystray 注释）：
+	// 托盘使用 wails 内置 SystemTray（见 setupSystray 注释）：
 	// New 会被挂起（runOrDeferToAppRun），事件循环启动后自动 Run。
 	setupSystray(app, wailsApp)
 
 	// 根据屏幕分辨率自适应窗口大小（Windows 上按屏幕 90% 收缩，其它平台原样返回）
-	width, height := platformruntime.AdjustWindowSize(1440, 900)
+	screenWidth, screenHeight := 0, 0
+	if screen := wailsApp.Screen.GetPrimary(); screen != nil {
+		screenWidth, screenHeight = screen.Size.Width, screen.Size.Height
+	}
+	width, height := platformruntime.AdjustWindowSize(screenWidth, screenHeight, 1440, 900)
 
-	_, devtools := os.LookupEnv("LUMIN_OPEN_DEVTOOLS")
+	_, devtools := os.LookupEnv("LUMETERM_OPEN_DEVTOOLS")
 
 	mainWindow := wailsApp.Window.NewWithOptions(application.WebviewWindowOptions{
 		Name:                   "main",
@@ -306,7 +311,7 @@ func Run(assets embed.FS, icon []byte) {
 		OpenInspectorOnStartup: devtools,
 		DevToolsEnabled:        devtools,
 		Mac: application.MacWindow{
-			// 等价 v2 mac.TitleBarHiddenInset()：透明标题栏 + 隐藏标题 + 内容满窗
+			// 透明标题栏 + 隐藏标题 + 内容满窗
 			TitleBar: application.MacTitleBar{
 				AppearsTransparent: true,
 				HideTitle:          true,
@@ -331,7 +336,7 @@ func Run(assets embed.FS, icon []byte) {
 		wailsApp.Event.Emit("wails:file-drop", x, y, files)
 	})
 
-	// 拦截窗口关闭（等价 v2 OnBeforeClose）：弹前端对话框让用户选择退出 / 系统托盘 / 取消。
+	// 拦截窗口关闭：弹前端对话框让用户选择退出 / 系统托盘 / 取消。
 	// v3 机制：Hook 先于内部强制关闭监听器执行，Cancel 后本次 WM_CLOSE 被吞掉；
 	// 用户确认退出（DoQuit → app.Quit）时不 Cancel，走内部监听器正常关闭。
 	mainWindow.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {

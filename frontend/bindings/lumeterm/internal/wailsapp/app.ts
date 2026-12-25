@@ -161,14 +161,6 @@ export function ClearWorkspaceState(): $CancellablePromise<void> {
     return $Call.ByID(2580052614);
 }
 
-/**
- * ClipboardGetText 读取系统剪贴板文本。前端在 WKWebView（macOS）下通过它绕开
- * navigator.clipboard.readText 触发的 WebKit "Paste" 提示气泡（issue #263）。
- */
-export function ClipboardGetText(): $CancellablePromise<string> {
-    return $Call.ByID(4115997786);
-}
-
 export function CompleteChunkedUploadFile(taskID: string, fileID: string): $CancellablePromise<void> {
     return $Call.ByID(1408709575, taskID, fileID);
 }
@@ -353,13 +345,6 @@ export function ExportConnectionsByIDs(ids: string[], useEncryption: boolean, pa
 
 export function FinishChunkedUploadTask(taskID: string): $CancellablePromise<void> {
     return $Call.ByID(310979900, taskID);
-}
-
-/**
- * GetArch returns the current executable's CPU architecture (amd64, arm64, etc.)
- */
-export function GetArch(): $CancellablePromise<string> {
-    return $Call.ByID(2030692421);
 }
 
 export function GetAutoSyncEnabled(): $CancellablePromise<boolean> {

@@ -2107,23 +2107,21 @@ func isAIChatDeltaEventKind(kind string) bool {
 }
 
 // emitAIChatEventSink 是唯一的实际投递点，抽成变量仅为单测可替换（默认走 Wails 事件总线）。
-// v3 迁移：保留 (ctx, payload) 签名以兼容单测替换，实际投递走 wailsevents（无 ctx）。
-var emitAIChatEventSink = func(ctx context.Context, payload map[string]interface{}) {
-	_ = ctx
+var emitAIChatEventSink = func(payload map[string]interface{}) {
 	wailsevents.Emit("ai-chat-stream", payload)
 }
 
 // emitAIChatEventRaw 是唯一真正发事件的地方；emitAIChatEvent 之外不要直接调用它，
 // 否则会绕过 delta 合并的冲刷保证。
 func (a *Service) emitAIChatEventRaw(payload map[string]interface{}) {
-	if a == nil || a.ctx == nil {
+	if a == nil {
 		return
 	}
-	emitAIChatEventSink(a.ctx, payload)
+	emitAIChatEventSink(payload)
 }
 
 func (a *Service) emitAIChatEvent(payload map[string]interface{}) {
-	if a == nil || a.ctx == nil {
+	if a == nil {
 		return
 	}
 	kind, _ := payload["kind"].(string)

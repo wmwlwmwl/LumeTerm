@@ -201,7 +201,7 @@ func (a *Service) requestResponsesAIChatRound(ctx context.Context, requestID str
 		a.emitAIChatPayloadContentDelta(payload, requestID, delta)
 	}
 
-	systemPrompt := resolveAISystemPromptForPayload(a.ctx, payload, profile)
+	systemPrompt := resolveAISystemPromptForPayload(payload, profile)
 	modelCapability := aiprovider.ResolveModelCapability(profile.Provider, profile.Model)
 	runtimeProfile := toAIProviderRuntimeProfile(profile)
 	promptCacheSelection := aiprovider.ResolveResponsesPromptCacheSelection(runtimeProfile)

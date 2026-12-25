@@ -108,12 +108,12 @@ func (m *SSHManager) pipeOutput(sessionId string, session *SessionData, r io.Rea
 						session.PromptReady = true
 					}
 					m.mu.Unlock()
-					if shouldEmitCwd && m.ctx != nil {
+					if shouldEmitCwd {
 						wailsevents.Emit("ssh-terminal-cwd-"+sessionId, cwd)
 					}
 				}
 				for _, command := range commands {
-					if command == "" || m.ctx == nil {
+					if command == "" {
 						continue
 					}
 					wailsevents.Emit("ssh-command-executed", map[string]string{
@@ -137,7 +137,7 @@ func (m *SSHManager) pipeOutput(sessionId string, session *SessionData, r io.Rea
 			}
 			if m.app != nil {
 				m.app.WriteWsOutput(sessionId, data)
-			} else if m.ctx != nil {
+			} else {
 				wailsevents.Emit("terminal-data-"+sessionId, string(data))
 			}
 		}
@@ -196,7 +196,7 @@ func (m *SSHManager) pipeLocalOutput(sessionId string, session *SessionData, cpt
 						session.PromptReady = true
 					}
 					m.mu.Unlock()
-					if shouldEmitCwd && m.ctx != nil {
+					if shouldEmitCwd {
 						wailsevents.Emit("ssh-terminal-cwd-"+sessionId, cwd)
 					}
 				}
@@ -216,7 +216,7 @@ func (m *SSHManager) pipeLocalOutput(sessionId string, session *SessionData, cpt
 			}
 			if m.app != nil {
 				m.app.WriteWsOutput(sessionId, data)
-			} else if m.ctx != nil {
+			} else {
 				wailsevents.Emit("terminal-data-"+sessionId, string(data))
 			}
 			if err != nil {
@@ -366,7 +366,7 @@ func (m *SSHManager) StartLocalCwdMonitor(sessionId string) {
 					s.CurrentCwd = cwd
 				}
 				m.mu.Unlock()
-				if changed && m.ctx != nil {
+				if changed {
 					wailsevents.Emit("ssh-terminal-cwd-"+sessionId, cwd)
 				}
 			}

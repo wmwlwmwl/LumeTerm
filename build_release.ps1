@@ -1,6 +1,6 @@
 ﻿param(
     # 指定版本号（可带 v 前缀），会同步写入 build/config.yml 及其生成的构建资产、
-    # wails.json、frontend 版本文件；不指定则用 build/config.yml 的 info.version 当前版本
+    # frontend 版本文件；不指定则用 build/config.yml 的 info.version 当前版本
     [string]$Version,
     # 快速模式：跳过 -clean 和 UPX，产物体积偏大，仅用于本地验证打包流程
     [switch]$Fast
@@ -13,12 +13,13 @@ if ($Version) {
         exit 1
     }
 } else {
-    # v3 的版本真源是 build/config.yml（wails.json 已不参与 v3 构建，仅作兼容兜底）
+    # 版本真源是 build/config.yml
     $configYml = Get-Content "build/config.yml" -Raw
     if ($configYml -match '(?m)^\s{2}version:\s*"([^"]+)"') {
         $version = $Matches[1]
     } else {
-        $version = (Get-Content "wails.json" | ConvertFrom-Json).info.productVersion
+        Write-Error "未在 build/config.yml 找到 info.version"
+        exit 1
     }
 }
 
@@ -30,7 +31,6 @@ if ($Fast) {
 
 $basePath = (Resolve-Path (Join-Path $PSScriptRoot "..\..\..")).Path
 $nsisPath = "$basePath\Packaging_Tools\nsis\nsis-3.08"
-$goPath = "$basePath\Source_Codes\Lumin-Source\go\bin"
 
 # 正式模式需要 UPX 压缩便携版，提前检查，避免编译完才发现缺工具
 if (-not $Fast -and -not (Get-Command upx -ErrorAction SilentlyContinue)) {
@@ -40,7 +40,7 @@ if (-not $Fast -and -not (Get-Command upx -ErrorAction SilentlyContinue)) {
 
 # Sync version to build/config.yml + v3 build assets (Windows exe 版本资源来自
 # build/windows/info.json，macOS Info.plist / Linux nfpm.yaml 同样派生自 config.yml)
-# 以及 wails.json、frontend 版本文件。不调用 `wails3 update build-assets`：它会重写模板
+# 以及 frontend 版本文件。不调用 `wails3 update build-assets`：它会重写模板
 # 并生成未跟踪文件，这里只做版本字段的定点替换。
 $syncVersionScript = Join-Path $env:TEMP "lumeterm-sync-version-$PID.cjs"
 @'
@@ -53,9 +53,6 @@ function mustReplace(file, pattern, replacement, label) {
 }
 // build/config.yml: 只匹配 info 下缩进两格的 version（顶层 version: '3' 是 schema 版本）
 mustReplace('build/config.yml', /^(\s{2}version:\s*")[^"]*(")/m, '$1' + v + '$2', 'info.version');
-const w = JSON.parse(fs.readFileSync('wails.json', 'utf8'));
-w.info.productVersion = v;
-fs.writeFileSync('wails.json', JSON.stringify(w, null, 2) + '\n');
 mustReplace('frontend/src/config.ts', /APP_VERSION\s*=\s*'[^']*'/, 'APP_VERSION = ' + String.fromCharCode(39) + v + String.fromCharCode(39), 'APP_VERSION');
 const p = JSON.parse(fs.readFileSync('frontend/package.json', 'utf8'));
 p.version = v;
@@ -75,7 +72,8 @@ for (const plist of ['build/darwin/Info.plist', 'build/darwin/Info.dev.plist']) 
   mustReplace(plist, /(<key>CFBundleShortVersionString<\/key>\s*<string>)[^<]*(<\/string>)/, '$1' + v + '$2', 'CFBundleShortVersionString');
 }
 mustReplace('build/linux/nfpm/nfpm.yaml', /^version:\s*"[^"]*"/m, 'version: "' + v + '"', 'nfpm version');
-console.log('Synced version ' + v + ' to build/config.yml, build assets (info.json/Info.plist/nfpm.yaml), wails.json, config.ts, package.json, package-lock.json');
+mustReplace('build/windows/wails.exe.manifest', /(<assemblyIdentity[^>]*version=")[^"]*(")/, '$1' + v + '$2', 'manifest version');
+console.log('Synced version ' + v + ' to build/config.yml, build assets (info.json/Info.plist/nfpm.yaml/manifest), config.ts, package.json, package-lock.json');
 '@ | Set-Content -Path $syncVersionScript -Encoding UTF8
 try {
     node $syncVersionScript "$version"
@@ -89,7 +87,7 @@ if ($syncExit -ne 0) { Write-Error "版本号同步失败"; exit 1 }
 $hasNsis = $null -ne (Get-Command makensis -ErrorAction SilentlyContinue)
 
 # Inject required paths
-$env:PATH = "$goPath;$nsisPath;$env:USERPROFILE\go\bin;" + $env:PATH
+$env:PATH = "$nsisPath;$env:USERPROFILE\go\bin;" + $env:PATH
 
 # Windows locks running executables, which would make the final Move-Item
 # overwrite fail with an obscure error. Fail fast with an actionable hint.

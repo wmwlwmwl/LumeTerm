@@ -11,9 +11,9 @@ Push a `v*` tag and Actions ([release.yml](workflows/release.yml)) will: generat
    - `frontend/package.json` → `version`
    - `frontend/package-lock.json` → root and `packages[""].version` (after editing `package.json`, run `npm install --package-lock-only` in `frontend`)
    - `frontend/src/config.ts` → `APP_VERSION`
-   - `wails.json` → `info.productVersion`
+   - `build/config.yml` → `info.version`
    
-   > CI package version comes from `wails.json` / `APP_VERSION`. The lock root version is not baked into installers, but keep it aligned with `package.json` to avoid dirty diffs / awkward `npm ci` later.  
+   > CI package version comes from `build/config.yml` / `APP_VERSION`. The lock root version is not baked into installers, but keep it aligned with `package.json` to avoid dirty diffs / awkward `npm ci` later.  
    > `npm version` accepts **strict semver only** (`x.y.z`). For four-part versions like `1.2.2.1`, edit by hand + `--package-lock-only`; do not use `npm version`.
 3. Write clear, user-facing commit subjects (notes are auto-built from previous `v*` tag → current tag; merges and “release v…” commits are skipped)
 

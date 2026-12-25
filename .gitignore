@@ -13,8 +13,6 @@
 /build/deb/usr/bin/
 /build/deb/usr/share/doc/lumeterm/*.gz
 /build/x86_64/
-/build/windows/installer/Output/
-/build/windows/installer/wails_tools.nsh
 *.syso
 
 # ── Wails 自动生成 ──

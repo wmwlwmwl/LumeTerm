@@ -301,14 +301,12 @@ func (m *SSHManager) ReconnectDisconnectedSession(sessionId string) (ReconnectOu
 	delete(m.recentDisconnects, record.ParentSessionId)
 	m.mu.Unlock()
 
-	if m.ctx != nil {
-		wailsevents.Emit("ssh-mcp-reconnected", map[string]interface{}{
-			"sessionId":       record.ParentSessionId,
-			"connKey":         record.ConnKey,
-			"oldToNew":        oldToNew,
-			"failedTerminals": failedTerminals,
-		})
-	}
+	wailsevents.Emit("ssh-mcp-reconnected", map[string]interface{}{
+		"sessionId":       record.ParentSessionId,
+		"connKey":         record.ConnKey,
+		"oldToNew":        oldToNew,
+		"failedTerminals": failedTerminals,
+	})
 	log.Printf("[mcp-reconnect] 会话已重连 parent=%s connKey=%s terminals=%d failed=%d", record.ParentSessionId, record.ConnKey, terminalCount, len(failedTerminals))
 	return ReconnectOutcome{
 		SessionId:       record.ParentSessionId,
@@ -348,7 +346,7 @@ func (m *SSHManager) recordMCPReconnectFailure(parentSessionId string, connKey s
 	m.mu.Unlock()
 
 	log.Printf("[mcp-reconnect] 重连失败 parent=%s connKey=%s fails=%d err=%v", parentSessionId, connKey, fails, cause)
-	if fails%mcpReconnectNotifyEvery == 0 && m.ctx != nil {
+	if fails%mcpReconnectNotifyEvery == 0 {
 		wailsevents.Emit("mcp-reconnect-failed", map[string]interface{}{
 			"sessionId": parentSessionId,
 			"connKey":   connKey,

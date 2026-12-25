@@ -314,7 +314,7 @@ func (a *Service) requestCompatibleAIChatRound(ctx context.Context, requestID st
 		a.emitAIChatPayloadContentDelta(payload, requestID, delta)
 	}
 
-	systemPrompt := resolveAISystemPromptForPayload(a.ctx, payload, profile)
+	systemPrompt := resolveAISystemPromptForPayload(payload, profile)
 	modelCapability := aiprovider.ResolveModelCapability(profile.Provider, profile.Model)
 	runtimeProfile := toAIProviderRuntimeProfile(profile)
 	requestBody := map[string]any{

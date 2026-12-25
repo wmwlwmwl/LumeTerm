@@ -159,7 +159,7 @@ func (m *SSHManager) sessionIdsForConnKey(connKey string) []string {
 }
 
 func (m *SSHManager) emitSSHChannelUsage(connKey string) {
-	if m.ctx == nil || connKey == "" {
+	if connKey == "" {
 		return
 	}
 	usage := m.collectSSHChannelUsage(connKey)

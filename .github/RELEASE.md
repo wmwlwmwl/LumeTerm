@@ -11,9 +11,9 @@
    - `frontend/package.json` → `version`
    - `frontend/package-lock.json` → 根与 `packages[""].version`（改完 `package.json` 后在 `frontend` 执行 `npm install --package-lock-only`）
    - `frontend/src/config.ts` → `APP_VERSION`
-   - `wails.json` → `info.productVersion`
+   - `build/config.yml` → `info.version`
    
-   > CI 打包版本以 `wails.json` / `APP_VERSION` 为准；lock 根版本不进安装包，但应与 `package.json` 对齐，避免脏 diff / 以后 `npm ci` 别扭。  
+   > CI 打包版本以 `build/config.yml` / `APP_VERSION` 为准；lock 根版本不进安装包，但应与 `package.json` 对齐，避免脏 diff / 以后 `npm ci` 别扭。  
    > `npm version` **只认严格 semver**（`x.y.z`）。四段号如 `1.2.2.1` 请手改 + `--package-lock-only`，不要用 `npm version`。
 3. commit message 写清用户可见改动（更新日志从「上一 tag..当前 tag」自动生成，会跳过 merge 与「发行 v…」类提交）
 

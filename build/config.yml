@@ -7,7 +7,7 @@ version: '3'
 info:
   companyName: "LumeTerm"
   productName: "LumeTerm"
-  productIdentifier: "com.lumeterm.ssh"
+  productIdentifier: "com.wmwlwmwl.lumeterm"
   description: "Lightweight Terminal Client"
   copyright: "Copyright 2026 LumeTerm"
   comments: "Lightweight Terminal Client"

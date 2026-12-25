@@ -176,30 +176,15 @@ func NewApp() *App {
 	return app
 }
 
-// ServiceStartup 实现 wails v3 的服务生命周期接口，等价 v2 的 OnStartup 回调。
-// v3 中该方法先于窗口创建执行，时序与 v2 OnStartup 一致。
+// ServiceStartup 实现 Wails v3 的服务生命周期接口，先于窗口创建执行。
 func (a *App) ServiceStartup(ctx context.Context, _ application.ServiceOptions) error {
 	// 先挂托盘：startup 里 MCP 等可能阻塞，托盘若排后面会出现「窗口已能关到托盘但图标很久才出」。
 	a.ctx = ctx
 	a.startup(ctx)
-	platformruntime.AttachFramelessWindowFix()
-	go func() {
-		time.Sleep(200 * time.Millisecond)
-		platformruntime.AttachFramelessWindowFix()
-		time.Sleep(1 * time.Second)
-		platformruntime.AttachFramelessWindowFix()
-	}()
-	// macOS: 窗口隐藏到托盘后，点 Dock 图标恢复窗口。
-	// Wails 的 AppDelegate 未实现 applicationShouldHandleReopen:hasVisibleWindows:。
-	platformruntime.SetupDockReopenHandler(func() { forceShowWindow() })
-	// 托盘已改用 wails 内置 SystemTray，在 run.go 的 Run() 内于 application.New 之后创建，
-	// 不再需要独立的事件循环线程。
-	// 启动单实例 socket：二次启动会发 show 指令，经 forceShowWindow 走托盘同一路径唤起主窗口。
-	platformruntime.StartSingletonServer(func() { forceShowWindow() })
 	return nil
 }
 
-// ServiceShutdown 实现 wails v3 的服务生命周期接口（等价 v2 OnShutdown 的服务侧清理）。
+// ServiceShutdown 实现 Wails v3 的服务生命周期接口。
 func (a *App) ServiceShutdown() error {
 	a.shutdown()
 	return nil
@@ -207,9 +192,8 @@ func (a *App) ServiceShutdown() error {
 
 // startup 初始化各管理器与后台服务（由 ServiceStartup 调用）。
 func (a *App) startup(ctx context.Context) {
-	a.sshManager.SetCtx(ctx) // Give SSH manager access to Wails events
-	a.sshManager.SetApp(a)   // Give SSH manager access to WebSocket registry
-	a.configManager.SetWailsCtx(ctx)
+	a.sshManager.SetLifecycleContext(ctx)
+	a.sshManager.SetApp(a) // Give SSH manager access to WebSocket registry
 	a.sshManager.ApplyTransferTuning(a.configManager.GetTransferTuningSettings())
 	if err := a.ensureMainLivenessLock(); err != nil {
 		log.Printf("failed to acquire main liveness lock: %v", err)
@@ -319,11 +303,6 @@ func (a *App) IsPortableVersion() bool {
 	return !strings.Contains(strings.ToLower(filepath.Dir(exePath)), "program files")
 }
 
-// GetArch returns the current executable's CPU architecture (amd64, arm64, etc.)
-func (a *App) GetArch() string {
-	return goruntime.GOARCH
-}
-
 // GetLinuxUpdatePackageSuffix 返回和发行资产命名一致的后缀；无法确认包格式时返回空串。
 func (a *App) GetLinuxUpdatePackageSuffix() string {
 	if goruntime.GOOS != "linux" {
@@ -389,19 +368,6 @@ func linuxUpdatePackageSuffix(osRelease, arch string, lookPath func(string) (str
 		}
 	}
 	return "-linux-" + arch + "." + format
-}
-
-// ClipboardGetText 读取系统剪贴板文本。前端在 WKWebView（macOS）下通过它绕开
-// navigator.clipboard.readText 触发的 WebKit "Paste" 提示气泡（issue #263）。
-func (a *App) ClipboardGetText() (string, error) {
-	if app := application.Get(); app != nil {
-		text, ok := app.Clipboard.Text()
-		if !ok {
-			return "", fmt.Errorf("clipboard does not contain text")
-		}
-		return text, nil
-	}
-	return "", fmt.Errorf("application not running")
 }
 
 // GetConnections returns all saved SSH connections

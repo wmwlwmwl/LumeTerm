@@ -18,28 +18,28 @@ import (
 	aiprovider "lumeterm/internal/ai/provider"
 )
 
-// TestCompatibleChatDegenerationRepro 用与 Lumin 完全相同的流程复现"流内退化重复":
+// TestCompatibleChatDegenerationRepro 用与 LumeTerm 完全相同的流程复现"流内退化重复":
 // 读取指定会话的历史消息,按 Compatible 协议构造请求(复用同一套 prompt / messages /
 // 采样参数 / 请求头构造代码),追加一条用户消息(默认"继续"),然后把流原样读出来,
 // 统计两个通道里的重复片段与非宿主协议标签(含 DSML 标记形式)。
 //
 // 默认跳过,必须显式开启才会发出真实请求(会消耗该供应商的额度):
 //
-//	LUMIN_AI_REPRO=1 go test ./internal/ai/ -run TestCompatibleChatDegenerationRepro -v -timeout 900s
+//	LUMETERM_AI_REPRO=1 go test ./internal/ai/ -run TestCompatibleChatDegenerationRepro -v -timeout 900s
 //
 // 可用环境变量:
 //
-//	LUMIN_CONFIG_DIR       LumeTerm 配置目录,默认 <UserConfigDir>/LumeTerm/config
-//	LUMIN_CONV_ID          会话 ID,默认 conv-da02222ff7825401
-//	LUMIN_PROVIDER_ID      供应商 ID,默认取 ai_global_settings.json 的 currentProviderId
-//	LUMIN_REPRO_PROMPT     追加的用户消息,默认 "继续"
-//	LUMIN_REPRO_ITERATIONS 最多发几次请求直到复现,默认 1
+//	LUMETERM_CONFIG_DIR       LumeTerm 配置目录,默认 <UserConfigDir>/LumeTerm/config
+//	LUMETERM_CONV_ID          会话 ID,默认 conv-da02222ff7825401
+//	LUMETERM_PROVIDER_ID      供应商 ID,默认取 ai_global_settings.json 的 currentProviderId
+//	LUMETERM_REPRO_PROMPT     追加的用户消息,默认 "继续"
+//	LUMETERM_REPRO_ITERATIONS 最多发几次请求直到复现,默认 1
 func TestCompatibleChatDegenerationRepro(t *testing.T) {
-	if strings.TrimSpace(os.Getenv("LUMIN_AI_REPRO")) != "1" {
-		t.Skip("未设置 LUMIN_AI_REPRO=1,跳过(此测试会发出真实 API 请求)")
+	if strings.TrimSpace(os.Getenv("LUMETERM_AI_REPRO")) != "1" {
+		t.Skip("未设置 LUMETERM_AI_REPRO=1,跳过(此测试会发出真实 API 请求)")
 	}
 
-	configDir := strings.TrimSpace(os.Getenv("LUMIN_CONFIG_DIR"))
+	configDir := strings.TrimSpace(os.Getenv("LUMETERM_CONFIG_DIR"))
 	if configDir == "" {
 		userConfigDir, err := os.UserConfigDir()
 		if err != nil {
@@ -47,16 +47,16 @@ func TestCompatibleChatDegenerationRepro(t *testing.T) {
 		}
 		configDir = filepath.Join(userConfigDir, "LumeTerm", "config")
 	}
-	conversationID := strings.TrimSpace(os.Getenv("LUMIN_CONV_ID"))
+	conversationID := strings.TrimSpace(os.Getenv("LUMETERM_CONV_ID"))
 	if conversationID == "" {
 		conversationID = "conv-da02222ff7825401"
 	}
-	prompt := strings.TrimSpace(os.Getenv("LUMIN_REPRO_PROMPT"))
+	prompt := strings.TrimSpace(os.Getenv("LUMETERM_REPRO_PROMPT"))
 	if prompt == "" {
 		prompt = "继续"
 	}
 	iterations := 1
-	if raw := strings.TrimSpace(os.Getenv("LUMIN_REPRO_ITERATIONS")); raw != "" {
+	if raw := strings.TrimSpace(os.Getenv("LUMETERM_REPRO_ITERATIONS")); raw != "" {
 		if parsed, err := strconv.Atoi(raw); err == nil && parsed > 0 {
 			iterations = parsed
 		}
@@ -77,7 +77,7 @@ func TestCompatibleChatDegenerationRepro(t *testing.T) {
 
 	payload := AIChatRequestPayload{ConversationID: conversationID, SessionID: sessionID}
 	payload.ToolScope = normalizeAIToolScope(payload.ToolScope)
-	systemPrompt := resolveAISystemPromptForPayload(context.Background(), payload, profile)
+	systemPrompt := resolveAISystemPromptForPayload(payload, profile)
 	t.Logf("system prompt: %d 字符", len(systemPrompt))
 
 	// 与 App 一致:复现过程同样落盘一份完整 AI 日志,便于事后比对。
@@ -95,12 +95,12 @@ func TestCompatibleChatDegenerationRepro(t *testing.T) {
 			return
 		}
 		if iteration == iterations {
-			t.Logf("结论: %d 次均未出现退化重复(可加大 LUMIN_REPRO_ITERATIONS)", iterations)
+			t.Logf("结论: %d 次均未出现退化重复(可加大 LUMETERM_REPRO_ITERATIONS)", iterations)
 		}
 	}
 }
 
-// runReproIteration 发一次与 Lumin 相同形态的请求,返回是否命中退化重复。
+// runReproIteration 发一次与 LumeTerm 相同形态的请求,返回是否命中退化重复。
 func runReproIteration(t *testing.T, profile AIProviderProfile, conversationID string, systemPrompt string, requestMessages []AIChatRequestMessage) bool {
 	t.Helper()
 
@@ -200,17 +200,17 @@ func runReproIteration(t *testing.T, profile AIProviderProfile, conversationID s
 		degenerated = true
 	}
 
-	// 用 Lumin 自己的清洗 / 解析逻辑,看它会怎么处理这次输出。
+	// 用 LumeTerm 自己的清洗 / 解析逻辑,看它会怎么处理这次输出。
 	sanitized := sanitizeAIAssistantToolProtocolText(content)
-	t.Logf("Lumin sanitize: %d -> %d 字符", len(content), len(sanitized))
+	t.Logf("LumeTerm sanitize: %d -> %d 字符", len(content), len(sanitized))
 	if tools, duplicated, parseErr := parseAssistantToolUsesWithDuplicateCount(content); parseErr != nil {
-		t.Logf("Lumin 工具解析: 失败(%v)", parseErr)
+		t.Logf("LumeTerm 工具解析: 失败(%v)", parseErr)
 	} else {
 		names := make([]string, 0, len(tools))
 		for _, tool := range tools {
 			names = append(names, tool.Name)
 		}
-		t.Logf("Lumin 工具解析: 成功 %v (重复 %d)", names, duplicated)
+		t.Logf("LumeTerm 工具解析: 成功 %v (重复 %d)", names, duplicated)
 	}
 	// 与 App 的 chat 循环一致地补上结果摘要,使 ai.log 里"请求 → 原始流 → 结果判定"完整。
 	aiDebugLogRoundResult(conversationID, requestID, 0, 1, profile, time.Since(startedAt),
@@ -332,7 +332,7 @@ func loadReproProviderProfile(t *testing.T, configDir string) AIProviderProfile 
 	if err := json.Unmarshal(raw, &registry); err != nil {
 		t.Fatalf("解析 ai_providers.json 失败: %v", err)
 	}
-	providerID := strings.TrimSpace(os.Getenv("LUMIN_PROVIDER_ID"))
+	providerID := strings.TrimSpace(os.Getenv("LUMETERM_PROVIDER_ID"))
 	if providerID == "" {
 		if settingsRaw, readErr := os.ReadFile(filepath.Join(configDir, "ai_global_settings.json")); readErr == nil {
 			var settings struct {

@@ -43,7 +43,6 @@ type SSHDelegate interface {
 }
 
 type Service struct {
-	ctx                       context.Context
 	sshManager                *sshBridge
 	configManager             *configBridge
 	sessionProvider           SessionProviderDelegate
@@ -91,11 +90,10 @@ type sshBridge struct {
 	delegate SSHDelegate
 }
 
-func NewService(ctx context.Context, configDir string, sessionProvider SessionProviderDelegate, sshDelegate SSHDelegate) *Service {
+func NewService(configDir string, sessionProvider SessionProviderDelegate, sshDelegate SSHDelegate) *Service {
 	// AI 对话完整日志:落盘 <configDir>/ai.log;是否写入由设置 aiDebugLogEnabled 控制(默认开启)。
 	initAIDebugLog(configDir)
 	service := &Service{
-		ctx:                       ctx,
 		sshManager:                &sshBridge{delegate: sshDelegate},
 		configManager:             &configBridge{configDir: configDir},
 		sessionProvider:           sessionProvider,
@@ -110,13 +108,6 @@ func NewService(ctx context.Context, configDir string, sessionProvider SessionPr
 	}
 	setAIDebugLogEnabled(service.GetAIGlobalSettings().AIDebugLogEnabled)
 	return service
-}
-
-func (a *Service) SetContext(ctx context.Context) {
-	if a == nil {
-		return
-	}
-	a.ctx = ctx
 }
 
 func (a *Service) SetThemeToolDelegate(delegate ThemeToolDelegate) {

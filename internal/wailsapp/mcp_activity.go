@@ -13,7 +13,7 @@ import (
 const mcpApprovalTimeout = 5 * time.Minute
 
 // mcpActivityReporter implements mcpserver.ActivityReporter by emitting Wails
-// events to the frontend. It lives in wailsapp because it needs the Wails ctx.
+// events to the frontend.
 type mcpActivityReporter struct {
 	app *App
 
@@ -29,7 +29,7 @@ func newMCPActivityReporter(app *App) *mcpActivityReporter {
 }
 
 func (r *mcpActivityReporter) ReportActivity(event mcpserver.ActivityEvent) {
-	if r == nil || r.app == nil || r.app.ctx == nil {
+	if r == nil || r.app == nil {
 		return
 	}
 	wailsevents.Emit("mcp-activity", event)

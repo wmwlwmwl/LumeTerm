@@ -91,8 +91,7 @@ export default defineConfig({
   server: {
     port: devPort,
     host: devHost,
-    // Wails 2.17 dev server 拒绝 wails.localhost 的 Host（403），HMR 走 34115 代理必然握手失败；
-    // 让 HMR 直连 vite 端口，绕开 Wails 代理（页面 origin 仍经 WebView2 进程内资源处理器提供）。
+    // HMR 直连 vite 端口，绕开 Wails dev 代理（页面 origin 仍经 WebView2 进程内资源处理器提供）。
     hmr: {
       host: devHost,
       port: devPort,

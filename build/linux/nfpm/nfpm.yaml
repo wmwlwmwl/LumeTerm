@@ -18,11 +18,11 @@ release: "1"
 
 contents:
   - src: "./bin/LumeTerm"
-    dst: "/usr/local/bin/wails3ref.exe"
+    dst: "/usr/local/bin/lumeterm"
   - src: "./build/appicon.png"
-    dst: "/usr/share/icons/hicolor/128x128/apps/wails3ref.exe.png"
+    dst: "/usr/share/icons/hicolor/128x128/apps/lumeterm.png"
   - src: "./build/linux/lumeterm.desktop"
-    dst: "/usr/share/applications/wails3ref.exe.desktop"
+    dst: "/usr/share/applications/lumeterm.desktop"
 
 # Default dependencies for the GTK4 + WebKitGTK 6.0 stack (Ubuntu 24.04+ / Debian 13+)
 depends:

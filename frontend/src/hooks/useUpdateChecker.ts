@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import * as AppGo from '../../bindings/lumeterm/internal/wailsapp/app';
 import { APP_GITHUB_RELEASE_API, APP_VERSION } from '../config.ts';
-import { Events } from '@wailsio/runtime';
+import { Events, System } from '@wailsio/runtime';
 import { t, type I18nKey } from '../i18n.ts';
 import { openExternalUrl } from '../utils/openExternal.ts';
 
@@ -31,20 +31,20 @@ function compareVersions(latestVer: string, currentVer: string): boolean {
 
 // 判断当前是否 Linux 平台
 function isLinux(): boolean {
-  return navigator.userAgent.includes('Linux') || navigator.platform.includes('Linux');
+  return System.IsLinux();
 }
 
 // 判断当前是否 macOS 平台
 function isMacOS(): boolean {
-  return /Mac|iPhone|iPad|iPod/.test(navigator.platform) || navigator.userAgent.includes('Mac OS');
+  return System.IsMac();
 }
 
 // 判断当前 macOS 的 CPU 架构，用于选择对应的 dmg 下载
 async function getMacArch(): Promise<string> {
   try {
-    const arch = await AppGo.GetArch();
-    if (arch === 'arm64') return 'arm64';
-    if (arch === 'amd64') return 'amd64';
+    const env = await System.Environment();
+    if (env?.Arch === 'arm64') return 'arm64';
+    if (env?.Arch === 'amd64') return 'amd64';
   } catch {}
   const ua = navigator.userAgent.toLowerCase();
   if (ua.includes('arm') || ua.includes('aarch64')) return 'arm64';

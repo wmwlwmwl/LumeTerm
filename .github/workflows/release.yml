@@ -150,7 +150,7 @@ jobs:
         run: |
           export PATH=$HOME/go/bin:$PATH
           wails3 task build
-          # v3 CLI 无 -upx；压缩失败不阻断发布（v2 行为同）
+          # v3 CLI 无 -upx；压缩失败不阻断发布
           upx -q --best --lzma bin/LumeTerm || echo "UPX failed, keeping uncompressed binary"
           cp bin/LumeTerm "build/LumeTerm-${VERSION}-linux-amd64"
           shasum -a 256 "build/LumeTerm-${VERSION}-linux-amd64" | sed 's|build/||' > "build/LumeTerm-${VERSION}-linux-amd64.sha256"
@@ -279,7 +279,7 @@ jobs:
         run: |
           export PATH=$HOME/go/bin:$PATH
           # beta.19 起 macOS 私有 API 需显式 build tag 启用（默认 no-op），
-          # 打开以保持与 v2 相同的窗口行为；不走 App Store 分发，无审核风险。
+          # 打开以保持原有窗口行为；不走 App Store 分发，无审核风险。
           wails3 task build EXTRA_TAGS=private_mac_apis
           # darwin:package 依赖 build 并生成 bin/LumeTerm.app（含 ad-hoc 签名）
           wails3 task package EXTRA_TAGS=private_mac_apis

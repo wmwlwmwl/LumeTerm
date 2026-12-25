@@ -13,10 +13,7 @@ import (
 var (
 	user32                       = syscall.NewLazyDLL("user32.dll")
 	kernel32                     = syscall.NewLazyDLL("kernel32.dll")
-	procEnumWindows              = user32.NewProc("EnumWindows")
-	procGetClassNameW            = user32.NewProc("GetClassNameW")
-	procGetWindowThreadProcessId = user32.NewProc("GetWindowThreadProcessId")
-	procGetWindow                = user32.NewProc("GetWindow")
+	procIsWindow                 = user32.NewProc("IsWindow")
 	procIsIconic                 = user32.NewProc("IsIconic")
 	procIsWindowVisible          = user32.NewProc("IsWindowVisible")
 	procShowWindow               = user32.NewProc("ShowWindow")
@@ -35,27 +32,18 @@ var (
 	procSendMessageTimeoutW      = user32.NewProc("SendMessageTimeoutW")
 	procGetWindowLongW           = user32.NewProc("GetWindowLongW")
 	procGetCurrentThreadId       = kernel32.NewProc("GetCurrentThreadId")
-	procGetCurrentProcessId      = kernel32.NewProc("GetCurrentProcessId")
+	procGetWindowThreadProcessId = user32.NewProc("GetWindowThreadProcessId")
 	procIsZoomed                 = user32.NewProc("IsZoomed")
-	comctl32                     = syscall.NewLazyDLL("comctl32.dll")
-	procSetWindowSubclass        = comctl32.NewProc("SetWindowSubclass")
-	procDefSubclassProc          = comctl32.NewProc("DefSubclassProc")
 )
 
 const (
-	swHide          = 0
 	swShowNormal    = 1
 	swShow          = 5
-	swMinimize      = 6
 	swRestore       = 9
-	swShowDefault   = 10
-	gwOwner         = 4
 	hwndTopmost     = ^uintptr(0) // -1
 	hwndNotopmost   = ^uintptr(1) // -2
 	swpNosize       = 0x0001
 	swpNomove       = 0x0002
-	swpNozorder     = 0x0004
-	swpNoactivate   = 0x0010
 	swpShowWindow   = 0x0040
 	swpFramechanged = 0x0020
 	// RedrawWindow
@@ -67,66 +55,67 @@ const (
 	// LockSetForegroundWindow
 	lsfwUnlock = 2
 	// AllowSetForegroundWindow(-1) = ASFW_ANY
-	asfwAny         = ^uint32(0)
-	mainWindowTitle = "LumeTerm"
-	// wails v3 主窗口类名（application.Options.Windows.WndClass 默认值）。
-	// v2 时代是 "winc_Form"，v3 已改名。
-	// 注意：wails v3 的隐藏主线程消息窗（mainthread_windows.go 里的
-	// "__wails_hidden_mainthread"）与托盘窗不同，它是 hWndParent=0 的顶层窗、
-	// 复用同一个窗口类、仅带 WS_DISABLED 而无 WS_VISIBLE，EnumWindows 能枚举到，
-	// 必须用 isWailsHelperWindow 排除，否则会被 ForceShowWindow 当成主窗 restore 显示。
-	wailsFormClass = "WailsWebviewWindow"
+	asfwAny = ^uint32(0)
 	// GetWindowLongW（GWL_STYLE = -16，按 uintptr 传参用补码表示）
 	gwlStyle = ^uintptr(15)
-	// Wails v3 隐藏辅助窗样式（WS_DISABLED）：真正的 WebView 主窗不带该样式。
+	// 主窗口带 WS_CAPTION 且不带 WS_DISABLED；托盘/消息窗不带，用于从 WndProcInterceptor 中识别主窗口。
+	wsCaption  = 0x00C00000
 	wsDisabled = 0x08000000
-	// SendMessageTimeoutW
-	wmGetText       = 13
+	// 窗口消息
+	wmNCCreate      = 0x0081
+	wmNCHitTest     = 0x0084
+	htClient        = 1
 	wmGetTextLength = 14
+	// SendMessageTimeoutW
 	smtoBlock       = 0x0001
 	smtoAbortifHung = 0x0002
-	// GetWindowTextW 无超时，可能无限期阻塞在卡死的目标窗口线程上；
-	// 限时读取窗口标题用 SendMessageTimeoutW(WM_GETTEXT)，最长等 windowTextTimeout。
-	windowTextTimeout = 200
 )
 
-// windowText 限时读取窗口标题（跨进程路径：二次启动唤醒已有实例时使用）。
-// GetWindowTextW 会向目标窗口线程同步发送 WM_GETTEXT 并等待回复，
-// 目标线程卡死时无限期阻塞（这正是此前托盘被拖死的直接原因）；
-// SendMessageTimeoutW + SMTO_ABORTIFHUNG 在目标线程 hung 时立即/限时返回。
-func windowText(hwnd syscall.Handle) string {
-	buf := make([]uint16, 256)
-	_, _, _ = procSendMessageTimeoutW.Call(
-		uintptr(hwnd), uintptr(wmGetText), uintptr(len(buf)),
-		uintptr(unsafe.Pointer(&buf[0])),
-		uintptr(smtoAbortifHung|smtoBlock), windowTextTimeout, 0,
-	)
-	return syscall.UTF16ToString(buf)
-}
+var (
+	capturedWindowsMu sync.Mutex
+	capturedWindows   []syscall.Handle
+)
 
-func windowClass(hwnd syscall.Handle) string {
-	buf := make([]uint16, 256)
-	n, _, _ := procGetClassNameW.Call(uintptr(hwnd), uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
-	if n == 0 {
-		return ""
+func recordCapturedWindow(hwnd syscall.Handle) {
+	capturedWindowsMu.Lock()
+	defer capturedWindowsMu.Unlock()
+	for _, existing := range capturedWindows {
+		if existing == hwnd {
+			return
+		}
 	}
-	return syscall.UTF16ToString(buf[:n])
+	capturedWindows = append(capturedWindows, hwnd)
 }
 
-func isTopLevelWindow(hwnd syscall.Handle) bool {
-	owner, _, _ := procGetWindow.Call(uintptr(hwnd), uintptr(gwOwner))
-	return owner == 0
+func snapshotCapturedWindows() []syscall.Handle {
+	capturedWindowsMu.Lock()
+	defer capturedWindowsMu.Unlock()
+	result := make([]syscall.Handle, 0, len(capturedWindows))
+	for _, hwnd := range capturedWindows {
+		if alive, _, _ := procIsWindow.Call(uintptr(hwnd)); alive != 0 {
+			result = append(result, hwnd)
+		}
+	}
+	return result
 }
 
-// isWailsHelperWindow 判断是否 wails v3 内部的隐藏辅助窗（如主线程消息窗
-// "__wails_hidden_mainthread"，见 wails v3 pkg/application/mainthread_windows.go）。
-// 该窗是顶层窗且与主窗共用窗口类 WailsWebviewWindow，但创建时只带 WS_DISABLED、
-// 不带 WS_VISIBLE；若被当成主窗候选，ShowWindowAsync(SW_RESTORE) 会把它显示出来，
-// 在 Alt+Tab / 任务栏里多出一个空白窗。
-// 只用 GetWindowLongW(GWL_STYLE) 读样式，不向目标线程发消息，主线程卡死也不会阻塞托盘。
-func isWailsHelperWindow(hwnd syscall.Handle) bool {
-	style, _, _ := procGetWindowLongW.Call(uintptr(hwnd), uintptr(gwlStyle))
-	return style&wsDisabled != 0
+// WndProcInterceptor 通过 Wails v3 原生 WindowsOptions.WndProcInterceptor 接入窗口消息：
+// 记录主窗口 HWND 供托盘唤醒使用，并在最大化时屏蔽边缘缩放命中测试。
+func WndProcInterceptor() func(hwnd uintptr, msg uint32, wParam, lParam uintptr) (uintptr, bool) {
+	return func(hwnd uintptr, msg uint32, wParam, lParam uintptr) (uintptr, bool) {
+		switch msg {
+		case wmNCCreate:
+			style, _, _ := procGetWindowLongW.Call(hwnd, gwlStyle)
+			if style&wsDisabled == 0 && style&wsCaption != 0 {
+				recordCapturedWindow(syscall.Handle(hwnd))
+			}
+		case wmNCHitTest:
+			if zoomed, _, _ := procIsZoomed.Call(hwnd); zoomed != 0 {
+				return htClient, true
+			}
+		}
+		return 0, false
+	}
 }
 
 // activateHWND 久置后强拉主窗到前台。
@@ -227,62 +216,6 @@ func activateHWND(hwnd syscall.Handle) {
 	}
 }
 
-// mainWindowSearchCtx 携带主窗候选搜索状态，经 EnumWindows 的 lParam 传入回调。
-type mainWindowSearchCtx struct {
-	matchPID uint32
-	seen     map[syscall.Handle]struct{}
-	found    []syscall.Handle
-}
-
-// mainWindowEnumCallback 与 systrayEnumCallback 同理必须是包级唯一实例：
-// 每次托盘左键/菜单唤起窗口都会走到这里（forceShowWindow 每次触发两次
-// ForceShowWindow），函数内每次新建 syscall.NewCallback 会在约千次唤起后
-// 耗尽进程级上限（约 2000）并 panic。
-var mainWindowEnumCallback = syscall.NewCallback(func(hwnd syscall.Handle, lParam uintptr) uintptr {
-	ctx := (*mainWindowSearchCtx)(*(*unsafe.Pointer)(unsafe.Pointer(&lParam)))
-	if !isTopLevelWindow(hwnd) {
-		return 1
-	}
-	class := windowClass(hwnd)
-	if ctx.matchPID != 0 {
-		var pid uint32
-		procGetWindowThreadProcessId.Call(uintptr(hwnd), uintptr(unsafe.Pointer(&pid)))
-		if pid != ctx.matchPID {
-			return 1
-		}
-	}
-	// 当前进程已按 Wails 窗口类识别，无需读取标题；GetWindowTextW
-	// 可能向卡死的目标窗口线程同步取值，反而阻塞托盘消息线程。
-	hit := false
-	if ctx.matchPID != 0 {
-		hit = class == wailsFormClass && !isWailsHelperWindow(hwnd)
-	} else {
-		// 跨进程二次启动：只认标题，避免误激活其他 Wails 应用。
-		hit = windowText(hwnd) == mainWindowTitle
-	}
-	if !hit {
-		return 1
-	}
-	if _, ok := ctx.seen[hwnd]; ok {
-		return 1
-	}
-	ctx.seen[hwnd] = struct{}{}
-	ctx.found = append(ctx.found, hwnd)
-	return 1
-})
-
-// findMainWindowCandidates 枚举本进程/跨进程可能的 Lumin 主窗。
-// 久置+多次点击时任务栏可能出现多个条目，唤醒时优先可见/未最小化的 winc_Form。
-func findMainWindowCandidates(matchPID uint32) []syscall.Handle {
-	ctx := mainWindowSearchCtx{
-		matchPID: matchPID,
-		seen:     map[syscall.Handle]struct{}{},
-		found:    make([]syscall.Handle, 0, 4),
-	}
-	procEnumWindows.Call(mainWindowEnumCallback, uintptr(unsafe.Pointer(&ctx)))
-	return ctx.found
-}
-
 type windowCandidate struct {
 	handle  syscall.Handle
 	visible bool
@@ -329,18 +262,9 @@ func pickBestMainWindow(windows []syscall.Handle) syscall.Handle {
 	return pickBestCandidate(candidates)
 }
 
-// findAndShowWindow 二次启动时唤醒已有实例窗口（按标题，跨进程）
-func findAndShowWindow() {
-	cands := findMainWindowCandidates(0)
-	if hwnd := pickBestMainWindow(cands); hwnd != 0 {
-		activateHWND(hwnd)
-	}
-}
-
-// platformForceShowWindow 托盘/任务栏久置后唤醒：激活本进程主窗，并尽量恢复其它最小化副本。
+// ForceShowWindow 托盘/任务栏久置后唤醒：激活本进程主窗，并尽量恢复其它最小化副本。
 func ForceShowWindow() {
-	pid, _, _ := procGetCurrentProcessId.Call()
-	cands := findMainWindowCandidates(uint32(pid))
+	cands := snapshotCapturedWindows()
 	if len(cands) == 0 {
 		return
 	}
@@ -349,7 +273,7 @@ func ForceShowWindow() {
 	// 多次点击可能留下多个最小化条目：一并 restore，减少「点了没反应/点到空白副本」
 	// 只用 ShowWindowAsync（非阻塞），避免主线程卡死时 ShowWindow 同步发送阻塞托盘
 	for _, hwnd := range cands {
-		if hwnd == 0 || hwnd == best || isWailsHelperWindow(hwnd) {
+		if hwnd == 0 || hwnd == best {
 			continue
 		}
 		iconic, _, _ := procIsIconic.Call(uintptr(hwnd))
@@ -359,25 +283,6 @@ func ForceShowWindow() {
 		}
 	}
 }
-
-// ensureSingleInstance 检查是否已有实例运行，如果是则唤醒已有窗口并退出
-func EnsureSingleInstance() {
-	kernel32 := syscall.NewLazyDLL("kernel32.dll")
-	procCreateMutex := kernel32.NewProc("CreateMutexW")
-	mutexName, _ := syscall.UTF16PtrFromString("LumeTerm_Global_Single_Instance_Mutex")
-	_, _, errMutex := procCreateMutex.Call(0, 1, uintptr(unsafe.Pointer(mutexName)))
-	if errMutex == syscall.ERROR_ALREADY_EXISTS {
-		findAndShowWindow()
-		os.Exit(0)
-	}
-}
-
-// startSingletonServer Windows 上为空操作：Windows 用命名 mutex + HWND 直接激活，
-// 不需要 socket IPC（findAndShowWindow 已在二进程内完成跨进程窗口唤起）。
-func StartSingletonServer(_ func()) {}
-
-// stopSingletonServer Windows 上无 socket 资源需要清理。
-func StopSingletonServer() {}
 
 func AcquireMainLivenessLock(path string) (func(), error) {
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0600)
@@ -423,30 +328,13 @@ func AcquireMainLivenessLock(path string) (func(), error) {
 	}, nil
 }
 
-// getScreenSize 用 Windows API 获取主显示器可用逻辑像素（已扣除 DPI 缩放）
-func getScreenSize() (int, int) {
-	user32 := syscall.NewLazyDLL("user32.dll")
-	// 获取系统 DPI（Per-Monitor DPI Aware 下 GetSystemMetrics 返回物理像素，需除以缩放比）
-	getDpi := user32.NewProc("GetDpiForSystem")
-	dpi, _, _ := getDpi.Call()
-	if dpi == 0 {
-		dpi = 96
-	}
-	scale := float64(dpi) / 96.0
-
-	smCx := user32.NewProc("GetSystemMetrics")
-	const SM_CXSCREEN = 0
-	const SM_CYSCREEN = 1
-	cx, _, _ := smCx.Call(SM_CXSCREEN)
-	cy, _, _ := smCx.Call(SM_CYSCREEN)
-	return int(float64(cx) / scale), int(float64(cy) / scale)
-}
-
 // AdjustWindowSize 根据屏幕分辨率自适应窗口尺寸（超过屏幕 90% 时收缩，留 10% 边距）。
-func AdjustWindowSize(width, height int) (int, int) {
-	sw, sh := getScreenSize()
-	targetW := int(float64(sw) * 0.9)
-	targetH := int(float64(sh) * 0.9)
+func AdjustWindowSize(screenWidth, screenHeight, width, height int) (int, int) {
+	if screenWidth <= 0 || screenHeight <= 0 {
+		return width, height
+	}
+	targetW := int(float64(screenWidth) * 0.9)
+	targetH := int(float64(screenHeight) * 0.9)
 	if width > targetW {
 		width = targetW
 	}
@@ -472,52 +360,4 @@ func WebviewGPUArgs(disabled bool) []string {
 		return []string{"--disable-gpu"}
 	}
 	return nil
-}
-
-const (
-	wmNCHitTest   = 0x0084
-	htClient      = 1
-	htGrowBox     = 4
-	htLeft        = 10
-	htRight       = 11
-	htTop         = 12
-	htTopLeft     = 13
-	htTopRight    = 14
-	htBottom      = 15
-	htBottomLeft  = 16
-	htBottomRight = 17
-	htBorder      = 18
-)
-
-func framelessWindowSubclassProc(hwnd syscall.Handle, msg uint32, wParam, lParam, uIdSubclass, dwRefData uintptr) uintptr {
-	ret, _, _ := procDefSubclassProc.Call(uintptr(hwnd), uintptr(msg), wParam, lParam)
-	if msg == wmNCHitTest {
-		isZoomed, _, _ := procIsZoomed.Call(uintptr(hwnd))
-		if isZoomed != 0 {
-			// 最大化时，鼠标靠近边缘不应出现调整窗口大小的光标
-			if ret == htGrowBox || (ret >= htLeft && ret <= htBorder) {
-				return htClient
-			}
-		}
-	}
-	return ret
-}
-
-var subclassCallback = syscall.NewCallback(framelessWindowSubclassProc)
-
-var attachedSubclassHandles sync.Map
-
-// AttachFramelessWindowFix 对当前进程的 Wails 主窗口安装子类化，修复最大化时边缘光标显示为调整窗口大小的问题。
-func AttachFramelessWindowFix() {
-	pid, _, _ := procGetCurrentProcessId.Call()
-	hwnds := findMainWindowCandidates(uint32(pid))
-	for _, hwnd := range hwnds {
-		if _, loaded := attachedSubclassHandles.LoadOrStore(hwnd, struct{}{}); !loaded {
-			const subclassID = 1001
-			ret, _, _ := procSetWindowSubclass.Call(uintptr(hwnd), subclassCallback, subclassID, 0)
-			if ret == 0 {
-				attachedSubclassHandles.Delete(hwnd)
-			}
-		}
-	}
 }

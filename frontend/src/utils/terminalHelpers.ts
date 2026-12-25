@@ -5,7 +5,6 @@ import { Clipboard } from '@wailsio/runtime';
 import { isDarkTerminalSurface, type TerminalTheme } from './theme.ts';
 import { parseCommandInputContext } from './terminalCommandAutocompleteParser.ts';
 import { warnDev } from './devLog';
-import * as AppGo from '../../bindings/lumeterm/internal/wailsapp/app';
 
 export interface LineSegment {
   y0: number;
@@ -851,13 +850,13 @@ export function createGatedLineSender(opts: {
 }
 
 /**
- * 读取剪贴板文本：优先走 Wails 原生剪贴板接口，绕开 navigator.clipboard.readText()
+ * 读取剪贴板文本：优先走 Wails v3 原生剪贴板接口，绕开 navigator.clipboard.readText()
  * 在 macOS WKWebView 下弹出的 "Paste" 提示气泡（issue #263）；非 Wails 运行时
- * （浏览器 dev）调用绑定会抛错，此时回退 Clipboard API。
+ * （浏览器 dev）调用会抛错，此时回退 Clipboard API。
  */
 export async function readClipboardText(): Promise<string> {
   try {
-    const text = await AppGo.ClipboardGetText();
+    const text = await Clipboard.Text();
     if (typeof text === 'string') return text;
   } catch {
     // 非 Wails 环境，回退

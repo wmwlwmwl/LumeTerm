@@ -1,5 +1,8 @@
 // 平台检测工具
-export const isMac = typeof navigator !== 'undefined' && /Mac|iPod|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+import { System } from '@wailsio/runtime';
+
+export const isMac = System.IsMac()
+  || (typeof navigator !== 'undefined' && /Mac|iPod|iPhone|iPad/.test(navigator.platform || navigator.userAgent));
 
 /**
  * Linux WebKitGTK 环境（Wails Linux 端）。
