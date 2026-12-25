@@ -19,6 +19,7 @@ type LooseT = (key: I18nKey, vars?: Record<string, unknown>) => string
 // 闭包依赖经 deps 同名注入，行渲染委托 renderAIConversationListRow。
 export interface AIHomeViewDeps {
   t: LooseT
+  side: 'left' | 'right'
   conversationList: ConversationSummary[]
   conversationOrganizer: AIConversationOrganizerState
   conversationFilter: string
@@ -68,6 +69,7 @@ export interface AIHomeViewDeps {
 
 export function renderAIHomeView({
   t,
+  side,
   conversationList,
   conversationOrganizer,
   conversationFilter,
@@ -346,8 +348,11 @@ export function renderAIHomeView({
             )}>{t('已归档')}</button>
           </div>
         </div>
-        <div className="flex-1 min-h-0 overflow-y-auto">
-          {content}
+        <div
+          className="flex-1 min-h-0 overflow-y-auto"
+          style={{ direction: side !== 'left' ? 'rtl' : 'ltr', marginInlineEnd: 8 }}
+        >
+          <div style={{ direction: 'ltr' }}>{content}</div>
         </div>
         {conversationSelectionMode && selectedConversationIds.size > 0 ? (
           <div className="shrink-0 p-2 border-t border-line bg-raised grid gap-1.5" style={{ zIndex: Z.STACK + 1 }}>

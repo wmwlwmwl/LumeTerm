@@ -134,8 +134,8 @@ export default function MCPServersView({
   }
 
   return (
-    <div className="grid gap-3.5">
-      <div className="grid gap-1">
+    <div className="flex flex-col gap-3.5 min-w-0">
+      <div className="flex flex-col gap-1 min-w-0">
         <div className="text-[18px] font-bold text-primary leading-[1.3]">{t('MCP服务器')}</div>
         <div className="text-sm text-tertiary leading-[1.6]">{t('这里直接配置完整的 MCP Json 文件；内置服务器只读，外置服务器可通过下方完整配置统一维护。')}</div>
         {globalConfigPath ? (
@@ -145,7 +145,7 @@ export default function MCPServersView({
         ) : null}
       </div>
 
-      <div className="grid gap-2 p-3.5 rounded-[var(--radius-md)] bg-canvas border border-line">
+      <div className="flex flex-col gap-2 p-3.5 rounded-[var(--radius-md)] bg-canvas border border-line min-w-0">
         <div className="text-primary text-base font-bold">{t('完整MCP Json配置')}</div>
         <textarea
           id="mcp-servers-config"
@@ -172,28 +172,28 @@ export default function MCPServersView({
             type="button"
             onClick={() => void handleReload()}
             disabled={saving || reloading}
-            className={`h-9 inline-flex items-center justify-center gap-1.5 px-3.5 rounded-[var(--radius-sm)] border border-line bg-transparent text-secondary text-base font-bold transition-colors duration-[80ms] ${
+            className={`min-h-9 py-1.5 max-w-full inline-flex items-center justify-center gap-1.5 px-3.5 rounded-[var(--radius-sm)] border border-line bg-transparent text-secondary text-base font-bold transition-colors duration-[80ms] ${
               saving || reloading ? 'cursor-not-allowed opacity-70' : 'cursor-pointer'
             }`}
           >
-            <RotateCcw size={14} />
+            <RotateCcw size={14} className="shrink-0" />
             <span>{reloading ? t('刷新中...') : t('刷新')}</span>
           </button>
           <button
             type="button"
             onClick={() => void handleSave()}
             disabled={saving || reloading}
-            className={`h-9 inline-flex items-center justify-center gap-1.5 px-3.5 rounded-[var(--radius-sm)] border border-accent-border bg-accent-dim text-accent text-base font-bold transition-colors duration-[80ms] ${
+            className={`min-h-9 py-1.5 max-w-full inline-flex items-center justify-center gap-1.5 px-3.5 rounded-[var(--radius-sm)] border border-accent-border bg-accent-dim text-accent text-base font-bold transition-colors duration-[80ms] ${
               saving || reloading ? 'cursor-not-allowed opacity-70' : 'cursor-pointer'
             }`}
           >
-            <Save size={14} />
+            <Save size={14} className="shrink-0" />
             <span>{saving ? t('保存中...') : t('保存MCP Json配置')}</span>
           </button>
         </div>
       </div>
 
-      <div className="grid gap-2.5">
+      <div className="flex flex-col gap-2.5 min-w-0">
         {sortedServers.length === 0 ? (
           <div className="p-4 rounded-[var(--radius-md)] border border-line bg-canvas text-tertiary text-base leading-[1.7]">
             {t('当前还没有可用的 MCP 服务器。')}
@@ -204,11 +204,11 @@ export default function MCPServersView({
           const canManageToolPrompts = server.source === 'global' || server.source === 'embedded'
           const timeoutValue = Number.isFinite(Number(server.timeout)) ? Number(server.timeout) : 0
           return (
-            <div key={`${server.source}-${server.name}`} className="p-3.5 rounded-[var(--radius-md)] border border-line bg-canvas grid gap-3">
+            <div key={`${server.source}-${server.name}`} className="p-3.5 rounded-[var(--radius-md)] border border-line bg-canvas flex flex-col gap-3 min-w-0">
               <div className="flex justify-between gap-3 items-start flex-wrap">
-                <div className="min-w-0 grid gap-1.5 flex-1">
+                <div className="min-w-0 flex flex-col gap-1.5 flex-1">
                   <div className="flex items-center gap-2 flex-wrap">
-                    <span className="text-primary text-md font-bold">{server.name}</span>
+                    <span className="text-primary text-md font-bold break-all">{server.name}</span>
                     <span className={`px-2 py-0.5 rounded-full border border-line text-xs font-bold ${isEmbedded ? 'bg-[rgba(var(--success-rgb),0.08)] text-success' : 'bg-[rgba(var(--accent-rgb),0.08)] text-accent'}`}>
                       {isEmbedded ? t('内置') : t('外置')}
                     </span>
@@ -260,7 +260,7 @@ export default function MCPServersView({
                 </div>
               </div>
 
-              <div className="grid gap-2">
+              <div className="flex flex-col gap-2 min-w-0">
                 <div className="flex items-center gap-2.5 flex-wrap">
                   <span className="text-sm font-bold text-primary">{t('超时时间(秒)')}</span>
                   {canManage ? (
@@ -295,7 +295,7 @@ export default function MCPServersView({
                       onChange={(event) => setFirecrawlApiKeyDraft(event.target.value)}
                       onBlur={() => void handleFirecrawlApiKeyBlur()}
                       onMouseLeave={handleInputDragSelectAll}
-                      className="flex-1 min-w-[220px] h-8 px-2.5 rounded-[var(--radius-sm)] border border-line bg-overlay text-primary text-sm font-mono outline-none"
+                      className="flex-1 min-w-[120px] h-8 px-2.5 rounded-[var(--radius-sm)] border border-line bg-overlay text-primary text-sm font-mono outline-none"
                     />
                     <Tiptop text={t('在系统浏览器中打开 Firecrawl 控制台')}>
                       <span
@@ -316,16 +316,16 @@ export default function MCPServersView({
                   </div>
                 ) : null}
 
-                <div className="grid gap-1.5">
+                <div className="flex flex-col gap-1.5 min-w-0">
                   <div className="text-sm font-bold text-primary">{t('工具列表')}</div>
                   {server.tools.length === 0 ? (
                     <div className="text-sm text-tertiary">{t('暂无工具信息')}</div>
                   ) : (
-                    <div className="grid gap-1.5">
+                    <div className="flex flex-col gap-1.5 min-w-0">
                       {server.tools.map((tool) => (
-                        <div key={`${server.name}-${tool.name}`} className="px-3 py-2.5 rounded-[var(--radius-md)] border border-line-subtle bg-overlay grid gap-1">
+                        <div key={`${server.name}-${tool.name}`} className="px-3 py-2.5 rounded-[var(--radius-md)] border border-line-subtle bg-overlay flex flex-col gap-1 min-w-0">
                           <div className="flex items-center gap-2 flex-wrap">
-                            <span className="text-sm font-bold text-primary font-mono">{tool.name}</span>
+                            <span className="text-sm font-bold text-primary font-mono break-all">{tool.name}</span>
                             {tool.alwaysAllow ? (
                               <span className="px-2 py-0.5 rounded-full border border-[rgba(var(--success-rgb),0.28)] bg-[rgba(var(--success-rgb),0.08)] text-success text-xs font-bold">
                                 {t('始终允许')}
@@ -356,9 +356,9 @@ export default function MCPServersView({
                 </div>
 
                 {server.errorHistory && server.errorHistory.length > 0 ? (
-                  <div className="grid gap-1.5">
+                  <div className="flex flex-col gap-1.5 min-w-0">
                     <div className="text-sm font-bold text-primary">{t('日志')}</div>
-                    <div className="px-3 py-2.5 rounded-[var(--radius-md)] border border-line-subtle bg-overlay grid gap-1.5 max-h-[180px] overflow-y-auto">
+                    <div className="px-3 py-2.5 rounded-[var(--radius-md)] border border-line-subtle bg-overlay flex flex-col gap-1.5 max-h-[180px] overflow-y-auto min-w-0">
                       {[...server.errorHistory].slice().reverse().map((entry, index) => (
                         <div key={`${server.name}-${entry.timestamp}-${index}`} className="text-sm text-secondary leading-[1.65] whitespace-pre-wrap break-words">
                           {entry.message}
