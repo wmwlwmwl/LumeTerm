@@ -2,7 +2,7 @@ import { useRef } from 'react';
 import { House, Minus, Square, X, Bot, Settings, RefreshCw, Rocket, Sun, Moon, ChevronDown, MonitorUp } from 'lucide-react';
 import Tiptop from './Tiptop.tsx';
 
-import { WindowMinimise } from '../../wailsjs/runtime/runtime.js';
+import { Window } from '@wailsio/runtime';
 import { Z } from '../constants/zIndex.ts';
 import { cn } from '../utils/cn.ts';
 import useTabStripWheelScroll from '../hooks/useTabStripWheelScroll.ts';
@@ -356,7 +356,7 @@ export default function AppTopbar({
               <button
                 type="button"
                 className="no-drag w-7 h-7 p-0 rounded-[var(--radius-sm)] inline-flex items-center justify-center shrink-0 text-secondary transition-colors duration-[80ms] hover:bg-hover hover:text-primary"
-                onClick={WindowMinimise}
+                onClick={() => { void Window.Minimise().catch(() => {}); }}
                 aria-label={t('最小化')}
               >
                 <Minus size={14} />

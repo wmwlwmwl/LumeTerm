@@ -1,10 +1,11 @@
 // 终端纯辅助函数：URL 识别、命令提取、粘贴归一化、缓冲区快照等。
 // 从 Terminal.tsx 抽出，无 React 状态依赖。
 import type { Terminal as XTerm, IBufferLine, IBufferRange } from '@xterm/xterm';
+import { Clipboard } from '@wailsio/runtime';
 import { isDarkTerminalSurface, type TerminalTheme } from './theme.ts';
 import { parseCommandInputContext } from './terminalCommandAutocompleteParser.ts';
 import { warnDev } from './devLog';
-import * as AppGo from '../../wailsjs/go/wailsapp/App.js';
+import * as AppGo from '../../bindings/lumeterm/internal/wailsapp/app';
 
 export interface LineSegment {
   y0: number;
@@ -870,8 +871,8 @@ export async function readClipboardText(): Promise<string> {
  */
 export async function writeClipboardText(text: string): Promise<void> {
   try {
-    const { ClipboardSetText } = await import('../../wailsjs/runtime/runtime.js');
-    if (await ClipboardSetText(text)) return;
+    await Clipboard.SetText(text);
+    return;
   } catch {
     // 原生接口不可用时回退
   }

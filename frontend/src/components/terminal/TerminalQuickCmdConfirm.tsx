@@ -1,7 +1,7 @@
 import type * as React from 'react';
 import { createPortal } from 'react-dom';
 import { Play, Trash2, Zap } from 'lucide-react';
-import * as AppGo from '../../../wailsjs/go/wailsapp/App.js';
+import * as AppGo from '../../../bindings/lumeterm/internal/wailsapp/app';
 import { Z } from '../../constants/zIndex';
 import { extractQuickCommandParams, fillQuickCommandParams, type QuickCommandParamHistory } from '../../utils/quickCommandParams.ts';
 import type { FlattenedQuickCommand } from '../../utils/terminalCommandAutocomplete.ts';

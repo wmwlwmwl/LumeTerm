@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import * as AIBindings from '../../../../bindings/lumeterm/internal/wailsapp/aibindings';
 import { useTranslation } from '../../../i18n.ts';
 import { getAIProviderState, normalizeAIProviderCustomHeaders, normalizeAIProviderState, saveAIProviderState } from '../aiProviderBridge.ts';
 import { getAIProviderDefinition } from '../providers/index.ts';
@@ -11,7 +12,6 @@ import {
   formatAIProviderBalanceDeltaLabel,
   formatAIProviderBalanceLabel,
   getApiKeyPreview,
-  getAppBridge,
   getCacheStrategyLabel,
   getProviderModelSummary,
   getReasoningEffortLabel,
@@ -616,7 +616,6 @@ export function useAIProviderSelector({
     setQuickModelError('');
     setQuickModelResolved(false);
 
-    const bridge = getAppBridge();
     const requestProfile = {
       ...selectedProvider,
       provider: providerValue || 'Compatible',
@@ -629,11 +628,7 @@ export function useAIProviderSelector({
 
     const requestModels = async () => {
       try {
-        const models = bridge?.RequestAIProviderModelsWithProfile
-          ? await bridge.RequestAIProviderModelsWithProfile(JSON.stringify(requestProfile))
-          : (bridge?.RequestAIProviderModels
-            ? await bridge.RequestAIProviderModels(baseUrl, apiKey)
-            : []);
+        const models = await AIBindings.RequestAIProviderModelsWithProfile(JSON.stringify(requestProfile));
         if (cancelled) {
           return;
         }

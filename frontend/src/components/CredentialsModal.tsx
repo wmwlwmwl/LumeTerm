@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Plus, Pencil, Trash2, Key, Lock, Eye, EyeOff } from 'lucide-react';
-import * as AppGo from '../../wailsjs/go/wailsapp/App.js';
-import type { config } from '../../wailsjs/go/models.ts';
+import * as AppGo from '../../bindings/lumeterm/internal/wailsapp/app';
+import type * as config from '../../bindings/lumeterm/internal/config/models';
 import { useTranslation } from '../i18n.ts';
 import { warnDev } from '../utils/devLog';
 import Tiptop from './Tiptop.tsx';

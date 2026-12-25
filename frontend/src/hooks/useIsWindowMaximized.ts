@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import { WindowIsMaximised } from '../../wailsjs/runtime/runtime.js';
+import { Window } from '@wailsio/runtime';
 
 let maximized = false;
 let started = false;
@@ -10,7 +10,7 @@ const listeners = new Set<() => void>();
 
 async function poll(): Promise<void> {
   try {
-    const next = await WindowIsMaximised();
+    const next = await Window.IsMaximised();
     if (next !== maximized) {
       maximized = next;
       listeners.forEach((listener) => listener());

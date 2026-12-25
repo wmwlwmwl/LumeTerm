@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from 'react';
-import type { config } from '../../wailsjs/go/models.ts';
+import * as AppGo from '../../bindings/lumeterm/internal/wailsapp/app';
+import type * as config from '../../bindings/lumeterm/internal/config/models';
 import { isRecoveryPasswordError, syncWithRecoveryPassword } from '../utils/recoveryPasswordSync.ts';
 import {
   getAllSessionFileManagerWorkspaces,
@@ -215,7 +216,7 @@ export default function useAppSessionHub({
     if (ids.length === 0) {
       return Promise.resolve([]);
     }
-    return Promise.allSettled(ids.map((id) => window.go?.wailsapp.App.DisconnectSSH(id)));
+    return Promise.allSettled(ids.map((id) => AppGo.DisconnectSSH(id)));
   }, []);
   // 永久关闭：终端 id 不会复用，除断开外一并回收该终端的容器引擎偏好与探测缓存。
   const closeTerminalSessions = useCallback((terminalIds: string | string[]) => {
@@ -223,7 +224,7 @@ export default function useAppSessionHub({
     if (ids.length === 0) {
       return Promise.resolve([]);
     }
-    return Promise.allSettled(ids.map((id) => window.go?.wailsapp.App.DisconnectAndForgetSSH(id)));
+    return Promise.allSettled(ids.map((id) => AppGo.DisconnectAndForgetSSH(id)));
   }, []);
   const disconnectSessionTerminals = useCallback((terminalIds: string | string[]) => {
     const ids = markConnectionCancelled(terminalIds);
@@ -231,7 +232,7 @@ export default function useAppSessionHub({
   }, [closeTerminalSessions, markConnectionCancelled]);
   const disconnectSessionConnection = useCallback((sessionId: string, terminalIds: string[] = []) => {
     const ids = markConnectionCancelled([sessionId, ...terminalIds]);
-    return window.go?.wailsapp.App.DisconnectSSHConnection(sessionId, terminalIds).then(() => ids) ?? Promise.resolve(ids);
+    return AppGo.DisconnectSSHConnection(sessionId, terminalIds).then(() => ids);
   }, [markConnectionCancelled]);
   const registerServerDisconnect = useCallback((serverId: string, disconnectPromise: Promise<unknown>) => {
     const normalizedServerId = typeof serverId === 'string' ? serverId.trim() : '';

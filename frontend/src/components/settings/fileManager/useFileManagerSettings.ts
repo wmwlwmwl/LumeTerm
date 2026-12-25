@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import * as AppGo from '../../../../wailsjs/go/wailsapp/App.js';
+import * as AppGo from '../../../../bindings/lumeterm/internal/wailsapp/app';
 import { t as $t } from '../../../i18n.ts';
 import { warnDev } from '../../../utils/devLog';
 import { DEFAULT_FILE_MANAGER_DOWNLOAD_DIR } from '../../../utils/fileManagerTransfer';
@@ -67,7 +67,7 @@ export function useFileManagerSettings({ addToast }: { addToast: AddToast }) {
   useEffect(() => {
     let cancelled = false;
 
-    Promise.resolve(window?.go?.wailsapp?.App?.GetProgramDirectory?.())
+    AppGo.GetProgramDirectory()
       .then((dir) => {
         if (!cancelled && dir) setProgramDirectory(dir);
       })
@@ -80,7 +80,7 @@ export function useFileManagerSettings({ addToast }: { addToast: AddToast }) {
       })
       .catch(() => {});
 
-    Promise.resolve(window?.go?.wailsapp?.App?.GetFileManagerSettings?.())
+    AppGo.GetFileManagerSettings()
       .then((settings) => {
         if (cancelled || !settings) return;
         setFileManagerDoubleClickUncompressArchive(settings.doubleClickUncompressArchive === true);
@@ -277,11 +277,7 @@ export function useFileManagerSettings({ addToast }: { addToast: AddToast }) {
     const next = !fileManagerChmodAutoApplyLastSettings;
     setFileManagerChmodAutoApplyLastSettings(next);
     try {
-      const setter = window?.go?.wailsapp?.App?.SetChmodAutoApplyLastSettings;
-      if (typeof setter !== 'function') {
-        throw new Error($t('应用不可用'));
-      }
-      await setter(next);
+      await AppGo.SetChmodAutoApplyLastSettings(next);
     } catch (err) {
       setFileManagerChmodAutoApplyLastSettings(!next);
       addToast($t('请求失败') + `: ${err}`, 'error');
@@ -291,11 +287,7 @@ export function useFileManagerSettings({ addToast }: { addToast: AddToast }) {
     const next = !fileManagerDoubleClickUncompressArchive;
     setFileManagerDoubleClickUncompressArchive(next);
     try {
-      const setter = window?.go?.wailsapp?.App?.SetFileManagerDoubleClickUncompressArchive;
-      if (typeof setter !== 'function') {
-        throw new Error($t('应用不可用'));
-      }
-      await setter(next);
+      await AppGo.SetFileManagerDoubleClickUncompressArchive(next);
       window.dispatchEvent(new CustomEvent('file-manager-double-click-uncompress-archive-changed', { detail: next }));
     } catch (err) {
       setFileManagerDoubleClickUncompressArchive(!next);
@@ -306,11 +298,7 @@ export function useFileManagerSettings({ addToast }: { addToast: AddToast }) {
     const next = !fileManagerAutoRefreshDisabled;
     setFileManagerAutoRefreshDisabled(next);
     try {
-      const setter = window?.go?.wailsapp?.App?.SetFileManagerAutoRefreshDisabled;
-      if (typeof setter !== 'function') {
-        throw new Error($t('应用不可用'));
-      }
-      await setter(next);
+      await AppGo.SetFileManagerAutoRefreshDisabled(next);
       window.dispatchEvent(new CustomEvent('file-manager-auto-refresh-disabled-changed', { detail: next }));
     } catch (err) {
       setFileManagerAutoRefreshDisabled(!next);
@@ -330,11 +318,7 @@ export function useFileManagerSettings({ addToast }: { addToast: AddToast }) {
     const previous = fileManagerMaxEditSizeMB;
     setFileManagerMaxEditSizeMB(next);
     try {
-      const setter = window?.go?.wailsapp?.App?.SetFileManagerMaxEditSize;
-      if (typeof setter !== 'function') {
-        throw new Error($t('应用不可用'));
-      }
-      await setter(next);
+      await AppGo.SetFileManagerMaxEditSize(next);
       window.dispatchEvent(new CustomEvent('file-manager-max-edit-size-changed', { detail: next }));
     } catch (err) {
       setFileManagerMaxEditSizeMB(previous);
@@ -346,11 +330,7 @@ export function useFileManagerSettings({ addToast }: { addToast: AddToast }) {
     const previous = fileManagerSmartUncompressConflictStrategy;
     setFileManagerSmartUncompressConflictStrategy(next);
     try {
-      const setter = window?.go?.wailsapp?.App?.SetFileManagerSmartUncompressConflictStrategy;
-      if (typeof setter !== 'function') {
-        throw new Error($t('应用不可用'));
-      }
-      await setter(next);
+      await AppGo.SetFileManagerSmartUncompressConflictStrategy(next);
       window.dispatchEvent(new CustomEvent('file-manager-smart-uncompress-conflict-strategy-changed', { detail: next }));
     } catch (err) {
       setFileManagerSmartUncompressConflictStrategy(previous);

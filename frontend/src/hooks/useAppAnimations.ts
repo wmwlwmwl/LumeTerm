@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
-import type { config } from '../../wailsjs/go/models.ts';
+import type * as config from '../../bindings/lumeterm/internal/config/models';
 import type { ServerFormData } from './useServerCatalog.ts';
 
 /** 编辑飞行动画条目（与 AppOverlays 的渲染分支契约一致的宽松形状） */

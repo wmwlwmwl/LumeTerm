@@ -8,27 +8,6 @@ import { applyProgramFontPreferences } from './utils/programFonts.ts';
 import { applyStoredThemePackage, loadThemePackages } from './utils/theme.ts';
 // favicon 与 UI logo 共用同一源，避免 public/favicon.png 再拷一份
 import logoFavicon from './assets/logo.webp';
-// Wails v3 迁移兼容：v2 暴露 window.go / window.runtime 全局，v3 改为纯模块访问。
-// 历史代码（AI 桥接、文件管理器等 30+ 处）仍经全局对象做可选链守卫调用，
-// 这里用 v3 的模块实现重新挂载，保持旧调用路径与守卫语义不变。
-import * as AppBindings from '../wailsjs/go/wailsapp/App.js';
-import * as AIBindingsModule from '../wailsjs/go/wailsapp/AIBindings.js';
-import * as AIProviderBindingsModule from '../wailsjs/go/wailsapp/AIProviderBindings.js';
-import * as wailsRuntimeShim from '../wailsjs/runtime/runtime.js';
-
-// 每个命名空间都挂全量方法，与 types/wails.d.ts 的交叉类型（三个服务命名空间
-// 各含全部方法）保持一致：历史桥接代码的 `AIBindings || AIProviderBindings || App`
-// 回退链与直接按命名空间取用都不会拿到 undefined。命名冲突时保留各自原生实现：
-// AIBindings 与 AIProviderBindings 共有 GetAIProviderState/SaveAIProviderState，
-// 回退链优先 AIBindings，所以 App 命名空间里 AIBindings 覆盖 AIProviderBindings。
-(window as any).go = {
-  wailsapp: {
-    App: { ...AIProviderBindingsModule, ...AIBindingsModule, ...AppBindings },
-    AIBindings: { ...AppBindings, ...AIProviderBindingsModule, ...AIBindingsModule },
-    AIProviderBindings: { ...AppBindings, ...AIBindingsModule, ...AIProviderBindingsModule },
-  },
-};
-(window as any).runtime = wailsRuntimeShim;
 
 (() => {
   let link = document.querySelector<HTMLLinkElement>("link[rel='icon']");

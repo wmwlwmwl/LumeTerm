@@ -321,7 +321,7 @@ func Run(assets embed.FS, icon []byte) {
 
 	// 文件拖放（v3 机制）：拖放落到 data-file-drop-target 元素后由 WebView 转给 Go 的
 	// WindowFilesDropped 窗口事件。这里把文件路径转发回前端 "wails:file-drop" 事件，
-	// 配合前端 wailsjs/runtime 兼容层复刻 v2 的 OnFileDrop(x, y, paths) 语义。
+	// 前端订阅该事件读取 [x, y, files]。
 	mainWindow.OnWindowEvent(events.Common.WindowFilesDropped, func(e *application.WindowEvent) {
 		files := e.Context().DroppedFiles()
 		x, y := 0, 0

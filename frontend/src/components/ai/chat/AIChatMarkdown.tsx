@@ -8,6 +8,7 @@ import { openGlobalContextMenu } from '../../../utils/contextMenu.ts'
 import { cn } from '../../../utils/cn.ts'
 import Tiptop from '../../Tiptop.tsx'
 import { writeClipboardText } from '../../../utils/terminalHelpers.ts'
+import { openExternalUrl } from '../../../utils/openExternal.ts'
 import { useAIWorkspaceTabContext } from '../aiWorkspaceTabContext.ts'
 
 // 清理 GFM 自动链接中误吞的非 URL 字符
@@ -104,11 +105,8 @@ function MarkdownLink({ href, children }: { href?: string; children?: ReactNode 
       target="_blank"
       rel="noreferrer"
       onClick={(event) => {
-        const openUrl = window.runtime?.BrowserOpenURL
-        if (typeof openUrl === 'function') {
-          event.preventDefault()
-          openUrl(url)
-        }
+        event.preventDefault()
+        void openExternalUrl(url)
       }}
       className="text-accent underline underline-offset-[3px]"
     >

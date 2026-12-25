@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { t as $t } from '../../../i18n.ts';
-import { WindowSetSize, WindowUnmaximise } from '../../../../wailsjs/runtime/runtime.js';
+import { Window } from '@wailsio/runtime';
 import { getTerminalTheme } from '../../../utils/theme.ts';
 import AppearanceTab from '../AppearanceTab';
 import { useThemePackages } from './useThemePackages.ts';
@@ -78,10 +78,10 @@ export default function AppearanceTabPane({
 
   const handleResetWindowSize = () => {
     localStorage.removeItem('windowSize');
-    WindowUnmaximise();
+    void Window.UnMaximise().catch(() => {});
     const w = Math.min(1440, Math.floor(screen.width * 0.9));
     const h = Math.min(900, Math.floor(screen.height * 0.9));
-    WindowSetSize(w, h);
+    void Window.SetSize(w, h).catch(() => {});
     addToast($t('窗口大小已恢复默认'), 'success');
   };
 

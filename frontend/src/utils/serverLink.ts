@@ -1,6 +1,6 @@
 // 复制连接信息时的共享逻辑：读取真实密码、拼接 ssh:// 链接
-import * as AppGo from '../../wailsjs/go/wailsapp/App.js';
-import type { config } from '../../wailsjs/go/models.ts';
+import * as AppGo from '../../bindings/lumeterm/internal/wailsapp/app';
+import type * as config from '../../bindings/lumeterm/internal/config/models';
 
 /** 读取连接的真实密码；旧连接可能未记录认证方式，回退读取连接自身的密码 */
 export async function resolveServerPassword(serverId: string): Promise<string> {

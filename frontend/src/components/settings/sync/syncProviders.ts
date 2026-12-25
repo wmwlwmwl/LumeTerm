@@ -1,4 +1,4 @@
-import * as AppGo from '../../../../wailsjs/go/wailsapp/App.js';
+import * as AppGo from '../../../../bindings/lumeterm/internal/wailsapp/app';
 import { t as $t, type I18nKey } from '../../../i18n.ts';
 
 export type ProviderKey = 'webdav' | 'r2' | 'ftp' | 'sftp';
@@ -12,7 +12,7 @@ export type ProviderFormMap = { webdav: WebdavForm; r2: R2Form; ftp: FTPForm; sf
 
 export interface SummaryField { label: string; value: string; primary?: boolean; fullWidth?: boolean; }
 
-/** 云同步提供方定义（test/save 等方法均由 wailsjs 生成类型，返回 Record<string, any> 直接透传） */
+/** 云同步提供方定义（test/save 等方法均由 v3 绑定生成类型，返回 Record<string, any> 直接透传） */
 export interface ProviderDefinition<F extends Record<string, unknown>> {
   name: string;
   titleKey: I18nKey;

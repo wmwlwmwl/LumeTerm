@@ -39,11 +39,6 @@ export interface RectLike {
   bottom: number;
 }
 
-export interface AppBridgeShape {
-  RequestAIProviderModelsWithProfile?: (payload: string) => Promise<unknown>;
-  RequestAIProviderModels?: (baseUrl: string, apiKey: string) => Promise<unknown>;
-}
-
 export const summaryTooltipDelay = 300;
 
 export const cacheStrategyLabelKeys: Record<string, I18nKey> = {
@@ -68,10 +63,6 @@ export const reasoningEffortLabelKeys: Record<string, I18nKey> = {
 
 export const DEFAULT_EFFORT_REASONING_OPTIONS = ['low', 'medium', 'high', 'xhigh', 'max'];
 export const adaptiveLabelCanvas = typeof document !== 'undefined' ? document.createElement('canvas') : null;
-
-export function getAppBridge(): AppBridgeShape | null {
-  return (window?.go?.wailsapp?.AIBindings || window?.go?.wailsapp?.AIProviderBindings || window?.go?.wailsapp?.App) as AppBridgeShape | null;
-}
 
 export function getCacheStrategyLabel(t: (key: I18nKey) => string, value: unknown) {
   const nextValue = typeof value === 'string' ? value.trim() : '';

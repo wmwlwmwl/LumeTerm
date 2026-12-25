@@ -1,6 +1,6 @@
-import * as AppGo from '../../../wailsjs/go/wailsapp/App.js';
+import * as AppGo from '../../../bindings/lumeterm/internal/wailsapp/app';
 import Dashboard from '../Dashboard.tsx';
-import type { config } from '../../../wailsjs/go/models.ts';
+import type * as config from '../../../bindings/lumeterm/internal/config/models';
 import type { ServerListViewMode, DashboardHostPageMode } from '../../hooks/useDashboardPreferences.ts';
 import type { SessionWorkspaceDashboardProps, SessionWorkspaceSharedProps } from './workspaceTypes.ts';
 

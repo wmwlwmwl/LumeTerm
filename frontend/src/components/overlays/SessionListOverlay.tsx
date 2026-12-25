@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { Search, X } from 'lucide-react';
 import Tiptop from '../Tiptop.tsx';
 import { useOverlayScrollLock } from '../../hooks/useOverlayScrollLock.ts';
-import type { config } from '../../../wailsjs/go/models.ts';
+import type * as config from '../../../bindings/lumeterm/internal/config/models';
 import type { TopbarSession } from '../AppTopbar.tsx';
 import type { SessionAuthPrompt } from '../../hooks/useSessionConnections.ts';
 

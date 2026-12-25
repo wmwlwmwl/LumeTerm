@@ -48,10 +48,6 @@
     opacity: var(--app-icon-opacity, 1);
   }
 
-  /* ── 窗口边缘缩放时光标强制穿透（边缘状态由 useWindowState 镜像到 data 属性） ── */
-  html[data-wails-resize-edge] * {
-    cursor: inherit !important;
-  }
 }
 
 /* ── 应用内容区滚动条样式（仅作用于真实应用滚动容器，避免原生滚动条穿透到浮层上）

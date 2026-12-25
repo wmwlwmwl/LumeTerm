@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from 'react';
-import * as AppGo from '../../wailsjs/go/wailsapp/App.js';
-import type { config } from '../../wailsjs/go/models.ts';
+import * as AppGo from '../../bindings/lumeterm/internal/wailsapp/app';
+import type * as config from '../../bindings/lumeterm/internal/config/models';
 import useServerCatalog, { type ServerFormData } from './useServerCatalog.ts';
 import type { ConnectingServer } from './useSessionConnections.ts';
 import type { SessionLike, WorkspaceContentTab } from '../utils/sessionWorkspace.ts';

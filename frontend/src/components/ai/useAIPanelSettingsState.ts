@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type * as React from 'react'
-import * as AppGo from '../../../wailsjs/go/wailsapp/App.js'
+import * as AppGo from '../../../bindings/lumeterm/internal/wailsapp/app'
 import { t as translate, type I18nKey } from '../../i18n.ts'
 import { getAIGlobalSettings, saveAIGlobalSettings, normalizeAIGlobalSettings, type AIGlobalSettings } from './aiGlobalSettingsBridge.ts'
 import { getMCPSettingsState, saveMCPGlobalServer, saveMCPEmbeddedFirecrawlAPIKey, reloadMCPGlobalServers, deleteMCPGlobalServer, restartMCPClientServer, toggleMCPClientServer, toggleMCPClientServerDisabledForPrompts, toggleMCPClientServerToolDisabledForPrompts, updateMCPClientServerTimeout, type MCPServerRuntime } from './mcpClientBridge.ts'

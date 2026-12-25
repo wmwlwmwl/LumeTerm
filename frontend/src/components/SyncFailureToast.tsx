@@ -1,4 +1,4 @@
-import * as AppGo from '../../wailsjs/go/wailsapp/App.js';
+import * as AppGo from '../../bindings/lumeterm/internal/wailsapp/app';
 import type { Dispatch, SetStateAction } from 'react';
 import { Z } from '../constants/zIndex.ts';
 import { Button } from './ui';

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import * as AppGo from '../../../../wailsjs/go/wailsapp/App.js';
-import { EventsOn } from '../../../../wailsjs/runtime/runtime.js';
+import * as AppGo from '../../../../bindings/lumeterm/internal/wailsapp/app';
+import { Events } from '@wailsio/runtime';
 import { t as $t } from '../../../i18n.ts';
 import { settingsChoice } from '../settingsDialogs.ts';
 
@@ -53,7 +53,7 @@ export function useSyncMeta({ addToast }: { addToast: AddToast }) {
         if (!cancelled && mode) setSyncMode(mode);
       })
       .catch(() => {});
-    Promise.resolve(window?.go?.wailsapp?.App?.GetAutoSyncEnabled?.())
+    AppGo.GetAutoSyncEnabled()
       .then((enabled) => {
         if (!cancelled && typeof enabled === 'boolean') setAutoSyncEnabled(enabled);
       })
@@ -63,7 +63,7 @@ export function useSyncMeta({ addToast }: { addToast: AddToast }) {
   }, [refreshSyncMeta]);
 
   useEffect(() => {
-    const unbind = EventsOn('sync-completed', () => { void refreshSyncMeta(); });
+    const unbind = Events.On('sync-completed', () => { void refreshSyncMeta(); });
     return () => { if (unbind) unbind(); };
   }, [refreshSyncMeta]);
 

@@ -3,17 +3,15 @@ import Tiptop from '../../Tiptop.tsx'
 import AIChatMessageActions from './AIChatMessageActions.tsx'
 import { cn } from '../../../utils/cn.ts'
 import { writeClipboardText } from '../../../utils/terminalHelpers.ts'
+import { openExternalUrl } from '../../../utils/openExternal.ts'
 
 function openExternalLink(event: React.MouseEvent<HTMLAnchorElement>, href: string) {
   const nextHref = typeof href === 'string' ? href.trim() : ''
   if (!nextHref) {
     return
   }
-  const openUrl = window?.runtime?.BrowserOpenURL
-  if (typeof openUrl === 'function') {
-    event.preventDefault()
-    openUrl(nextHref)
-  }
+  event.preventDefault()
+  void openExternalUrl(nextHref)
 }
 
 interface AIChatUserMessageProps {

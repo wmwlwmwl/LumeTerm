@@ -1,9 +1,6 @@
 // 桥接模块（自 .js 收编后类型化）：AI 对话快照/摘要/消息的归一化与持久化
+import * as AIBindings from '../../../bindings/lumeterm/internal/wailsapp/aibindings'
 import { t } from '../../i18n.ts'
-
-function getAppBridge() {
-  return window?.go?.wailsapp?.AIBindings || window?.go?.wailsapp?.App
-}
 
 const AI_CONVERSATION_CHANGED_EVENT = 'lumin:ai-conversations-changed'
 
@@ -458,74 +455,47 @@ export function subscribeAIConversationChanges(callback: (detail: unknown) => vo
 }
 
 export async function listAIConversations(): Promise<AIConversationSummary[]> {
-  const bridge = getAppBridge()
-  if (!bridge?.ListAIConversations) {
-    return []
-  }
-  const result = await bridge.ListAIConversations()
+  const result = await AIBindings.ListAIConversations()
   return Array.isArray(result) ? result.map(normalizeAIConversationSummary) : []
 }
 
 export async function listTemporaryAIConversations(): Promise<AIConversationSummary[]> {
-  const bridge = getAppBridge()
-  if (!bridge?.ListTemporaryAIConversations) return []
-  const result = await bridge.ListTemporaryAIConversations()
+  const result = await AIBindings.ListTemporaryAIConversations()
   return Array.isArray(result) ? result.map(normalizeAIConversationSummary) : []
 }
 
 export async function getTemporaryAIConversation(conversationId: string): Promise<AIConversationSnapshot> {
-  const bridge = getAppBridge()
-  if (!bridge?.GetTemporaryAIConversation) throw new Error(t('读取对话能力未就绪'))
-  return normalizeAIConversationSnapshot(await bridge.GetTemporaryAIConversation(conversationId))
+  return normalizeAIConversationSnapshot(await AIBindings.GetTemporaryAIConversation(conversationId))
 }
 
 export async function saveTemporaryAIConversation(snapshot: unknown): Promise<AIConversationSnapshot> {
-  const bridge = getAppBridge()
   const outgoing = { ...normalizeAIConversationSnapshot(snapshot), transient: true }
-  if (!bridge?.SaveTemporaryAIConversation) return outgoing
-  return normalizeAIConversationSnapshot(await bridge.SaveTemporaryAIConversation(JSON.stringify(outgoing)))
+  return normalizeAIConversationSnapshot(await AIBindings.SaveTemporaryAIConversation(JSON.stringify(outgoing)))
 }
 
 export async function deleteTemporaryAIConversation(conversationId: string): Promise<void> {
-  const bridge = getAppBridge()
-  if (bridge?.DeleteTemporaryAIConversation) await bridge.DeleteTemporaryAIConversation(conversationId)
+  await AIBindings.DeleteTemporaryAIConversation(conversationId)
 }
 
 export async function createAIConversation(title: unknown): Promise<AIConversationSnapshot> {
-  const bridge = getAppBridge()
-  if (!bridge?.CreateAIConversation) {
-    throw new Error(t('创建对话能力未就绪'))
-  }
-  const snapshot = normalizeAIConversationSnapshot(await bridge.CreateAIConversation(typeof title === 'string' ? title : ''))
+  const snapshot = normalizeAIConversationSnapshot(await AIBindings.CreateAIConversation(typeof title === 'string' ? title : ''))
   publishAIConversationUpsert(snapshot)
   return snapshot
 }
 
 export async function getAIAssistantFirstReply(language = ''): Promise<string> {
-  const bridge = getAppBridge()
-  if (!bridge?.GetAIAssistantFirstReply) {
-    return ''
-  }
-  const result = await bridge.GetAIAssistantFirstReply(typeof language === 'string' ? language : '')
+  const result = await AIBindings.GetAIAssistantFirstReply(typeof language === 'string' ? language : '')
   return typeof result === 'string' ? result : ''
 }
 
 export async function getAIConversation(conversationId: string): Promise<AIConversationSnapshot> {
-  const bridge = getAppBridge()
-  if (!bridge?.GetAIConversation) {
-    throw new Error(t('读取对话能力未就绪'))
-  }
-  const snapshot = await bridge.GetAIConversation(conversationId)
+  const snapshot = await AIBindings.GetAIConversation(conversationId)
   return normalizeAIConversationSnapshot(snapshot)
 }
 
 export async function searchAIConversationMessages(query: unknown, conversationId = '', limit = 20): Promise<AIConversationMessageSearchResult[]> {
-  const bridge = getAppBridge()
-  if (!bridge?.SearchAIConversationMessages) {
-    return []
-  }
   const normalizedLimit = Number.isFinite(Number(limit)) ? Math.max(1, Math.min(100, Math.trunc(Number(limit)))) : 20
-  const result = await bridge.SearchAIConversationMessages(
+  const result = await AIBindings.SearchAIConversationMessages(
     typeof query === 'string' ? query : '',
     typeof conversationId === 'string' ? conversationId : '',
     normalizedLimit,
@@ -534,22 +504,14 @@ export async function searchAIConversationMessages(query: unknown, conversationI
 }
 
 export async function saveAIConversation(snapshot: unknown): Promise<AIConversationSnapshot> {
-  const bridge = getAppBridge()
-  if (!bridge?.SaveAIConversation) {
-    return normalizeAIConversationSnapshot(snapshot)
-  }
   const outgoingSnapshot = normalizeAIConversationSnapshot(snapshot)
-  const saved = normalizeAIConversationSnapshot(await bridge.SaveAIConversation(JSON.stringify(outgoingSnapshot)))
+  const saved = normalizeAIConversationSnapshot(await AIBindings.SaveAIConversation(JSON.stringify(outgoingSnapshot)))
   publishAIConversationUpsert(saved)
   return saved
 }
 
 export async function deleteAIConversation(conversationId: unknown): Promise<void> {
-  const bridge = getAppBridge()
-  if (!bridge?.DeleteAIConversation) {
-    return
-  }
-  await bridge.DeleteAIConversation(typeof conversationId === 'string' ? conversationId : '')
+  await AIBindings.DeleteAIConversation(typeof conversationId === 'string' ? conversationId : '')
   publishAIConversationDelete(conversationId)
 }
 
@@ -560,11 +522,7 @@ export type AIConversationContextCondenseResult = {
 }
 
 export async function condenseAIConversationContext(conversationId: string, sessionId: string): Promise<AIConversationSnapshot | AIConversationContextCondenseResult> {
-  const bridge = getAppBridge()
-  if (!bridge?.CondenseAIConversationContext) {
-    throw new Error(t('上下文压缩能力未就绪'))
-  }
-  const result = await bridge.CondenseAIConversationContext(conversationId, sessionId)
+  const result = await AIBindings.CondenseAIConversationContext(conversationId, sessionId)
   const resultRecord = result as unknown as Record<string, unknown> | null
   const snapshot = normalizeAIConversationSnapshot(resultRecord?.snapshot || result)
   publishAIConversationUpsert(snapshot)
@@ -580,11 +538,7 @@ export interface AIConversationSummarySubtaskResult {
 }
 
 export async function createAIConversationSummarySubtask(conversationId: string, sessionId: string, requestId = ''): Promise<AIConversationSummarySubtaskResult> {
-  const bridge = getAppBridge()
-  if (!bridge?.CreateAIConversationSummarySubtask) {
-    throw new Error(t('摘要创建子任务能力未就绪'))
-  }
-  const result = await bridge.CreateAIConversationSummarySubtask(
+  const result = await AIBindings.CreateAIConversationSummarySubtask(
     conversationId,
     sessionId,
     typeof requestId === 'string' ? requestId : '',
@@ -599,27 +553,15 @@ export async function createAIConversationSummarySubtask(conversationId: string,
 }
 
 export async function openAIConversationFolder(conversationId: string): Promise<void> {
-  const bridge = getAppBridge()
-  if (!bridge?.OpenAIConversationFolder) {
-    throw new Error(t('打开任务所在文件夹能力未就绪'))
-  }
-  await bridge.OpenAIConversationFolder(conversationId)
+  await AIBindings.OpenAIConversationFolder(conversationId)
 }
 
 export async function preprocessAIConversationLongText(conversationId: string, text: unknown): Promise<unknown> {
-  const bridge = getAppBridge()
-  if (!bridge?.PreprocessAIConversationLongText) {
-    return typeof text === 'string' ? text : ''
-  }
-  return bridge.PreprocessAIConversationLongText(conversationId, typeof text === 'string' ? text : '')
+  return AIBindings.PreprocessAIConversationLongText(conversationId, typeof text === 'string' ? text : '')
 }
 
 export async function readAIConversationWrappedFile(conversationId: string, localPath: string): Promise<unknown> {
-  const bridge = getAppBridge()
-  if (!bridge?.ReadAIConversationWrappedFile) {
-    throw new Error(t('读取长文本包装文件能力未就绪'))
-  }
-  return bridge.ReadAIConversationWrappedFile(conversationId, localPath)
+  return AIBindings.ReadAIConversationWrappedFile(conversationId, localPath)
 }
 
 function normalizeAITokenLedgerEntry(entry: unknown): AIConversationTokenLedgerEntry {
@@ -633,12 +575,8 @@ function normalizeAITokenLedgerEntry(entry: unknown): AIConversationTokenLedgerE
 }
 
 export async function buildAIConversationTokenLedger(sessionId: unknown, snapshot: unknown): Promise<AIConversationTokenLedger | null> {
-  const bridge = getAppBridge()
-  if (!bridge?.BuildAIConversationTokenLedger) {
-    return null
-  }
   const outgoingSnapshot = normalizeAIConversationSnapshot(snapshot)
-  const ledger = await bridge.BuildAIConversationTokenLedger(
+  const ledger = await AIBindings.BuildAIConversationTokenLedger(
     typeof sessionId === 'string' ? sessionId : '',
     JSON.stringify(outgoingSnapshot),
   )
@@ -656,12 +594,8 @@ export async function buildAIConversationTokenLedger(sessionId: unknown, snapsho
 }
 
 export async function countAIConversationAPIMessageRawTokens(sessionId: unknown, conversationId: unknown, apiMessages: unknown): Promise<AIConversationTokenLedgerEntry[]> {
-  const bridge = getAppBridge()
-  if (!bridge?.CountAIConversationAPIMessageRawTokens) {
-    return []
-  }
   const outgoingMessages = Array.isArray(apiMessages) ? apiMessages.map(normalizeAIConversationAPIMessage) : []
-  const entries = await bridge.CountAIConversationAPIMessageRawTokens(
+  const entries = await AIBindings.CountAIConversationAPIMessageRawTokens(
     typeof sessionId === 'string' ? sessionId : '',
     typeof conversationId === 'string' ? conversationId : '',
     JSON.stringify(outgoingMessages),

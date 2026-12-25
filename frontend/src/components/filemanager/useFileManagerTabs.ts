@@ -1,5 +1,5 @@
 import { useCallback } from 'react';
-import * as AppGo from '../../../wailsjs/go/wailsapp/App.js';
+import * as AppGo from '../../../bindings/lumeterm/internal/wailsapp/app';
 import { createFileOperationId } from '../../utils/fileOperations.ts';
 import {
   FILE_MANAGER_LAYOUT_MODE_SIDEBAR_DUAL,

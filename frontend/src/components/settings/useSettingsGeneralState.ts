@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import * as AppGo from '../../../bindings/lumeterm/internal/wailsapp/app';
 import { t as $t } from '../../i18n.ts';
 
 export type ToastFn = (message: string | Error, type?: string, duration?: number, actions?: unknown[]) => number;
@@ -147,7 +148,7 @@ export function useSettingsGeneralState(addToast: ToastFn) {
     const next = !rememberWorkspace;
     setRememberWorkspace(next);
     try {
-      await window?.go?.wailsapp?.App?.SetRememberWorkspace?.(next);
+      await AppGo.SetRememberWorkspace(next);
       window.dispatchEvent(new CustomEvent('workspace-remember-changed', { detail: next }));
     } catch (err) {
       setRememberWorkspace(!next);
@@ -159,7 +160,7 @@ export function useSettingsGeneralState(addToast: ToastFn) {
     const previous = workspacePersistenceLevel;
     setWorkspacePersistenceLevel(next);
     try {
-      await window?.go?.wailsapp?.App?.SetWorkspacePersistenceLevel?.(next);
+      await AppGo.SetWorkspacePersistenceLevel(next);
       window.dispatchEvent(new CustomEvent('workspace-persistence-level-changed', { detail: next }));
     } catch (err) {
       setWorkspacePersistenceLevel(previous);
@@ -170,7 +171,7 @@ export function useSettingsGeneralState(addToast: ToastFn) {
     const next = !webviewGpuDisabled;
     setWebviewGpuDisabled(next);
     try {
-      await window?.go?.wailsapp?.App?.SetWebviewGpuDisabled?.(next);
+      await AppGo.SetWebviewGpuDisabled(next);
       addToast($t('设置已保存，重启后生效'), 'success');
     } catch (err) {
       setWebviewGpuDisabled(!next);
@@ -189,22 +190,22 @@ export function useSettingsGeneralState(addToast: ToastFn) {
   useEffect(() => {
     let cancelled = false;
 
-    Promise.resolve(window?.go?.wailsapp?.App?.GetRememberWorkspace?.())
+    AppGo.GetRememberWorkspace()
       .then((enabled) => {
         if (!cancelled && typeof enabled === 'boolean') setRememberWorkspace(enabled);
       })
       .catch(() => {});
-    Promise.resolve(window?.go?.wailsapp?.App?.GetWorkspacePersistenceLevel?.())
+    AppGo.GetWorkspacePersistenceLevel()
       .then((level) => {
         if (!cancelled && typeof level === 'string') setWorkspacePersistenceLevel(level === 'session' ? 'session' : 'program');
       })
       .catch(() => {});
 
-    Promise.resolve(window?.go?.wailsapp?.App?.SupportsWebviewGpuDisable?.())
+    AppGo.SupportsWebviewGpuDisable()
       .then((supported) => {
         if (cancelled || supported !== true) return;
         setSupportsWebviewGpuDisable(true);
-        Promise.resolve(window?.go?.wailsapp?.App?.GetWebviewGpuDisabled?.())
+        AppGo.GetWebviewGpuDisabled()
           .then((enabled) => {
             if (!cancelled && typeof enabled === 'boolean') setWebviewGpuDisabled(enabled);
           })

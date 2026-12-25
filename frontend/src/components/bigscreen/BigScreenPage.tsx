@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Check, ChevronDown, ListChecks, Maximize, Minimize, Monitor, MonitorUp, RefreshCw, X } from 'lucide-react';
-import { WindowFullscreen, WindowIsFullscreen, WindowUnfullscreen } from '../../../wailsjs/runtime/runtime.js';
+import { System, Window } from '@wailsio/runtime';
 import { useTranslation } from '../../i18n.ts';
 import { Z } from '../../constants/zIndex.ts';
 import { cn } from '../../utils/cn.ts';
 import { isUnsupportedMonitorSession, resolveSessionLiveTerminalId, type SessionLike } from '../../utils/sessionWorkspace.ts';
-import type { config } from '../../../wailsjs/go/models.ts';
+import type * as config from '../../../bindings/lumeterm/internal/config/models';
 import { BigScreenServerCard } from './BigScreenServerCard.tsx';
 import { useBigScreenData } from './useBigScreenData.ts';
 import {
@@ -122,14 +122,6 @@ function useBigScreenSelection(targets: BigScreenTarget[], visible: boolean) {
   return { selected, toggle, selectAll, clearAll };
 }
 
-const hasWailsWindowRuntime = () => {
-  try {
-    return typeof window !== 'undefined' && typeof (window as { runtime?: { WindowFullscreen?: unknown } }).runtime?.WindowFullscreen === 'function';
-  } catch (_) {
-    return false;
-  }
-};
-
 export default function BigScreenPage({ visible, servers, sessions, onClose, onGoHome }: BigScreenPageProps) {
   const { t, lang } = useTranslation();
   const targets = useMemo(() => (visible ? buildTargets(sessions, servers) : []), [visible, sessions, servers]);
@@ -146,7 +138,7 @@ export default function BigScreenPage({ visible, servers, sessions, onClose, onG
   const rootRef = useRef<HTMLDivElement | null>(null);
   const restoreFocusRef = useRef<HTMLElement | null>(null);
   const fullscreenActionRef = useRef(false);
-  const wailsRuntime = hasWailsWindowRuntime();
+  const wailsRuntime = System.IsDesktop();
   const { data, staticInfo, intervalSec } = useBigScreenData(selectedTargets, visible);
 
   useEffect(() => {
@@ -186,7 +178,7 @@ export default function BigScreenPage({ visible, servers, sessions, onClose, onG
     let mounted = true;
     const sync = () => {
       Promise.resolve()
-        .then(() => WindowIsFullscreen())
+        .then(() => Window.IsFullscreen())
         .then((fullscreen) => {
           if (mounted && !fullscreenActionRef.current) setIsFullscreen(fullscreen === true);
         })
@@ -203,7 +195,7 @@ export default function BigScreenPage({ visible, servers, sessions, onClose, onG
   const handleClose = useCallback(() => {
     if (wailsRuntime) {
       if (isFullscreen) {
-        try { WindowUnfullscreen(); } catch (_) { /* 忽略 */ }
+        void Window.UnFullscreen().catch(() => {});
       }
     } else if (document.fullscreenElement) {
       document.exitFullscreen().catch(() => { /* 忽略 */ });
@@ -226,8 +218,8 @@ export default function BigScreenPage({ visible, servers, sessions, onClose, onG
         const nextFullscreen = !isFullscreen;
         if (!nextFullscreen) fullscreenActionRef.current = false;
         setIsFullscreen(nextFullscreen);
-        if (nextFullscreen) WindowFullscreen();
-        else WindowUnfullscreen();
+        if (nextFullscreen) void Window.Fullscreen().catch(() => {});
+        else void Window.UnFullscreen().catch(() => {});
       } else if (document.fullscreenElement) {
         document.exitFullscreen().then(() => setIsFullscreen(false)).catch(() => { /* 忽略 */ });
       } else {
@@ -248,7 +240,7 @@ export default function BigScreenPage({ visible, servers, sessions, onClose, onG
         return;
       }
       if (wailsRuntime && isFullscreen) {
-        try { WindowUnfullscreen(); } catch (_) { /* 忽略 */ }
+        void Window.UnFullscreen().catch(() => {});
         setIsFullscreen(false);
         return;
       }

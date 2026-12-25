@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
-import * as AppGo from '../../../../wailsjs/go/wailsapp/App.js';
+import * as AppGo from '../../../../bindings/lumeterm/internal/wailsapp/app';
 import { t as $t } from '../../../i18n.ts';
-import type { config } from '../../../../wailsjs/go/models.ts';
+import type * as config from '../../../../bindings/lumeterm/internal/config/models';
 import { settingsChoice } from '../settingsDialogs.ts';
 import {
   PROVIDERS,
@@ -197,7 +197,7 @@ export function useSyncProviders({ addToast, onRestored, refreshSyncMeta, setSyn
 
   const confirmFTPConnection = async (form: FTPForm) => {
     const port = parseConnectionTestPort(form.port);
-    // ProviderDefinition.test 声明为 Promise<unknown>，此处按 wailsjs 模型收窄
+    // ProviderDefinition.test 声明为 Promise<unknown>，此处按 v3 绑定模型收窄
     const result = await PROVIDERS.ftp.test(form) as config.FTPConnectionTestResult;
     const certificate = result?.certificateApprovalRequired;
     if (!certificate) return;
@@ -231,7 +231,7 @@ export function useSyncProviders({ addToast, onRestored, refreshSyncMeta, setSyn
 
   const confirmSFTPConnection = async (form: SFTPForm) => {
     const port = parseConnectionTestPort(form.port);
-    // ProviderDefinition.test 声明为 Promise<unknown>，此处按 wailsjs 模型收窄
+    // ProviderDefinition.test 声明为 Promise<unknown>，此处按 v3 绑定模型收窄
     const result = await PROVIDERS.sftp.test(form) as config.SFTPConnectionTestResult;
     const mismatch = result?.hostKeyMismatch;
     if (!mismatch) return;

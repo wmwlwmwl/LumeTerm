@@ -1,6 +1,6 @@
 import { CheckSquare, Download, Folder, Monitor, Plus, Trash2, X } from 'lucide-react';
 import type React from 'react';
-import type { config } from '../../../wailsjs/go/models.ts';
+import type * as config from '../../../bindings/lumeterm/internal/config/models';
 import { Z } from '../../constants/zIndex.ts';
 import { useTranslation } from '../../i18n.ts';
 

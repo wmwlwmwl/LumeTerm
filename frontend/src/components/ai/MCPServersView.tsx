@@ -1,6 +1,6 @@
 import { RotateCcw, Save, Trash2, Eye, EyeOff } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
-import { BrowserOpenURL } from '../../../wailsjs/runtime/runtime.js'
+import { openExternalUrl } from '../../utils/openExternal.ts'
 import { useTranslation } from '../../i18n.ts'
 import Tiptop from '../Tiptop.tsx'
 import { Switch } from '../ui'
@@ -301,11 +301,11 @@ export default function MCPServersView({
                       <span
                         role="link"
                         tabIndex={0}
-                        onClick={() => BrowserOpenURL(firecrawlDashboardURL)}
+                        onClick={() => { void openExternalUrl(firecrawlDashboardURL) }}
                         onKeyDown={(event) => {
                           if (event.key === 'Enter' || event.key === ' ') {
                             event.preventDefault()
-                            BrowserOpenURL(firecrawlDashboardURL)
+                            void openExternalUrl(firecrawlDashboardURL)
                           }
                         }}
                         className="text-sm font-bold text-accent cursor-pointer select-none"

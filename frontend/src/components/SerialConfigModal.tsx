@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { X, Cpu } from 'lucide-react';
-import * as AppGo from '../../wailsjs/go/wailsapp/App.js';
+import * as AppGo from '../../bindings/lumeterm/internal/wailsapp/app';
 import { useTranslation } from '../i18n.ts';
 import { warnDev } from '../utils/devLog';
 import { Button, Select, ModalDragStrip } from './ui';

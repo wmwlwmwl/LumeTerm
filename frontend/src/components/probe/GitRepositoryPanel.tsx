@@ -14,7 +14,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import * as AppGo from '../../../wailsjs/go/wailsapp/App.js';
+import * as AppGo from '../../../bindings/lumeterm/internal/wailsapp/app';
 import { t as strictTranslate } from '../../i18n.ts';
 import { openGlobalContextMenu, type GlobalContextMenuItem } from '../../utils/contextMenu.ts';
 const translate = strictTranslate as unknown as (key: string, vars?: Record<string, unknown>) => string;

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import * as AppGo from '../../../wailsjs/go/wailsapp/App.js';
+import * as AppGo from '../../../bindings/lumeterm/internal/wailsapp/app';
 import { useTranslation } from '../../i18n.ts';
 import { isProbeChannelBusyError, translateProbeError, type ProbeInfo } from '../probe/probeTypes.ts';
 import {

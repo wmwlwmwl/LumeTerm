@@ -1,6 +1,7 @@
 import React from 'react';
 import { ClipboardPaste, X, ChevronUp, ChevronDown, FilePlus, FolderPlus, Upload, ClipboardList, FolderUp, RefreshCw } from 'lucide-react';
 import { t as tKey } from '../../i18n.ts';
+import * as AppGo from '../../../bindings/lumeterm/internal/wailsapp/app';
 import Tiptop from '../Tiptop.tsx';
 import { Button } from '../ui';
 import type { FileManagerController } from './fileManagerController.ts';
@@ -65,13 +66,10 @@ export function renderFileManagerToolbar(fm: FileManagerController) {
               const p = editingPath.trim();
               const normalizedTargetPath = normalizePath(p);
               if (normalizedTargetPath && normalizedTargetPath !== currentPath) {
-                const resolveDirectoryPath = window?.go?.wailsapp?.App?.ResolveDirectoryPath;
                 let resolvedDirectoryPath = normalizedTargetPath;
-                if (typeof resolveDirectoryPath === 'function') {
-                  try {
-                    resolvedDirectoryPath = normalizePath(await resolveDirectoryPath(sessionId, normalizedTargetPath)) || normalizedTargetPath;
-                  } catch (_) {}
-                }
+                try {
+                  resolvedDirectoryPath = normalizePath(await AppGo.ResolveDirectoryPath(sessionId, normalizedTargetPath)) || normalizedTargetPath;
+                } catch (_) {}
                 if (resolvedDirectoryPath) {
                   void loadDir(resolvedDirectoryPath, {
                     preserveView: false,

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef } from 'react';
+import * as AppGo from '../../bindings/lumeterm/internal/wailsapp/app';
 import {
   TERMINAL_PANE_CELL_IDS, getTerminalDockTargetCellId, getTerminalPaneRect,
   isTerminalPaneRectangular, normalizeTwoTerminalPaneLayout, sortTerminalPaneCells, splitTerminalPaneCells,
@@ -298,7 +299,7 @@ export default function useTerminalDocking(deps: TerminalDockingDeps): TerminalD
         activeTerminalId: activeSessionIdRef.current === sessionId ? activeTerminalIdRef.current : lastTerminalRef.current[sessionId],
         contentTab: normalizeWorkspaceContentTab(activeSessionIdRef.current === sessionId ? contentTabRef.current : (lastContentTabRef.current[sessionId] || 'terminal')),
       });
-      window?.go?.wailsapp?.App?.ClearWorkspaceState?.().catch(() => { });
+      AppGo.ClearWorkspaceState().catch(() => { });
       setSessions((prev) => prev.filter((item) => item.id !== sessionId));
       setMountedSessions((prev) => {
         if (!prev.has(sessionId)) return prev;

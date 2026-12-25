@@ -1,5 +1,5 @@
 import { useEffect, useCallback, useRef } from 'react';
-import { OnFileDrop, OnFileDropOff } from '../../../wailsjs/runtime/runtime.js';
+import { Events } from '@wailsio/runtime';
 import { isCompressedTransferEnabled } from '../../utils/fileManagerHelpers.tsx';
 import type { useFileManagerCore } from './useFileManagerCore.ts';
 import type { useFileManagerWorkspaceSync } from './useFileManagerWorkspaceSync.ts';
@@ -57,7 +57,8 @@ export function useFileManagerScrollSync(deps: ReturnType<typeof useFileManagerC
 
   useEffect(() => {
     if (!isActive) return undefined;
-    OnFileDrop((x, y, paths) => {
+    const off = Events.On('wails:file-drop', (event) => {
+      const [x, y, paths] = (event.data ?? []) as [number, number, string[]];
       const rect = fileManagerRootRef.current?.getBoundingClientRect?.();
       const compressedEnabled = isCompressedTransferEnabled();
       const hit = !!rect && x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
@@ -66,8 +67,8 @@ export function useFileManagerScrollSync(deps: ReturnType<typeof useFileManagerC
       setIsDragOver(false);
       dragCounterRef.current = 0;
       void uploadNativePaths(paths || []);
-    }, true);
-    return () => OnFileDropOff();
+    });
+    return () => off();
   }, [isActive, uploadNativePaths]);
 
   return {

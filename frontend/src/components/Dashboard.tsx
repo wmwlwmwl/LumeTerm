@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { config } from '../../wailsjs/go/models.ts';
+import type * as config from '../../bindings/lumeterm/internal/config/models';
 import type { DashboardHostPageMode, ServerListViewMode } from '../hooks/useDashboardPreferences.ts';
 import type { ServerFormData } from '../hooks/useServerCatalog.ts';
 import type { PingCounts, ServerPingResult } from '../hooks/useServerPing.ts';
@@ -13,7 +13,7 @@ import { DashboardStatusOverview } from './dashboard/DashboardStatusOverview.tsx
 import { type DashboardSessionLike } from './dashboard/dashboardTypes.ts';
 import ServerList from './ServerList.tsx';
 import type { MenuItem } from './ui';
-import { GetLocalShells } from '../../wailsjs/go/wailsapp/App.js';
+import { GetLocalShells } from '../../bindings/lumeterm/internal/wailsapp/app';
 
 export interface DashboardProps {
   editorServer: (config.Connection & { authType?: string }) | null;

@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { EventsOn, WindowHide } from '../../wailsjs/runtime/runtime.js';
-import * as AppGo from '../../wailsjs/go/wailsapp/App.js';
+import { Events, Window } from '@wailsio/runtime';
+import * as AppGo from '../../bindings/lumeterm/internal/wailsapp/app';
 import { warnDev } from '../utils/devLog';
-import type { config } from '../../wailsjs/go/models.ts';
+import type * as config from '../../bindings/lumeterm/internal/config/models';
 import { appendSessionTerminal, finishSessionConnect, resolveRestoreRootTerminal, resolveRetiredTerminalAction, resolveRetiredTerminalIdsOnEnd, resolveRootTakeoverTerminalId, resolveSessionIdByTerminalId, type SessionLike, type WorkspaceContentTab } from '../utils/sessionWorkspace.ts';
 import { removeEndedRootTerminalPaneLayouts, type TerminalPaneLayout } from '../utils/terminalPaneLayout.ts';
 import { remapSessionFileManagerPathCaches, type FileManagerWorkspaceState } from '../utils/fileWorkbench.ts';
@@ -635,7 +635,7 @@ export default function useSessionConnections(deps: UseSessionConnectionsDeps): 
       const serverObj = { id: String(session.serverId), name: String(session.serverName), host: 'localhost' };
       setConnectingServers((prev) => [...prev, { server: serverObj, sessionId: session.id!, startTime: Date.now() }]);
       try {
-        await window.go?.wailsapp.App.ConnectLocal(session.id!, String(session.serverName), String(session.shellPath || ''), '');
+        await AppGo.ConnectLocal(session.id!, String(session.serverName), String(session.shellPath || ''), '');
         // 本地/串口复用同一 sessionId 重连：自增 wsRebuildKey 让 Terminal 重建 WebSocket
         if (!deferState) {
           setSessions((prev) =>
@@ -665,7 +665,7 @@ export default function useSessionConnections(deps: UseSessionConnectionsDeps): 
       setConnectingServers((prev) => [...prev, { server: serverObj, sessionId: session.id!, startTime: Date.now() }]);
       try {
         const config = session.serialConfig as { port: string; baudRate: number; dataBits: number; stopBits: number; parity: string };
-        await window.go?.wailsapp.App.ConnectSerial(
+        await AppGo.ConnectSerial(
           session.id!,
           String(session.serverName),
           config.port,
@@ -808,7 +808,7 @@ export default function useSessionConnections(deps: UseSessionConnectionsDeps): 
       return;
     }
     (async () => {
-      const raw = await window?.go?.wailsapp?.App?.GetWorkspaceState?.();
+      const raw = await AppGo.GetWorkspaceState();
       if (typeof raw !== 'string' || !raw.trim()) {
         return;
       }
@@ -1000,7 +1000,8 @@ export default function useSessionConnections(deps: UseSessionConnectionsDeps): 
 
   // ── 监听 SSH 断开事件（整机意外断 vs 单终端结束）────────────────
   useEffect(() => {
-    const unbind = EventsOn('ssh-disconnected', (payload: unknown) => {
+    const unbind = Events.On('ssh-disconnected', (event) => {
+      const payload: unknown = event.data;
       // 兼容旧版纯 string sessionId
       const raw = payload as Record<string, unknown> | null;
       const data = (payload && typeof payload === 'object')
@@ -1104,7 +1105,8 @@ export default function useSessionConnections(deps: UseSessionConnectionsDeps): 
 
   // ── 外部 AI 通过 MCP 代为重连成功:后端已复用原会话 id 重新拨号,前端收编状态 ──
   useEffect(() => {
-    const unbind = EventsOn('ssh-mcp-reconnected', (payload: unknown) => {
+    const unbind = Events.On('ssh-mcp-reconnected', (event) => {
+      const payload: unknown = event.data;
       const data = (payload && typeof payload === 'object' ? payload : {}) as {
         sessionId?: unknown;
         oldToNew?: unknown;
@@ -1163,7 +1165,8 @@ export default function useSessionConnections(deps: UseSessionConnectionsDeps): 
 
   // ── 外部 AI 通过 MCP 新建终端:后端已建好 SSH 通道,前端补上标签页 ──
   useEffect(() => {
-    const unbind = EventsOn('ssh-mcp-terminal-created', (payload: unknown) => {
+    const unbind = Events.On('ssh-mcp-terminal-created', (event) => {
+      const payload: unknown = event.data;
       const data = (payload && typeof payload === 'object' ? payload : {}) as {
         sessionId?: unknown;
         terminalId?: unknown;
@@ -1184,7 +1187,8 @@ export default function useSessionConnections(deps: UseSessionConnectionsDeps): 
 
   // ── 外部 AI 连续重连失败达到阈值:提醒用户手动处理 ──────────────
   useEffect(() => {
-    const unbind = EventsOn('mcp-reconnect-failed', (payload: unknown) => {
+    const unbind = Events.On('mcp-reconnect-failed', (event) => {
+      const payload: unknown = event.data;
       const data = (payload && typeof payload === 'object' ? payload : {}) as { attempts?: unknown };
       const attempts = typeof data.attempts === 'number' ? data.attempts : 0;
       addToast(`${t('外部 AI 自动重连服务器失败,请手动处理')}${attempts > 0 ? ` (${attempts})` : ''}`, 'error', 8000);
@@ -1237,7 +1241,8 @@ export default function useSessionConnections(deps: UseSessionConnectionsDeps): 
   // 只写入该会话的待确认状态，由会话面板内的 SessionAuthCard 呈现，
   // 批量连接时 N 台主机就有 N 张卡片，各自独立。
   useEffect(() => {
-    const unbind = EventsOn('ssh-host-key-changed', (data: Record<string, unknown>) => {
+    const unbind = Events.On('ssh-host-key-changed', (event) => {
+      const data = event.data as Record<string, unknown>;
       const {
         sessionId, host, port, newFingerprint, oldFingerprints, isNew
       } = data;
@@ -1340,7 +1345,8 @@ export default function useSessionConnections(deps: UseSessionConnectionsDeps): 
   // ── 监听认证失败事件（密码错误等） ──────────────────────────
   // 只写入该会话的待确认状态，由会话面板内的 SessionAuthCard 呈现
   useEffect(() => {
-    const unbind = EventsOn('ssh-auth-failed', (data: Record<string, unknown>) => {
+    const unbind = Events.On('ssh-auth-failed', (event) => {
+      const data = event.data as Record<string, unknown>;
       const { sessionId, connId, host, port, username, error } = data;
       const usesCredential = serversRef.current.some(s => s.id === connId && s.credentialId);
 
@@ -1401,7 +1407,7 @@ export default function useSessionConnections(deps: UseSessionConnectionsDeps): 
       }
       const savedAction = localStorage.getItem('windowCloseAction');
       if (savedAction === 'quit') { await AppGo.DoQuit(); return; }
-      if (savedAction === 'tray') { WindowHide(); return; }
+      if (savedAction === 'tray') { void Window.Hide().catch(() => {}); return; }
       const result = await window.lumeDialog?.choice?.(
         t('请选择操作'),
         t('关闭窗口'),
@@ -1421,7 +1427,7 @@ export default function useSessionConnections(deps: UseSessionConnectionsDeps): 
       if (value === 'quit') {
         await AppGo.DoQuit();
       } else if (value === 'tray') {
-        WindowHide();
+        void Window.Hide().catch(() => {});
       }
     } finally {
       closingWindowRef.current = false;
@@ -1430,14 +1436,15 @@ export default function useSessionConnections(deps: UseSessionConnectionsDeps): 
 
   // ── 监听关闭窗口请求，弹出选择对话框 ──────────────────────────
   useEffect(() => {
-    const unbind = EventsOn('close-request', handleCloseWindow);
+    const unbind = Events.On('close-request', () => { void handleCloseWindow(); });
     return () => { if (unbind) unbind(); };
   }, [handleCloseWindow]);
 
   // ── 监听云端同步失败事件 ──────────────────────────────────
   useEffect(() => {
     let active = true;
-    const unbind = EventsOn('sync-failed', async (data: unknown) => {
+    const unbind = Events.On('sync-failed', async (event) => {
+      const data: unknown = event.data;
       if (!isRecoveryPasswordError(data)) {
         if (active) setSyncFailed(data);
         return;
@@ -1470,7 +1477,8 @@ export default function useSessionConnections(deps: UseSessionConnectionsDeps): 
 
   // ── 监听 SSH 通道占用事件 ─────────────────────────────────
   useEffect(() => {
-    const unbind = EventsOn('ssh-channel-usage', (payload: unknown) => {
+    const unbind = Events.On('ssh-channel-usage', (event) => {
+      const payload: unknown = event.data;
       const data = payload && typeof payload === 'object' ? payload as Record<string, unknown> : null;
       if (!data) return;
       const sessionIds = Array.isArray(data.sessionIds) ? data.sessionIds.map(String).filter(Boolean) : [];
@@ -1496,7 +1504,8 @@ export default function useSessionConnections(deps: UseSessionConnectionsDeps): 
 
   // ── 监听 SSH 连接状态事件 ─────────────────────────────────
   useEffect(() => {
-    const unbind = EventsOn('ssh-status', (data: Record<string, unknown>) => {
+    const unbind = Events.On('ssh-status', (event) => {
+      const data = event.data as Record<string, unknown>;
       const sessionId = typeof data?.sessionId === 'string' ? data.sessionId : '';
       if (!sessionId) return;
       const status = typeof data?.status === 'string' ? data.status : '';
@@ -1528,7 +1537,8 @@ export default function useSessionConnections(deps: UseSessionConnectionsDeps): 
 
   // ── 监听同步状态事件 ──────────────────────────────────────
   useEffect(() => {
-    const unbind = EventsOn('sync-status', (data: Record<string, unknown>) => {
+    const unbind = Events.On('sync-status', (event) => {
+      const data = event.data as Record<string, unknown>;
       if (data.action === 'merge' || data.action === 'download') {
         const msg = data.localChanged
           ? t('同步完成') + `：${t('云端')} ${data.remoteCount} → ${t('合并')} ${data.mergedCount}` + (data.uploaded ? `，${t('已上传')}` : '')
@@ -1546,7 +1556,8 @@ export default function useSessionConnections(deps: UseSessionConnectionsDeps): 
   }, [addToast, t, loadServers]);
 
   useEffect(() => {
-    const unbind = EventsOn('ai-chat-stream', (payload: Record<string, unknown>) => {
+    const unbind = Events.On('ai-chat-stream', (event) => {
+      const payload = event.data as Record<string, unknown>;
       if (!payload || typeof payload !== 'object') {
         return;
       }
@@ -1779,7 +1790,7 @@ export default function useSessionConnections(deps: UseSessionConnectionsDeps): 
     setContentTab('terminal');
     setConnectingServers((prev) => [...prev, { server: { id: String(newSession.serverId), name, host: 'localhost' }, sessionId, startTime: Date.now() }]);
 
-    window.go?.wailsapp.App.ConnectLocal(sessionId, name, shellPath, '')
+    AppGo.ConnectLocal(sessionId, name, shellPath, '')
       .then(() => {
         setSessions((prev) =>
           prev.map((s) => (s.id === sessionId ? { ...s, status: 'connected' } : s))
@@ -1817,7 +1828,7 @@ export default function useSessionConnections(deps: UseSessionConnectionsDeps): 
     setContentTab('terminal');
     setConnectingServers((prev) => [...prev, { server: { id: String(newSession.serverId), name: displayName, host: config.port }, sessionId, startTime: Date.now() }]);
 
-    window.go?.wailsapp.App.ConnectSerial(
+    AppGo.ConnectSerial(
       sessionId,
       displayName,
       config.port,
@@ -1860,7 +1871,7 @@ export default function useSessionConnections(deps: UseSessionConnectionsDeps): 
     setSessions((prev) => {
       const next = prev.filter((s) => s.id !== sessionId);
       if (next.length === 0) {
-        window?.go?.wailsapp?.App?.ClearWorkspaceState?.().catch(() => { });
+        AppGo.ClearWorkspaceState().catch(() => { });
       }
       return next;
     });
@@ -1926,7 +1937,7 @@ export default function useSessionConnections(deps: UseSessionConnectionsDeps): 
       .map((session) => session?.serverId)
       .filter(Boolean)
       .forEach((serverId) => registerServerDisconnect(String(serverId), disconnectPromise));
-    window?.go?.wailsapp?.App?.ClearWorkspaceState?.().catch(() => { });
+    AppGo.ClearWorkspaceState().catch(() => { });
     setSessions([]);
     setTerminalPaneLayouts({});
     terminalSubTabScrollBySessionRef.current = {};
@@ -2114,7 +2125,7 @@ export default function useSessionConnections(deps: UseSessionConnectionsDeps): 
         return { ...s, terminals: remaining };
       }).filter((s): s is SessionLike => s !== null);
       if (next.length === 0) {
-        window?.go?.wailsapp?.App?.ClearWorkspaceState?.().catch(() => { });
+        AppGo.ClearWorkspaceState().catch(() => { });
       }
       return next;
     });

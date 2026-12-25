@@ -1,7 +1,7 @@
 import { createPortal } from 'react-dom';
 import { Copy, Link, X } from 'lucide-react';
 import { useLayoutEffect, useRef, useState } from 'react';
-import type { config } from '../../../wailsjs/go/models.ts';
+import type * as config from '../../../bindings/lumeterm/internal/config/models';
 import { useOverlayScrollLock } from '../../hooks/useOverlayScrollLock.ts';
 import { clampMenuPosition } from '../../utils/menuPosition.ts';
 import { buildSSHLink, resolveServerPassword } from '../../utils/serverLink.ts';

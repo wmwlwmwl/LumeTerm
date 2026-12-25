@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { ShieldAlert, ShieldQuestion, KeyRound, Eye, EyeOff, Clipboard, type LucideIcon } from 'lucide-react';
+import { Clipboard as WailsClipboard } from '@wailsio/runtime';
 import { Z } from '../constants/zIndex';
 import type { SessionAuthPrompt } from '../hooks/useSessionConnections.ts';
 
@@ -135,8 +136,7 @@ export default function SessionAuthCard({ prompt, isActive, t, onResolve }: Sess
       }
     } catch {}
     try {
-      const { ClipboardGetText } = await import('../../wailsjs/runtime/runtime.js');
-      const text = await ClipboardGetText();
+      const text = await WailsClipboard.Text();
       if (text) setValue(text);
     } catch {}
   };

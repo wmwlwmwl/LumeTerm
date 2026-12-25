@@ -4,7 +4,7 @@ import { Terminal as XTerm } from '@xterm/xterm';
 import type { IBufferRange, IMarker, ITerminalInitOnlyOptions, ITerminalOptions } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { SearchAddon } from '@xterm/addon-search';
-import * as AppGo from '../../../wailsjs/go/wailsapp/App.js';
+import * as AppGo from '../../../bindings/lumeterm/internal/wailsapp/app';
 import { clampMenuPosition } from '../../utils/menuPosition.ts';
 import { getSolidTerminalBackground, type TerminalTheme } from '../../utils/theme.ts';
 import { warnDev } from '../../utils/devLog';

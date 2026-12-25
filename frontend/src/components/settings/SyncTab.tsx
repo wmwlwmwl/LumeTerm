@@ -1,6 +1,6 @@
 import React from 'react';
 import { t as $t } from '../../i18n.ts';
-import * as AppGo from '../../../wailsjs/go/wailsapp/App.js';
+import * as AppGo from '../../../bindings/lumeterm/internal/wailsapp/app';
 import { Cloud, Database, Folder, Lock, RefreshCw, Sparkles } from 'lucide-react';
 import { cn } from '../../utils/cn.ts';
 import { Button, Select } from '../ui';

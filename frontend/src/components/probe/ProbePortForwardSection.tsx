@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowLeftRight, ArrowRight, ExternalLink, Play, Plus, Power, Trash2 } from 'lucide-react';
-import * as AppGo from '../../../wailsjs/go/wailsapp/App.js';
-import type { sshmanager } from '../../../wailsjs/go/models.ts';
+import * as AppGo from '../../../bindings/lumeterm/internal/wailsapp/app';
+import type * as sshmanager from '../../../bindings/lumeterm/internal/sshmanager/models';
 import type { I18nKey } from '../../i18n.ts';
 import { cn } from '../../utils/cn.ts';
+import { openExternalUrl } from '../../utils/openExternal.ts';
 import Tiptop from '../Tiptop.tsx';
 import { Card, SectionHeader } from './ProbeVisuals.tsx';
 import type { DragHandleProps } from './probeTypes.ts';
@@ -107,7 +108,7 @@ export function PortForwardSection({
     // 通配绑定（空 / 0.0.0.0 / ::）用 localhost；具体回环地址原样保留，避免 IPv6-only 绑定失配。
     const targetHost = host === '' || host === '0.0.0.0' || host === '::' ? 'localhost' : host;
     const target = targetHost.includes(':') ? `[${targetHost}]` : targetHost;
-    window.runtime?.BrowserOpenURL?.(`http://${target}:${port}`);
+    void openExternalUrl(`http://${target}:${port}`);
   };
   const compactAddr = (host: string, port: string) => (isLoopbackHost(host) ? `:${port}` : `${host}:${port}`);
 

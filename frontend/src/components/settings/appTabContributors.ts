@@ -1,4 +1,4 @@
-import * as AppGo from '../../../wailsjs/go/wailsapp/App.js';
+import * as AppGo from '../../../bindings/lumeterm/internal/wailsapp/app';
 
 const CONTRIBUTORS_CACHE_TTL = 10 * 60 * 1000;
 

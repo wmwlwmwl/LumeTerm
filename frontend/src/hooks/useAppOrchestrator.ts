@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef, useMemo, type RefObject } from 'react';
-import type { config } from '../../wailsjs/go/models.ts';
+import type * as config from '../../bindings/lumeterm/internal/config/models';
 import type { TopbarSession } from '../components/AppTopbar.tsx';
 import { clearAIWorkspaceTabGroup } from '../utils/aiWorkspaceTabs.ts';
 import type { QuickCommandsHandle } from '../components/QuickCommands.tsx';
