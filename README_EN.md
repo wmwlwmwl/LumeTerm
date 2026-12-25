@@ -250,7 +250,7 @@ LumeTerm is a desktop terminal client for developers and operations teams. Built
 2. Match an installer or portable package for the platform
 3. Download over HTTPS (optionally through a mirror) → **`.sha256` verification** → platform installation or hot replacement
 
-Version numbers are based on `wails.json`, `frontend/src/config.ts`, `frontend/package.json`, and `frontend/package-lock.json`; the current version is **1.4.1**.
+Version numbers are based on `build/config.yml` (the Wails v3 build version source; `build_release.ps1` syncs it into the generated `Info.plist`, `build/windows/info.json`, and `nfpm.yaml`), `wails.json`, `frontend/src/config.ts`, `frontend/package.json`, and `frontend/package-lock.json`; the current version is **1.4.1**.
 
 ---
 

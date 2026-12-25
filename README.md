@@ -250,7 +250,7 @@ LumeTerm 是一款面向开发者和运维人员的桌面终端客户端。基�
 2. 按平台匹配安装包 / 便携包  
 3. HTTPS 下载（可镜像）→ **`.sha256` 校验** → 平台安装或热替换  
 
-版本号以 `wails.json`、`frontend/src/config.ts`、`frontend/package.json`、`frontend/package-lock.json` 为准，当前为 **1.4.1**。
+版本号以 `build/config.yml`（Wails v3 构建版本真源，`build_release.ps1` 会同步写入其生成的 `Info.plist`、`build/windows/info.json`、`nfpm.yaml`）、`wails.json`、`frontend/src/config.ts`、`frontend/package.json`、`frontend/package-lock.json` 为准，当前为 **1.4.1**。
 
 ---
 
