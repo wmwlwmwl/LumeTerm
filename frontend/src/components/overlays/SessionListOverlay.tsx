@@ -53,20 +53,6 @@ export default function SessionListOverlay({
 
   const close = () => setShowSessionList(false);
 
-  const rows = useMemo<QuickRow[]>(() => {
-    const q = (sessionListQuery || '').trim().toLowerCase();
-    const hit = (...fields: Array<string | undefined>) => !q || fields.some((f) => (f || '').toLowerCase().includes(q));
-    const openedByServerId = new Map(sessions.map((s) => [s.serverId, s]));
-    const sessionRows: QuickRow[] = sessions
-      .filter((s) => hit(s.serverName, s.host))
-      .map((s) => ({ kind: 'session', key: `s-${s.id}`, s }));
-    const serverRows: QuickRow[] = (servers || [])
-      .filter((v) => !openedByServerId.has(String(v.id)))
-      .filter((v) => hit(v.name, v.host, v.group))
-      .map((v) => ({ kind: 'server', key: `c-${v.id}`, v }));
-    return [...sessionRows, ...serverRows];
-  }, [sessions, servers, sessionListQuery]);
-
   const sessionGroupById = useMemo(() => {
     const m = new Map<string, string>();
     for (const v of servers || []) {
@@ -75,6 +61,20 @@ export default function SessionListOverlay({
     }
     return m;
   }, [servers]);
+
+  const rows = useMemo<QuickRow[]>(() => {
+    const q = (sessionListQuery || '').trim().toLowerCase();
+    const hit = (...fields: Array<string | undefined>) => !q || fields.some((f) => (f || '').toLowerCase().includes(q));
+    const openedByServerId = new Map(sessions.map((s) => [s.serverId, s]));
+    const sessionRows: QuickRow[] = sessions
+      .filter((s) => hit(s.serverName, s.host, sessionGroupById.get(String(s.serverId))))
+      .map((s) => ({ kind: 'session', key: `s-${s.id}`, s }));
+    const serverRows: QuickRow[] = (servers || [])
+      .filter((v) => !openedByServerId.has(String(v.id)))
+      .filter((v) => hit(v.name, v.host, v.group))
+      .map((v) => ({ kind: 'server', key: `c-${v.id}`, v }));
+    return [...sessionRows, ...serverRows];
+  }, [sessions, servers, sessionListQuery, sessionGroupById]);
 
   useEffect(() => {
     setActiveIdx((current) => Math.min(current, Math.max(0, rows.length - 1)));
