@@ -1,8 +1,10 @@
-import { ChevronLeft, ChevronRight, Plus, X } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Plus } from 'lucide-react'
 import Tiptop from '../Tiptop.tsx'
+import TabItem from '../TabItem.tsx'
 import { openGlobalContextMenu } from '../../utils/contextMenu.ts'
 import { t as translate, type I18nKey } from '../../i18n.ts'
 import type { AIWorkspaceTab, AIWorkspaceTabGroup } from '../../utils/aiWorkspaceTabs.ts'
+import type { TabDragProps } from '../../hooks/useTabDragReorder.ts'
 import type * as React from 'react'
 
 type LooseT = (key: I18nKey, vars?: Record<string, unknown>) => string
@@ -30,6 +32,8 @@ export interface AIWorkspaceTabBarDeps {
   handleAIWorkspaceTabScroll: () => void
   clearAIWorkspaceTabCloseUnlockTimer: () => void
   activateWorkspaceTab: (tabId: string) => void
+  draggingTabId: string
+  getTabDragProps: (tabId: string) => TabDragProps
   closeWorkspaceTab: (tabId: string) => void
   forkWorkspaceTabConversation: (sourceConversationId: string, sourceTabId: string, openInNewTab: boolean) => Promise<void>
   createWorkspaceTab: () => string
@@ -54,6 +58,8 @@ export function renderAIWorkspaceTabBar({
   handleAIWorkspaceTabScroll,
   clearAIWorkspaceTabCloseUnlockTimer,
   activateWorkspaceTab,
+  draggingTabId,
+  getTabDragProps,
   closeWorkspaceTab,
   forkWorkspaceTabConversation,
   createWorkspaceTab,
@@ -88,9 +94,12 @@ export function renderAIWorkspaceTabBar({
             ? `${index + 1}`
             : `${index + 1}. ${tabTitle}${transient ? ` · ${t('临时会话')}` : ''}`
           return (
-            <div
+            <TabItem
               key={tab.id}
-              data-ai-workspace-tab-id={tab.id}
+              dataAttributes={{ 'data-ai-workspace-tab-id': tab.id }}
+              active={active}
+              dragging={draggingTabId === tab.id}
+              dragProps={getTabDragProps(tab.id)}
               onContextMenu={(event) => {
                 event.preventDefault()
                 event.stopPropagation()
@@ -148,7 +157,13 @@ export function renderAIWorkspaceTabBar({
                   ],
                 })
               }}
-              className={`terminal-sub-tab shrink-0 basis-auto max-w-[220px] ${workspaceTabNumbersOnly ? 'ai-workspace-tab-numbers-only' : ''} ${active ? 'active' : ''}`}>
+              className={`shrink-0 basis-auto ${workspaceTabNumbersOnly ? 'ai-workspace-tab-numbers-only' : ''}`}
+              style={{ maxWidth: 220 }}
+              close={tabGroup.tabs.length > 1 ? {
+                label: `${t('关闭')} ${tabTitle}`,
+                iconSize: 10,
+                onClose: () => closeWorkspaceTab(tab.id),
+              } : null}>
               <Tiptop
                 text={tabTitle}
                 placement="bottom"
@@ -187,21 +202,7 @@ export function renderAIWorkspaceTabBar({
                   ) : null}
                 </button>
               </Tiptop>
-              {tabGroup.tabs.length > 1 ? (
-                <span
-                  role="button"
-                  tabIndex={0}
-                  aria-label={`${t('关闭')} ${tabTitle}`}
-                  onClick={(event) => {
-                    event.preventDefault()
-                    event.stopPropagation()
-                    closeWorkspaceTab(tab.id)
-                  }}
-                  className="terminal-sub-tab-close">
-                  <X size={10} />
-                </span>
-              ) : null}
-            </div>
+            </TabItem>
           )
         })}
         <button

@@ -1,11 +1,14 @@
 import { useRef } from 'react';
 import { House, Minus, Square, X, Bot, Settings, RefreshCw, Rocket, Sun, Moon, ChevronDown, MonitorUp } from 'lucide-react';
 import Tiptop from './Tiptop.tsx';
+import TabItem from './TabItem.tsx';
 
 import { Window } from '@wailsio/runtime';
 import { Z } from '../constants/zIndex.ts';
 import { cn } from '../utils/cn.ts';
 import useTabStripWheelScroll from '../hooks/useTabStripWheelScroll.ts';
+import { useTabDragReorder } from '../hooks/useTabDragReorder.ts';
+import type { TabDropSide } from '../utils/tabReorder.ts';
 import type { SessionAuthPrompt, SshChannelUsage } from '../hooks/useSessionConnections.ts';
 import type { SessionLike } from '../utils/sessionWorkspace.ts';
 
@@ -33,6 +36,7 @@ export interface AppTopbarProps {
   tabListRef: React.RefObject<HTMLDivElement | null>;
   activeSessionId: string | null;
   handleTabClick: (sessionId: string) => void;
+  reorderSessions: (draggedSessionId: string, targetSessionId: string, side: TabDropSide) => void;
   closeSession: (sessionId: string, e?: React.MouseEvent) => Promise<void>;
   setTabContextMenu: (menu: { sessionId: string; serverName: string; x: number; y: number } | null) => void;
   sessionAuthPrompts: Record<string, SessionAuthPrompt>;
@@ -67,7 +71,7 @@ export default function AppTopbar({
   t, handleTopbarDoubleClick, markWorkspaceRestoreNavigationOverride,
   setActiveSessionId, setActiveTerminalId, setShowSettings,
   logoImg, showTopbarRefreshedLogo, topbarLogoTransitionImg,
-  sessions, tabScrollRef, tabListRef, activeSessionId, handleTabClick,
+  sessions, tabScrollRef, tabListRef, activeSessionId, handleTabClick, reorderSessions,
   closeSession, setTabContextMenu, sessionAuthPrompts, sshChannelUsage,
   tabActionsRef, sessionListBtnRef, showSessionList, toggleSessionList,
    closeAllSessions, showThemeQuickEntry, showBigScreenQuickEntry, showAIQuickEntry,
@@ -80,6 +84,7 @@ export default function AppTopbar({
   const topbarRef = useRef<HTMLDivElement | null>(null);
   // 顶栏会话标签条：普通滚轮直接横向滚动（与其他标签条统一，不依赖 Shift）
   useTabStripWheelScroll(tabScrollRef, sessions.length > 0);
+  const { draggingId, getTabDragProps } = useTabDragReorder(reorderSessions);
 
   return (
     <>
@@ -151,9 +156,13 @@ export default function AppTopbar({
                 </button>
               </Tiptop>
                   {sessions.map((s) => (
-                    <div
+                    <TabItem
                       key={s.id}
-                      className={`tab-item no-drag ${activeSessionId === s.id ? 'active' : ''}`}
+                      active={activeSessionId === s.id}
+                      dragging={draggingId === s.id}
+                      dragProps={getTabDragProps(s.id)}
+                      className="no-drag app-tab-topbar"
+                      style={{ maxWidth: 180 }}
                       onClick={() => handleTabClick(s.id)}
                       onDoubleClick={(e) => { void closeSession(s.id, e); }}
                       onMouseDown={(e) => {
@@ -171,6 +180,11 @@ export default function AppTopbar({
                           x: rect.left,
                           y: rect.bottom + 4,
                         });
+                      }}
+                      close={{
+                        label: t('关闭'),
+                        iconSize: 12,
+                        onClose: (e) => { void closeSession(s.id, e); },
                       }}
                     >
                       <span
@@ -231,14 +245,7 @@ export default function AppTopbar({
                           </span>
                         </Tiptop>
                       )}
-                      <span
-                        className="tab-close no-drag"
-                        onClick={(e) => closeSession(s.id, e)}
-                        onDoubleClick={(e) => e.stopPropagation()}
-                      >
-                        <X size={12} />
-                      </span>
-                    </div>
+                    </TabItem>
                   ))}
                 </div>
               </div>

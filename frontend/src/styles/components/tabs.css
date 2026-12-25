@@ -415,3 +415,159 @@ body.theme-light .topbar-home-btn.active {
   font-size: var(--text-sm);
   line-height: 1;
 }
+
+/* 标签拖拽换位：拖拽期间禁用文本选中并统一抓取光标 */
+body.tab-dragging,
+body.tab-dragging * {
+  cursor: grabbing !important;
+  user-select: none !important;
+}
+
+/* ── 公共标签（服务器/AI 对话/编辑器/文件管理器共用） ───────── */
+.app-tab {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: var(--tab-h);
+  min-height: var(--tab-h);
+  padding: 0 12px;
+  font-size: var(--text-sm);
+  border-radius: var(--tab-radius) var(--tab-radius) 0 0;
+  cursor: pointer;
+  user-select: none;
+  flex-shrink: 0;
+  white-space: nowrap;
+  position: relative;
+  background: transparent;
+  color: color-mix(in srgb, var(--accent) 32%, var(--text-secondary));
+  border: 1px solid transparent;
+  border-bottom: none;
+  transition: background var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast);
+}
+.app-tab.app-tab-topbar {
+  height: var(--tab-h-topbar);
+  min-height: var(--tab-h-topbar);
+  padding: 0 10px 0 12px;
+}
+.app-tab:hover {
+  background: color-mix(in srgb, var(--accent) 15%, var(--surface-hover));
+  color: var(--text-primary);
+}
+.app-tab:not(.active)::after {
+  content: '';
+  position: absolute;
+  right: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 1px;
+  height: 14px;
+  background: var(--border);
+  opacity: 0.75;
+  transition: opacity var(--transition-fast);
+}
+.app-tab:not(.active):hover::after,
+.app-tab:not(.active):has(+ .app-tab.active)::after,
+.app-tab:not(.active):has(+ .app-tab:hover)::after,
+.app-tab:not(.active):last-child::after {
+  opacity: 0;
+}
+.app-tab.active {
+  background: var(--surface-canvas);
+  color: var(--text-primary);
+  border: 1px solid color-mix(in srgb, var(--accent) 22%, var(--border-subtle));
+  border-bottom: 1px solid var(--surface-canvas);
+  margin-bottom: -1px;
+  padding-bottom: 1px;
+  box-shadow: 0 -1px 3px rgba(0, 0, 0, 0.04);
+  font-weight: 600;
+  z-index: 2;
+}
+.app-tab.active::before,
+.app-tab.active::after {
+  content: '';
+  position: absolute;
+  bottom: 0;
+  width: 10px;
+  height: 10px;
+  pointer-events: none;
+  z-index: 3;
+  background-size: 10px 10px;
+  background-repeat: no-repeat;
+}
+.app-tab.active::before {
+  left: -10px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 10 10'%3E%3Cpath d='M0 10 C6.4 10 10 6.4 10 0 L10 10 Z' fill='%230d1117'/%3E%3Cpath d='M0 10 C6.4 10 10 6.4 10 0' fill='none' stroke='%232a4160' stroke-width='1'/%3E%3C/svg%3E");
+}
+.app-tab.active::after {
+  right: -10px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 10 10'%3E%3Cpath d='M10 10 C3.6 10 0 6.4 0 0 L0 10 Z' fill='%230d1117'/%3E%3Cpath d='M10 10 C3.6 10 0 6.4 0 0' fill='none' stroke='%232a4160' stroke-width='1'/%3E%3C/svg%3E");
+}
+body.theme-light .app-tab.active {
+  background: #faf9f9;
+  border: 1px solid color-mix(in srgb, var(--accent) 18%, var(--border-subtle));
+  border-bottom: 1px solid #faf9f9;
+}
+body.theme-light .app-tab.active::before {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 10 10'%3E%3Cpath d='M0 10 C6.4 10 10 6.4 10 0 L10 10 Z' fill='%23faf9f9'/%3E%3Cpath d='M0 10 C6.4 10 10 6.4 10 0' fill='none' stroke='%23c1cce6' stroke-width='1'/%3E%3C/svg%3E");
+}
+body.theme-light .app-tab.active::after {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 10 10'%3E%3Cpath d='M10 10 C3.6 10 0 6.4 0 0 L0 10 Z' fill='%23faf9f9'/%3E%3Cpath d='M10 10 C3.6 10 0 6.4 0 0' fill='none' stroke='%23c1cce6' stroke-width='1'/%3E%3C/svg%3E");
+}
+.has-global-wallpaper .app-tab {
+  background: transparent;
+  border-color: transparent;
+  backdrop-filter: none;
+}
+.has-global-wallpaper .app-tab:hover {
+  background: color-mix(in srgb, var(--accent) 18%, color-mix(in srgb, var(--surface-hover) 65%, transparent));
+  backdrop-filter: blur(8px);
+}
+.has-global-wallpaper .app-tab.active {
+  background: color-mix(in srgb, var(--surface-canvas) 92%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 24%, var(--border-subtle));
+  border-bottom: 1px solid color-mix(in srgb, var(--surface-canvas) 92%, transparent);
+  backdrop-filter: blur(16px);
+  box-shadow: 0 -1px 6px rgba(0, 0, 0, 0.12);
+}
+body.theme-light.has-global-wallpaper .app-tab.active {
+  background: rgba(250, 249, 249, 0.94);
+  border: 1px solid color-mix(in srgb, var(--accent) 20%, var(--border-subtle));
+  border-bottom: 1px solid rgba(250, 249, 249, 0.94);
+  backdrop-filter: blur(16px);
+  box-shadow: 0 -1px 6px rgba(0, 0, 0, 0.06);
+}
+.has-global-wallpaper .app-tab.active::before {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 10 10'%3E%3Cpath d='M0 10 C6.4 10 10 6.4 10 0 L10 10 Z' fill='rgba(13,17,23,0.92)'/%3E%3Cpath d='M0 10 C6.4 10 10 6.4 10 0' fill='none' stroke='%232a4160' stroke-width='1'/%3E%3C/svg%3E");
+}
+.has-global-wallpaper .app-tab.active::after {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 10 10'%3E%3Cpath d='M10 10 C3.6 10 0 6.4 0 0 L0 10 Z' fill='rgba(13,17,23,0.92)'/%3E%3Cpath d='M10 10 C3.6 10 0 6.4 0 0' fill='none' stroke='%232a4160' stroke-width='1'/%3E%3C/svg%3E");
+}
+body.theme-light.has-global-wallpaper .app-tab.active::before {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 10 10'%3E%3Cpath d='M0 10 C6.4 10 10 6.4 10 0 L10 10 Z' fill='rgba(250,249,249,0.94)'/%3E%3Cpath d='M0 10 C6.4 10 10 6.4 10 0' fill='none' stroke='%23c1cce6' stroke-width='1'/%3E%3C/svg%3E");
+}
+body.theme-light.has-global-wallpaper .app-tab.active::after {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 10 10'%3E%3Cpath d='M10 10 C3.6 10 0 6.4 0 0 L0 10 Z' fill='rgba(250,249,249,0.94)'/%3E%3Cpath d='M10 10 C3.6 10 0 6.4 0 0' fill='none' stroke='%23c1cce6' stroke-width='1'/%3E%3C/svg%3E");
+}
+.app-tab-close {
+  margin-left: 2px;
+  width: 18px;
+  height: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  border-radius: var(--radius-xs);
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  opacity: 0.55;
+  cursor: pointer;
+  transition: opacity var(--transition-fast), background var(--transition-fast), color var(--transition-fast);
+}
+.app-tab.active .app-tab-close {
+  opacity: 0.7;
+}
+.app-tab-close:hover {
+  opacity: 1;
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+  color: var(--danger);
+}

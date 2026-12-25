@@ -21,6 +21,7 @@ export default function FileEditor(props: FileEditorProps) {
     files,
     onCloseAll,
     onActivate,
+    onReorderFiles,
     mode = 'modal',
     onModeChange,
     splitPosition = 'right',
@@ -109,6 +110,7 @@ export default function FileEditor(props: FileEditorProps) {
         dirtyPaths={dirtyPaths}
         onActivate={onActivate}
         closeFileWithConfirm={closeFileWithConfirm}
+        onReorder={onReorderFiles}
       />
 
       <div className="px-4 pt-1 pb-2 text-xs text-tertiary font-mono border-b border-line overflow-x-auto whitespace-nowrap shrink-0">

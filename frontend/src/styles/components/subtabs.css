@@ -108,7 +108,7 @@
   margin-left: auto;
   padding-left: 6px;
   border-left: 1px solid var(--border-subtle);
-  height: 28px;
+  height: var(--tab-h);
   align-self: center;
 }
 
@@ -269,8 +269,8 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  height: 28px;
-  min-height: 28px;
+  height: var(--tab-h);
+  min-height: var(--tab-h);
   padding: 0 12px;
   font-size: var(--text-sm);
   border-radius: var(--tab-radius) var(--tab-radius) 0 0;
@@ -286,7 +286,7 @@
   border-bottom: none;
   transition: background var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast);
 }
-.terminal-sub-tab.ai-workspace-tab-numbers-only {
+.app-tab.ai-workspace-tab-numbers-only {
   padding-left: 7px;
   padding-right: 7px;
   gap: 2px;
@@ -552,7 +552,8 @@ body.theme-light .drawer-detail-tab.active::after {
   pointer-events: none;
   animation: fileManagerCwdTabPathChanged 1.45s ease-out 1 both;
 }
-.terminal-sub-tab.active .terminal-sub-tab-change-ring {
+.terminal-sub-tab.active .terminal-sub-tab-change-ring,
+.app-tab.active .terminal-sub-tab-change-ring {
   border-color: rgba(var(--accent-rgb), 0.96);
 }
 @keyframes fileManagerCwdTabPathChanged {

@@ -14,6 +14,7 @@ export interface FileEditorProps {
   onCloseFile: (path: string) => void;
   onCloseAll: () => void;
   onActivate: (path: string) => void;
+  onReorderFiles?: (draggedPath: string, targetPath: string, side: 'before' | 'after') => void;
   mode?: 'modal' | 'popup' | 'split';
   onModeChange?: (mode: string) => void;
   splitPosition?: 'left' | 'right' | 'bottom';

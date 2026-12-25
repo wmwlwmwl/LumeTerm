@@ -45,6 +45,7 @@ import useTerminalSubTabs, { type SubTabSessionLike, type TerminalDockDragPrevie
 import type { SyncFailureState } from '../components/SyncFailureToast.tsx';
 import type { TabContextMenuState, TerminalTabContextMenuState } from '../components/AppOverlays.tsx';
 import { getTerminalTheme } from '../utils/theme.ts';
+import { reorderByKey, type TabDropSide } from '../utils/tabReorder.ts';
 
 const TERMINAL_DOCK_LONG_PRESS_MS = 280;
 
@@ -706,9 +707,14 @@ export default function useAppSessionHub({
     }
   }, [activeSessionId]);
 
+  const reorderSessions = useCallback((draggedSessionId: string, targetSessionId: string, side: TabDropSide) => {
+    setSessions((prev) => reorderByKey(prev, (session) => session.id || '', draggedSessionId, targetSessionId, side));
+  }, []);
+
   return {
     sessions,
     setSessions,
+    reorderSessions,
     sessionsRef,
     activeSession,
     activeSessionId,

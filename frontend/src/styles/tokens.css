@@ -257,6 +257,8 @@ svg[class*="lucide"] {
 
   /* ── 布局 ── */
   --topbar-h:  40px;
+  --tab-h:     28px;
+  --tab-h-topbar: 34px;
   --probe-w:   300px;
 
   /* ── 通用标签态语义变量 ── */

@@ -72,12 +72,6 @@ export interface FileManagerDualPaneDragPayload {
   [key: string]: unknown
 }
 
-/** 标签拖放指示器（setFileManagerTabDropIndicator 状态） */
-export interface FileManagerTabDropIndicator {
-  tabId?: unknown
-  [key: string]: unknown
-}
-
 /** chmod 目标（setChmodTarget 状态，{ item, path, mode, includeSubdirectories, showIncludeSubdirectories }） */
 export interface FileManagerChmodTarget {
   item: FileManagerFileItem | null

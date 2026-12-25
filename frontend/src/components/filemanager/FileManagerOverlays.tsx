@@ -33,7 +33,7 @@ export function renderFileManagerOverlays(fm: FileManagerController) {
     uploadQueueItems, uploadPanelState, uploadPanelClosing, setUploadPanelOpen,
     isUploadAbortable, abortUploadItem, abortUploadItems, removeUploadItems,
     openEditFiles, activeEditPath, handleSaveFile, closeEditFile, closeAllEditFiles,
-    activateEditFile, editorMode, handleEditorModeChange,
+    activateEditFile, reorderEditFiles, editorMode, handleEditorModeChange,
     editorSplitPosition, handleEditorSplitPositionChange, externalOpening,
     chmodTarget, handleChmodSave, setChmodTarget,
     operationProgress,
@@ -293,6 +293,7 @@ export function renderFileManagerOverlays(fm: FileManagerController) {
             onCloseFile={closeEditFile}
             onCloseAll={closeAllEditFiles}
             onActivate={activateEditFile}
+            onReorderFiles={reorderEditFiles}
             mode={editorMode as 'split' | 'modal' | 'popup'}
             onModeChange={handleEditorModeChange}
             splitPosition={editorSplitPosition as 'bottom' | 'left' | 'right'}

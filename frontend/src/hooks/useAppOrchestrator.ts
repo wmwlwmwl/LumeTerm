@@ -283,6 +283,7 @@ export default function useAppOrchestrator() {
     tabListRef: topbarState.tabListRef,
     activeSessionId: sessionState.activeSessionId,
     handleTabClick: sessionState.handleTabClick,
+    reorderSessions: sessionState.reorderSessions,
     closeSession: sessionState.closeSession,
     setTabContextMenu: sessionState.setTabContextMenu,
     sessionAuthPrompts: sessionState.sessionAuthPrompts,
