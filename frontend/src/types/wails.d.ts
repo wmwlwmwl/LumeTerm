@@ -14,7 +14,8 @@ import type * as AIProviderBindings from '../../wailsjs/go/wailsapp/AIProviderBi
  * v3 迁移后 Go 侧按服务拆分为 App / AIBindings / AIProviderBindings 三个命名
  * 空间，而历史桥接代码统一经 `AIBindings || AIProviderBindings || App` 回退链
  * 取用任一可用实现；类型上对三个命名空间取交叉视图，使回退链访问各服务方法
- * 时类型完备。运行时 main.tsx 仍按服务分别挂载各自实现。
+ * 时类型完备。运行时 main.tsx 把三个服务模块合并挂到每个命名空间（命名冲突时
+ * 保留该命名空间的原生实现），与交叉类型声明保持一致。
  */
 type WailsAppNamespace = typeof App & typeof AIBindings & typeof AIProviderBindings;
 
