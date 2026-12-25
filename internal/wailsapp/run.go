@@ -257,6 +257,16 @@ func Run(assets embed.FS, icon []byte) {
 		Name:        "LumeTerm",
 		Description: "Lightweight Terminal Client",
 		Icon:        icon,
+		Linux: application.LinuxOptions{
+			// GTK4 Wayland 以 GtkApplication 的 ApplicationID 作为 xdg_toplevel app_id，
+			// 须与 lumeterm.desktop 的 StartupWMClass 保持一致；否则 GNOME 会把窗口
+			// 当作未识别应用，快捷栏回退显示通用齿轮图标与 app_id。
+			// 固定反向域名 ID 也与单实例 UniqueID 一致，避免上游默认的 org.wails.*。
+			ApplicationID: "com.wmwlwmwl.lumeterm",
+			// 设置 GTK 程序名：决定 g_get_prgname（frameless 窗口未显式设置标题时
+			// GTK 以它作为默认窗口标题）以及 X11 WM_CLASS 的默认值，保持产品名大小写。
+			ProgramName: "LumeTerm",
+		},
 		Services: []application.Service{
 			application.NewService(app),
 			application.NewService(NewAIBindings(app)),
