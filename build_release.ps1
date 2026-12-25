@@ -113,8 +113,9 @@ if ($hasNsis) {
 }
 
 Write-Host "`n[2/2] Renaming output files..." -ForegroundColor Yellow
-$portableDest = "bin\LumeTerm-$version-windows-amd64-portable.exe"
-$setupDest = "bin\LumeTerm-$version-windows-amd64-installer.exe"
+New-Item -ItemType Directory -Force -Path "dist" | Out-Null
+$portableDest = "dist\LumeTerm-$version-windows-amd64-portable.exe"
+$setupDest = "dist\LumeTerm-$version-windows-amd64-installer.exe"
 
 if ($Fast) {
     Move-Item -Path "bin\LumeTerm.exe" -Destination $portableDest -Force

@@ -5,14 +5,8 @@
 *.so
 *.dylib
 /bin/
+/dist/
 /.task/
-/build/bin/
-/build/*.deb
-/build/*.rpm
-/build/*.sha256
-/build/deb/usr/bin/
-/build/deb/usr/share/doc/lumeterm/*.gz
-/build/x86_64/
 *.syso
 
 # ── Wails 自动生成 ──

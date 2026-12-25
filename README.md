@@ -289,9 +289,9 @@ wails3 task build    # 生产构建，产物在 bin/LumeTerm(.exe)
 wails3 task package  # 平台安装包（Windows NSIS 需本地安装 makensis）
 ```
 
-常见产物：`bin/LumeTerm` / `LumeTerm.exe`；安装包与 deb/rpm/dmg 由 CI 或本地脚本按平台生成。
+常见产物：`bin/LumeTerm` / `LumeTerm.exe`（Wails 中间产物）；带版本号的最终发行包（deb/rpm/dmg/exe 及 `.sha256`）统一输出到 `dist/`。
 
-Windows 本地一键构建（自动同步版本号、输出 `LumeTerm-V{版本}-portable.exe` 与 `LumeTerm-V{版本}-amd64-installer.exe`）：
+Windows 本地一键构建（自动同步版本号、输出 `dist\LumeTerm-{版本}-windows-amd64-portable.exe` 与 `dist\LumeTerm-{版本}-windows-amd64-installer.exe`）：
 
 ```powershell
 .\build_release.ps1    # 需本地具备 Go、NSIS 环境
