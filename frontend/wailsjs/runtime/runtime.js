@@ -76,7 +76,8 @@ export function WindowSetSize(width, height) {
 }
 
 export function WindowGetSize() {
-  return currentWindow.Size();
+  // v3 返回 {width, height}，映射回 v2 契约的 {w, h}
+  return currentWindow.Size().then((size) => ({ w: size?.width ?? 0, h: size?.height ?? 0 }));
 }
 
 export function WindowSetMaxSize(width, height) {
