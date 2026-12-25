@@ -4,7 +4,8 @@
     "src/main.tsx",
     "src/i18n/*/basic.ts",
     "tests/**/*.test.ts",
-    "scripts/**/*.mjs"
+    "scripts/**/*.mjs",
+    "bindings/**/*.ts"
   ],
   "project": ["src/**/*.{ts,tsx,css}", "tests/**/*.ts", "scripts/**/*.mjs"],
   "ignoreIssues": {},
