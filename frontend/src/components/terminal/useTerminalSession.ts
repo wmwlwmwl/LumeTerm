@@ -31,6 +31,7 @@ import {
 import { createShellIntegrationHistory } from '../../utils/shellIntegrationHistory.ts';
 import { createTerminalLocalEchoFilter } from './terminalLocalEchoFilter.ts';
 import { createTerminalKeyEventHandler } from './terminalKeyEventHandler.ts';
+import { patchAltBufferResize, type AltBufferLike } from './terminalAltBufferFix.ts';
 
 type LooseT = (key: I18nKey, vars?: Record<string, unknown>) => string;
 
@@ -289,6 +290,12 @@ export function useTerminalSession(deps: {
       }
       // xterm 5 类型未声明 padding 选项（运行期仍生效），按构造参数类型断言
     } as ITerminalOptions & ITerminalInitOnlyOptions & { padding?: number });
+
+    // 修复 xterm 6.0.0 备用屏空 buffer 缩小行数后 maxLength 残留（#6163），
+    // 否则 tmux 在备用屏底部滚动会产生幻影回滚，最大化时旧画面残留在上方。
+    patchAltBufferResize((term as unknown as {
+      _core?: { buffers?: { alt?: AltBufferLike } };
+    })._core?.buffers?.alt);
 
     const fitAddon = new FitAddon();
     term.loadAddon(fitAddon);
