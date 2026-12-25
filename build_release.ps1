@@ -118,14 +118,13 @@ $portableDest = "dist\LumeTerm-$version-windows-amd64-portable.exe"
 $setupDest = "dist\LumeTerm-$version-windows-amd64-installer.exe"
 
 if ($Fast) {
-    Move-Item -Path "bin\LumeTerm.exe" -Destination $portableDest -Force
+    Copy-Item -Path "bin\LumeTerm.exe" -Destination $portableDest -Force
 } else {
     # 便携版单独 UPX（--best 与 CI 一致）：安装包内保持未压缩 exe，由 project.nsi 的
-    # LZMA solid 压缩，体积更小；压缩的是拷贝出的便携版，不影响已打好的安装包
+    # LZMA solid 压缩，体积更小；压缩的是拷贝出的便携版，不影响 bin\LumeTerm.exe 和已打好的安装包
     Copy-Item -Path "bin\LumeTerm.exe" -Destination $portableDest -Force
     upx --best $portableDest | Out-Null
     if ($LASTEXITCODE -ne 0) { Write-Error "UPX compression failed"; exit 1 }
-    Remove-Item -Path "bin\LumeTerm.exe" -Force
 }
 if ($hasNsis) {
     Move-Item -Path "bin\LumeTerm-amd64-installer.exe" -Destination $setupDest -Force
