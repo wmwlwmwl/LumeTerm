@@ -413,7 +413,7 @@ export function useTerminalCommandInput(deps: {
     let cancelled = false;
     setTerminalCwd('/');
 
-    if (!sessionId) {
+    if (!sessionId || !isConnected) {
       return () => {
         cancelled = true;
       };
@@ -448,7 +448,7 @@ export function useTerminalCommandInput(deps: {
       cancelled = true;
       off?.();
     };
-  }, [sessionId]);
+  }, [sessionId, isConnected]);
 
   useEffect(() => {
     const invalidate = () => {
