@@ -43,7 +43,7 @@ export default function AIChatMCPCard({ serverName, toolName, args, response, ex
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-2">
       <div className="grid w-full grid-cols-[minmax(0,1fr)] gap-1.5">
-        <div className="flex items-center justify-between gap-3 text-sm">
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 text-sm">
           <span className="inline-flex min-w-0 items-center gap-1.5">
             <Server size={14} color="var(--text-secondary)" />
             <span className="min-w-0 truncate font-bold text-primary">{serverName}</span>
@@ -63,7 +63,7 @@ export default function AIChatMCPCard({ serverName, toolName, args, response, ex
             <button
               type="button"
               onClick={() => setIsRequestExpanded((previous) => !previous)}
-              className="inline-flex h-6 w-6 cursor-pointer items-center justify-center border-none bg-transparent p-0">
+              className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-md border-none bg-transparent p-0 hover:bg-hover">
               <ChevronDown
                 size={14}
                 color="var(--text-tertiary)"

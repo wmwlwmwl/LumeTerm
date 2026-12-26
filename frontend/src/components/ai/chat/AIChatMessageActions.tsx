@@ -80,8 +80,8 @@ export default function AIChatMessageActions({ actions = [], style }: AIChatMess
                 }
               }}
               className={cn(
-                'inline-flex h-[26px] w-[26px] items-center justify-center rounded-md border border-transparent bg-transparent [transition:var(--transition)]',
-                feedback ? (feedback.success ? 'text-success' : 'text-danger') : 'text-muted',
+                'inline-flex h-7 w-7 items-center justify-center rounded-md border border-transparent bg-transparent [transition:var(--transition)]',
+                feedback ? (feedback.success ? 'text-success' : 'text-danger') : 'text-muted hover:bg-[rgba(var(--accent-rgb),0.10)] hover:text-accent',
                 isDisabled ? 'cursor-not-allowed opacity-45' : 'cursor-pointer',
               )}
             >

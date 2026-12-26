@@ -1,4 +1,4 @@
-import { ArchiveRestore, Bot, Check, FolderOpen, Pencil, Scissors } from 'lucide-react'
+import { ArchiveRestore, Bot, Check, FolderOpen, Pencil, Scissors, Trash2 } from 'lucide-react'
 import { cn } from '../../utils/cn.ts'
 import Tiptop from '../Tiptop.tsx'
 import { getLanguage } from '../../i18n.ts'
@@ -194,7 +194,7 @@ export function renderAIConversationListRow({
                   }}
                   className={cn(AI_ROW_ACTION_BASE, AI_ROW_ACTION_HOVER_DANGER, 'text-muted')}
                 >
-                  ×
+                  <Trash2 size={13} />
                 </button>
               </div>
             ) : null}

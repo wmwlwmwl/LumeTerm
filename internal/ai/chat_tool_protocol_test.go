@@ -272,6 +272,30 @@ func TestParseAssistantToolUses_FiltersStandaloneToolFromMixedBatch(t *testing.T
 	}
 }
 
+func TestParseAssistantToolUses_IgnoresDuplicateClosingTagOfParsedTool(t *testing.T) {
+	raw := `<apply_diff>
+<diff>
+<<<<<<< SEARCH
+old
+=======
+new
+>>>>>>> REPLACE</diff>
+<path>/root/a.txt</path>
+<remaining_file_edits>0</remaining_file_edits>
+</apply_diff>
+</apply_diff>`
+	tools, err := parseAssistantToolUses(raw)
+	if err != nil {
+		t.Fatalf("expected duplicate closing tag to be ignored, got %v", err)
+	}
+	if len(tools) != 1 || tools[0].Name != "apply_diff" {
+		t.Fatalf("unexpected tools: %+v", tools)
+	}
+	if tools[0].Params["path"] != "/root/a.txt" {
+		t.Fatalf("unexpected path param: %q", tools[0].Params["path"])
+	}
+}
+
 func TestParseAssistantToolUses_StillRejectsUnparsedRecognizedToolResidue(t *testing.T) {
 	// Orphan recognized closing tag after a valid tool — not prose, not a full second call.
 	raw := `<list_files>

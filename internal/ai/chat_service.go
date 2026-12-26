@@ -1594,6 +1594,7 @@ func parseAssistantToolUsesWithDuplicateCount(content string) ([]aiParsedToolUse
 		return nil, 0, fmt.Errorf("assistant response did not contain any recognized tool calls")
 	}
 	remainingText := stripParsedToolUsesFromText(trimmedContent, allParsedTools)
+	remainingText = stripDuplicateParsedToolClosingTags(remainingText, parsedTools)
 	if remainingText != "" && !isAIAssistantToolProtocolIgnorableRemainder(remainingText) {
 		return nil, duplicateToolCount, fmt.Errorf("assistant response must contain only direct tool calls with no extra text or XML container")
 	}
@@ -1601,6 +1602,23 @@ func parseAssistantToolUsesWithDuplicateCount(content string) ([]aiParsedToolUse
 		return nil, duplicateToolCount, err
 	}
 	return parsedTools, duplicateToolCount, nil
+}
+
+// stripDuplicateParsedToolClosingTags 忽略已成功解析工具后多出来的同工具闭合标签，
+// 例如模型在 </apply_diff> 后又重复输出一个 </apply_diff>；其他工具的孤立闭合标签仍交给协议重试。
+func stripDuplicateParsedToolClosingTags(remaining string, tools []aiParsedToolUse) string {
+	if remaining == "" || len(tools) == 0 {
+		return remaining
+	}
+	cleaned := remaining
+	for _, tool := range tools {
+		name := strings.TrimSpace(tool.Name)
+		if name == "" {
+			continue
+		}
+		cleaned = strings.ReplaceAll(cleaned, fmt.Sprintf("</%s>", name), "")
+	}
+	return strings.TrimSpace(cleaned)
 }
 
 func isAIStandaloneOnlyBatchTool(name string) bool {
