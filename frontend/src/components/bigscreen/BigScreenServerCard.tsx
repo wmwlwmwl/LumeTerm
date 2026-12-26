@@ -4,6 +4,7 @@ import { useTranslation } from '../../i18n.ts';
 import { Sparkline } from '../probe/ProbeVisuals.tsx';
 import { clampPct } from '../probe/probeTypes.ts';
 import { formatCapacity, formatRate, formatTransferTotal } from '../../utils/probeFormatting.ts';
+import { maskSensitiveText } from '../dashboard/dashboardTypes.ts';
 import type { BigScreenPoint, BigScreenStatic, BigScreenTarget } from './bigScreenTypes.ts';
 
 const bsPctColor = (pct: number, warn = 60, danger = 85) => (
@@ -71,18 +72,22 @@ interface BigScreenServerCardProps {
   target: BigScreenTarget;
   point: BigScreenPoint | undefined;
   staticInfo: BigScreenStatic | undefined;
+  hideSensitive: boolean;
 }
 
-export const BigScreenServerCard = memo(function BigScreenServerCard({ target, point, staticInfo }: BigScreenServerCardProps) {
-  const { t } = useTranslation();
+export const BigScreenServerCard = memo(function BigScreenServerCard({ target, point, staticInfo, hideSensitive }: BigScreenServerCardProps) {
+  const { t, lang } = useTranslation();
   const info = point?.info || null;
   const hist = point?.hist;
   const failed = (point?.errorCount || 0) >= 2;
   const waitingForData = !point;
 
   const osLabel = info?.os || staticInfo?.os || '';
-  const hostLabel = target.host || (target.isLocal ? t('本机') : '');
-  const userLabel = target.username ? `${target.username}@` : '';
+  const rawHost = target.host || (target.isLocal ? t('本机') : '');
+  const rawUser = target.username ? `${target.username}@` : '';
+  const hostLabel = hideSensitive && target.host ? maskSensitiveText(target.host) : rawHost;
+  const userLabel = hideSensitive && target.username ? `${maskSensitiveText(target.username)}@` : rawUser;
+  const nameLabel = hideSensitive && target.name === target.host ? maskSensitiveText(target.name) : target.name;
   const cores = info?.cpuCores || [];
   const memTotal = info?.memTotal || 0;
   const memUsed = info?.memUsed || 0;
@@ -94,7 +99,7 @@ export const BigScreenServerCard = memo(function BigScreenServerCard({ target, p
   const swapUsed = info?.swapUsed || 0;
   const swapPct = swapTotal > 0 ? clampPct((swapUsed / swapTotal) * 100) : 0;
   const updatedLabel = point?.updatedAt
-    ? new Date(point.updatedAt).toLocaleTimeString(undefined, { hour12: false })
+    ? new Date(point.updatedAt).toLocaleTimeString(lang, { hour12: false })
     : '';
 
   return (
@@ -102,8 +107,8 @@ export const BigScreenServerCard = memo(function BigScreenServerCard({ target, p
       <header className="bs-card-head">
         <span className={`bs-dot${failed ? ' is-bad' : point?.errorCount ? ' is-warn' : ' is-ok'}`} />
         <div className="bs-card-id">
-          <div className="bs-card-name" title={target.name}>{target.name}</div>
-          <div className="bs-card-host" title={`${userLabel}${hostLabel}`}>
+          <div className="bs-card-name" title={nameLabel}>{nameLabel}</div>
+          <div className="bs-card-host" title={hideSensitive ? undefined : `${rawUser}${rawHost}`}>
             <Server size={11} />
             <span>{userLabel}{hostLabel}</span>
           </div>
