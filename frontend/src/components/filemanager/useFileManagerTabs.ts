@@ -1,5 +1,5 @@
 import { useCallback } from 'react';
-import * as AppGo from '../../../wailsjs/go/wailsapp/App.js';
+import * as AppGo from '../../../bindings/lumeterm/internal/wailsapp/app';
 import { createFileOperationId } from '../../utils/fileOperations.ts';
 import {
   FILE_MANAGER_LAYOUT_MODE_SIDEBAR_DUAL,
@@ -13,7 +13,7 @@ import {
   getFileManagerTabLabel,
   normalizeFileManagerPaneKey,
 } from '../../utils/fileManagerHelpers.tsx';
-import type { FileManagerPaneState, FileManagerTabLike, FileManagerWorkspaceState } from '../../utils/fileWorkbench.ts';
+import type { FileManagerPaneState, FileManagerWorkspaceState } from '../../utils/fileWorkbench.ts';
 import type { useFileManagerCore } from './useFileManagerCore.ts';
 import type { useFileManagerWorkspaceSync } from './useFileManagerWorkspaceSync.ts';
 import type { useFileManagerPaneView } from './useFileManagerPaneView.ts';
@@ -34,7 +34,6 @@ export function useFileManagerTabs(deps: ReturnType<typeof useFileManagerCore> &
     currentPathRef, currentPathHydratedRef, setCurrentPath,
     setPaneSelectionRestore, getPaneViewState, paneViewStateRef,
     getCachedPathItems, getCachedTabItems, removeCachedTabItems, cacheCurrentTabItems,
-    draggingFileManagerTabIdRef, setDraggingFileManagerTabId, setFileManagerTabDropIndicator,
     commitFileManagerWorkspace, publishSharedPinnedTabsFromWorkspace, syncCurrentTabToWorkspace,
     isFileManagerTabLoadSuperseded, openFileManagerPathInNewTabRef,
     setSortField, setSortDir, setSelectedPaths, lastClickedPathRef,
@@ -383,46 +382,6 @@ export function useFileManagerTabs(deps: ReturnType<typeof useFileManagerCore> &
     await openFileManagerPathInNewTab(nextPath);
   }, [openFileManagerPathInNewTab, resolveNewFileManagerTabPath]);
 
-  const clearFileManagerTabDragState = useCallback(() => {
-    draggingFileManagerTabIdRef.current = '';
-    setDraggingFileManagerTabId('');
-    setFileManagerTabDropIndicator(null);
-  }, []);
-
-  const resolveFileManagerTabDropSide = useCallback((event: React.MouseEvent<HTMLDivElement>, tab: FileManagerTabLike) => {
-    if (tab?.systemPinned === true) {
-      return 'after';
-    }
-    const rect = event.currentTarget.getBoundingClientRect();
-    return event.clientX - rect.left < rect.width / 2 ? 'before' : 'after';
-  }, []);
-
-  const getFileManagerTabDropPreviewText = useCallback((draggedTabId: string, targetTab: FileManagerTabLike, side = 'after') => {
-    if (!draggedTabId || !targetTab) {
-      return '';
-    }
-    const currentTabs = Array.isArray(fileManagerWorkspaceRef.current?.tabs) ? fileManagerWorkspaceRef.current.tabs : [];
-    const draggedTab = currentTabs.find((tab) => tab.id === draggedTabId);
-    if (!draggedTab || draggedTab.id === targetTab.id) {
-      return '';
-    }
-    const nextPinned = targetTab.systemPinned === true || targetTab.pinned === true;
-    const positionText = t(
-      side === 'before' ? '在 {label} 标签页之前,' : '在 {label} 标签页之后,',
-      { label: getFileManagerTabLabel(targetTab.path, t, targetTab.customTitle) },
-    );
-    const stateText = draggedTab.pinned === nextPinned
-      ? t(nextPinned ? '并保持固定' : '并保持未固定')
-      : t(nextPinned ? '并进行固定' : '并解除固定');
-    return `${positionText}${stateText}`;
-  }, [t]);
-
-  const resolveFileManagerTabAppendTarget = useCallback(() => {
-    const currentTabs = Array.isArray(fileManagerWorkspaceRef.current?.tabs) ? fileManagerWorkspaceRef.current.tabs : [];
-    const movableTabs = currentTabs.filter((tab) => tab && typeof tab === 'object' && tab.systemPinned !== true);
-    return movableTabs[movableTabs.length - 1] || currentTabs[currentTabs.length - 1] || null;
-  }, []);
-
   const reorderFileManagerTabs = useCallback((draggedTabId: string, targetTabId: string, side = 'after') => {
     if (!draggedTabId || !targetTabId || draggedTabId === targetTabId) {
       return;
@@ -683,10 +642,6 @@ export function useFileManagerTabs(deps: ReturnType<typeof useFileManagerCore> &
     resolveNewFileManagerTabPath,
     openFileManagerPathInNewTab,
     handleCreateFileManagerTab,
-    clearFileManagerTabDragState,
-    resolveFileManagerTabDropSide,
-    getFileManagerTabDropPreviewText,
-    resolveFileManagerTabAppendTarget,
     reorderFileManagerTabs,
     handleToggleFileManagerTabPinned,
     handleCloseFileManagerTab,

@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"sync/atomic"
+
+	"lumeterm/internal/atomicfile"
 )
 
 const DefaultTerminalOutputLineLimit = 500
@@ -84,25 +86,5 @@ func SaveOutputCompressionSettings(configDir string, settings OutputCompressionS
 	if err != nil {
 		return err
 	}
-	return atomicWriteFile(OutputCompressionSettingsPath(configDir), data, 0600)
-}
-
-func atomicWriteFile(path string, data []byte, perm os.FileMode) error {
-	tmpFile := path + ".tmp"
-	file, err := os.OpenFile(tmpFile, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, perm)
-	if err != nil {
-		return err
-	}
-	if _, err := file.Write(data); err != nil {
-		file.Close()
-		return err
-	}
-	if err := file.Sync(); err != nil {
-		file.Close()
-		return err
-	}
-	if err := file.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmpFile, path)
+	return atomicfile.Write(OutputCompressionSettingsPath(configDir), data, 0600)
 }

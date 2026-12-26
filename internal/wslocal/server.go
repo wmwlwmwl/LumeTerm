@@ -43,18 +43,12 @@ func (s *Server) Port() int     { return s.port }
 func (s *Server) Token() string { return s.token }
 
 func allowedOrigin(origin string) bool {
-	// Wails WebView 自定义协议 Origin（不同平台 / Wails 版本表现不一）：
-	//   wails://wails                       —— Windows WebView2（旧版）
-	//   wails://wails.localhost[:port]      —— Linux/macOS WebKit dev 模式实测
-	//                                          （页面 origin=wails://wails.localhost:<vitePort>）
-	//   wails://localhost[:port]            —— 部分环境 WebKit baseURL
-	//   http(s)://wails.localhost[:port]    —— Windows WebView2
+	// Wails v3 WebView Origin：
+	//   wails://localhost[:port]            —— macOS/Linux 生产与 dev
+	//   http(s)://wails.localhost[:port]    —— Windows WebView2 生产与 dev
 	// dev 模式下 host 后会带 vite/dev 端口。每个 host 用「精确匹配 + 带冒号前缀」，
 	// 避免误匹配 wails.localhost.attacker.com 之类的子域（DNS-rebinding 防护）。
-	if origin == "wails://wails" ||
-		origin == "wails://wails.localhost" ||
-		strings.HasPrefix(origin, "wails://wails.localhost:") ||
-		origin == "wails://localhost" ||
+	if origin == "wails://localhost" ||
 		strings.HasPrefix(origin, "wails://localhost:") ||
 		origin == "http://wails.localhost" ||
 		strings.HasPrefix(origin, "http://wails.localhost:") ||

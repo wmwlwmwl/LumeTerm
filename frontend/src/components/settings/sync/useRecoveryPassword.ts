@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import * as AppGo from '../../../../wailsjs/go/wailsapp/App.js';
+import * as AppGo from '../../../../bindings/lumeterm/internal/wailsapp/app';
 import { t as $t } from '../../../i18n.ts';
 import { settingsChoice } from '../settingsDialogs.ts';
 

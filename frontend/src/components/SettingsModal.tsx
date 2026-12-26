@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { getAvailableLanguages, setLanguage as setGlobalLanguage, t as $t, type LanguageCode } from '../i18n.ts';
+import { monacoLanguageNeedsRestart } from '../utils/monacoNls.ts';
 import { APP_BUILD_TIME, APP_VERSION } from '../config.ts';
 import { formatUpdateError, useUpdateChecker, type UpdateCheckResult } from '../hooks/useUpdateChecker.ts';
 import { X } from 'lucide-react';
@@ -9,7 +10,6 @@ import GeneralTab from './settings/GeneralTab';
 import NetworkTab from './settings/NetworkTab';
 import AppearanceTabPane from './settings/appearance/AppearanceTabPane';
 import FileManagerTabPane from './settings/fileManager/FileManagerTabPane';
-import RuntimeEnvironmentTab from './settings/RuntimeEnvironmentTab';
 import ShortcutsTab from './settings/ShortcutsTab';
 import SyncTabPane from './settings/sync/SyncTabPane';
 import SettingsSidebar from './settings/SettingsSidebar';
@@ -129,6 +129,7 @@ export default function SettingsModal({
     confirmGitForcePush,
     confirmGitUntrack,
     confirmTerminalSelectionPaste,
+    confirmTerminalMultilinePaste,
     windowCloseAction,
     updateUseProxy,
     rememberWorkspace,
@@ -149,6 +150,7 @@ export default function SettingsModal({
     handleToggleConfirmGitForcePush,
     handleToggleConfirmGitUntrack,
     handleToggleConfirmTerminalSelectionPaste,
+    handleToggleConfirmTerminalMultilinePaste,
     handleWindowCloseActionChange,
     handleToggleUpdateUseProxy,
     handleToggleRememberWorkspace,
@@ -175,6 +177,9 @@ export default function SettingsModal({
     setLanguage(lang);
     // 选项值即语言代码，setGlobalLanguage 期待 LanguageCode
     await setGlobalLanguage(lang as LanguageCode);
+    // Monaco 文案在模块加载时已确定：已加载过编辑器且语言不同时，提示下次启动生效
+    if (!monacoLanguageNeedsRestart(lang)) return;
+    addToast($t('编辑器界面语言将在下次启动软件后生效。'), 'info', 6000);
   };
 
   // ── Tab prop wrappers ──
@@ -210,7 +215,16 @@ export default function SettingsModal({
 
 
   return (
-    <Modal open onClose={handleClose} hideClose closeOnOverlay={false} size="xl" panelClassName="flex flex-col h-[80vh]" bodyClassName="p-0 gap-0 flex-1 min-h-0">
+    <Modal
+      open
+      onClose={handleClose}
+      hideClose
+      closeOnOverlay={false}
+      size="xl"
+      ariaLabel={$t('设置')}
+      panelClassName="flex flex-col h-[80vh]"
+      bodyClassName="p-0 gap-0 flex-1 min-h-0"
+    >
 
         {/* Settings Header */}
         <div className="flex items-center justify-between px-4 py-3 border-b border-line-subtle">
@@ -271,6 +285,8 @@ export default function SettingsModal({
                 onToggleConfirmGitUntrack={handleToggleConfirmGitUntrack}
                 confirmTerminalSelectionPaste={confirmTerminalSelectionPaste}
                 onToggleConfirmTerminalSelectionPaste={handleToggleConfirmTerminalSelectionPaste}
+                confirmTerminalMultilinePaste={confirmTerminalMultilinePaste}
+                onToggleConfirmTerminalMultilinePaste={handleToggleConfirmTerminalMultilinePaste}
                 windowCloseAction={windowCloseAction}
                 onWindowCloseActionChange={handleWindowCloseActionChange}
                 updateUseProxy={updateUseProxy}
@@ -314,9 +330,6 @@ export default function SettingsModal({
               activeTab={activeTab}
               addToast={addToast}
             />
-            {activeTab === 'runtimeEnvironment' && (
-              <RuntimeEnvironmentTab />
-            )}
             <AppearanceTabPane
               activeTab={activeTab}
               addToast={addToast}

@@ -1101,8 +1101,11 @@ func (s *Service) uploadLocalFileWithContext(ctx context.Context, sshClient *ssh
 
 	pool := newSFTPUploadPool(sshClient, maxConcurrent, s.Tuning())
 	if sessionId, ok := ctx.Value(compressedUploadSessionIDKey).(string); ok && strings.TrimSpace(sessionId) != "" {
-		pool.onChannelDelta = func(delta int) {
-			s.backend.UpdateUploadChannels(sessionId, delta)
+		pool.tryReserveChannel = func() bool {
+			return s.backend.TryReserveUploadChannel(sessionId)
+		}
+		pool.releaseChannels = func(n int) {
+			s.backend.ReleaseUploadChannels(sessionId, n)
 		}
 	}
 	defer pool.Close()

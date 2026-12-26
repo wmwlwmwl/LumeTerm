@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
-import { EventsOn } from '../../wailsjs/runtime/runtime.js';
+import { Events } from '@wailsio/runtime';
 import { getAIGlobalSettings } from '../components/ai/aiGlobalSettingsBridge.ts';
 import { runThemeChangeWithTransition, themeTransitionDirectionFor } from '../utils/themeTransition.ts';
 import { formatAIQuotedSelection, type SessionLike, type WorkspaceContentTab } from '../utils/sessionWorkspace.ts';
@@ -63,8 +63,8 @@ export default function useAppGlobalEvents({
     getAIGlobalSettings()
       .then((settings) => { setMcpActivityEnabled(settings.mcpActivityVisible); })
       .catch(() => {});
-    const unbind = EventsOn('mcp-activity-visibility-changed', (enabled: unknown) => {
-      const visible = Boolean(enabled);
+    const unbind = Events.On('mcp-activity-visibility-changed', (event) => {
+      const visible = Boolean(event.data);
       setMcpActivityEnabled(visible);
       setShowMCPActivity(visible);
       setMcpActivityOffset({ x: 0, y: 0 });

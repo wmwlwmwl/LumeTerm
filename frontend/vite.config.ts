@@ -80,14 +80,22 @@ const buildTime = new Intl.DateTimeFormat('sv-SE', {
   hour12: false,
 }).format(new Date());
 
+const devHost = '127.0.0.1';
+const devPort = 5173;
+
 export default defineConfig({
   define: {
     __APP_BUILD_TIME__: JSON.stringify(buildTime),
   },
   plugins: [react(), tailwindcss(), monacoDevWorkersPlugin()],
   server: {
-    port: 5173,
-    host: '127.0.0.1',
+    port: devPort,
+    host: devHost,
+    // HMR 直连 vite 端口，绕开 Wails dev 代理（页面 origin 仍经 WebView2 进程内资源处理器提供）。
+    hmr: {
+      host: devHost,
+      port: devPort,
+    },
     proxy: {
       '/api': {
         target: 'http://127.0.0.1:5001',

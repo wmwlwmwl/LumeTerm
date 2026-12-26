@@ -1,3 +1,4 @@
+import * as AIBindings from '../../../bindings/lumeterm/internal/wailsapp/aibindings'
 import { t } from '../../i18n.ts'
 import { canUseDedicatedWebSearchCandidate } from './providers/index.ts'
 
@@ -68,16 +69,6 @@ const VALID_CACHE_STRATEGIES = new Set<string>(['off', 'model', '5m', '1h', '30m
 const VALID_REASONING_EFFORTS = new Set<string>(['disable', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'])
 const VALID_PROMPT_CACHE_FORMATS = new Set<string>(['prompt_cache_options', 'prompt_cache_retention'])
 const VALID_PROMPT_CACHE_DURATIONS = new Set<string>(['30m', 'in_memory', '24h'])
-
-interface AIProviderBridgeShape {
-  GetAIProviderState?: () => Promise<unknown>
-  GetAIProviderPromptCachePolicy?: (modelId: string) => Promise<unknown>
-  SaveAIProviderState?: (payload: string) => Promise<unknown>
-}
-
-function getAppBridge(): AIProviderBridgeShape | null {
-  return (window?.go?.wailsapp?.AIBindings || window?.go?.wailsapp?.AIProviderBindings || window?.go?.wailsapp?.App) as AIProviderBridgeShape | null
-}
 
 function normalizeProtocol(value: unknown): string {
   const nextValue = typeof value === 'string' ? value.trim() : ''
@@ -272,12 +263,8 @@ export function normalizeAIProviderState(state: unknown): AIProviderState {
 }
 
 export async function getAIProviderState(): Promise<AIProviderState> {
-  const bridge = getAppBridge()
-  if (!bridge?.GetAIProviderState) {
-    return EMPTY_STATE
-  }
   try {
-    const state = await bridge.GetAIProviderState()
+    const state = await AIBindings.GetAIProviderState()
     return normalizeAIProviderState(state)
   } catch {
     return EMPTY_STATE
@@ -286,12 +273,11 @@ export async function getAIProviderState(): Promise<AIProviderState> {
 
 export async function getAIProviderPromptCachePolicy(modelId: unknown): Promise<AIProviderPromptCachePolicy> {
   const normalizedModelId = normalizeModel(modelId)
-  const bridge = getAppBridge()
-  if (!normalizedModelId || !bridge?.GetAIProviderPromptCachePolicy) {
+  if (!normalizedModelId) {
     return { ...EMPTY_PROMPT_CACHE_POLICY, modelId: normalizedModelId }
   }
   try {
-    return normalizePromptCachePolicy(await bridge.GetAIProviderPromptCachePolicy(normalizedModelId), normalizedModelId)
+    return normalizePromptCachePolicy(await AIBindings.GetAIProviderPromptCachePolicy(normalizedModelId), normalizedModelId)
   } catch {
     return { ...EMPTY_PROMPT_CACHE_POLICY, modelId: normalizedModelId }
   }
@@ -299,10 +285,6 @@ export async function getAIProviderPromptCachePolicy(modelId: unknown): Promise<
 
 export async function saveAIProviderState(state: unknown): Promise<AIProviderState> {
   const normalizedState = normalizeAIProviderState(state)
-  const bridge = getAppBridge()
-  if (!bridge?.SaveAIProviderState) {
-    return normalizedState
-  }
-  await bridge.SaveAIProviderState(JSON.stringify(normalizedState))
+  await AIBindings.SaveAIProviderState(JSON.stringify(normalizedState))
   return normalizedState
 }

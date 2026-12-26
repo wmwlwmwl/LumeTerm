@@ -1,9 +1,6 @@
 // 桥接模块（自 .js 收编后类型化）：AI 对话备份的归一化与恢复
+import * as AIBindings from '../../../bindings/lumeterm/internal/wailsapp/aibindings'
 import { normalizeAIConversationSnapshot, publishAIConversationUpsert } from './aiConversationBridge.ts'
-
-function getAppBridge() {
-  return window?.go?.wailsapp?.AIBindings || window?.go?.wailsapp?.App
-}
 
 /** 归一化后的对话备份项（type 而非 interface 以兼容消费方索引签名） */
 export type AIConversationBackup = {
@@ -50,37 +47,21 @@ function normalizeAIConversationBackupHistoryEntry(entry: unknown): AIConversati
 }
 
 export async function listAIConversationBackups(conversationId: string): Promise<AIConversationBackup[]> {
-  const bridge = getAppBridge()
-  if (!bridge?.ListAIConversationBackups) {
-    return []
-  }
-  const result = await bridge.ListAIConversationBackups(conversationId)
+  const result = await AIBindings.ListAIConversationBackups(conversationId)
   return Array.isArray(result) ? result.map(normalizeAIConversationBackup) : []
 }
 
 export async function getAIConversationBackupHistory(conversationId: string, backupId: string): Promise<AIConversationBackupHistoryEntry[]> {
-  const bridge = getAppBridge()
-  if (!bridge?.GetAIConversationBackupHistory) {
-    return []
-  }
-  const result = await bridge.GetAIConversationBackupHistory(conversationId, backupId)
+  const result = await AIBindings.GetAIConversationBackupHistory(conversationId, backupId)
   return Array.isArray(result) ? result.map(normalizeAIConversationBackupHistoryEntry) : []
 }
 
 export async function restoreAIConversationBackup(conversationId: string, backupId: string): Promise<unknown> {
-  const bridge = getAppBridge()
-  if (!bridge?.RestoreAIConversationBackup) {
-    return null
-  }
-  const snapshot = normalizeAIConversationSnapshot(await bridge.RestoreAIConversationBackup(conversationId, backupId))
+  const snapshot = normalizeAIConversationSnapshot(await AIBindings.RestoreAIConversationBackup(conversationId, backupId))
   publishAIConversationUpsert(snapshot)
   return snapshot
 }
 
 export async function deleteAIConversationBackup(conversationId: string, backupId: string): Promise<void> {
-  const bridge = getAppBridge()
-  if (!bridge?.DeleteAIConversationBackup) {
-    return
-  }
-  await bridge.DeleteAIConversationBackup(conversationId, backupId)
+  await AIBindings.DeleteAIConversationBackup(conversationId, backupId)
 }

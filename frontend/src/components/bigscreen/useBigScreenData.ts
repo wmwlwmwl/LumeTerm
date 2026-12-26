@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import * as AppGo from '../../../wailsjs/go/wailsapp/App.js';
+import * as AppGo from '../../../bindings/lumeterm/internal/wailsapp/app';
 import { useTranslation } from '../../i18n.ts';
-import { translateProbeError, type ProbeInfo } from '../probe/probeTypes.ts';
+import { isProbeChannelBusyError, translateProbeError, type ProbeInfo } from '../probe/probeTypes.ts';
 import {
   BIG_SCREEN_FETCH_TIMEOUT_MS,
   BIG_SCREEN_HISTORY,
@@ -43,7 +43,8 @@ export function useBigScreenData(targets: BigScreenTarget[], enabled: boolean) {
   const fetchOne = useCallback(async (target: BigScreenTarget, runId: number) => {
     if (inflightRef.current.has(target.serverId)) return;
     inflightRef.current.add(target.serverId);
-    mergePoint(target.serverId, { loading: true });
+    // 已有数据时卡片不显示 loading，跳过这次无意义的状态更新
+    if (!dataRef.current[target.serverId]?.info) mergePoint(target.serverId, { loading: true });
     let timeoutTimer: number | undefined;
     // 超时只是放弃等待，底层 SSH 采集仍在跑：底层 promise 结算（哪怕晚于超时）才释放在途标记
     const requestPromise = Promise.resolve().then(() => AppGo.SystemInfoLite(target.sessionId));
@@ -119,6 +120,11 @@ export function useBigScreenData(targets: BigScreenTarget[], enabled: boolean) {
     } catch (err) {
       if (runId !== runIdRef.current) return;
       const rawMessage = err instanceof Error ? err.message : String(err || '');
+      if (isProbeChannelBusyError(rawMessage)) {
+        // 通道被上传/多终端占满属于暂时状态：保留上一轮数据，通道释放后自动恢复
+        mergePoint(target.serverId, { loading: false, error: '', errorCount: 0 });
+        return;
+      }
       const prevPoint = dataRef.current[target.serverId] || createEmptyPoint();
       mergePoint(target.serverId, {
         loading: false,
@@ -131,16 +137,21 @@ export function useBigScreenData(targets: BigScreenTarget[], enabled: boolean) {
     }
   }, [mergePoint, t]);
 
+  // 只按服务器/会话标识重建轮询，会话元数据变化（标题、cwd 等）不重置计时器
+  const targetsKey = targets.map((target) => `${target.serverId}\u0000${target.sessionId}`).join('\u0001');
+
   useEffect(() => {
     if (!enabled) return;
     const runId = runIdRef.current + 1;
     runIdRef.current = runId;
 
-    targets.forEach((target, index) => {
+    targetsRef.current.forEach((target, index) => {
       // 每台服务器独立 setTimeout 链，错峰启动避免同时打满
       let stopped = false;
       const tick = async () => {
-        await fetchOne(target, runId);
+        const latest = targetsRef.current.find((item) => item.serverId === target.serverId);
+        if (!latest || latest.sessionId !== target.sessionId) return;
+        await fetchOne(latest, runId);
         if (stopped || runId !== runIdRef.current) return;
         const timer = window.setTimeout(tick, intervalRef.current * 1000);
         timersRef.current.set(target.serverId, timer);
@@ -155,7 +166,7 @@ export function useBigScreenData(targets: BigScreenTarget[], enabled: boolean) {
       timersRef.current.clear();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [enabled, fetchOne, targets]);
+  }, [enabled, fetchOne, targetsKey]);
 
   // 静态信息（OS/时区/CPU 型号）每个会话只取一次
   useEffect(() => {

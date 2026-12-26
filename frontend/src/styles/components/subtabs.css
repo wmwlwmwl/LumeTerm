@@ -108,7 +108,7 @@
   margin-left: auto;
   padding-left: 6px;
   border-left: 1px solid var(--border-subtle);
-  height: 28px;
+  height: var(--tab-h);
   align-self: center;
 }
 
@@ -269,11 +269,11 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  height: 28px;
-  min-height: 28px;
+  height: var(--tab-h);
+  min-height: var(--tab-h);
   padding: 0 12px;
   font-size: var(--text-sm);
-  border-radius: 10px 10px 0 0;
+  border-radius: var(--tab-radius) var(--tab-radius) 0 0;
   margin: 0;
   cursor: pointer;
   user-select: none;
@@ -286,7 +286,7 @@
   border-bottom: none;
   transition: background var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast);
 }
-.terminal-sub-tab.ai-workspace-tab-numbers-only {
+.app-tab.ai-workspace-tab-numbers-only {
   padding-left: 7px;
   padding-right: 7px;
   gap: 2px;
@@ -332,7 +332,7 @@
   padding-bottom: 1px;
   box-shadow: none;
   font-weight: 600;
-  border-radius: 10px 10px 0 0;
+  border-radius: var(--tab-radius) var(--tab-radius) 0 0;
   z-index: 2;
 }
 body.theme-light .terminal-sub-tab.active {
@@ -369,7 +369,7 @@ body.theme-light .terminal-sub-tab.active::after {
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 10 10'%3E%3Cpath d='M10 10 C3.6 10 0 6.4 0 0 L0 10 Z' fill='%23faf9f9'/%3E%3Cpath d='M10 10 C3.6 10 0 6.4 0 0' fill='none' stroke='%23c1cce6' stroke-width='1'/%3E%3C/svg%3E");
 }
 
-/* 无融合对象时的退档变体：下方不是 canvas 内容区（如编辑器 oneDark、
+/* 无融合对象时的退档变体：下方不是 canvas 内容区（如编辑器暗色区域、
    抽屉内的明细面板），加 no-arc 保持 accent 下划线小胶囊语言。
    与全局静默语言一致：非激活透明，悬停浮起，激活 accent 下划线 */
 .terminal-sub-tab.no-arc {
@@ -552,7 +552,8 @@ body.theme-light .drawer-detail-tab.active::after {
   pointer-events: none;
   animation: fileManagerCwdTabPathChanged 1.45s ease-out 1 both;
 }
-.terminal-sub-tab.active .terminal-sub-tab-change-ring {
+.terminal-sub-tab.active .terminal-sub-tab-change-ring,
+.app-tab.active .terminal-sub-tab-change-ring {
   border-color: rgba(var(--accent-rgb), 0.96);
 }
 @keyframes fileManagerCwdTabPathChanged {

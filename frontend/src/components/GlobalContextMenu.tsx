@@ -16,7 +16,7 @@ import {
 } from '../utils/globalContextMenu.ts';
 import { MenuList, MenuPanel, type MenuItem } from './ui';
 import { Z } from '../constants/zIndex.ts';
-import * as runtime from '../../wailsjs/runtime/runtime.js';
+import { Clipboard } from '@wailsio/runtime';
 
 interface MenuState {
   x: number;
@@ -86,7 +86,7 @@ export default function GlobalContextMenu() {
       if (action === 'copy') {
         const text = targetInput.value.substring(Number(targetInput.selectionStart), Number(targetInput.selectionEnd));
         if (text) {
-          await runtime.ClipboardSetText(text);
+          await Clipboard.SetText(text);
         }
         return;
       }
@@ -95,7 +95,7 @@ export default function GlobalContextMenu() {
         if (!text) {
           return;
         }
-        await runtime.ClipboardSetText(text);
+        await Clipboard.SetText(text);
         const start = Number(targetInput.selectionStart);
         const end = Number(targetInput.selectionEnd);
         const proto = targetInput.tagName === 'TEXTAREA'
@@ -112,7 +112,7 @@ export default function GlobalContextMenu() {
       if (action === 'paste') {
         let text = '';
         try {
-          text = await runtime.ClipboardGetText();
+          text = await Clipboard.Text();
         } catch {}
         if (!text) {
           try {

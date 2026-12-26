@@ -1,15 +1,13 @@
 package ai
 
 import (
-	"context"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 )
 
-// 捕获真实发出的事件。Service.ctx 为 nil 时 emitAIChatEventRaw 不发事件，
-// 所以这里用一个哨兵 ctx 撑过 nil 判断，再把发出的 payload 记下来。
+// 捕获真实发出的事件。
 type aiDeltaEventRecorder struct {
 	mu      sync.Mutex
 	emitted []map[string]interface{}
@@ -34,7 +32,7 @@ func captureAIEmittedEvents(t *testing.T) *aiDeltaEventRecorder {
 	t.Helper()
 	recorder := &aiDeltaEventRecorder{}
 	previous := emitAIChatEventSink
-	emitAIChatEventSink = func(ctx context.Context, payload map[string]interface{}) {
+	emitAIChatEventSink = func(payload map[string]interface{}) {
 		recorder.record(payload)
 	}
 	t.Cleanup(func() {
@@ -43,19 +41,10 @@ func captureAIEmittedEvents(t *testing.T) *aiDeltaEventRecorder {
 	return recorder
 }
 
-// contextWithSentinel 返回一个可用但未超时的 ctx：Service.ctx 为 nil 时不会投递事件。
-func contextWithSentinel() context.Context {
-	ctx, cancel := context.WithCancel(context.Background())
-	runtimeCleanupCancels = append(runtimeCleanupCancels, cancel)
-	return ctx
-}
-
-var runtimeCleanupCancels []context.CancelFunc
-
 // 多轮对话的完整文字必须逐字无损、且按到达顺序到达。
 func TestAIDeltaBufferStreamTextIsLosslessAndOrdered(t *testing.T) {
 	recorder := captureAIEmittedEvents(t)
-	service := &Service{ctx: contextWithSentinel()}
+	service := &Service{}
 
 	// 模拟两轮：第一轮 reasoning 与 content 交替，第二轮纯 content
 	segments := []aiDeltaChunk{
@@ -108,7 +97,7 @@ func TestAIDeltaBufferStreamTextIsLosslessAndOrdered(t *testing.T) {
 // 对非 delta 事件会先冲刷 —— 因此已产生的文字必须在 cancelled 之前全部到达前端。
 func TestAIDeltaBufferCancelFlushesTailTextBeforeCancelled(t *testing.T) {
 	recorder := captureAIEmittedEvents(t)
-	service := &Service{ctx: contextWithSentinel()}
+	service := &Service{}
 	requestID := "req-cancel"
 
 	// 首片段立即发出，之后的短片段进入 16ms 合并窗口（模拟被取消时攒着的尾部）
@@ -181,11 +170,11 @@ func TestAIDeltaBufferCancelFlushesTailTextBeforeCancelled(t *testing.T) {
 // 它会与 SSE 读取协程的立即冲刷交错投递，前端收到即文字错序。
 // 这里让 sink 慢速投递以拉大交错窗口，并把 kind 交替开，使错序可被观测。
 func TestAIDeltaBufferConcurrentFlushKeepsOrder(t *testing.T) {
-	service := &Service{ctx: contextWithSentinel()}
+	service := &Service{}
 	var mu sync.Mutex
 	var batches []string
 	previous := emitAIChatEventSink
-	emitAIChatEventSink = func(ctx context.Context, payload map[string]interface{}) {
+	emitAIChatEventSink = func(payload map[string]interface{}) {
 		time.Sleep(time.Millisecond)
 		mu.Lock()
 		defer mu.Unlock()

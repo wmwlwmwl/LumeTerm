@@ -1,5 +1,5 @@
 import { Clock, X } from 'lucide-react';
-import type { config } from '../../../wailsjs/go/models.ts';
+import type * as config from '../../../bindings/lumeterm/internal/config/models';
 import { useTranslation } from '../../i18n.ts';
 import { Button, EmptyState } from '../ui';
 import { maskSensitiveText, type DashboardSessionLike } from './dashboardTypes.ts';

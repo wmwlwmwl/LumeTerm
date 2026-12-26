@@ -50,7 +50,7 @@ func TestIsMutatingTool(t *testing.T) {
 			t.Errorf("isMutatingTool(%q) = false, want true", name)
 		}
 	}
-	nonMutating := []string{"list_connected_sessions", "get_work_path", "list_files", "read_file", "transfer_list", "attempt_completion", "execute_command", "unknown_tool"}
+	nonMutating := []string{"list_connected_sessions", "list_terminals", "create_terminal", "get_work_path", "list_files", "read_file", "transfer_list", "attempt_completion", "execute_command", "unknown_tool"}
 	for _, name := range nonMutating {
 		if isMutatingTool(name) {
 			t.Errorf("isMutatingTool(%q) = true, want false", name)

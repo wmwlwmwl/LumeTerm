@@ -42,6 +42,72 @@
   background: color-mix(in srgb, var(--accent) 22%, var(--surface-hover));
 }
 
+/* ── 拖动排序 ─────────────────────────────────────────────── */
+.server-card.dragging,
+.server-table-row.dragging > td,
+.server-group-header.dragging,
+.server-group-header.dragging > td {
+  opacity: 0.45;
+}
+.server-card.dragging,
+.server-table-row.dragging,
+.server-group-header.dragging {
+  cursor: grabbing;
+  user-select: none;
+}
+.server-card.drag-over-before { box-shadow: inset 0 2px 0 var(--accent), var(--shadow-sm); }
+.server-card.drag-over-after { box-shadow: inset 0 -2px 0 var(--accent), var(--shadow-sm); }
+.server-table-row.drag-over-before > td { box-shadow: inset 0 2px 0 var(--accent); }
+.server-table-row.drag-over-after > td { box-shadow: inset 0 -2px 0 var(--accent); }
+.server-group-header.drag-over-before { box-shadow: inset 0 2px 0 var(--accent); }
+.server-group-header.drag-over-after { box-shadow: inset 0 -2px 0 var(--accent); }
+.server-group-header.drag-over-before > td { box-shadow: inset 0 2px 0 var(--accent); }
+.server-group-header.drag-over-after > td { box-shadow: inset 0 -2px 0 var(--accent); }
+
+/* 服务器拖到分组头：整行高亮表示将移入该分组 */
+.server-group-header.drag-over-group {
+  border-color: var(--accent);
+  background: var(--accent-dim);
+  border-radius: var(--radius-sm);
+  /* 用内描边：外扩阴影会被滚动容器左右边缘裁掉，看起来像卡片左边和列表右边缺了一块 */
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+.server-group-header.drag-over-group > td {
+  background: var(--accent-dim);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+/* 表格视图里 tr 的圆角/内描边渲染不完整，改由唯一单元格的内描边（outline）画完整一圈 */
+tr.server-group-header.drag-over-group {
+  border-color: transparent;
+  background: transparent;
+  border-radius: 0;
+  box-shadow: none;
+}
+tr.server-group-header.drag-over-group > td {
+  background: var(--accent-dim);
+  border-radius: var(--radius-sm);
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.server-group-header.drag-over-group > span,
+.server-group-header.drag-over-group > span > span,
+.server-group-header.drag-over-group td > span,
+.server-group-header.drag-over-group td > span > span {
+  cursor: grabbing;
+}
+
+/* 分组整组拖动落点线：横跨整组宽度，不落在服务器卡片上 */
+.group-drop-indicator {
+  position: fixed;
+  height: 3px;
+  margin-top: -1px;
+  background: var(--accent);
+  border-radius: 2px;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 30%, transparent);
+  pointer-events: none;
+  z-index: 9999;
+}
+
 /* ── 批量操作悬浮条 ── */
 .batch-operation-bar {
   position: absolute;

@@ -18,6 +18,7 @@ interface ProxyFormState {
   port: string;
   username: string;
   password: string;
+  allowInsecureTls: boolean;
 }
 
 /** 代理节点（来自 proxyNodesBridge.ts（已类型化桥接），字段按需取用） */
@@ -29,6 +30,7 @@ interface ProxyNodeLike {
   port?: unknown;
   username?: unknown;
   password?: unknown;
+  allowInsecureTls?: unknown;
 }
 
 const defaultProxyForm: ProxyFormState = {
@@ -38,6 +40,7 @@ const defaultProxyForm: ProxyFormState = {
   port: '1080',
   username: '',
   password: '',
+  allowInsecureTls: false,
 };
 
 function createProxyId() {
@@ -176,6 +179,7 @@ export default function NetworkTab({ pingEnabled, onTogglePingEnabled, pingMode,
       port: String(node.port || 1080),
       username: String(node.username || ''),
       password: String(node.password || ''),
+      allowInsecureTls: node.allowInsecureTls === true,
     });
   };
 
@@ -210,7 +214,7 @@ export default function NetworkTab({ pingEnabled, onTogglePingEnabled, pingMode,
             action={<ToggleSwitch checked={pingEnabled} onChange={onTogglePingEnabled} />}
           />
         </SettingsPanel>
-        <div className="mt-2.5 px-3.5 py-2.5 bg-[rgba(var(--warning-rgb),0.12)] rounded-lg text-sm text-tertiary leading-[1.7] border border-[rgba(var(--warning-rgb),0.28)]">
+        <div className="mt-2.5 px-3.5 py-2.5 bg-[rgba(var(--warning-rgb),0.12)] rounded-[var(--radius-md)] text-sm text-tertiary leading-[1.7] border border-[rgba(var(--warning-rgb),0.28)]">
           <span className="inline-flex items-center align-middle mr-1"><Lightbulb size={14} /></span>{' '}
           <strong className="text-secondary">{$t('安全说明：')}</strong>
           {$t('延迟检测会在主页对列表中的服务器周期性探测 SSH 端口，仅做连通/延迟判断，不会使用密码或密钥登录。智能检测默认 2 秒刷新，直连只做 TCP；疑似 TUN/代理时约每 30 秒才做一次 Banner 确认以防假在线。选择「SSH Banner RTT」时会自动将间隔调整为至少 15 秒。若环境有登录失败告警策略，可关闭检测、增大间隔，或在纯内网使用 TCP Dial。')}
@@ -235,7 +239,7 @@ export default function NetworkTab({ pingEnabled, onTogglePingEnabled, pingMode,
             />
           ))}
         </SettingsPanel>
-        <div className="mt-2.5 px-3.5 py-2.5 bg-overlay rounded-lg text-sm text-tertiary leading-[1.7] border border-line-light">
+        <div className="mt-2.5 px-3.5 py-2.5 bg-overlay rounded-[var(--radius-md)] text-sm text-tertiary leading-[1.7] border border-line-light">
           <span className="inline-flex items-center align-middle mr-1"><Lightbulb size={14} /></span> <strong className="text-secondary">{$t('提示：')}</strong>{$t('使用 TUN 模式代理（Clash/V2Ray 等）时建议选「智能检测」：可识别不可达主机且不会每 2 秒半开 SSH。纯局域网或未开代理时智能检测会优先 TCP Dial；若你强制选择 Banner，间隔会自动不低于 15 秒。')}
         </div>
       </div>
@@ -295,18 +299,18 @@ export default function NetworkTab({ pingEnabled, onTogglePingEnabled, pingMode,
         <div data-settings-field-id={settingsData.fields.proxyNodes.id} className={cn('grid gap-3.5 items-start', isMobileLayout ? 'grid-cols-1' : 'grid-cols-[minmax(0,1.1fr)_minmax(320px,0.9fr)]')}>
           <div className="flex flex-col gap-2 min-w-0">
             {proxyNodes.length === 0 ? (
-              <div className="px-3.5 py-4 bg-overlay rounded-lg border border-dashed border-line text-tertiary leading-[1.7]">
+              <div className="px-3.5 py-4 bg-overlay rounded-[var(--radius-md)] border border-dashed border-line text-tertiary leading-[1.7]">
                 <div className="text-base font-semibold text-secondary mb-1">{$t('暂无代理节点')}</div>
                 <div className="text-sm">{$t('创建第一个代理节点后会显示在这里。')}</div>
               </div>
             ) : proxyNodes.map((node) => (
-              <div key={String(node?.id)} className="p-3 bg-overlay rounded-lg border border-line flex flex-col gap-2 min-w-0">
+              <div key={String(node?.id)} className="p-3 bg-overlay rounded-[var(--radius-md)] border border-line flex flex-col gap-2 min-w-0">
                 <div className={cn('flex justify-between gap-2.5', isMobileLayout ? 'flex-col items-stretch' : 'flex-row items-center')}>
                   <div className="min-w-0">
                     <div className={cn('text-base font-bold text-primary overflow-hidden text-ellipsis [overflow-wrap:anywhere]', isMobileLayout ? 'whitespace-normal' : 'whitespace-nowrap')}>{String(node?.name || $t('未命名节点'))}</div>
                     <div className={cn('text-xs text-tertiary mt-0.5 overflow-hidden text-ellipsis [overflow-wrap:anywhere] leading-[1.6]', isMobileLayout ? 'whitespace-normal' : 'whitespace-nowrap')}>
                       {[
-                        node?.type === 'http' ? $t('HTTP 代理') : $t('SOCKS5 代理'),
+                        node?.type === 'https' ? $t('HTTPS 代理') : node?.type === 'http' ? $t('HTTP 代理') : $t('SOCKS5 代理'),
                         `${String(node?.host)}:${String(node?.port)}`,
                         ...(node?.username ? [`${$t('用户名')}: ${String(node?.username)}`] : []),
                         ...(node?.password ? [`${$t('密码')}: ••••••`] : []),
@@ -339,6 +343,7 @@ export default function NetworkTab({ pingEnabled, onTogglePingEnabled, pingMode,
                   options={[
                     { value: 'socks5', label: $t('SOCKS5 代理') },
                     { value: 'http', label: $t('HTTP 代理') },
+                    { value: 'https', label: $t('HTTPS 代理') },
                   ]}
                 />
               </div>
@@ -358,6 +363,15 @@ export default function NetworkTab({ pingEnabled, onTogglePingEnabled, pingMode,
                 <label className="form-label" htmlFor="network-proxy-password">{$t('密码')}</label>
                 <input id="network-proxy-password" name="network-proxy-password" autoComplete="off" className="input" type="password" value={proxyForm.password} onChange={setProxyField('password')} placeholder={$t('密码')} />
               </div>
+              {proxyForm.type === 'https' ? (
+                <div className="flex items-center justify-between gap-2.5 px-1 py-0.5">
+                  <div className="min-w-0">
+                    <div className="text-sm text-secondary">{$t('允许自签证书')}</div>
+                    <div className="text-xs text-tertiary mt-0.5">{$t('仅跳过代理证书校验，隧道内目标服务器证书仍正常校验')}</div>
+                  </div>
+                  <ToggleSwitch checked={proxyForm.allowInsecureTls} onChange={() => setProxyForm((current) => ({ ...current, allowInsecureTls: !current.allowInsecureTls }))} />
+                </div>
+              ) : null}
               <div className="flex gap-2.5 justify-end mt-0.5 flex-wrap">
                 {editingProxyId ? <Button onClick={resetProxyForm}>{$t('取消编辑')}</Button> : null}
                 <Button type="submit" variant="primary">{editingProxyId ? $t('保存配置') : $t('添加')}</Button>

@@ -87,11 +87,6 @@ function getViewTransitionDocument(): ViewTransitionDocument | null {
   return doc;
 }
 
-export function isThemeTransitionSupported(): boolean {
-  // 优雅降级：原生 View Transitions 不可用时走 fallback 淡出，仍有动画
-  return !prefersReducedMotion();
-}
-
 /** 按目标模式推导方向：切到浅色扩散、切到深色收缩（system 按当前系统偏好解析） */
 export function themeTransitionDirectionFor(nextMode: string): ThemeTransitionDirection {
   let resolved = String(nextMode || '');

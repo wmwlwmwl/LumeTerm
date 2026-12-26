@@ -7,7 +7,7 @@ import type { SessionLike } from '../../utils/sessionWorkspace.ts';
 import type { TopbarSession } from '../AppTopbar.tsx';
 import type { SerialFormConfig } from '../SerialConfigModal.tsx';
 import type { SyncFailureState } from '../SyncFailureToast.tsx';
-import type { config } from '../../../wailsjs/go/models.ts';
+import type * as config from '../../../bindings/lumeterm/internal/config/models';
 
 /** 标签栏右键菜单 */
 export interface TabContextMenuState {

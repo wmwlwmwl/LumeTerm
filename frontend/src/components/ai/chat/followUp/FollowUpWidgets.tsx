@@ -2,13 +2,14 @@ import ReactMarkdown, { type Components } from 'react-markdown';
 import rehypeSanitize from 'rehype-sanitize';
 import remarkGfm from 'remark-gfm';
 import { cn } from '../../../../utils/cn.ts';
+import { remarkCleanAutolinks } from '../AIChatMarkdown.tsx';
 
 export const suggestionMarkdownComponents: Components = {
   p: ({ children }) => <span>{children}</span>,
   ul: ({ children }) => <span className="grid gap-1 pl-[18px]">{children}</span>,
   ol: ({ children }) => <span className="grid gap-1 pl-[18px]">{children}</span>,
   li: ({ children }) => <span className="leading-[1.6] [display:list-item]">{children}</span>,
-  a: ({ children }) => <span className="text-accent underline">{children}</span>,
+  a: ({ children }) => <span className="text-accent underline underline-offset-[3px]">{children}</span>,
   code: ({ children }) => (
     <code className="rounded-md bg-[color-mix(in_srgb,var(--accent)_10%,var(--surface-overlay))] px-1.5 py-0.5 font-mono text-sm text-primary">
       {children}
@@ -37,7 +38,7 @@ export interface FollowUpSuggestionMarkdownProps {
 export function FollowUpSuggestionMarkdown({ text, inline = false }: FollowUpSuggestionMarkdownProps) {
   return (
     <span className={cn('leading-[1.6] [word-break:break-word]', inline ? 'inline w-auto' : 'block w-full')}>
-      <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeSanitize]} components={suggestionMarkdownComponents}>
+      <ReactMarkdown remarkPlugins={[remarkGfm, remarkCleanAutolinks]} rehypePlugins={[rehypeSanitize]} components={suggestionMarkdownComponents}>
         {text || ''}
       </ReactMarkdown>
     </span>

@@ -599,6 +599,13 @@ func (m *SSHManager) WriteFileContext(ctx context.Context, sessionId string, pat
 	if err != nil {
 		return err
 	}
+	return writeFileWithSFTPContext(ctx, sftpClient, path, content)
+}
+
+func writeFileWithSFTPContext(ctx context.Context, sftpClient *sftp.Client, path string, content string) error {
+	if err := ensureContextActive(ctx); err != nil {
+		return err
+	}
 	var originalMode os.FileMode
 	hasOriginalMode := false
 	if info, statErr := sftpClient.Stat(path); statErr == nil {

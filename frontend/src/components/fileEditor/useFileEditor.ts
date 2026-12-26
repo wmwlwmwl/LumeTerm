@@ -1,15 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type React from 'react';
-import { EditorState, EditorView, type Extension } from '@uiw/react-codemirror';
 import { useTranslation } from '../../i18n.ts';
 import { useEditorWordWrap } from '../../utils/editorWordWrap.ts';
+import type { MonacoCursorPosition, MonacoEditorActions, MonacoEditorStats } from './MonacoFileEditor.tsx';
 import {
-  editorActiveLineTheme,
-  getLanguage,
-  gotoLineKeymap,
-} from './fileEditorLanguages.ts';
-import {
+  clampEditorFontSize,
+  readEditorFontSize,
   readPreferredExternalApp,
+  writeEditorFontSize,
   type FileEditorProps,
 } from './fileEditorTypes.ts';
 
@@ -25,13 +23,18 @@ export function useFileEditor(props: FileEditorProps) {
     isActive = true,
   } = props;
 
-  const { t, lang: i18nLang } = useTranslation();
+  const { t } = useTranslation();
   const wordWrapEnabled = useEditorWordWrap();
 
   const [editedContents, setEditedContents] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
   const [minimized, setMinimized] = useState(false);
   const [preferredExternalApp, setPreferredExternalApp] = useState(() => readPreferredExternalApp());
+  const [fontSize, setFontSize] = useState(readEditorFontSize);
+  const [cursorPos, setCursorPos] = useState<MonacoCursorPosition>({ line: 1, column: 1 });
+  const [dirtyPaths, setDirtyPaths] = useState<Set<string>>(() => new Set());
+  const [stats, setStats] = useState({ lineCount: 0, byteSize: 0 });
+  const editorActionsRef = useRef<MonacoEditorActions | null>(null);
 
   useEffect(() => {
     const refreshPreferred = () => setPreferredExternalApp(readPreferredExternalApp());
@@ -47,11 +50,12 @@ export function useFileEditor(props: FileEditorProps) {
   // 否则点击最小化的瞬间就会立刻被恢复，导致无法最小化）
   useEffect(() => {
     if (minimized && activePath) setMinimized(false);
+    setCursorPos({ line: 1, column: 1 });
   }, [activePath]);
 
-  const [contextMenu, setContextMenu] = useState<{ x: number; y: number; hasSelection: boolean } | null>(null);
-
   const activeFile = files.find((f) => f.path === activePath) || files[0];
+  const activeFilePathRef = useRef<string | undefined>(activeFile?.path);
+  activeFilePathRef.current = activeFile?.path;
 
   const [popupPos, setPopupPos] = useState<{ x: number; y: number; w: number; h: number }>(() => {
     const saved = localStorage.getItem('fileEditorPopupPos');
@@ -78,52 +82,65 @@ export function useFileEditor(props: FileEditorProps) {
     ? (editedContents[activeFile.path] !== undefined ? editedContents[activeFile.path] : activeFile.content)
     : '';
 
-  const isModified = activeFile ? currentContent !== activeFile.content : false;
-
-  const byteSize = useMemo(() => new Blob([currentContent]).size, [currentContent]);
+  const isModified = activeFile ? dirtyPaths.has(activeFile.path) : false;
 
   const handleChange = useCallback((value: string) => {
     if (!activeFile) return;
     setEditedContents((prev) => ({ ...prev, [activeFile.path]: value }));
   }, [activeFile]);
 
-  const handleContextMenu = (e: React.MouseEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    const sel = window.getSelection()?.toString() || '';
-    setContextMenu({ x: e.clientX, y: e.clientY, hasSelection: sel.length > 0 });
-  };
+  const handleDirtyChange = useCallback((path: string, dirty: boolean) => {
+    setDirtyPaths((prev) => {
+      if (prev.has(path) === dirty) return prev;
+      const next = new Set(prev);
+      if (dirty) next.add(path);
+      else next.delete(path);
+      return next;
+    });
+  }, []);
 
-  const handleMenuAction = (action: 'copy' | 'paste' | 'cut' | 'selectAll') => {
-    setContextMenu(null);
-    switch (action) {
-      case 'copy':
-        document.execCommand('copy');
-        break;
-      case 'paste':
-        navigator.clipboard.readText().then((text) => {
-          document.execCommand('insertText', false, text);
-        }).catch(() => {});
-        break;
-      case 'cut':
-        document.execCommand('cut');
-        break;
-      case 'selectAll':
-        document.execCommand('selectAll');
-        break;
-    }
-  };
+  const handleStatsChange = useCallback((path: string, next: MonacoEditorStats) => {
+    if (activeFilePathRef.current !== path) return;
+    setStats((prev) => {
+      const lineCount = next.lineCount ?? prev.lineCount;
+      const byteSize = next.byteSize ?? prev.byteSize;
+      if (lineCount === prev.lineCount && byteSize === prev.byteSize) return prev;
+      return { lineCount, byteSize };
+    });
+  }, []);
+
+  const adjustFontSize = useCallback((delta: number) => {
+    setFontSize((prev) => {
+      const next = clampEditorFontSize(prev + delta);
+      writeEditorFontSize(next);
+      return next;
+    });
+  }, []);
+
+  const runEditorAction = useCallback((action: 'find' | 'replace' | 'gotoLine') => {
+    editorActionsRef.current?.[action]();
+  }, []);
 
   const handleSave = useCallback(async () => {
     if (!activeFile || !isModified) return;
+    const path = activeFile.path;
+    // 保存取 Monaco 最新内容，避免依赖可能滞后的 editedContents
+    const content = editorActionsRef.current?.getValue() ?? currentContent;
     setSaving(true);
     try {
-      await onSave(activeFile.path, currentContent);
+      await onSave(path, content);
       setEditedContents((prev) => {
         const next = { ...prev };
-        delete next[activeFile.path];
+        delete next[path];
         return next;
       });
+      setDirtyPaths((prev) => {
+        if (!prev.has(path)) return prev;
+        const next = new Set(prev);
+        next.delete(path);
+        return next;
+      });
+      editorActionsRef.current?.markClean();
     } finally {
       setSaving(false);
     }
@@ -131,19 +148,19 @@ export function useFileEditor(props: FileEditorProps) {
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key === 's') {
-        e.preventDefault();
-        if (isModified && !saving) handleSave();
-      }
+      // 隐藏会话（其他终端）也会挂载 FileEditor，不能响应全局保存
+      if (!isActive) return;
+      if (!(e.ctrlKey || e.metaKey) || e.key !== 's') return;
+      if (!isModified || saving) return;
+      e.preventDefault();
+      handleSave();
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [isModified, saving, handleSave]);
+  }, [isActive, isModified, saving, handleSave]);
 
   const closeFileWithConfirm = async (path: string) => {
-    const f = files.find((x) => x.path === path);
-    const edited = editedContents[path];
-    if (f && edited !== undefined && edited !== f.content) {
+    if (dirtyPaths.has(path)) {
       const ok = await window.lumeDialog?.confirm(t('文件有未保存的修改，确定关闭？'));
       if (!ok) return;
     }
@@ -152,15 +169,19 @@ export function useFileEditor(props: FileEditorProps) {
       delete next[path];
       return next;
     });
+    setDirtyPaths((prev) => {
+      if (!prev.has(path)) return prev;
+      const next = new Set(prev);
+      next.delete(path);
+      return next;
+    });
     onCloseFile(path);
   };
 
   const handleCloseAllEditors = async () => {
-    const hasModified = files.some((f) => {
-      const edited = editedContents[f.path];
-      return edited !== undefined && edited !== f.content;
-    });
-    if (hasModified && !(await window.lumeDialog?.confirm(t('有文件未保存，确定全部关闭？')))) return;
+    if (dirtyPaths.size > 0 && !(await window.lumeDialog?.confirm(t('有文件未保存，确定全部关闭？')))) return;
+    setEditedContents({});
+    setDirtyPaths(new Set());
     onCloseAll();
   };
 
@@ -233,38 +254,6 @@ export function useFileEditor(props: FileEditorProps) {
     window.addEventListener('mousemove', onMove);
     window.addEventListener('mouseup', onUp);
   };
-
-  const lang = useMemo(
-    () => (activeFile ? getLanguage(activeFile.path || activeFile.name) : null),
-    [activeFile],
-  );
-
-  const editorPhrases = useMemo(() => EditorState.phrases.of({
-    'Go to line': t('跳转到行'),
-    'go': t('跳转'),
-    'Find': t('查找'),
-    'Replace': t('替换'),
-    'next': t('下一个'),
-    'previous': t('上一个'),
-    'all': t('全部'),
-    'match case': t('区分大小写'),
-    'regexp': t('正则'),
-    'by word': t('按词'),
-    'replace': t('替换'),
-    'replace all': t('全部替换'),
-    'replaced $ matches': t('替换了 $ 处'),
-    'replaced match on line $': t('在第 $ 行替换了匹配'),
-    'current match': t('当前匹配'),
-    'on line': t('第'),
-    'close': t('关闭'),
-  }), [i18nLang, t]);
-
-  const extensions = useMemo(() => {
-    const exts: Extension[] = [gotoLineKeymap, editorActiveLineTheme, editorPhrases];
-    if (wordWrapEnabled) exts.push(EditorView.lineWrapping);
-    if (lang) exts.push(lang);
-    return exts;
-  }, [lang, editorPhrases, wordWrapEnabled]);
 
   const ext = activeFile ? (activeFile.name.split('.').pop() || '').toLowerCase() : '';
 
@@ -341,29 +330,32 @@ export function useFileEditor(props: FileEditorProps) {
 
   return {
     t,
-    editedContents,
     saving,
     minimized,
     setMinimized,
     preferredExternalApp,
     setPreferredExternalApp,
-    contextMenu,
-    setContextMenu,
     activeFile,
     currentContent,
     isModified,
-    byteSize,
+    stats,
+    dirtyPaths,
+    handleDirtyChange,
+    handleStatsChange,
     handleChange,
-    handleContextMenu,
-    handleMenuAction,
     handleSave,
     closeFileWithConfirm,
     handleCloseAllEditors,
     popupPos,
     startPopupDrag,
     startPopupResize,
-    lang,
-    extensions,
     ext,
+    fontSize,
+    adjustFontSize,
+    cursorPos,
+    setCursorPos,
+    editorActionsRef,
+    runEditorAction,
+    wordWrapEnabled,
   };
 }

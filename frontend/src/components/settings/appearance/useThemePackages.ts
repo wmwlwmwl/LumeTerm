@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import * as AppGo from '../../../../wailsjs/go/wailsapp/App.js';
+import * as AppGo from '../../../../bindings/lumeterm/internal/wailsapp/app';
 import { t as $t, type I18nKey } from '../../../i18n.ts';
 import {
   getAppThemeMode,

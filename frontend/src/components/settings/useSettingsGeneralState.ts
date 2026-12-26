@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import * as AppGo from '../../../bindings/lumeterm/internal/wailsapp/app';
 import { t as $t } from '../../i18n.ts';
 
 export type ToastFn = (message: string | Error, type?: string, duration?: number, actions?: unknown[]) => number;
@@ -68,6 +69,8 @@ export function useSettingsGeneralState(addToast: ToastFn) {
   const [confirmFileDelete, setConfirmFileDelete] = useState(localStorage.getItem('skipFileDeleteConfirm') !== 'true');
   const [confirmProcessKill, setConfirmProcessKill] = useState(localStorage.getItem('skipProcessKillConfirm') !== 'true');
   const [confirmTerminalSelectionPaste, setConfirmTerminalSelectionPaste] = useState(localStorage.getItem('skipTerminalSelectionPasteConfirm') !== 'true');
+  // 多行粘贴确认默认开启（对齐 Windows Terminal 的多行粘贴警告），可在设置里关闭
+  const [confirmTerminalMultilinePaste, setConfirmTerminalMultilinePaste] = useState(localStorage.getItem('terminalMultiLinePasteConfirm') !== 'false');
   const [confirmGitDiscard, setConfirmGitDiscard] = useState(localStorage.getItem('skipGitDiscardConfirm') !== 'true');
   const [confirmGitForcePush, setConfirmGitForcePush] = useState(localStorage.getItem('skipGitForcePushConfirm') !== 'true');
   const [confirmGitUntrack, setConfirmGitUntrack] = useState(localStorage.getItem('skipGitUntrackConfirm') !== 'true');
@@ -106,6 +109,12 @@ export function useSettingsGeneralState(addToast: ToastFn) {
     if (next) localStorage.removeItem('skipTerminalSelectionPasteConfirm');
     else localStorage.setItem('skipTerminalSelectionPasteConfirm', 'true');
   };
+  const handleToggleConfirmTerminalMultilinePaste = () => {
+    const next = !confirmTerminalMultilinePaste;
+    setConfirmTerminalMultilinePaste(next);
+    localStorage.setItem('terminalMultiLinePasteConfirm', String(next));
+    window.dispatchEvent(new CustomEvent('terminal-multiline-paste-confirm-changed', { detail: next }));
+  };
   const handleToggleConfirmGitDiscard = () => {
     const next = !confirmGitDiscard;
     setConfirmGitDiscard(next);
@@ -139,7 +148,7 @@ export function useSettingsGeneralState(addToast: ToastFn) {
     const next = !rememberWorkspace;
     setRememberWorkspace(next);
     try {
-      await window?.go?.wailsapp?.App?.SetRememberWorkspace?.(next);
+      await AppGo.SetRememberWorkspace(next);
       window.dispatchEvent(new CustomEvent('workspace-remember-changed', { detail: next }));
     } catch (err) {
       setRememberWorkspace(!next);
@@ -151,7 +160,7 @@ export function useSettingsGeneralState(addToast: ToastFn) {
     const previous = workspacePersistenceLevel;
     setWorkspacePersistenceLevel(next);
     try {
-      await window?.go?.wailsapp?.App?.SetWorkspacePersistenceLevel?.(next);
+      await AppGo.SetWorkspacePersistenceLevel(next);
       window.dispatchEvent(new CustomEvent('workspace-persistence-level-changed', { detail: next }));
     } catch (err) {
       setWorkspacePersistenceLevel(previous);
@@ -162,7 +171,7 @@ export function useSettingsGeneralState(addToast: ToastFn) {
     const next = !webviewGpuDisabled;
     setWebviewGpuDisabled(next);
     try {
-      await window?.go?.wailsapp?.App?.SetWebviewGpuDisabled?.(next);
+      await AppGo.SetWebviewGpuDisabled(next);
       addToast($t('设置已保存，重启后生效'), 'success');
     } catch (err) {
       setWebviewGpuDisabled(!next);
@@ -170,25 +179,33 @@ export function useSettingsGeneralState(addToast: ToastFn) {
     }
   };
   const [supportsWebviewGpuDisable, setSupportsWebviewGpuDisable] = useState(false);
+  // 粘贴确认弹窗里勾「不再询问」会直接改 localStorage 并广播，设置面板打开时也要同步
+  useEffect(() => {
+    const handleMultilinePasteConfirmChange = (event: Event) => {
+      setConfirmTerminalMultilinePaste((event as CustomEvent<boolean>).detail === true);
+    };
+    window.addEventListener('terminal-multiline-paste-confirm-changed', handleMultilinePasteConfirmChange);
+    return () => window.removeEventListener('terminal-multiline-paste-confirm-changed', handleMultilinePasteConfirmChange);
+  }, []);
   useEffect(() => {
     let cancelled = false;
 
-    Promise.resolve(window?.go?.wailsapp?.App?.GetRememberWorkspace?.())
+    AppGo.GetRememberWorkspace()
       .then((enabled) => {
         if (!cancelled && typeof enabled === 'boolean') setRememberWorkspace(enabled);
       })
       .catch(() => {});
-    Promise.resolve(window?.go?.wailsapp?.App?.GetWorkspacePersistenceLevel?.())
+    AppGo.GetWorkspacePersistenceLevel()
       .then((level) => {
         if (!cancelled && typeof level === 'string') setWorkspacePersistenceLevel(level === 'session' ? 'session' : 'program');
       })
       .catch(() => {});
 
-    Promise.resolve(window?.go?.wailsapp?.App?.SupportsWebviewGpuDisable?.())
+    AppGo.SupportsWebviewGpuDisable()
       .then((supported) => {
         if (cancelled || supported !== true) return;
         setSupportsWebviewGpuDisable(true);
-        Promise.resolve(window?.go?.wailsapp?.App?.GetWebviewGpuDisabled?.())
+        AppGo.GetWebviewGpuDisabled()
           .then((enabled) => {
             if (!cancelled && typeof enabled === 'boolean') setWebviewGpuDisabled(enabled);
           })
@@ -211,6 +228,7 @@ export function useSettingsGeneralState(addToast: ToastFn) {
     confirmFileDelete,
     confirmProcessKill,
     confirmTerminalSelectionPaste,
+    confirmTerminalMultilinePaste,
     confirmGitDiscard,
     confirmGitForcePush,
     confirmGitUntrack,
@@ -231,6 +249,7 @@ export function useSettingsGeneralState(addToast: ToastFn) {
     handleToggleConfirmFileDelete,
     handleToggleConfirmProcessKill,
     handleToggleConfirmTerminalSelectionPaste,
+    handleToggleConfirmTerminalMultilinePaste,
     handleToggleConfirmGitDiscard,
     handleToggleConfirmGitForcePush,
     handleToggleConfirmGitUntrack,

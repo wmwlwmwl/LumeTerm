@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
+import * as AppGo from '../../../bindings/lumeterm/internal/wailsapp/app';
 import {
   DEFAULT_MAX_EDIT_SIZE_MB,
   FILE_LIST_ACTIONS_COLUMN_WIDTH,
@@ -38,7 +39,6 @@ import {
 } from '../../utils/fileWorkbench.ts';
 import type {
   FileManagerFileItem,
-  FileManagerTabDropIndicator,
   LooseT,
   PaneSelectionRestore,
 } from './fileManagerTypes.ts';
@@ -210,7 +210,7 @@ export function useFileManagerCore({ sessionId, sessionGroupId, isActive, t }: {
   }, [fileManagerLayoutMode]);
   useEffect(() => {
     let cancelled = false;
-    Promise.resolve(window?.go?.wailsapp?.App?.GetFileManagerSettings?.())
+    AppGo.GetFileManagerSettings()
       .then((settings) => {
         if (cancelled || !settings) return;
         setFileManagerDoubleClickUncompressArchive(settings.doubleClickUncompressArchive === true);
@@ -367,9 +367,6 @@ export function useFileManagerCore({ sessionId, sessionGroupId, isActive, t }: {
   const [fileManagerTabOverflow, setFileManagerTabOverflow] = useState(false);
   const [fileManagerTabCanScrollLeft, setFileManagerTabCanScrollLeft] = useState(false);
   const [fileManagerTabCanScrollRight, setFileManagerTabCanScrollRight] = useState(false);
-  const [draggingFileManagerTabId, setDraggingFileManagerTabId] = useState('');
-  const draggingFileManagerTabIdRef = useRef('');
-  const [fileManagerTabDropIndicator, setFileManagerTabDropIndicator] = useState<FileManagerTabDropIndicator | null>(null);
   const tabItemsCacheRef = useRef<Map<string, { path: string; items: FileManagerFileItem[] }>>(new Map());
   const getCachedTabItems = useCallback((tabId: unknown, path = '') => {
     const key = String(tabId || '').trim();
@@ -443,8 +440,6 @@ export function useFileManagerCore({ sessionId, sessionGroupId, isActive, t }: {
     setFileManagerDualPaneDragTransferEnabled, setFileManagerDualPaneDragPromptOnDirectory,
     setFileManagerDualPaneDragInvertModifier, setFileManagerDoubleClickUncompressArchive,
     setFileManagerSmartUncompressConflictStrategy, setFileManagerAutoRefreshDisabled, setMaxEditSizeMB,
-    draggingFileManagerTabId, setDraggingFileManagerTabId, draggingFileManagerTabIdRef,
-    fileManagerTabDropIndicator, setFileManagerTabDropIndicator,
     tabItemsCacheRef, getCachedTabItems, getCachedPathItems, cacheCurrentTabItems, cachePathItems, removeCachedTabItems,
     activePaneKey,
   };

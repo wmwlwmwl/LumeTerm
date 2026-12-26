@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import * as AppGo from '../../../../wailsjs/go/wailsapp/App.js';
-import { ClipboardGetText } from '../../../../wailsjs/runtime/runtime.js';
+import * as AppGo from '../../../../bindings/lumeterm/internal/wailsapp/app';
+import { Clipboard } from '@wailsio/runtime';
 import { useTranslation, t as translate } from '../../../i18n.ts';
 import {
   buildRemoteFileMention,
@@ -28,6 +28,7 @@ import {
   defaultSlashCommandMenuState,
   filterTopLevelMentionItems,
   maxComposerImages,
+  compressImageDataUrl,
   readAndCompressImageFile,
   translateTerminalAssignmentError,
   type MentionMenuItem,
@@ -121,7 +122,6 @@ export function useAIComposer({
   const [currentCwd, setCurrentCwd] = useState('/');
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const highlightLayerRef = useRef<HTMLDivElement | null>(null);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const mentionMenuListRef = useRef<HTMLDivElement | null>(null);
   const mentionDebounceRef = useRef<number | null>(null);
   const mentionRequestRef = useRef(0);
@@ -340,7 +340,7 @@ export function useAIComposer({
       }
     } catch {}
     try {
-      const text = await ClipboardGetText();
+      const text = await Clipboard.Text();
       if (text) {
         return text;
       }
@@ -657,20 +657,31 @@ export function useAIComposer({
     setImages((prev) => [...prev, ...validImages]);
   }, [isComposerBlocked, normalizedImages.length, setImages]);
 
-  const handleSelectImages = useCallback(() => {
+  // 走 Go 侧系统对话框：WebView2 内置文件选择器关闭后会导致窗口焦点恢复失败并退出应用
+  const handleSelectImages = useCallback(async () => {
     if (isComposerBlocked) {
       return;
     }
-    fileInputRef.current?.click();
-  }, [isComposerBlocked]);
-
-  const handleImageInputChange = useCallback(async (event: React.ChangeEvent<HTMLInputElement>) => {
-    try {
-      await appendImageFiles(event.target.files);
-    } finally {
-      event.target.value = '';
+    const availableSlots = Math.max(0, maxComposerImages - normalizedImages.length);
+    if (availableSlots === 0) {
+      return;
     }
-  }, [appendImageFiles]);
+    let selected: string[] = [];
+    try {
+      selected = await AppGo.SelectAIComposerImages();
+    } catch {
+      return;
+    }
+    if (!Array.isArray(selected) || selected.length === 0) {
+      return;
+    }
+    const nextImages = await Promise.all(selected.slice(0, availableSlots).map((item) => compressImageDataUrl(item)));
+    const validImages = nextImages.filter((item) => typeof item === 'string' && item.trim());
+    if (validImages.length === 0) {
+      return;
+    }
+    setImages((prev) => [...prev, ...validImages]);
+  }, [isComposerBlocked, normalizedImages.length, setImages]);
 
   const handleInsertRemotePathFromClipboard = useCallback(async () => {
     if (isComposerBlocked) {
@@ -1072,7 +1083,6 @@ export function useAIComposer({
     setValue,
     textareaRef,
     highlightLayerRef,
-    fileInputRef,
     mentionMenuListRef,
     terminalAssignmentRef,
     collaborationToggleRef,
@@ -1118,7 +1128,6 @@ export function useAIComposer({
     handleMentionItemSelect,
     handleToggleAssistantCollaboration,
     handleSelectImages,
-    handleImageInputChange,
     handleInsertRemotePathFromClipboard,
     handleRemoveImage,
     handlePaste,

@@ -1,11 +1,14 @@
 import { useRef } from 'react';
 import { House, Minus, Square, X, Bot, Settings, RefreshCw, Rocket, Sun, Moon, ChevronDown, MonitorUp } from 'lucide-react';
 import Tiptop from './Tiptop.tsx';
+import TabItem from './TabItem.tsx';
 
-import { WindowMinimise } from '../../wailsjs/runtime/runtime.js';
+import { Window } from '@wailsio/runtime';
 import { Z } from '../constants/zIndex.ts';
 import { cn } from '../utils/cn.ts';
 import useTabStripWheelScroll from '../hooks/useTabStripWheelScroll.ts';
+import { useTabDragReorder } from '../hooks/useTabDragReorder.ts';
+import type { TabDropSide } from '../utils/tabReorder.ts';
 import type { SessionAuthPrompt, SshChannelUsage } from '../hooks/useSessionConnections.ts';
 import type { SessionLike } from '../utils/sessionWorkspace.ts';
 
@@ -33,6 +36,7 @@ export interface AppTopbarProps {
   tabListRef: React.RefObject<HTMLDivElement | null>;
   activeSessionId: string | null;
   handleTabClick: (sessionId: string) => void;
+  reorderSessions: (draggedSessionId: string, targetSessionId: string, side: TabDropSide) => void;
   closeSession: (sessionId: string, e?: React.MouseEvent) => Promise<void>;
   setTabContextMenu: (menu: { sessionId: string; serverName: string; x: number; y: number } | null) => void;
   sessionAuthPrompts: Record<string, SessionAuthPrompt>;
@@ -67,7 +71,7 @@ export default function AppTopbar({
   t, handleTopbarDoubleClick, markWorkspaceRestoreNavigationOverride,
   setActiveSessionId, setActiveTerminalId, setShowSettings,
   logoImg, showTopbarRefreshedLogo, topbarLogoTransitionImg,
-  sessions, tabScrollRef, tabListRef, activeSessionId, handleTabClick,
+  sessions, tabScrollRef, tabListRef, activeSessionId, handleTabClick, reorderSessions,
   closeSession, setTabContextMenu, sessionAuthPrompts, sshChannelUsage,
   tabActionsRef, sessionListBtnRef, showSessionList, toggleSessionList,
    closeAllSessions, showThemeQuickEntry, showBigScreenQuickEntry, showAIQuickEntry,
@@ -80,6 +84,7 @@ export default function AppTopbar({
   const topbarRef = useRef<HTMLDivElement | null>(null);
   // 顶栏会话标签条：普通滚轮直接横向滚动（与其他标签条统一，不依赖 Shift）
   useTabStripWheelScroll(tabScrollRef, sessions.length > 0);
+  const { draggingId, getTabDragProps } = useTabDragReorder(reorderSessions);
 
   return (
     <>
@@ -151,9 +156,13 @@ export default function AppTopbar({
                 </button>
               </Tiptop>
                   {sessions.map((s) => (
-                    <div
+                    <TabItem
                       key={s.id}
-                      className={`tab-item no-drag ${activeSessionId === s.id ? 'active' : ''}`}
+                      active={activeSessionId === s.id}
+                      dragging={draggingId === s.id}
+                      dragProps={getTabDragProps(s.id)}
+                      className="no-drag app-tab-topbar"
+                      style={{ maxWidth: 180 }}
                       onClick={() => handleTabClick(s.id)}
                       onDoubleClick={(e) => { void closeSession(s.id, e); }}
                       onMouseDown={(e) => {
@@ -171,6 +180,11 @@ export default function AppTopbar({
                           x: rect.left,
                           y: rect.bottom + 4,
                         });
+                      }}
+                      close={{
+                        label: t('关闭'),
+                        iconSize: 12,
+                        onClose: (e) => { void closeSession(s.id, e); },
                       }}
                     >
                       <span
@@ -201,7 +215,8 @@ export default function AppTopbar({
                           >
                             <span
                               className={cn(
-                                'no-drag min-w-[15px] h-[15px] px-1 rounded-full text-[10px] font-bold leading-[15px] text-center shrink-0 cursor-default border',
+                                // 10px 字体下数字墨迹整体偏右约 0.4px：左内边距少 0.4、右侧多 0.4，徽标外径不变。
+                                'no-drag inline-flex items-center justify-center min-w-[15px] h-[15px] pl-[2.85px] pr-[3.65px] pb-[2px] rounded-full text-[10px] font-bold leading-none shrink-0 cursor-default border',
                                 nearLimit
                                   ? 'bg-warning-dim text-warning border-warning'
                                   : 'bg-sunken text-tertiary border-line',
@@ -230,14 +245,7 @@ export default function AppTopbar({
                           </span>
                         </Tiptop>
                       )}
-                      <span
-                        className="tab-close no-drag"
-                        onClick={(e) => closeSession(s.id, e)}
-                        onDoubleClick={(e) => e.stopPropagation()}
-                      >
-                        <X size={12} />
-                      </span>
-                    </div>
+                    </TabItem>
                   ))}
                 </div>
               </div>
@@ -355,7 +363,7 @@ export default function AppTopbar({
               <button
                 type="button"
                 className="no-drag w-7 h-7 p-0 rounded-[var(--radius-sm)] inline-flex items-center justify-center shrink-0 text-secondary transition-colors duration-[80ms] hover:bg-hover hover:text-primary"
-                onClick={WindowMinimise}
+                onClick={() => { void Window.Minimise().catch(() => {}); }}
                 aria-label={t('最小化')}
               >
                 <Minus size={14} />

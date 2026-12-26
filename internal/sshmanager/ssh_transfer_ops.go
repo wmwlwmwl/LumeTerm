@@ -18,7 +18,7 @@ import (
 	"lumeterm/internal/wailsevents"
 
 	"github.com/pkg/sftp"
-	
+
 	"golang.org/x/crypto/ssh"
 )
 
@@ -175,7 +175,6 @@ func (m *SSHManager) MoveItemContext(ctx context.Context, sessionId string, srcP
 // progressReader wraps an io.Reader and emits progress events via Wails.
 type progressReader struct {
 	io.Reader
-	ctx       context.Context
 	eventName string
 	total     int64
 	lastEmit  time.Time
@@ -189,9 +188,7 @@ func (p *progressReader) emit(current int64) {
 			pct = 100
 		}
 	}
-	if p.ctx != nil {
-		wailsevents.Emit(p.eventName, pct)
-	}
+	wailsevents.Emit(p.eventName, pct)
 }
 
 // progressWriter 只累加原子计数，不在 Write 内触发 Wails 事件。
@@ -213,7 +210,6 @@ func (p *progressWriter) Write(data []byte) (int, error) {
 // copyWithProgress 复制数据并通过 Wails 事件报告进度
 func (m *SSHManager) copyWithProgress(dst io.Writer, src io.Reader, sessionId string, totalSize int64) error {
 	tracker := &progressReader{
-		ctx:       m.ctx,
 		eventName: "transfer-progress-" + sessionId,
 		total:     totalSize,
 		lastEmit:  time.Now(),

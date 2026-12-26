@@ -66,6 +66,22 @@ func TestCommandHistoryParserFiltersInvalidAndDuplicateCommands(t *testing.T) {
 	}
 }
 
+func TestCommandHistoryParserKeepsCommandWithLongOptions(t *testing.T) {
+	// 含 URL 冒号 + --password/--username 的整条命令不能被当成交互提问丢弃。
+	cmd := `bash reinstall.sh ubuntu 26.04 --hostname demo-server --dns "1.1.1.1,8.8.8.8" --username root --password example-pass --mirror https://mirrors.example.com/`
+	if isInteractivePrompt(cmd) {
+		t.Fatalf("带 --长选项的命令被误判为交互提问: %q", cmd)
+	}
+	parser := NewCommandHistoryParser(nil)
+	_, commands, _, _ := parser.Process(marker(commandMarkerStart, cmd))
+	if len(commands) != 1 || commands[0] != cmd {
+		t.Fatalf("commands = %#v", commands)
+	}
+	if !isInteractivePrompt("请输入面板端口 (默认 8888):") {
+		t.Fatal("交互提问仍应被识别")
+	}
+}
+
 func TestCommandHistoryParserUsesDecoder(t *testing.T) {
 	parser := NewCommandHistoryParser(func(data []byte) string {
 		return "decoded:" + string(data)
@@ -152,4 +168,24 @@ func TestOSCCWDParserConcurrentProcess(t *testing.T) {
 		}()
 	}
 	wg.Wait()
+}
+
+func TestOSCCWDParserPayloadCapRecovers(t *testing.T) {
+	parser := NewOSCCWDParser()
+	partial := []byte(oscCWDIntro + strings.Repeat("A", oscPayloadMax/2))
+	visible, cwd, prompt := parser.Process(partial)
+	if len(visible) != 0 || cwd != "" || prompt {
+		t.Fatalf("partial marker should be buffered: visible=%d cwd=%q prompt=%v", len(visible), cwd, prompt)
+	}
+
+	overflow := bytes.Repeat([]byte("B"), oscPayloadMax)
+	visible, cwd, prompt = parser.Process(overflow)
+	if len(visible) != len(partial)+len(overflow) || cwd != "" || prompt {
+		t.Fatalf("overflow recovery: visible=%d want=%d cwd=%q prompt=%v", len(visible), len(partial)+len(overflow), cwd, prompt)
+	}
+
+	visible, _, _ = parser.Process([]byte("ok"))
+	if string(visible) != "ok" {
+		t.Fatalf("visible output after recovery = %q", visible)
+	}
 }

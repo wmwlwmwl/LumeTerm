@@ -61,10 +61,13 @@ function buildExecutionContextLines(snapshot: ExecutionContextSnapshot): string[
 
 export function getExecutionContextSnapshot({ sessionId = '', terminalId = '' } = {}): ExecutionContextSnapshot {
   const now = new Date()
-  const editorState = (window?.__luminEditorStates?.[sessionId] ?? {}) as Record<string, unknown>
+  // 编辑器/文件管理器状态按终端 id 注册；sessionId 是会话归组 id（根终端关闭后仍存在），不能拿来查
+  const stateKey = (typeof terminalId === 'string' && terminalId.trim())
+    || (typeof sessionId === 'string' ? sessionId.trim() : '')
+  const editorState = (window?.__luminEditorStates?.[stateKey] ?? {}) as Record<string, unknown>
   const openFilePaths = normalizeFilePaths(editorState.openFilePaths)
   const activeFilePath = normalizeFilePaths([editorState.activeFilePath])[0] || ''
-  const currentPath = isValidRemoteAbsolutePath(window?.__luminFileManagerPaths?.[sessionId]) || '/'
+  const currentPath = isValidRemoteAbsolutePath(window?.__luminFileManagerPaths?.[stateKey]) || '/'
 
   return {
     sessionId:typeof sessionId === 'string' ? sessionId.trim() :'',

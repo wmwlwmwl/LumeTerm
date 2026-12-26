@@ -1,6 +1,6 @@
-import * as AppGo from '../../../wailsjs/go/wailsapp/App.js';
+import * as AppGo from '../../../bindings/lumeterm/internal/wailsapp/app';
 import Dashboard from '../Dashboard.tsx';
-import type { config } from '../../../wailsjs/go/models.ts';
+import type * as config from '../../../bindings/lumeterm/internal/config/models';
 import type { ServerListViewMode, DashboardHostPageMode } from '../../hooks/useDashboardPreferences.ts';
 import type { SessionWorkspaceDashboardProps, SessionWorkspaceSharedProps } from './workspaceTypes.ts';
 
@@ -34,6 +34,9 @@ export default function WorkspaceDashboardSection({
     handleDeleteServer = async () => {},
     handleGroupDelete = async () => {},
     handleMoveGroup = async () => {},
+    handleReorderServer = async () => {},
+    handleReorderGroup = async () => {},
+    handleMoveServerToGroup = async () => {},
     handleOpenImportExport = () => {},
     handleRefreshPing = () => {},
     handleRenameGroup = async () => false,
@@ -112,6 +115,9 @@ export default function WorkspaceDashboardSection({
         }}
         onDelete={handleDeleteServer as (id: string) => void}
         onMoveGroup={handleMoveGroup as (id: string, group: string) => void}
+        onReorderServer={handleReorderServer}
+        onReorderGroup={handleReorderGroup}
+        onMoveServerToGroup={handleMoveServerToGroup}
         addToast={addToast}
         onOpenCredentials={() => setShowCredentials(true)}
         onOpenImportExport={handleOpenImportExport}

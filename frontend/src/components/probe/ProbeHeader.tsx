@@ -1,5 +1,7 @@
-import { Clipboard, Eye, EyeOff, Monitor } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { ArrowLeftRight, Check, CircleAlert, Clipboard, Eye, EyeOff, Monitor } from 'lucide-react';
 import type { I18nKey } from '../../i18n.ts';
+import { writeClipboardText } from '../../utils/terminalHelpers.ts';
 import Tiptop from '../Tiptop.tsx';
 import { Card } from './ProbeVisuals.tsx';
 import { maskAddress, persistProbeHideIP, type ProbeInfo } from './probeTypes.ts';
@@ -9,7 +11,8 @@ export interface ProbeHeaderProps {
   info: ProbeInfo;
   displayIP: string;
   hideIP: boolean;
-  addToast?: (message: string | Error, type?: string, duration?: number, actions?: unknown[]) => number;
+  onOpenPortForward?: () => void;
+  portForwardCount?: number;
 }
 
 export function ProbeHeader({
@@ -17,14 +20,28 @@ export function ProbeHeader({
   info,
   displayIP,
   hideIP,
-  addToast,
+  onOpenPortForward,
+  portForwardCount = 0,
 }: ProbeHeaderProps) {
   const osParts = info.os?.split(' ') || ['Linux'];
+  const [copyFeedback, setCopyFeedback] = useState<{ success: boolean } | null>(null);
+  const copyFeedbackText = copyFeedback && t(copyFeedback.success ? '已复制' : '复制失败');
+  const CopyIcon = copyFeedback ? (copyFeedback.success ? Check : CircleAlert) : Clipboard;
 
-  const handleCopyIP = () => {
-    navigator.clipboard.writeText(displayIP)
-      .then(() => addToast?.(hideIP ? t('已复制') : `${t('已复制')} ${displayIP}`, 'success'))
-      .catch(() => addToast?.(t('复制失败'), 'error'));
+  useEffect(() => {
+    if (!copyFeedback) return;
+    const timer = window.setTimeout(() => setCopyFeedback(null), 2000);
+    return () => window.clearTimeout(timer);
+  }, [copyFeedback]);
+
+  const handleCopyIP = async () => {
+    setCopyFeedback(null);
+    try {
+      await writeClipboardText(displayIP);
+      setCopyFeedback({ success: true });
+    } catch {
+      setCopyFeedback({ success: false });
+    }
   };
 
   return (
@@ -34,15 +51,33 @@ export function ProbeHeader({
           <Monitor size={14} />
           <span>{t('系统监控')}</span>
         </div>
+        {onOpenPortForward && (
+          <Tiptop text={t('端口映射')} placement="bottom">
+            <button
+              type="button"
+              onClick={onOpenPortForward}
+              aria-label={t('端口映射')}
+              className="probe-icon-btn inline-flex items-center gap-1"
+            >
+              <ArrowLeftRight size={13} />
+              {portForwardCount > 0 && (
+                <span className="min-w-[14px] px-1 rounded-full bg-accent text-white text-[9px] leading-[14px] font-semibold text-center">
+                  {portForwardCount}
+                </span>
+              )}
+            </button>
+          </Tiptop>
+        )}
       </div>
       {displayIP && (
         <div className="probe-ip-actions">
           <span className="probe-ip-chip" title={hideIP ? '' : displayIP}>
             {hideIP ? maskAddress(displayIP) : displayIP}
           </span>
-          <Tiptop text={t('复制 IP')} placement="bottom">
-            <button onClick={handleCopyIP} aria-label={t('复制 IP')} className="probe-icon-btn">
-              <Clipboard size={13} />
+          <span role="status" className="sr-only">{copyFeedbackText}</span>
+          <Tiptop text={copyFeedbackText ?? t('复制主机地址')} forceVisible={copyFeedback !== null} placement="bottom">
+            <button type="button" onClick={handleCopyIP} aria-label={t('复制主机地址')} className="probe-icon-btn">
+              <CopyIcon size={13} className={copyFeedback ? (copyFeedback.success ? 'text-success' : 'text-danger') : undefined} />
             </button>
           </Tiptop>
           <Tiptop text={hideIP ? t('显示 IP') : t('隐藏 IP')} placement="bottom">

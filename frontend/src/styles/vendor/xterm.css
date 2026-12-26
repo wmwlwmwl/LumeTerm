@@ -93,6 +93,11 @@ body.theme-light {
   background: var(--term-scrollbar-thumb-hover, rgba(160, 190, 225, 0.55)) !important;
 }
 
+/* 备用屏（tmux/vim/less 等）没有真实回滚：隐藏滚动条，与 Windows Terminal 一致 */
+.term-alt-buffer .xterm-scrollable-element > .scrollbar {
+  display: none !important;
+}
+
 .terminal-output-default-mouse-cursor,
 .terminal-output-default-mouse-cursor .xterm,
 .terminal-output-default-mouse-cursor .xterm *,

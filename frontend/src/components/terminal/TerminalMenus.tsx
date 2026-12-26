@@ -12,8 +12,8 @@ type LooseT = (key: I18nKey, vars?: Record<string, unknown>) => string;
 // ── 右键上下文菜单（ui/ContextMenu，items 按 source 组装）。
 // 从 Terminal.tsx 原样搬移，props 与闭包变量同名。
 interface TerminalContextMenuProps {
-  contextMenu: { x: number; y: number; source: 'terminal' | 'input' };
-  setContextMenu: React.Dispatch<React.SetStateAction<{ x: number; y: number; source: 'terminal' | 'input' } | null>>;
+  contextMenu: { x: number; y: number; source: 'terminal' | 'input'; selText?: string };
+  setContextMenu: React.Dispatch<React.SetStateAction<{ x: number; y: number; source: 'terminal' | 'input'; selText?: string } | null>>;
   contextHasSelection: boolean;
   handleMenuAction: (action: string) => void;
   shortcutsRef: React.RefObject<Record<string, string> | null>;
@@ -89,7 +89,7 @@ export function TerminalLinkMenu({
         }}
       />
       <div
-        className="fixed bg-raised border border-line rounded-lg shadow-md p-1 min-w-[200px] max-w-[360px] animate-[fadeIn_0.12s_ease]"
+        className="fixed bg-raised border border-line rounded-[var(--radius-md)] shadow-md p-1 min-w-[200px] max-w-[360px] animate-[fadeIn_0.12s_ease]"
         style={{
           left: linkMenu.x,
           top: linkMenu.y,
@@ -135,7 +135,7 @@ export function TerminalLinkMenu({
 export function TerminalLinkToast({ linkToast }: { linkToast: string }) {
   return (
     <div
-      className="absolute left-1/2 bottom-14 -translate-x-1/2 bg-[var(--term-context-bg,rgba(20,24,32,0.92))] [border:var(--term-context-border,1px_solid_rgba(255,255,255,0.08))] text-[var(--text-primary,#eaf0f7)] rounded-lg px-3 py-1.5 text-sm pointer-events-none shadow-[var(--term-context-shadow)]"
+      className="absolute left-1/2 bottom-14 -translate-x-1/2 bg-[var(--term-context-bg,rgba(20,24,32,0.92))] [border:var(--term-context-border,1px_solid_rgba(255,255,255,0.08))] text-[var(--text-primary,#eaf0f7)] rounded-[var(--radius-md)] px-3 py-1.5 text-sm pointer-events-none shadow-[var(--term-context-shadow)]"
       style={{ zIndex: Z.POPUP }}
     >
       {linkToast}

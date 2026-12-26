@@ -51,7 +51,7 @@ func TestParseContentRangeRejectsMismatch(t *testing.T) {
 }
 
 func TestDownloaderMultiPartAndProgress(t *testing.T) {
-	payload := bytes.Repeat([]byte("lumin-range-data-"), 160000)
+	payload := bytes.Repeat([]byte("lumeterm-range-data-"), 160000)
 	server := newRangeServer(t, payload, nil)
 	defer server.Close()
 

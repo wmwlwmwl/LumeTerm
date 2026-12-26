@@ -25,7 +25,7 @@ function GithubIcon({ size = 24 }: { size?: number }) {
 import { AboutLink } from './SharedComponents';
 import { settings } from './settingDefinitions';
 import { getFreshContributorsCache, getResolvedThemeMode, loadContributors, type Contributor } from './appTabContributors';
-import { BrowserOpenURL } from '../../../wailsjs/runtime/runtime.js';
+import { openExternalUrl } from '../../utils/openExternal.ts';
 
 export interface AppTabProps {
   CURRENT_VERSION: string;
@@ -157,7 +157,7 @@ export default function AppTab({ CURRENT_VERSION, BUILD_TIME, updateInfo, checki
               onClick={onCheckUpdate}
               disabled={checkingUpdate}
               className={cn(
-                'ml-1 inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-sm font-medium shrink-0 border border-line bg-overlay text-secondary transition-all duration-[200ms]',
+                'ml-1 inline-flex items-center gap-1.5 rounded-[var(--radius-sm)] px-3.5 py-1.5 text-sm font-medium shrink-0 border border-line bg-overlay text-secondary transition-all duration-[200ms]',
                 checkingUpdate ? 'opacity-70 cursor-not-allowed' : 'cursor-pointer hover:bg-sunken',
               )}
             >
@@ -240,15 +240,15 @@ export default function AppTab({ CURRENT_VERSION, BUILD_TIME, updateInfo, checki
         <div className="flex gap-2.5 flex-wrap mt-0.5">
           <button
             type="button"
-            onClick={() => BrowserOpenURL(APP_GITHUB_ANDROID_REPO_URL)}
-            className="rounded-lg px-3 py-1.5 text-sm font-semibold cursor-pointer border border-line bg-canvas text-accent"
+            onClick={() => { void openExternalUrl(APP_GITHUB_ANDROID_REPO_URL); }}
+            className="rounded-[var(--radius-sm)] px-3 py-1.5 text-sm font-semibold cursor-pointer border border-line bg-canvas text-accent"
           >
             {$t('打开 Android 仓库')}
           </button>
           <button
             type="button"
-            onClick={() => BrowserOpenURL(APP_GITHUB_ANDROID_RELEASES_URL)}
-            className="rounded-lg px-3 py-1.5 text-sm font-medium cursor-pointer border border-line bg-canvas text-secondary"
+            onClick={() => { void openExternalUrl(APP_GITHUB_ANDROID_RELEASES_URL); }}
+            className="rounded-[var(--radius-sm)] px-3 py-1.5 text-sm font-medium cursor-pointer border border-line bg-canvas text-secondary"
           >
             {$t('Android 发行版')}
           </button>
@@ -259,7 +259,7 @@ export default function AppTab({ CURRENT_VERSION, BUILD_TIME, updateInfo, checki
         <div className="text-[18px] font-bold text-primary">
           {$t('特别鸣谢')}
         </div>
-        <div className="grid grid-cols-[repeat(auto-fit,minmax(260px,1fr))] gap-3.5 p-[18px] rounded-lg border border-line bg-canvas content-start max-h-[min(420px,48vh)] overflow-y-auto overflow-x-hidden">
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(260px,1fr))] gap-3.5 p-[18px] rounded-[var(--radius-md)] border border-line bg-canvas content-start max-h-[min(420px,48vh)] overflow-y-auto overflow-x-hidden">
           {contributorsLoading
             ? Array.from({ length: 4 }).map((_, index) => (
                 <div
@@ -277,7 +277,7 @@ export default function AppTab({ CURRENT_VERSION, BUILD_TIME, updateInfo, checki
             : contributors.map((item) => (
                 <div
                   key={item.login}
-                  onClick={() => BrowserOpenURL(item.profileUrl)}
+                  onClick={() => { void openExternalUrl(item.profileUrl); }}
                   className="flex items-center gap-3.5 px-[18px] py-4 rounded-md cursor-pointer transition-all duration-[200ms] text-left bg-overlay border border-line hover:border-accent-border hover:bg-sunken"
                 >
                   <img

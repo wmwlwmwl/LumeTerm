@@ -1,4 +1,4 @@
-import { ArchiveRestore, Bot, Check, FolderOpen, Pencil, Scissors } from 'lucide-react'
+import { ArchiveRestore, Bot, Check, FolderOpen, Pencil, Scissors, Trash2 } from 'lucide-react'
 import { cn } from '../../utils/cn.ts'
 import Tiptop from '../Tiptop.tsx'
 import { getLanguage } from '../../i18n.ts'
@@ -72,7 +72,7 @@ export function renderAIConversationListRow({
                 aria-pressed={selected}
                 onClick={() => toggleConversationSelection(item.id)}
                 className={cn(
-                  'w-[34px] self-stretch inline-flex items-center justify-center border-0 bg-transparent cursor-pointer shrink-0 transition-colors',
+                  'w-control self-stretch inline-flex items-center justify-center border-0 bg-transparent cursor-pointer shrink-0 transition-colors',
                   'hover:bg-hover focus-visible:text-accent',
                   selected ? 'text-accent' : 'text-muted',
                 )}>
@@ -194,7 +194,7 @@ export function renderAIConversationListRow({
                   }}
                   className={cn(AI_ROW_ACTION_BASE, AI_ROW_ACTION_HOVER_DANGER, 'text-muted')}
                 >
-                  ×
+                  <Trash2 size={13} />
                 </button>
               </div>
             ) : null}

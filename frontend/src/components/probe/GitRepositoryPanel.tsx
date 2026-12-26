@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   ChevronDown,
@@ -14,7 +14,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import * as AppGo from '../../../wailsjs/go/wailsapp/App.js';
+import * as AppGo from '../../../bindings/lumeterm/internal/wailsapp/app';
 import { t as strictTranslate } from '../../i18n.ts';
 import { openGlobalContextMenu, type GlobalContextMenuItem } from '../../utils/contextMenu.ts';
 const translate = strictTranslate as unknown as (key: string, vars?: Record<string, unknown>) => string;
@@ -67,6 +67,8 @@ type GitRepoState = {
   loaded: boolean;
   isRepository: boolean | null;
   error: string;
+  /** 服务器连接通道被占满，刷新等操作暂时无法建立 exec 通道 */
+  channelBusy: boolean;
   branchName: string;
   hasRemote: boolean;
   upstreamName: string;
@@ -93,6 +95,26 @@ type GitResult = {
   error?: string;
   exitCode?: number;
   timedOut?: boolean;
+  channelBusy?: boolean;
+};
+
+type GitSnapshotResult = {
+  success?: boolean;
+  error?: string;
+  channelBusy?: boolean;
+  isRepository?: boolean;
+  checkOutput?: string;
+  status?: string;
+  statusFailed?: boolean;
+  branch?: string;
+  remotes?: string;
+  upstream?: string;
+  head?: string;
+  upstreamHead?: string;
+  configLocal?: string;
+  configGlobal?: string;
+  logs?: string;
+  logsFailed?: boolean;
 };
 
 type GitTerminalCandidate = {
@@ -114,6 +136,7 @@ type GitCommitActionMode = 'staged' | 'autostage' | 'disabled';
 const REPOSITORY_STORAGE_PREFIX = 'lumin.git.repository-paths.';
 const GIT_AUTO_REFRESH_STORAGE_PREFIX = 'lumin.git.auto-refresh.';
 const GIT_ROW_EFFECT_DURATION_MS = 1200;
+const GIT_LOG_ARGS = ['log', '--name-status', '--pretty=format:%H%x1f%h%x1f%an%x1f%ad%x1f%s', '--date=format:%Y-%m-%d %H:%M', '-n', '200'];
 const CONFIRM_KEYS = {
   discard: 'skipGitDiscardConfirm',
   forcePush: 'skipGitForcePushConfirm',
@@ -127,6 +150,7 @@ function createEmptyRepoState(): GitRepoState {
     loaded: false,
     isRepository: null,
     error: '',
+    channelBusy: false,
     branchName: '',
     hasRemote: false,
     upstreamName: '',
@@ -358,21 +382,23 @@ function buildGitInitialVisualRows(nextFiles: GitFile[], nextLogs: GitLog[]): Gi
   };
 }
 
-function buildGitVisualDiff(previousState: GitRepoState, nextFiles: GitFile[], nextLogs: GitLog[], now: number): GitVisualDiff {
+function buildGitVisualDiff(previousState: GitRepoState, nextFiles: GitFile[], nextLogs: GitLog[], includeLogs: boolean, now: number): GitVisualDiff {
   const stagedDiff = buildGitFileDrawerRows('staged', previousState.stagedRows, nextFiles.filter(isStagedFile), now);
   const unstagedDiff = buildGitFileDrawerRows('unstaged', previousState.unstagedRows, nextFiles.filter(isUnstagedFile), now);
-  const logsDiff = buildGitLogDrawerRows(previousState.logRows, nextLogs, now);
+  const logsDiff = includeLogs ? buildGitLogDrawerRows(previousState.logRows, nextLogs, now) : null;
   return {
     stagedRows: stagedDiff.rows,
     unstagedRows: unstagedDiff.rows,
-    logRows: logsDiff.rows,
+    logRows: logsDiff ? logsDiff.rows : previousState.logRows,
     rowEffects: {
       ...previousState.rowEffects,
       ...stagedDiff.rowEffects,
       ...unstagedDiff.rowEffects,
-      ...logsDiff.rowEffects,
+      ...(logsDiff ? logsDiff.rowEffects : {}),
     },
-    cleanup: [...stagedDiff.cleanup, ...unstagedDiff.cleanup, ...logsDiff.cleanup],
+    cleanup: logsDiff
+      ? [...stagedDiff.cleanup, ...unstagedDiff.cleanup, ...logsDiff.cleanup]
+      : [...stagedDiff.cleanup, ...unstagedDiff.cleanup],
   };
 }
 
@@ -528,7 +554,10 @@ function getGitRemoteSyncTip(state: GitRepoState): string {
   return translate('当前仓库不存在远端');
 }
 
-function getCandidateLabel(candidate: GitTerminalCandidate): string {
+function getCandidateLabel(candidate: GitTerminalCandidate, terminalLabels: Record<string, string>): string {
+  if (terminalLabels[candidate.sessionId]) {
+    return terminalLabels[candidate.sessionId];
+  }
   if (candidate.current) {
     return translate('当前终端');
   }
@@ -564,14 +593,13 @@ function GitRepositoryPanel({
   serverId,
   sessionId,
   isConnected,
-  activeSubTab = 'git',
-  onActiveSubTabChange,
+  terminals,
 }: {
   serverId: string;
   sessionId: string;
   isConnected: boolean;
-  activeSubTab?: string;
-  onActiveSubTabChange?: (subTab: string) => void;
+  language?: string;
+  terminals?: Array<{ id?: string; label?: string }>;
 }) {
   const normalizedServerId = String(serverId || sessionId || '').trim();
   const reviewTerminalId = String(sessionId || '').trim();
@@ -583,8 +611,20 @@ function GitRepositoryPanel({
   repoStatesRef.current = repoStates;
   const gitRowEffectTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
   const [terminalCandidates, setTerminalCandidates] = useState<GitTerminalCandidate[]>([]);
+  // 标签名来自前端会话状态，后端候选只有终端 id，这里补成与标签栏一致的显示名称。
+  const terminalLabels = useMemo(() => {
+    const labels: Record<string, string> = {};
+    (terminals || []).forEach((term) => {
+      const id = String(term?.id || '').trim();
+      const label = String(term?.label || '').trim();
+      if (id && label) labels[id] = label;
+    });
+    return labels;
+  }, [terminals]);
   const [selectedTerminalId, setSelectedTerminalId] = useState(sessionId);
-  const [terminalPickerOpen, setTerminalPickerOpen] = useState(false);
+  // 按仓库记录打开态的终端选择器，避免多个仓库卡片同时展开菜单
+  const [terminalPickerRepo, setTerminalPickerRepo] = useState('');
+  const terminalPickerRefsRef = useRef<Record<string, HTMLDivElement | null>>({});
   const [terminalLoading, setTerminalLoading] = useState(false);
   const [diffLoadingKey, setDiffLoadingKey] = useState('');
   const diffLoadingKeyRef = useRef('');
@@ -597,6 +637,30 @@ function GitRepositoryPanel({
   const [selectionAnchors, setSelectionAnchors] = useState({ staged: -1, unstaged: -1 });
   const [copiedRepositoryPath, setCopiedRepositoryPath] = useState('');
   const copiedRepositoryPathTimerRef = useRef(0);
+
+  useEffect(() => {
+    if (!terminalPickerRepo) {
+      return undefined;
+    }
+    const closeOnOutsidePointer = (event: MouseEvent) => {
+      const target = event.target as Node | null;
+      if (target && terminalPickerRefsRef.current[terminalPickerRepo]?.contains(target)) {
+        return;
+      }
+      setTerminalPickerRepo('');
+    };
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setTerminalPickerRepo('');
+      }
+    };
+    window.addEventListener('mousedown', closeOnOutsidePointer);
+    window.addEventListener('keydown', closeOnEscape);
+    return () => {
+      window.removeEventListener('mousedown', closeOnOutsidePointer);
+      window.removeEventListener('keydown', closeOnEscape);
+    };
+  }, [terminalPickerRepo]);
 
   useEffect(() => () => {
     if (copiedRepositoryPathTimerRef.current) {
@@ -617,7 +681,7 @@ function GitRepositoryPanel({
     setRepositoryPaths(nextPaths);
     setRepoStates({});
     setTerminalCandidates([]);
-    setTerminalPickerOpen(false);
+    setTerminalPickerRepo('');
     setSelectionAnchors({ staged: -1, unstaged: -1 });
     return () => {
       diffFileCacheRef.current.clear();
@@ -651,13 +715,14 @@ function GitRepositoryPanel({
     return (result || {}) as GitResult;
   }, []);
 
-  const readGitCommitMessage = useCallback(async (repoPath: string) => {
-    for (const scope of ['local', 'global']) {
-      const configResult = await invokeGit(sessionId, repoPath, ['config', `--${scope}`, '--show-origin', '--path', '--get', 'commit.template'], false);
-      if (configResult.success !== true) {
-        continue;
-      }
-      const { origin, template } = parseGitConfigTemplateOutput(configResult.output);
+  const invokeGitSnapshot = useCallback(async (targetSessionId: string, repoPath: string, includeLogs: boolean): Promise<GitSnapshotResult> => {
+    const result = await AppGo.GetGitRepositorySnapshot(targetSessionId, repoPath, includeLogs);
+    return (result || {}) as GitSnapshotResult;
+  }, []);
+
+  const readGitCommitMessage = useCallback(async (repoPath: string, localOutput: string, globalOutput: string) => {
+    for (const output of [localOutput, globalOutput]) {
+      const { origin, template } = parseGitConfigTemplateOutput(output);
       const templatePath = resolveRemoteGitTemplatePath(template, origin, repoPath);
       if (!templatePath) {
         continue;
@@ -670,7 +735,7 @@ function GitRepositoryPanel({
       } catch {}
     }
     return '';
-  }, [invokeGit, sessionId]);
+  }, [sessionId]);
 
   const clearGitRowEffectTimer = useCallback((repoPath: string, rowKey: string) => {
     const timerKey = `${repoPath}::${rowKey}`;
@@ -814,61 +879,69 @@ function GitRepositoryPanel({
       || '';
   }, [loadTerminalCandidates, selectedTerminalId]);
 
-  const loadRepository = useCallback(async (repoPath: string, interactiveRefresh = false, refreshCommitMessage = false) => {
+  const loadRepository = useCallback(async (repoPath: string, refreshCommitMessage = false, includeLogs = true) => {
     captureGitDrawerAnchors(repoPath);
-    updateRepoState(repoPath, { loading: true, logsLoadFailed: false, error: '' });
+    updateRepoState(repoPath, {
+      loading: true,
+      error: '',
+      channelBusy: false,
+      ...(includeLogs ? { logsLoadFailed: false } : null),
+    });
     try {
-      if (interactiveRefresh) {
-        const targetSessionId = await resolveInteractiveTerminal();
-        if (!targetSessionId) {
-          throw new Error(translate('没有可用的终端'));
-        }
-        const refreshResult = await invokeGit(targetSessionId, repoPath, ['status', '--short', '--untracked-files=all'], true);
-        if (refreshResult.success !== true) {
-          throw new Error(refreshResult.error || translate('刷新 Git 仓库失败'));
-        }
+      // 一次 exec 取回仓库概览，避免逐个命令排队导致高延迟链路刷新很慢
+      const snapshot = await invokeGitSnapshot(sessionId, repoPath, includeLogs);
+      if (snapshot.channelBusy) {
+        // 通道被终端/上传占满：保留现有数据，通道释放后自动刷新会恢复
+        updateRepoState(repoPath, { loading: false, channelBusy: true });
+        return;
       }
-      const statusResult = await invokeGit(sessionId, repoPath, ['status', '--short', '--untracked-files=all'], false);
-      if (statusResult.success !== true) {
-        if (isGitRepositoryError(statusResult.error)) {
-          updateRepoState(repoPath, {
-            loading: false,
-            loaded: true,
-            isRepository: false,
-            error: '',
-            files: [],
-            logs: [],
-            stagedRows: [],
-            unstagedRows: [],
-            logRows: [],
-            rowEffects: {},
-            logsLoadFailed: false,
-          });
-          return;
-        }
-        throw new Error(statusResult.error || translate('加载 Git 状态失败'));
+      if (snapshot.success !== true) {
+        throw new Error(snapshot.error || translate('加载 Git 状态失败'));
       }
-      const branchResult = await invokeGit(sessionId, repoPath, ['branch', '--show-current'], false);
-      const remoteResult = await invokeGit(sessionId, repoPath, ['remote'], false);
-      const upstreamResult = await invokeGit(sessionId, repoPath, ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}'], false);
-      const headResult = await invokeGit(sessionId, repoPath, ['rev-parse', 'HEAD'], false);
-      const upstreamHeadResult = await invokeGit(sessionId, repoPath, ['rev-parse', '@{u}'], false);
-      let logsResult = await invokeGit(sessionId, repoPath, ['log', '--name-status', '--pretty=format:%H%x1f%h%x1f%an%x1f%ad%x1f%s', '--date=format:%Y-%m-%d %H:%M', '-n', '200'], false);
-      if (logsResult.success !== true) {
+      if (snapshot.isRepository !== true) {
+        const checkOutput = String(snapshot.checkOutput || '').trim();
+        if (checkOutput && !isGitRepositoryError(checkOutput)) {
+          throw new Error(checkOutput);
+        }
+        updateRepoState(repoPath, {
+          loading: false,
+          loaded: true,
+          isRepository: false,
+          error: '',
+          files: [],
+          logs: [],
+          stagedRows: [],
+          unstagedRows: [],
+          logRows: [],
+          rowEffects: {},
+          logsLoadFailed: false,
+        });
+        return;
+      }
+      if (snapshot.statusFailed) {
+        throw new Error(String(snapshot.status || '').trim() || translate('加载 Git 状态失败'));
+      }
+      let logsOutput = String(snapshot.logs || '');
+      let logsOk = includeLogs && snapshot.logsFailed !== true;
+      if (includeLogs && !logsOk) {
         await new Promise<void>((resolve) => window.setTimeout(resolve, 160));
-        logsResult = await invokeGit(sessionId, repoPath, ['log', '--name-status', '--pretty=format:%H%x1f%h%x1f%an%x1f%ad%x1f%s', '--date=format:%Y-%m-%d %H:%M', '-n', '200'], false);
+        const retry = await invokeGit(sessionId, repoPath, GIT_LOG_ARGS, false);
+        if (retry.success === true) {
+          logsOutput = String(retry.output || '');
+          logsOk = true;
+        }
       }
-      const nextFiles = parseStatusOutput(String(statusResult.output || ''));
-      const nextLogs = logsResult.success === true ? parseGitLogs(String(logsResult.output || '')) : [];
+      const nextFiles = parseStatusOutput(String(snapshot.status || ''));
+      const nextLogs = logsOk ? parseGitLogs(logsOutput) : [];
       const previousState = repoStatesRef.current[repoPath] || createEmptyRepoState();
       const visualDiff = previousState.loaded && previousState.isRepository === true
-        ? buildGitVisualDiff(previousState, nextFiles, nextLogs, Date.now())
+        ? buildGitVisualDiff(previousState, nextFiles, nextLogs, includeLogs, Date.now())
         : buildGitInitialVisualRows(nextFiles, nextLogs);
-      const branchName = String(branchResult.output || '').trim();
-      const upstreamName = upstreamResult.success === true ? String(upstreamResult.output || '').trim() : '';
-      const headHash = headResult.success === true ? String(headResult.output || '').trim() : '';
-      const upstreamHeadHash = upstreamHeadResult.success === true ? String(upstreamHeadResult.output || '').trim() : '';
-      const hasRemote = Boolean(String(remoteResult.output || '').trim());
+      const branchName = String(snapshot.branch || '').trim();
+      const upstreamName = String(snapshot.upstream || '').trim();
+      const headHash = String(snapshot.head || '').trim();
+      const upstreamHeadHash = String(snapshot.upstreamHead || '').trim();
+      const hasRemote = Boolean(String(snapshot.remotes || '').trim());
       const remoteSyncStatus = !hasRemote
         ? 'no-remote'
         : !upstreamName
@@ -877,26 +950,30 @@ function GitRepositoryPanel({
             ? 'synced'
             : 'diverged';
       const commitMessage = refreshCommitMessage
-        ? await readGitCommitMessage(repoPath)
+        ? await readGitCommitMessage(repoPath, String(snapshot.configLocal || ''), String(snapshot.configGlobal || ''))
         : previousState.commitMessage;
-      updateRepoState(repoPath, {
+      const nextState: Partial<GitRepoState> = {
         loading: false,
         loaded: true,
         isRepository: true,
         error: '',
+        channelBusy: false,
         branchName,
         hasRemote,
         upstreamName,
         remoteSyncStatus,
         files: nextFiles,
-        logs: nextLogs,
         stagedRows: visualDiff.stagedRows,
         unstagedRows: visualDiff.unstagedRows,
-        logRows: visualDiff.logRows,
         rowEffects: visualDiff.rowEffects,
         commitMessage,
-        logsLoadFailed: logsResult.success !== true,
-      });
+      };
+      if (includeLogs) {
+        nextState.logs = nextLogs;
+        nextState.logRows = visualDiff.logRows;
+        nextState.logsLoadFailed = !logsOk;
+      }
+      updateRepoState(repoPath, nextState);
       restoreGitDrawerAnchors(repoPath);
       scheduleGitVisualDiffCleanup(repoPath, visualDiff);
     } catch (error) {
@@ -906,7 +983,7 @@ function GitRepositoryPanel({
         error: error instanceof Error ? error.message : String(error || translate('加载失败')),
       });
     }
-  }, [captureGitDrawerAnchors, invokeGit, readGitCommitMessage, resolveInteractiveTerminal, restoreGitDrawerAnchors, scheduleGitVisualDiffCleanup, sessionId, updateRepoState]);
+  }, [captureGitDrawerAnchors, invokeGit, invokeGitSnapshot, readGitCommitMessage, restoreGitDrawerAnchors, scheduleGitVisualDiffCleanup, sessionId, updateRepoState]);
 
   useEffect(() => {
     if (!isConnected) {
@@ -914,18 +991,10 @@ function GitRepositoryPanel({
     }
     repositoryPaths.forEach((repoPath) => {
       if (!repoStates[repoPath]?.loaded && !repoStates[repoPath]?.loading) {
-        void loadRepository(repoPath, false, true);
+        void loadRepository(repoPath, true);
       }
     });
   }, [isConnected, loadRepository, repoStates, repositoryPaths]);
-
-  const refreshGitCommitMessage = useCallback(async (repoPath: string) => {
-    const commitMessage = await readGitCommitMessage(repoPath);
-    if (repoStatesRef.current[repoPath]) {
-      updateRepoState(repoPath, { commitMessage });
-    }
-    return commitMessage;
-  }, [readGitCommitMessage, updateRepoState]);
 
   const executeQuietSequence = useCallback(async (repoPath: string, commands: string[][]) => {
     const state = repoStates[repoPath] || createEmptyRepoState();
@@ -942,7 +1011,7 @@ function GitRepositoryPanel({
           throw new Error(result.error || translate('操作失败'));
         }
       }
-      await loadRepository(repoPath);
+      await loadRepository(repoPath, false, false);
       return true;
     } catch (error) {
       updateRepoState(repoPath, {
@@ -957,7 +1026,7 @@ function GitRepositoryPanel({
     }
   }, [invokeGit, loadRepository, repoStates, sessionId, updateRepoState]);
 
-  const executeInteractiveSequence = useCallback(async (repoPath: string, commands: string[][]) => {
+  const executeInteractiveSequence = useCallback(async (repoPath: string, commands: string[][], refreshCommitMessage = false) => {
     const state = repoStates[repoPath] || createEmptyRepoState();
     if (state.busy || interactiveBusyRef.current || commands.length === 0) {
       return false;
@@ -979,7 +1048,7 @@ function GitRepositoryPanel({
           throw new Error(result.error || translate('操作失败'));
         }
       }
-      await loadRepository(repoPath);
+      await loadRepository(repoPath, refreshCommitMessage);
       return true;
     } catch (error) {
       updateRepoState(repoPath, {
@@ -1020,7 +1089,7 @@ function GitRepositoryPanel({
       [nextPath]: readGitAutoRefreshInterval(normalizedServerId, nextPath),
     }));
     setRepositoryInput('');
-    void loadRepository(nextPath, false, true);
+    void loadRepository(nextPath, true);
   }, [loadRepository, normalizedServerId, persistRepositoryPaths, repositoryInput, repositoryPaths]);
 
   const handleRemoveRepository = useCallback((repoPath: string) => {
@@ -1151,7 +1220,7 @@ function GitRepositoryPanel({
     try {
       await AppGo.AddGitIgnoreEntries(sessionId, repoPath, filePaths);
       updateRepoState(repoPath, { selectedUnstaged: [] });
-      await loadRepository(repoPath);
+      await loadRepository(repoPath, false, false);
     } catch (error) {
       updateRepoState(repoPath, {
         error: error instanceof Error ? error.message : translate('操作失败'),
@@ -1185,11 +1254,8 @@ function GitRepositoryPanel({
     if (push) {
       commands.push(['push']);
     }
-    const success = await executeInteractiveSequence(repoPath, commands);
-    if (success) {
-      await refreshGitCommitMessage(repoPath);
-    }
-  }, [executeInteractiveSequence, refreshGitCommitMessage, repoStates]);
+    await executeInteractiveSequence(repoPath, commands, true);
+  }, [executeInteractiveSequence, repoStates]);
 
   const handleToggleAmendMessage = useCallback(async (repoPath: string) => {
     const state = repoStates[repoPath] || createEmptyRepoState();
@@ -1323,6 +1389,30 @@ function GitRepositoryPanel({
     return content;
   }, [reviewTerminalId]);
 
+  const emitGitReview = useCallback((targetPath: string, before: string, after: string, isNewFile: boolean) => {
+    const reviewId = `git-review-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    window.dispatchEvent(new CustomEvent('git-change-review-required', {
+      detail: {
+        review: {
+          reviewId,
+          requestId: reviewId,
+          sessionId: reviewTerminalId,
+          source: 'git',
+          path: targetPath,
+          toolName: 'Git',
+          isNewFile,
+          blocks: [{
+            before,
+            after,
+            startLine: 1,
+            matchedStartLine: 1,
+          }],
+        },
+        terminalId: reviewTerminalId,
+      },
+    }));
+  }, [reviewTerminalId]);
+
   const handleOpenDiff = useCallback(async (repoPath: string, file: GitFile, staged: boolean) => {
     if (diffLoadingKey || interactiveBusyRef.current) {
       return;
@@ -1350,27 +1440,7 @@ function GitRepositoryPanel({
         }
         beforeContent = String(baseResult.output || '');
       }
-      const reviewId = `git-review-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-      window.dispatchEvent(new CustomEvent('git-change-review-required', {
-        detail: {
-          review: {
-            reviewId,
-            requestId: reviewId,
-            sessionId: reviewTerminalId,
-            source: 'git',
-            path: targetPath,
-            toolName: 'Git',
-            isNewFile,
-            blocks: [{
-              before: beforeContent,
-              after: String(latestContent || ''),
-              startLine: 1,
-              matchedStartLine: 1,
-            }],
-          },
-          terminalId: reviewTerminalId,
-        },
-      }));
+      emitGitReview(targetPath, beforeContent, String(latestContent || ''), isNewFile);
       updateRepoState(repoPath, { error: '' });
     } catch (error) {
       updateRepoState(repoPath, {
@@ -1379,7 +1449,46 @@ function GitRepositoryPanel({
     } finally {
       setDiffLoadingKey('');
     }
-  }, [diffLoadingKey, invokeGit, interactiveBusy, readLatestGitFileContent, reviewTerminalId, updateRepoState]);
+  }, [diffLoadingKey, emitGitReview, invokeGit, interactiveBusy, readLatestGitFileContent, updateRepoState]);
+
+  const handleOpenCommitDiff = useCallback(async (repoPath: string, log: GitLog, file: GitFile) => {
+    if (diffLoadingKey || interactiveBusyRef.current) {
+      return;
+    }
+    const filePaths = getGitFilePaths(file);
+    const targetPath = filePaths[filePaths.length - 1] || '';
+    if (!targetPath) {
+      return;
+    }
+    const loadingKey = `${repoPath}::${log.hash}::${file.file}`;
+    setDiffLoadingKey(loadingKey);
+    try {
+      // 提交内文件：新版取该提交，旧版取父提交；重命名时旧路径逐个回退查找
+      const readAtRevision = async (revision: string, path: string) => {
+        const result = await invokeGit(reviewTerminalId, repoPath, ['show', `${revision}:${path}`], false);
+        return result.success === true ? String(result.output || '') : null;
+      };
+      const afterContent = await readAtRevision(log.hash, targetPath);
+      let beforeContent: string | null = null;
+      for (const candidatePath of filePaths) {
+        beforeContent = await readAtRevision(`${log.hash}^`, candidatePath);
+        if (beforeContent !== null) {
+          break;
+        }
+      }
+      if (afterContent === null && beforeContent === null) {
+        throw new Error(translate('差异预览失败'));
+      }
+      emitGitReview(targetPath, beforeContent ?? '', afterContent ?? '', beforeContent === null);
+      updateRepoState(repoPath, { error: '' });
+    } catch (error) {
+      updateRepoState(repoPath, {
+        error: error instanceof Error ? error.message : translate('差异预览失败'),
+      });
+    } finally {
+      setDiffLoadingKey('');
+    }
+  }, [diffLoadingKey, emitGitReview, invokeGit, reviewTerminalId, updateRepoState]);
 
   const handleCopy = useCallback(async (value: string) => {
     try {
@@ -1616,7 +1725,7 @@ function GitRepositoryPanel({
     });
   };
 
-  const renderRepository = (repoPath: string) => {
+  const renderRepository = (repoPath: string, index: number) => {
     const state = repoStates[repoPath] || createEmptyRepoState();
     const staged = state.stagedRows;
     const unstaged = state.unstagedRows;
@@ -1632,9 +1741,9 @@ function GitRepositoryPanel({
           <div className="git-repository-header-main">
             <GitBranch size={14} className="shrink-0 text-accent" />
             <div className="min-w-0 flex-1">
-              <div className="flex min-w-0 items-center gap-2">
+              <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
                 <span className="min-w-0 truncate text-sm font-bold text-primary">{repoPath.split('/').filter(Boolean).pop() || repoPath}</span>
-                {state.branchName ? <span className="git-repository-branch">{state.branchName}</span> : null}
+                {state.branchName ? <span className="git-repository-branch" title={state.branchName}>{state.branchName}</span> : null}
               </div>
               <Tiptop text={copiedRepositoryPath === repoPath ? translate('已复制!') : repoPath} className="min-w-0">
                 <button type="button" className="git-repository-path-button" onClick={() => void handleCopyRepositoryPath(repoPath)}>
@@ -1660,7 +1769,16 @@ function GitRepositoryPanel({
             </Tiptop>
           </div>
         </div>
-        {state.error ? <div className="git-repository-error">{state.error}</div> : null}
+        {state.channelBusy ? (
+          <div className="git-repository-error git-repository-channel-busy" role="status">
+            {translate('服务器连接通道已满，相关操作已暂停')}
+          </div>
+        ) : null}
+        {state.error ? (
+          <div className="git-repository-error" role="alert">
+            {state.error === '无法确认终端已空闲，请检查终端，或切换终端、重新连接后重试。' ? strictTranslate(state.error) : state.error}
+          </div>
+        ) : null}
         {state.loading && !state.loaded ? (
           <div className="git-repository-loading"><RefreshCw size={15} className="animate-spin" />{translate('加载中...')}</div>
         ) : state.isRepository === false ? (
@@ -1674,7 +1792,7 @@ function GitRepositoryPanel({
           <>
             <div className="git-repository-terminal-row">
               <Terminal size={13} className="shrink-0 text-tertiary" />
-              <span className="truncate text-xs text-secondary">{translate('操作终端')}: {selectedCandidate ? getCandidateLabel(selectedCandidate) : translate('当前终端')}</span>
+              <span className="truncate text-xs text-secondary">{translate('操作终端')}: {selectedCandidate ? getCandidateLabel(selectedCandidate, terminalLabels) : translate('当前终端')}</span>
               <label className="git-repository-auto-refresh">
                 <span>{translate('自动刷新')}</span>
                 <input
@@ -1682,6 +1800,7 @@ function GitRepositoryPanel({
                   min="0"
                   step="1"
                   inputMode="numeric"
+                  id={`git-auto-refresh-${normalizedServerId}-${index}`}
                   value={autoRefreshIntervals[repoPath] || '0'}
                   aria-label={translate('自动刷新')}
                   disabled={controlsDisabled || state.busy}
@@ -1689,11 +1808,11 @@ function GitRepositoryPanel({
                 />
                 <span>s</span>
               </label>
-              <div className="relative ml-auto">
+              <div className="ml-auto" ref={(element) => { terminalPickerRefsRef.current[repoPath] = element; }}>
                 <Tiptop text={translate('指派终端')}>
-                  <button type="button" aria-label={translate('指派终端')} className="git-repository-terminal-button" disabled={controlsDisabled} onClick={() => { setTerminalPickerOpen((open) => !open); void loadTerminalCandidates(); }}><ChevronDown size={13} /></button>
+                  <button type="button" aria-label={translate('指派终端')} className="git-repository-terminal-button" disabled={controlsDisabled} onClick={() => { setTerminalPickerRepo((current) => current === repoPath ? '' : repoPath); void loadTerminalCandidates(); }}><ChevronDown size={13} /></button>
                 </Tiptop>
-                {terminalPickerOpen ? (
+                {terminalPickerRepo === repoPath ? (
                   <div className="git-repository-terminal-menu">
                     {terminalLoading ? <div className="git-repository-terminal-empty">{translate('正在加载终端...')}</div> : null}
                     {!terminalLoading && terminalCandidates.map((candidate) => (
@@ -1704,11 +1823,11 @@ function GitRepositoryPanel({
                         disabled={candidate.busy}
                         onClick={() => {
                           setSelectedTerminalId(candidate.sessionId);
-                          setTerminalPickerOpen(false);
+                          setTerminalPickerRepo('');
                         }}
                       >
                         <Terminal size={12} />
-                        <span className="min-w-0 flex-1 truncate">{getCandidateLabel(candidate)}</span>
+                        <span className="min-w-0 flex-1 truncate">{getCandidateLabel(candidate, terminalLabels)}</span>
                         {candidate.recommended ? <span className="git-repository-terminal-badge">{translate('推荐')}</span> : null}
                         <span className={candidate.busy ? 'text-warning' : 'text-success'}>{candidate.busy ? translate('忙碌') : translate('空闲')}</span>
                       </button>
@@ -1719,9 +1838,18 @@ function GitRepositoryPanel({
               </div>
             </div>
             <textarea
+              id={`git-commit-message-${normalizedServerId}-${index}`}
               className="git-repository-commit-message"
               value={state.commitMessage}
               onChange={(event) => updateRepoState(repoPath, { commitMessage: event.target.value })}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+                  event.preventDefault();
+                  if (!controlsDisabled && !state.busy && commitMode !== 'disabled') {
+                    void handleCommit(repoPath);
+                  }
+                }
+              }}
               placeholder={translate('请输入提交消息')}
               disabled={controlsDisabled || state.busy}
             />
@@ -1742,37 +1870,43 @@ function GitRepositoryPanel({
               <button type="button" className={`git-repository-commit-${commitPushMode}`} disabled={controlsDisabled || state.busy || commitPushMode === 'disabled'} onClick={() => void handleCommit(repoPath, false, true)}><Send size={13} />{translate('提交并推送')}</button>
             </div>
             <div className="git-repository-drawer">
-              <button type="button" className="git-repository-drawer-header" disabled={controlsDisabled} onClick={() => updateRepoState(repoPath, { stagedExpanded: !state.stagedExpanded })} onContextMenu={(event) => openGitDrawerContextMenu(event, repoPath, 'staged', stagedItems)}>
-                {state.stagedExpanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-                <span>{translate('已暂存')}</span>
-                <span className="git-repository-count">{stagedItems.length}</span>
+              <div className="git-repository-drawer-header" onContextMenu={(event) => openGitDrawerContextMenu(event, repoPath, 'staged', stagedItems)}>
+                <button type="button" className="git-repository-drawer-toggle" disabled={controlsDisabled} onClick={() => updateRepoState(repoPath, { stagedExpanded: !state.stagedExpanded })}>
+                  {state.stagedExpanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                  <span>{translate('已暂存')}</span>
+                  <span className="git-repository-count">{stagedItems.length}</span>
+                </button>
                 <span className="ml-auto" />
                 <Tiptop text={translate('取消暂存所有')}>
-                  <span role="button" tabIndex={0} className="git-repository-drawer-action" onClick={(event) => { event.stopPropagation(); if (!controlsDisabled) void handleUnstage(repoPath, stagedItems, true); }}><X size={13} /></span>
+                  <button type="button" aria-label={translate('取消暂存所有')} className="git-repository-drawer-action" disabled={controlsDisabled} onClick={() => void handleUnstage(repoPath, stagedItems, true)}><X size={13} /></button>
                 </Tiptop>
-              </button>
+              </div>
               {state.stagedExpanded ? <div className="git-repository-file-list" ref={(element) => { gitDrawerScrollerRefs.current[`${repoPath}::staged`] = element; }}>{renderFileList(repoPath, 'staged', staged)}</div> : null}
             </div>
             <div className="git-repository-drawer">
-              <button type="button" className="git-repository-drawer-header" disabled={controlsDisabled} onClick={() => updateRepoState(repoPath, { unstagedExpanded: !state.unstagedExpanded })} onContextMenu={(event) => openGitDrawerContextMenu(event, repoPath, 'unstaged', unstagedItems)}>
-                {state.unstagedExpanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-                <span>{translate('未暂存')}</span>
-                <span className="git-repository-count">{unstagedItems.length}</span>
+              <div className="git-repository-drawer-header" onContextMenu={(event) => openGitDrawerContextMenu(event, repoPath, 'unstaged', unstagedItems)}>
+                <button type="button" className="git-repository-drawer-toggle" disabled={controlsDisabled} onClick={() => updateRepoState(repoPath, { unstagedExpanded: !state.unstagedExpanded })}>
+                  {state.unstagedExpanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                  <span>{translate('未暂存')}</span>
+                  <span className="git-repository-count">{unstagedItems.length}</span>
+                </button>
                 <span className="ml-auto" />
                 <Tiptop text={translate('还原所有')}>
-                  <span role="button" tabIndex={0} className="git-repository-drawer-action text-danger" onClick={(event) => { event.stopPropagation(); if (!controlsDisabled) void handleDiscard(repoPath, unstagedItems, true); }}><X size={13} /></span>
+                  <button type="button" aria-label={translate('还原所有')} className="git-repository-drawer-action text-danger" disabled={controlsDisabled} onClick={() => void handleDiscard(repoPath, unstagedItems, true)}><X size={13} /></button>
                 </Tiptop>
                 <Tiptop text={translate('暂存所有')}>
-                  <span role="button" tabIndex={0} className="git-repository-drawer-action text-success" onClick={(event) => { event.stopPropagation(); if (!controlsDisabled) void handleStage(repoPath, unstagedItems, true); }}><Check size={13} /></span>
+                  <button type="button" aria-label={translate('暂存所有')} className="git-repository-drawer-action text-success" disabled={controlsDisabled} onClick={() => void handleStage(repoPath, unstagedItems, true)}><Check size={13} /></button>
                 </Tiptop>
-              </button>
+              </div>
               {state.unstagedExpanded ? <div className="git-repository-file-list" ref={(element) => { gitDrawerScrollerRefs.current[`${repoPath}::unstaged`] = element; }}>{renderFileList(repoPath, 'unstaged', unstaged)}</div> : null}
             </div>
             <div className={`git-repository-drawer git-repository-log-sync-${state.remoteSyncStatus}`}>
-              <button type="button" className="git-repository-drawer-header" disabled={controlsDisabled} onClick={() => updateRepoState(repoPath, { logsExpanded: !state.logsExpanded })}>
-                {state.logsExpanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-                <span>{translate('提交记录')}</span>
-                <span className="git-repository-count">{state.logs.length}</span>
+              <div className="git-repository-drawer-header">
+                <button type="button" className="git-repository-drawer-toggle" disabled={controlsDisabled} onClick={() => updateRepoState(repoPath, { logsExpanded: !state.logsExpanded })}>
+                  {state.logsExpanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                  <span>{translate('提交记录')}</span>
+                  <span className="git-repository-count">{state.logs.length}</span>
+                </button>
                 <Tiptop text={getGitRemoteSyncTip(state)}>
                   <span className={`git-repository-log-sync-text git-repository-log-sync-text-${state.remoteSyncStatus}`}>
                     {state.remoteSyncStatus === 'synced'
@@ -1784,7 +1918,7 @@ function GitRepositoryPanel({
                           : translate('无远端')}
                   </span>
                 </Tiptop>
-              </button>
+              </div>
               {state.logsExpanded ? (
                 <div className="git-repository-log-list" ref={(element) => { gitDrawerScrollerRefs.current[`${repoPath}::logs`] = element; }}>
                   {state.loading && state.logRows.length === 0 ? (
@@ -1800,55 +1934,53 @@ function GitRepositoryPanel({
                       className={`git-repository-log-item${log.deletedPlaceholder ? ' git-repository-deleted-placeholder' : ''}${state.rowEffects[log.rowKey || ''] ? ` git-repository-visual-effect git-repository-visual-effect-${state.rowEffects[log.rowKey || ''].effect}` : ''}`}
                       style={getGitRowAnimationStyle(state.rowEffects[log.rowKey || ''])}
                     >
-                      <button type="button" className="git-repository-log-main" disabled={controlsDisabled} onClick={() => updateRepoState(repoPath, { expandedLogHash: state.expandedLogHash === log.hash ? '' : log.hash })} onContextMenu={(event) => openGitLogContextMenu(event, repoPath, log)}>
+                      <div className="git-repository-log-main" onContextMenu={(event) => openGitLogContextMenu(event, repoPath, log)}>
+                        <button
+                          type="button"
+                          className="git-repository-log-toggle"
+                          aria-expanded={state.expandedLogHash === log.hash}
+                          disabled={controlsDisabled}
+                          onClick={() => updateRepoState(repoPath, { expandedLogHash: state.expandedLogHash === log.hash ? '' : log.hash })}
+                        >
+                          {state.expandedLogHash === log.hash ? <ChevronDown size={12} className="shrink-0" /> : <ChevronRight size={12} className="shrink-0" />}
+                          <span className="shrink-0 font-mono text-accent">{log.shortHash}</span>
+                          <Tiptop text={log.subject} className="min-w-0 flex-1">
+                            <span className="block min-w-0 truncate text-primary">{log.subject}</span>
+                          </Tiptop>
+                        </button>
                         <Tiptop text={translate('复制哈希')}>
-                          <span
-                            role="button"
-                            tabIndex={0}
-                            className="font-mono text-accent cursor-copy"
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              if (!controlsDisabled) void handleCopy(log.hash);
-                            }}
-                            onKeyDown={(event) => {
-                              if (event.key === 'Enter' || event.key === ' ') {
-                                event.preventDefault();
-                                event.stopPropagation();
-                                if (!controlsDisabled) void handleCopy(log.hash);
-                              }
-                            }}
-                          >
-                            {log.shortHash}
-                          </span>
+                          <button type="button" aria-label={translate('复制哈希')} className="git-repository-copy-button" disabled={controlsDisabled} onClick={() => void handleCopy(log.hash)}><Clipboard size={12} /></button>
                         </Tiptop>
-                        <Tiptop text={translate('复制提交消息')} className="min-w-0 flex-1">
-                          <span
-                            role="button"
-                            tabIndex={0}
-                            className="block min-w-0 truncate text-primary cursor-copy"
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              if (!controlsDisabled) void handleCopy(log.subject);
-                            }}
-                            onKeyDown={(event) => {
-                              if (event.key === 'Enter' || event.key === ' ') {
-                                event.preventDefault();
-                                event.stopPropagation();
-                                if (!controlsDisabled) void handleCopy(log.subject);
-                              }
-                            }}
-                          >
-                            {log.subject}
-                          </span>
-                        </Tiptop>
-                        <Tiptop text={translate('复制')}>
-                          <span role="button" tabIndex={0} className="git-repository-copy-button" onClick={(event) => { event.stopPropagation(); if (!controlsDisabled) void handleCopy(log.hash); }}><Clipboard size={12} /></span>
-                        </Tiptop>
-                      </button>
+                      </div>
                       <div className="truncate px-2 pb-1 text-[10px] text-tertiary">{log.author} · {log.date}</div>
                       {state.expandedLogHash === log.hash ? (
                         <div className="git-repository-log-files">
-                          {log.files.map((file) => <div key={`${log.hash}-${file.file}`}><span className={getStatusClass(file.status)}>{getPrimaryStatus(file.status)}</span><span className="truncate">{file.file}</span></div>)}
+                          {log.files.map((file) => (
+                            <div
+                              key={`${log.hash}-${file.file}`}
+                              className="group flex min-w-0 items-center gap-2"
+                              onDoubleClick={() => {
+                                if (!controlsDisabled) {
+                                  void handleOpenCommitDiff(repoPath, log, file);
+                                }
+                              }}>
+                              <span className={getStatusClass(file.status)}>{getPrimaryStatus(file.status)}</span>
+                              <span className="min-w-0 flex-1 truncate">{file.file}</span>
+                              <Tiptop text={translate('打开差异')}>
+                                <button
+                                  type="button"
+                                  aria-label={translate('打开差异')}
+                                  disabled={controlsDisabled}
+                                  className="hidden h-6 w-6 shrink-0 items-center justify-center rounded text-muted hover:bg-hover hover:text-primary group-hover:inline-flex disabled:cursor-not-allowed disabled:opacity-45"
+                                  onClick={(event) => {
+                                    event.stopPropagation();
+                                    void handleOpenCommitDiff(repoPath, log, file);
+                                  }}>
+                                  {diffLoadingKey === `${repoPath}::${log.hash}::${file.file}` ? <RefreshCw size={13} className="animate-spin" /> : <GitCommit size={13} />}
+                                </button>
+                              </Tiptop>
+                            </div>
+                          ))}
                         </div>
                       ) : null}
                     </div>
@@ -1864,17 +1996,11 @@ function GitRepositoryPanel({
 
   return (
     <div className="probe-extension-panel">
-      <div className="probe-extension-subtabs" role="tablist" aria-label={translate('扩展')}>
-        <button type="button" role="tab" aria-selected={activeSubTab === 'git'} className={`probe-extension-subtab${activeSubTab === 'git' ? ' active' : ''}`} onClick={() => onActiveSubTabChange?.('git')}>
-          <GitBranch size={13} />
-          {translate('Git仓库')}
-        </button>
-      </div>
       <div className="git-repository-content">
         <div className="git-repository-manager">
           <div className="git-repository-input-row">
             <input
-              id="git-repository-path-input"
+              id={`git-repository-path-input-${normalizedServerId}`}
               value={repositoryInput}
               onChange={(event) => setRepositoryInput(event.target.value)}
               disabled={Boolean(diffLoadingKey || interactiveBusy)}
@@ -1887,20 +2013,25 @@ function GitRepositoryPanel({
               placeholder={translate('输入远程 Git 仓库绝对路径')}
             />
             <Tiptop text={translate('刷新')}>
-              <button type="button" aria-label={translate('刷新')} className="git-repository-input-action" disabled={Boolean(diffLoadingKey || interactiveBusy)} onClick={() => { void (async () => { for (const repoPath of repositoryPaths) await handleRefresh(repoPath); })(); }}>
-                <RefreshCw size={14} />
+              <button type="button" aria-label={translate('刷新')} className="git-repository-input-action" disabled={repositoryPaths.length === 0 || Boolean(diffLoadingKey || interactiveBusy)} onClick={() => { void (async () => { for (const repoPath of repositoryPaths) await handleRefresh(repoPath); })(); }}>
+                <RefreshCw size={14} className={interactiveBusy ? 'animate-spin' : ''} />
               </button>
             </Tiptop>
             <Tiptop text={translate('添加 Git 仓库')}>
-              <button type="button" aria-label={translate('添加 Git 仓库')} className="git-repository-input-action git-repository-input-add" disabled={Boolean(diffLoadingKey || interactiveBusy)} onClick={handleAddRepository}>
+              <button type="button" aria-label={translate('添加 Git 仓库')} className="git-repository-input-action git-repository-input-add" disabled={!repositoryInput.trim() || Boolean(diffLoadingKey || interactiveBusy)} onClick={handleAddRepository}>
                 <Plus size={14} />
               </button>
             </Tiptop>
           </div>
-          {repositoryPaths.length === 0 ? <div className="git-repository-empty">{translate('仓库列表为空')}</div> : null}
+          {repositoryPaths.length === 0 ? (
+            <div className="git-repository-empty">
+              <GitBranch size={14} />
+              <span>{translate('仓库列表为空')}</span>
+            </div>
+          ) : null}
         </div>
         <div className="git-repository-list">
-          {repositoryPaths.map(renderRepository)}
+          {repositoryPaths.map((repoPath, index) => renderRepository(repoPath, index))}
         </div>
       </div>
     </div>
@@ -1911,5 +2042,6 @@ export default memo(GitRepositoryPanel, (previous, next) => (
   previous.serverId === next.serverId
   && previous.sessionId === next.sessionId
   && previous.isConnected === next.isConnected
-  && previous.activeSubTab === next.activeSubTab
+  && previous.terminals === next.terminals
+  && previous.language === next.language
 ));

@@ -1,6 +1,7 @@
 import { useCallback } from 'react';
-import * as AppGo from '../../../wailsjs/go/wailsapp/App.js';
+import * as AppGo from '../../../bindings/lumeterm/internal/wailsapp/app';
 import { addOpeningFile, removeOpeningFile } from '../../utils/fileManagerHelpers.tsx';
+import { reorderByKey, type TabDropSide } from '../../utils/tabReorder.ts';
 import type { useFileManagerCore } from './useFileManagerCore.ts';
 import type { useFileManagerEditorState } from './useFileManagerEditorState.ts';
 import type { useFileManagerTransfers } from './useFileManagerTransfers.ts';
@@ -218,6 +219,10 @@ export function useFileManagerEditors(deps: ReturnType<typeof useFileManagerCore
     setActiveEditPath(path);
   };
 
+  const reorderEditFiles = useCallback((draggedPath: string, targetPath: string, side: TabDropSide) => {
+    setOpenEditFiles((prev) => reorderByKey(prev, (file) => file.path, draggedPath, targetPath, side));
+  }, [setOpenEditFiles]);
+
   const handleEditorModeChange = (mode: string) => {
     setEditorMode(mode);
     localStorage.setItem('fileEditorMode', mode);
@@ -238,6 +243,7 @@ export function useFileManagerEditors(deps: ReturnType<typeof useFileManagerCore
     closeEditFile,
     closeAllEditFiles,
     activateEditFile,
+    reorderEditFiles,
     handleEditorModeChange,
     handleEditorSplitPositionChange,
   };

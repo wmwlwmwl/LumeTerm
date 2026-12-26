@@ -1,5 +1,5 @@
 import { Check, Plus, SquarePen } from 'lucide-react';
-import type { config } from '../../wailsjs/go/models.ts';
+import type * as config from '../../bindings/lumeterm/internal/config/models';
 import type { ServerFormData } from '../hooks/useServerCatalog.ts';
 import { useTranslation } from '../i18n.ts';
 import { Button, Modal } from './ui';

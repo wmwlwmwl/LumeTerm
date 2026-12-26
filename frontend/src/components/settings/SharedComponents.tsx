@@ -3,7 +3,7 @@ import { RotateCcw } from 'lucide-react';
 import { t as $t, type I18nKey } from '../../i18n.ts';
 import { Switch } from '../ui';
 import { cn } from '../../utils/cn.ts';
-import { BrowserOpenURL } from '../../../wailsjs/runtime/runtime.js';
+import { openExternalUrl } from '../../utils/openExternal.ts';
 
 const SETTINGS_TAB_GAP = 14;
 
@@ -35,13 +35,6 @@ interface SettingsTabRootProps {
 export function SettingsTabRoot({ children, gap = SETTINGS_TAB_GAP, style = {} }: SettingsTabRootProps) {
   return <div className="flex flex-col" style={{ gap, ...style }}>{children}</div>;
 }
-
-export interface SettingsSectionProps {
-  definition?: SettingsDefinitionNode;
-  children?: React.ReactNode;
-  style?: React.CSSProperties;
-}
-
 
 interface SettingsSectionTitleProps {
   children?: React.ReactNode;
@@ -175,7 +168,7 @@ export function AboutLink({ icon, title, url, definition }: AboutLinkProps) {
   return (
     <div
       data-settings-field-id={definition?.id}
-      onClick={() => BrowserOpenURL(url)}
+      onClick={() => { void openExternalUrl(url); }}
       className="flex flex-col items-center justify-center gap-2.5 px-3 py-4 min-h-24 rounded-[var(--radius-md)] cursor-pointer transition-all duration-[200ms] text-center border border-line hover:border-accent-border hover:bg-sunken shadow-sm hover:shadow-md"
     >
       <div className="flex items-center justify-center w-10 h-10 text-secondary">

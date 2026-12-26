@@ -19,6 +19,7 @@ type LooseT = (key: I18nKey, vars?: Record<string, unknown>) => string
 // 闭包依赖经 deps 同名注入，行渲染委托 renderAIConversationListRow。
 export interface AIHomeViewDeps {
   t: LooseT
+  side: 'left' | 'right'
   conversationList: ConversationSummary[]
   conversationOrganizer: AIConversationOrganizerState
   conversationFilter: string
@@ -68,6 +69,7 @@ export interface AIHomeViewDeps {
 
 export function renderAIHomeView({
   t,
+  side,
   conversationList,
   conversationOrganizer,
   conversationFilter,
@@ -147,14 +149,14 @@ export function renderAIHomeView({
                   }
                 }}
                 placeholder={t('输入关键词搜索全部对话')}
-                className="h-[34px] w-full rounded-[var(--radius-sm)] border border-line bg-sunken text-primary px-2.5 box-border outline-none transition-colors focus:border-focus focus:bg-raised focus:ring-2 focus:ring-accent/20"
+                className="h-control w-full rounded-[var(--radius-sm)] border border-line bg-sunken text-primary px-2.5 box-border outline-none transition-colors focus:border-focus focus:bg-raised focus:ring-2 focus:ring-accent/20"
               />
               <button
                 type="button"
                 title={t('关闭搜索')}
                 aria-label={t('关闭搜索')}
                 onClick={resetGlobalSearchState}
-                className="w-[34px] h-[34px] inline-flex items-center justify-center rounded-[var(--radius-sm)] border border-line bg-canvas hover:bg-hover text-tertiary hover:text-primary cursor-pointer transition-colors"
+                className="w-control h-control inline-flex items-center justify-center rounded-[var(--radius-sm)] border border-line bg-canvas hover:bg-hover text-tertiary hover:text-primary cursor-pointer transition-colors"
               >
                 ×
               </button>
@@ -190,7 +192,7 @@ export function renderAIHomeView({
                           aria-pressed={isSelected}
                           onClick={() => toggleConversationSelection(result.conversationId)}
                           className={cn(
-                            'w-[34px] self-stretch inline-flex items-center justify-center border-0 bg-transparent cursor-pointer shrink-0 transition-colors',
+                            'w-control self-stretch inline-flex items-center justify-center border-0 bg-transparent cursor-pointer shrink-0 transition-colors',
                             'hover:bg-hover focus-visible:text-accent',
                             isSelected ? 'text-accent' : 'text-muted',
                           )}
@@ -295,6 +297,7 @@ export function renderAIHomeView({
                 <input
                   key={group.id}
                   ref={conversationGroupRenameInputRef}
+                  id="ai-conversation-group-rename"
                   aria-label={t('重命名分组')}
                   value={editingConversationGroupName}
                   onChange={(event) => setEditingConversationGroupName(event.target.value)}
@@ -345,8 +348,11 @@ export function renderAIHomeView({
             )}>{t('已归档')}</button>
           </div>
         </div>
-        <div className="flex-1 min-h-0 overflow-y-auto">
-          {content}
+        <div
+          className="flex-1 min-h-0 overflow-y-auto"
+          style={{ direction: side !== 'left' ? 'rtl' : 'ltr', marginInlineEnd: 8 }}
+        >
+          <div style={{ direction: 'ltr' }}>{content}</div>
         </div>
         {conversationSelectionMode && selectedConversationIds.size > 0 ? (
           <div className="shrink-0 p-2 border-t border-line bg-raised grid gap-1.5" style={{ zIndex: Z.STACK + 1 }}>

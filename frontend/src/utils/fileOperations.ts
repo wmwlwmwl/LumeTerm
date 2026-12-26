@@ -2,6 +2,7 @@
 // 后端按 operationId 注册可取消 ctx，取消按钮调用 AbortFileOperation(operationId)。
 // 取消是 best-effort：后端会先向远端进程组发 SIGTERM 再关 session，OpenSSH 上通常
 // 能停住 tar/rm/unzip，但受限 shell、非 OpenSSH 服务端和 Windows 远端可能不生效。
+import * as AppGo from '../../bindings/lumeterm/internal/wailsapp/app';
 
 export function createFileOperationId(prefix: string): string {
   const cryptoObj = typeof globalThis !== 'undefined' ? globalThis.crypto : undefined;
@@ -12,12 +13,10 @@ export function createFileOperationId(prefix: string): string {
 }
 
 export function abortFileOperation(operationId: string): void {
-  const abort = window?.go?.wailsapp?.App?.AbortFileOperation;
-  if (typeof abort !== 'function') return;
   try {
     // 操作可能已经结束（取消晚于完成），后端会返回 "not running"；
     // 这里必须 catch，否则控制台会出现未处理的 promise rejection。
-    void Promise.resolve(abort(operationId)).catch(() => {});
+    void AppGo.AbortFileOperation(operationId).catch(() => {});
   } catch {
     // Wails bridge 本身异常时也不要把取消动作冒泡成未捕获异常。
   }

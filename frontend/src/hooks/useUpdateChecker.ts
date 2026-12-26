@@ -1,9 +1,9 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import * as AppGo from '../../wailsjs/go/wailsapp/App.js';
+import * as AppGo from '../../bindings/lumeterm/internal/wailsapp/app';
 import { APP_GITHUB_RELEASE_API, APP_VERSION } from '../config.ts';
-import { EventsOn } from '../../wailsjs/runtime/runtime.js';
+import { Events, System } from '@wailsio/runtime';
 import { t, type I18nKey } from '../i18n.ts';
-import { BrowserOpenURL } from '../../wailsjs/runtime/runtime.js';
+import { openExternalUrl } from '../utils/openExternal.ts';
 
 const RELEASE_API = APP_GITHUB_RELEASE_API;
 
@@ -31,22 +31,20 @@ function compareVersions(latestVer: string, currentVer: string): boolean {
 
 // 判断当前是否 Linux 平台
 function isLinux(): boolean {
-  return navigator.userAgent.includes('Linux') || navigator.platform.includes('Linux');
+  return System.IsLinux();
 }
 
 // 判断当前是否 macOS 平台
 function isMacOS(): boolean {
-  return /Mac|iPhone|iPad|iPod/.test(navigator.platform) || navigator.userAgent.includes('Mac OS');
+  return System.IsMac();
 }
 
 // 判断当前 macOS 的 CPU 架构，用于选择对应的 dmg 下载
 async function getMacArch(): Promise<string> {
   try {
-    if (window?.go?.wailsapp?.App?.GetArch) {
-      const arch = await window.go.wailsapp.App.GetArch();
-      if (arch === 'arm64') return 'arm64';
-      if (arch === 'amd64') return 'amd64';
-    }
+    const env = await System.Environment();
+    if (env?.Arch === 'arm64') return 'arm64';
+    if (env?.Arch === 'amd64') return 'amd64';
   } catch {}
   const ua = navigator.userAgent.toLowerCase();
   if (ua.includes('arm') || ua.includes('aarch64')) return 'arm64';
@@ -112,23 +110,26 @@ async function resolveDownloadAsset(data: unknown): Promise<ResolvedDownloadAsse
     return { url: targetAsset.browser_download_url as string, filename: targetAsset.name as string };
   }
 
-  // Linux: 优先选取 .deb 包，其次 .rpm（不拿无扩展名二进制当热更包）
+  // Linux: 只选后端确认的包格式和架构，不回退到其他格式或裸二进制。
   if (isLinux()) {
-    const targetAsset =
-      pickAsset(assets, (name) => name.toLowerCase().endsWith('.deb')) ||
-      pickAsset(assets, (name) => name.toLowerCase().endsWith('.rpm'));
+    let suffix: string | undefined;
+    try {
+      suffix = await AppGo.GetLinuxUpdatePackageSuffix();
+    } catch {
+      return null;
+    }
+    if (!suffix) return null;
+    const targetAsset = pickAsset(assets, (name) => name.toLowerCase().endsWith(suffix));
     if (!targetAsset) return null;
     return { url: targetAsset.browser_download_url as string, filename: targetAsset.name as string };
   }
 
   // Windows: 便携版 / 安装版
   let isPortable = false;
-  if (window?.go?.wailsapp?.App?.IsPortableVersion) {
-    try {
-      isPortable = await window.go.wailsapp.App.IsPortableVersion();
-    } catch {
-      isPortable = false;
-    }
+  try {
+    isPortable = await AppGo.IsPortableVersion();
+  } catch {
+    isPortable = false;
   }
 
   let targetAsset: GithubAsset | null = null;
@@ -184,7 +185,8 @@ export function useUpdateChecker({ onResult, onError }: UseUpdateCheckerOptions 
 
   useEffect(() => {
     downloadProgressListeners.add(setDownloadProgress);
-    const off = EventsOn('app-update-progress', (progress: unknown) => {
+    const off = Events.On('app-update-progress', (event) => {
+      const progress = event.data;
       if (typeof progress === 'number') setSharedDownloadProgress(progress);
     });
     return () => {
@@ -220,7 +222,7 @@ export function useUpdateChecker({ onResult, onError }: UseUpdateCheckerOptions 
 
       const asset = await resolveDownloadAsset(data);
       if (!asset?.url || !asset?.filename) {
-        // 版本更新了，但当前平台安装包尚未上传（例如 Windows 构建较慢）
+        // 版本更新了，但未找到适合当前平台的安装包。
         const result: UpdateCheckResult = {
           hasUpdate: false,
           latestVersion: latest,
@@ -263,7 +265,7 @@ export function useUpdateChecker({ onResult, onError }: UseUpdateCheckerOptions 
     if (!isGithubAssetDownloadUrl(updateInfo.url) || !/\.(exe|deb|rpm|dmg)$/.test(packageName)) {
       // 非可安装资产：最多打开浏览器，绝不进入热替换
       if (updateInfo.url) {
-        BrowserOpenURL(updateInfo.url);
+        void openExternalUrl(updateInfo.url);
       }
       throw new Error('未找到可安装的更新包，已取消自动替换');
     }

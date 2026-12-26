@@ -132,7 +132,7 @@ export function renderAIConversationStage({
                       }
                     }}
                     placeholder={t('输入关键词搜索当前对话')}
-                    className="h-[34px] w-full rounded-lg border border-line bg-sunken text-primary px-2.5 box-border outline-none"
+                    className="h-control w-full rounded-[var(--radius-sm)] border border-line bg-sunken text-primary px-2.5 box-border outline-none"
                   />
                   <div className="min-w-12 text-center text-sm text-tertiary tabular-nums">
                     {conversationSearchResults.length > 0 ? `${conversationSearchIndex + 1}/${conversationSearchResults.length}` : '0/0'}
@@ -144,7 +144,7 @@ export function renderAIConversationStage({
                     onClick={() => handleCycleConversationSearchResult(-1)}
                     disabled={conversationSearchResults.length === 0}
                     className={cn(
-                      'w-[34px] h-[34px] inline-flex items-center justify-center rounded-lg border border-line bg-canvas',
+                      'w-control h-control inline-flex items-center justify-center rounded-[var(--radius-sm)] border border-line bg-canvas',
                       conversationSearchResults.length > 0 ? 'text-primary cursor-pointer' : 'text-muted cursor-not-allowed',
                     )}
                   >
@@ -157,7 +157,7 @@ export function renderAIConversationStage({
                     onClick={() => handleCycleConversationSearchResult(1)}
                     disabled={conversationSearchResults.length === 0}
                     className={cn(
-                      'w-[34px] h-[34px] inline-flex items-center justify-center rounded-lg border border-line bg-canvas',
+                      'w-control h-control inline-flex items-center justify-center rounded-[var(--radius-sm)] border border-line bg-canvas',
                       conversationSearchResults.length > 0 ? 'text-primary cursor-pointer' : 'text-muted cursor-not-allowed',
                     )}
                   >
@@ -168,7 +168,7 @@ export function renderAIConversationStage({
                     title={t('关闭搜索')}
                     aria-label={t('关闭搜索')}
                     onClick={resetConversationSearchState}
-                    className="w-[34px] h-[34px] inline-flex items-center justify-center rounded-lg border border-line bg-canvas text-tertiary cursor-pointer"
+                    className="w-control h-control inline-flex items-center justify-center rounded-[var(--radius-sm)] border border-line bg-canvas text-tertiary cursor-pointer"
                   >
                     ×
                   </button>

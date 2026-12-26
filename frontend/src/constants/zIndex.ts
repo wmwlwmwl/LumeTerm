@@ -37,7 +37,6 @@ export const Z = {
   TRAY_PANEL: 8000,
   FULLSCREEN_OVERLAY: 9000,
   FLOATING_EDITOR: 9001,
-  FLOATING_EDITOR_MENU: 9002,
 
   // ── Chrome / search ──
   TOPBAR: 1000,

@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Check, ChevronDown, ListChecks, Maximize, Minimize, Monitor, MonitorUp, RefreshCw, X } from 'lucide-react';
-import { WindowFullscreen, WindowIsFullscreen, WindowUnfullscreen } from '../../../wailsjs/runtime/runtime.js';
-import { useTranslation } from '../../i18n.ts';
+import { Check, ChevronDown, Eye, EyeOff, ListChecks, Maximize, Minimize, Minus, Monitor, MonitorUp, RefreshCw, Square, X } from 'lucide-react';
+import { System, Window } from '@wailsio/runtime';
+import { useTranslation, type LanguageCode } from '../../i18n.ts';
 import { Z } from '../../constants/zIndex.ts';
 import { cn } from '../../utils/cn.ts';
-import { isUnsupportedMonitorSession, type SessionLike } from '../../utils/sessionWorkspace.ts';
-import type { config } from '../../../wailsjs/go/models.ts';
+import { isUnsupportedMonitorSession, resolveSessionLiveTerminalId, type SessionLike } from '../../utils/sessionWorkspace.ts';
+import useIsWindowMaximized from '../../hooks/useIsWindowMaximized.ts';
+import { toggleWindowMaximise } from '../../hooks/useWindowState.ts';
+import { maskSensitiveText } from '../dashboard/dashboardTypes.ts';
+import type * as config from '../../../bindings/lumeterm/internal/config/models';
 import { BigScreenServerCard } from './BigScreenServerCard.tsx';
 import { useBigScreenData } from './useBigScreenData.ts';
 import {
@@ -15,10 +18,12 @@ import {
   writeStringSet,
   type BigScreenTarget,
 } from './bigScreenTypes.ts';
+import { mergeBigScreenSelection } from './bigScreenSelection.ts';
 
 /** 会话的最小形状（来自 useAppSessionHub 的 connectedSessions） */
 interface BigScreenSessionLike {
-  id?: unknown;
+  id?: string;
+  terminals?: Array<{ id?: string; label?: string }>;
   serverId?: unknown;
   serverName?: unknown;
   host?: unknown;
@@ -31,21 +36,25 @@ export interface BigScreenPageProps {
   visible: boolean;
   servers: config.Connection[];
   sessions: BigScreenSessionLike[];
+  hideSensitive: boolean;
+  onToggleHideSensitive: () => void;
+  onCloseWindow: () => Promise<void> | void;
   onClose: () => void;
   onGoHome: () => void;
 }
 
 const buildTargets = (sessions: BigScreenSessionLike[], servers: config.Connection[]): BigScreenTarget[] => {
   const seen = new Set<string>();
+  const serverById = new Map(servers.map((server) => [server.id, server]));
   const targets: BigScreenTarget[] = [];
   sessions.forEach((session) => {
-    const sessionId = typeof session.id === 'string' ? session.id : '';
+    const sessionId = resolveSessionLiveTerminalId(session);
     if (!sessionId) return;
     if (session.isSerial === true || isUnsupportedMonitorSession(session as SessionLike)) return;
     const serverId = typeof session.serverId === 'string' && session.serverId ? session.serverId : sessionId;
     if (seen.has(serverId)) return;
     seen.add(serverId);
-    const server = servers.find((item) => item.id === serverId);
+    const server = serverById.get(serverId);
     targets.push({
       sessionId,
       serverId,
@@ -78,22 +87,11 @@ function useBigScreenSelection(targets: BigScreenTarget[], visible: boolean) {
   useEffect(() => {
     if (!visible || targets.length === 0) return;
     const seen = readStringSet(BIG_SCREEN_SEEN_KEY);
-    const next = new Set(selected);
-    targets.forEach((target) => {
-      if (!seen.has(target.serverId)) {
-        // 从未见过的服务器自动上屏
-        next.add(target.serverId);
-      }
-    });
-    [...next].forEach((id) => {
-      if (!targets.some((target) => target.serverId === id)) next.delete(id);
-    });
     const nextSeen = new Set(seen);
     targets.forEach((target) => nextSeen.add(target.serverId));
     writeStringSet(BIG_SCREEN_SEEN_KEY, nextSeen);
-    const changed = next.size !== selected.size || [...next].some((id) => !selected.has(id));
-    if (changed) setSelected(next);
-  }, [visible, targets, selected]);
+    setSelected((prev) => mergeBigScreenSelection(prev, targets, seen));
+  }, [visible, targets]);
 
   useEffect(() => {
     writeStringSet(BIG_SCREEN_SELECTED_KEY, selected);
@@ -121,15 +119,23 @@ function useBigScreenSelection(targets: BigScreenTarget[], visible: boolean) {
   return { selected, toggle, selectAll, clearAll };
 }
 
-const hasWailsWindowRuntime = () => {
-  try {
-    return typeof window !== 'undefined' && typeof (window as { runtime?: { WindowFullscreen?: unknown } }).runtime?.WindowFullscreen === 'function';
-  } catch (_) {
-    return false;
-  }
-};
+function BigScreenClock({ lang }: { lang: LanguageCode }) {
+  const [now, setNow] = useState(() => new Date());
 
-export default function BigScreenPage({ visible, servers, sessions, onClose, onGoHome }: BigScreenPageProps) {
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(new Date()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+
+  return (
+    <div className="bs-clock">
+      <div className="bs-clock-time">{now.toLocaleTimeString(lang, { hour12: false })}</div>
+      <div className="bs-clock-date">{now.toLocaleDateString(lang, { month: 'short', day: 'numeric', weekday: 'short' })}</div>
+    </div>
+  );
+}
+
+export default function BigScreenPage({ visible, servers, sessions, hideSensitive, onToggleHideSensitive, onCloseWindow, onClose, onGoHome }: BigScreenPageProps) {
   const { t, lang } = useTranslation();
   const targets = useMemo(() => (visible ? buildTargets(sessions, servers) : []), [visible, sessions, servers]);
   const { selected, toggle, selectAll, clearAll } = useBigScreenSelection(targets, visible);
@@ -138,14 +144,13 @@ export default function BigScreenPage({ visible, servers, sessions, onClose, onG
     [targets, selected],
   );
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const [clock, setClock] = useState('');
-  const [dateLabel, setDateLabel] = useState('');
   const [pickerOpen, setPickerOpen] = useState(false);
+  const maximized = useIsWindowMaximized();
   const pickerRef = useRef<HTMLDivElement | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const restoreFocusRef = useRef<HTMLElement | null>(null);
   const fullscreenActionRef = useRef(false);
-  const wailsRuntime = hasWailsWindowRuntime();
+  const wailsRuntime = System.IsDesktop();
   const { data, staticInfo, intervalSec } = useBigScreenData(selectedTargets, visible);
 
   useEffect(() => {
@@ -158,19 +163,6 @@ export default function BigScreenPage({ visible, servers, sessions, onClose, onG
       restoreFocusRef.current = null;
     };
   }, [visible]);
-
-  // 时钟
-  useEffect(() => {
-    if (!visible) return;
-    const update = () => {
-      const now = new Date();
-      setClock(now.toLocaleTimeString(lang, { hour12: false }));
-      setDateLabel(now.toLocaleDateString(lang, { month: 'short', day: 'numeric', weekday: 'short' }));
-    };
-    update();
-    const timer = window.setInterval(update, 1000);
-    return () => clearInterval(timer);
-  }, [visible, lang]);
 
   // 同步浏览器全屏状态（桌面端 wails 全屏以本地状态为准）
   useEffect(() => {
@@ -185,7 +177,7 @@ export default function BigScreenPage({ visible, servers, sessions, onClose, onG
     let mounted = true;
     const sync = () => {
       Promise.resolve()
-        .then(() => WindowIsFullscreen())
+        .then(() => Window.IsFullscreen())
         .then((fullscreen) => {
           if (mounted && !fullscreenActionRef.current) setIsFullscreen(fullscreen === true);
         })
@@ -202,7 +194,7 @@ export default function BigScreenPage({ visible, servers, sessions, onClose, onG
   const handleClose = useCallback(() => {
     if (wailsRuntime) {
       if (isFullscreen) {
-        try { WindowUnfullscreen(); } catch (_) { /* 忽略 */ }
+        void Window.UnFullscreen().catch(() => {});
       }
     } else if (document.fullscreenElement) {
       document.exitFullscreen().catch(() => { /* 忽略 */ });
@@ -225,8 +217,8 @@ export default function BigScreenPage({ visible, servers, sessions, onClose, onG
         const nextFullscreen = !isFullscreen;
         if (!nextFullscreen) fullscreenActionRef.current = false;
         setIsFullscreen(nextFullscreen);
-        if (nextFullscreen) WindowFullscreen();
-        else WindowUnfullscreen();
+        if (nextFullscreen) void Window.Fullscreen().catch(() => {});
+        else void Window.UnFullscreen().catch(() => {});
       } else if (document.fullscreenElement) {
         document.exitFullscreen().then(() => setIsFullscreen(false)).catch(() => { /* 忽略 */ });
       } else {
@@ -247,7 +239,7 @@ export default function BigScreenPage({ visible, servers, sessions, onClose, onG
         return;
       }
       if (wailsRuntime && isFullscreen) {
-        try { WindowUnfullscreen(); } catch (_) { /* 忽略 */ }
+        void Window.UnFullscreen().catch(() => {});
         setIsFullscreen(false);
         return;
       }
@@ -307,7 +299,14 @@ export default function BigScreenPage({ visible, servers, sessions, onClose, onG
     >
       <div className="bs-bg" aria-hidden="true" />
 
-      <header className="bs-header">
+      <header
+        className="bs-header"
+        onDoubleClick={(event) => {
+          if (!wailsRuntime) return;
+          if ((event.target as HTMLElement).closest('button')) return;
+          void toggleWindowMaximise();
+        }}
+      >
         <div className="bs-header-brand">
           <span className="bs-brand-icon"><MonitorUp size={18} /></span>
           <div className="bs-header-titles">
@@ -321,10 +320,18 @@ export default function BigScreenPage({ visible, servers, sessions, onClose, onG
         </div>
 
         <div className="bs-header-right">
-          <div className="bs-clock">
-            <div className="bs-clock-time">{clock}</div>
-            <div className="bs-clock-date">{dateLabel}</div>
-          </div>
+          <BigScreenClock lang={lang} />
+
+          <button
+            type="button"
+            className={cn('bs-btn bs-icon-btn', hideSensitive && 'is-active')}
+            onClick={onToggleHideSensitive}
+            aria-label={hideSensitive ? t('显示敏感信息') : t('隐藏敏感信息')}
+            aria-pressed={hideSensitive}
+            title={hideSensitive ? t('显示敏感信息') : t('隐藏敏感信息')}
+          >
+            {hideSensitive ? <Eye size={15} /> : <EyeOff size={15} />}
+          </button>
 
           {hasTargets && (
             <div className="bs-picker-wrap" ref={pickerRef}>
@@ -348,6 +355,10 @@ export default function BigScreenPage({ visible, servers, sessions, onClose, onG
                   <div className="bs-picker-list">
                     {targets.map((target) => {
                       const checked = selected.has(target.serverId);
+                      const nameText = hideSensitive && target.name === target.host ? maskSensitiveText(target.name) : target.name;
+                      const hostText = target.host
+                        ? (hideSensitive ? maskSensitiveText(target.host) : target.host)
+                        : (target.isLocal ? t('本机') : '');
                       return (
                         <button
                           key={target.serverId}
@@ -360,8 +371,8 @@ export default function BigScreenPage({ visible, servers, sessions, onClose, onG
                           <span className={cn('bs-check', checked && 'is-checked')}>
                             {checked && <Check size={11} />}
                           </span>
-                          <span className="bs-picker-name" title={target.name}>{target.name}</span>
-                          <span className="bs-picker-host" title={target.host}>{target.host || (target.isLocal ? t('本机') : '')}</span>
+                          <span className="bs-picker-name" title={nameText}>{nameText}</span>
+                          <span className="bs-picker-host" title={hideSensitive ? '' : target.host}>{hostText}</span>
                         </button>
                       );
                     })}
@@ -381,8 +392,42 @@ export default function BigScreenPage({ visible, servers, sessions, onClose, onG
             <span>{isFullscreen ? t('退出全屏') : t('全屏')}</span>
           </button>
           <button type="button" className="bs-btn" onClick={handleClose} aria-label={t('退出大屏')}>
-            <X size={15} />
+            <X size={14} />
+            <span>{t('退出大屏')}</span>
           </button>
+
+          {wailsRuntime && (
+            <>
+              <div className="bs-win-divider" aria-hidden="true" />
+              <button
+                type="button"
+                className="bs-btn bs-win-btn"
+                onClick={() => { void Window.Minimise().catch(() => {}); }}
+                aria-label={t('最小化')}
+                title={t('最小化')}
+              >
+                <Minus size={14} />
+              </button>
+              <button
+                type="button"
+                className="bs-btn bs-win-btn"
+                onClick={() => { void toggleWindowMaximise(); }}
+                aria-label={maximized ? t('还原') : t('最大化')}
+                title={maximized ? t('还原') : t('最大化')}
+              >
+                <Square size={13} />
+              </button>
+              <button
+                type="button"
+                className="bs-btn bs-win-btn is-close"
+                onClick={() => { void onCloseWindow(); }}
+                aria-label={t('关闭')}
+                title={t('关闭')}
+              >
+                <X size={14} />
+              </button>
+            </>
+          )}
         </div>
       </header>
 
@@ -406,13 +451,14 @@ export default function BigScreenPage({ visible, servers, sessions, onClose, onG
             </button>
           </div>
         ) : (
-          <div className="bs-grid">
+          <div className={cn('bs-grid', selectedTargets.length === 1 && 'is-single')}>
             {selectedTargets.map((target) => (
               <BigScreenServerCard
                 key={target.serverId}
                 target={target}
                 point={data[target.serverId]}
                 staticInfo={staticInfo[target.serverId]}
+                hideSensitive={hideSensitive}
               />
             ))}
           </div>

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation, type I18nKey } from '../../i18n.ts';
 import { Switch } from '../ui';
 
@@ -80,10 +80,30 @@ export default function MCPAccessView({
 }`;
   }, [mcpInfo.url, mcpInfo.transport, t, lang]);
   const [agentPromptCopied, setAgentPromptCopied] = useState(false);
+  const copyResetTimerRef = useRef<number | null>(null);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (copyResetTimerRef.current !== null) {
+        window.clearTimeout(copyResetTimerRef.current);
+        copyResetTimerRef.current = null;
+      }
+    };
+  }, []);
+
   const copyAgentPrompt = () => {
     navigator.clipboard?.writeText(agentPromptText).then(() => {
+      if (!mountedRef.current) return;
       setAgentPromptCopied(true);
-      window.setTimeout(() => setAgentPromptCopied(false), 1500);
+      if (copyResetTimerRef.current !== null) {
+        window.clearTimeout(copyResetTimerRef.current);
+      }
+      copyResetTimerRef.current = window.setTimeout(() => {
+        copyResetTimerRef.current = null;
+        setAgentPromptCopied(false);
+      }, 1500);
     }).catch(() => {});
   };
 
@@ -178,11 +198,11 @@ export default function MCPAccessView({
         </div>
       </div>
       {showTools && (
-        <div className="p-3 rounded-lg bg-overlay border border-line flex flex-col">
+        <div className="p-3 rounded-[var(--radius-md)] bg-overlay border border-line flex flex-col">
           <div className="text-xs text-tertiary mb-2">{t('本机MCP工具和用途')}</div>
           <div className="grid gap-2">
             {Array.isArray(mcpInfo.tools) && mcpInfo.tools.length > 0 ? mcpInfo.tools.map((tool) => (
-              <div key={tool.name} className="p-2.5 rounded-lg border border-line bg-canvas">
+              <div key={tool.name} className="p-2.5 rounded-[var(--radius-md)] border border-line bg-canvas">
                 <div className="text-sm font-bold text-primary mb-1 font-mono break-all">{tool.name}</div>
                 <div className="text-sm text-secondary leading-[1.7] break-words">{getToolDescription(tool)}</div>
               </div>

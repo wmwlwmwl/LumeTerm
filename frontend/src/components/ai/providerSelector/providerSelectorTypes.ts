@@ -39,12 +39,6 @@ export interface RectLike {
   bottom: number;
 }
 
-export interface AppBridgeShape {
-  RequestAIProviderModelsWithProfile?: (payload: string) => Promise<unknown>;
-  RequestAIProviderModels?: (baseUrl: string, apiKey: string) => Promise<unknown>;
-}
-
-export const defaultProviders: AIProviderLike[] = [];
 export const summaryTooltipDelay = 300;
 
 export const cacheStrategyLabelKeys: Record<string, I18nKey> = {
@@ -69,10 +63,6 @@ export const reasoningEffortLabelKeys: Record<string, I18nKey> = {
 
 export const DEFAULT_EFFORT_REASONING_OPTIONS = ['low', 'medium', 'high', 'xhigh', 'max'];
 export const adaptiveLabelCanvas = typeof document !== 'undefined' ? document.createElement('canvas') : null;
-
-export function getAppBridge(): AppBridgeShape | null {
-  return (window?.go?.wailsapp?.AIBindings || window?.go?.wailsapp?.AIProviderBindings || window?.go?.wailsapp?.App) as AppBridgeShape | null;
-}
 
 export function getCacheStrategyLabel(t: (key: I18nKey) => string, value: unknown) {
   const nextValue = typeof value === 'string' ? value.trim() : '';
@@ -169,7 +159,7 @@ export function measureAdaptiveLabelTriggerWidth(text: string, fontSize: number,
   return Math.max(minWidth, Math.ceil(contentWidth + horizontalPadding));
 }
 
-export const ADAPTIVE_PROVIDER_MIN_WIDTH = 56;
+export const ADAPTIVE_PROVIDER_MIN_WIDTH = 40;
 export const ADAPTIVE_MODEL_MIN_WIDTH = 48;
 
 export function resolveAdaptiveLabelLayout({

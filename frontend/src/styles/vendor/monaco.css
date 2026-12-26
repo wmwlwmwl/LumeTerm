@@ -1,0 +1,45 @@
+/* ============================================================
+   Monaco Editor Overrides（内置文件编辑器）
+   ============================================================ */
+
+.file-editor-monaco {
+  position: relative;
+}
+
+/* Monaco 自带按钮提示跟随鼠标，在浮动小面板里会反复触发显示/隐藏（闪烁）
+   并挡住关闭按钮；隐藏其浮层，改用下方锚定按钮的固定提示。 */
+.file-editor-monaco .workbench-hover-container {
+  display: none !important;
+}
+
+.file-editor-monaco .monaco-hover {
+  pointer-events: none !important;
+}
+
+.file-editor-monaco .file-editor-tooltip {
+  position: absolute;
+  z-index: 100;
+  display: none;
+  max-width: 240px;
+  padding: 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--surface-overlay);
+  color: var(--text-primary);
+  font: var(--text-xs) / 1.4 var(--font-mono);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+  pointer-events: none;
+}
+
+.file-editor-monaco .file-editor-tooltip.visible {
+  display: block;
+}
+
+/* 全屏文件编辑器打开时，把全局提示从右上角移到底部，避免遮挡编辑器顶部按钮 */
+body.file-editor-fullscreen .app-toast-stack {
+  top: auto;
+  bottom: 44px;
+}

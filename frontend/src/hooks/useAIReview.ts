@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import * as AIBindings from '../../bindings/lumeterm/internal/wailsapp/aibindings';
 import { restoreAIChatTool } from '../components/ai/aiChatBridge.ts';
 import {
   buildAIWorkspaceTabPanelKey,
@@ -52,11 +53,6 @@ interface ConversationDiffPanel {
 }
 
 /** AI 桥接层（Preview/Reapply 工具差异） */
-interface AIBridgeLike {
-  PreviewAIChatToolDiff?: (artifactPath: string, terminalId: string) => Promise<unknown>;
-  ReapplyAIChatTool?: (artifactPath: string, terminalId: string) => Promise<void>;
-}
-
 export interface UseAIReviewOptions {
   sessionsRef: React.RefObject<unknown[]>;
   addToast: (message: string | Error, type?: string, duration?: number, actions?: unknown[]) => number;
@@ -324,27 +320,18 @@ export default function useAIReview({ sessionsRef, addToast, t }: UseAIReviewOpt
   }, []);
 
   const previewConversationDiffArtifact = useCallback(async (artifactPath: string, targetTerminalId: string) => {
-    const bridge = (window?.go?.wailsapp?.AIBindings || window?.go?.wailsapp?.App) as AIBridgeLike;
-    if (!bridge?.PreviewAIChatToolDiff) {
-      throw new Error(t('差异预览能力未就绪'));
-    }
-    const review = await bridge.PreviewAIChatToolDiff(artifactPath, targetTerminalId);
+    const review = await AIBindings.PreviewAIChatToolDiff(artifactPath, targetTerminalId);
     return review && typeof review === 'object' ? review : null;
   }, []);
 
   const handleReapplyConversationDiffItem = useCallback(async (artifactPath: string, targetSessionId: string, targetTerminalId: string, _tabId = '') => {
-    const bridge = (window?.go?.wailsapp?.AIBindings || window?.go?.wailsapp?.App) as AIBridgeLike;
     const effectiveTerminalId = typeof targetTerminalId === 'string' && targetTerminalId.trim()
       ? targetTerminalId.trim()
       : (typeof targetSessionId === 'string'
         ? targetSessionId.trim()
         : '');
-    if (!bridge?.ReapplyAIChatTool) {
-      addToast(t('重新应用能力未就绪'), 'error', 3200);
-      return false;
-    }
     try {
-      await bridge.ReapplyAIChatTool(artifactPath, effectiveTerminalId);
+      await AIBindings.ReapplyAIChatTool(artifactPath, effectiveTerminalId);
       return true;
     } catch (error) {
       addToast(error instanceof Error ? t(error.message) : t('当前状态不支持重新应用'), 'error', 3200);

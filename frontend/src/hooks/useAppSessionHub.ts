@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from 'react';
-import type { config } from '../../wailsjs/go/models.ts';
+import * as AppGo from '../../bindings/lumeterm/internal/wailsapp/app';
+import type * as config from '../../bindings/lumeterm/internal/config/models';
 import { isRecoveryPasswordError, syncWithRecoveryPassword } from '../utils/recoveryPasswordSync.ts';
 import {
   getAllSessionFileManagerWorkspaces,
@@ -44,8 +45,18 @@ import useTerminalSubTabs, { type SubTabSessionLike, type TerminalDockDragPrevie
 import type { SyncFailureState } from '../components/SyncFailureToast.tsx';
 import type { TabContextMenuState, TerminalTabContextMenuState } from '../components/AppOverlays.tsx';
 import { getTerminalTheme } from '../utils/theme.ts';
+import { reorderByKey, type TabDropSide } from '../utils/tabReorder.ts';
 
 const TERMINAL_DOCK_LONG_PRESS_MS = 280;
+
+// 去空白、去重后的终端 id 列表；没有有效 id 时返回空数组。
+function uniqueTerminalIds(terminalIds: string | string[]): string[] {
+  return Array.from(new Set(
+    (Array.isArray(terminalIds) ? terminalIds : [terminalIds])
+      .map((id) => (typeof id === 'string' ? id.trim() : ''))
+      .filter(Boolean)
+  ));
+}
 
 interface DockPreviewZone {
   target: string;
@@ -67,8 +78,6 @@ export interface UseAppSessionHubOptions {
   removeChangeReviewsByRequestId: (id: string) => void;
   clearAIWorkspaceTabGroupAndReviews: (terminalId: string) => void;
   recordRecentConnection: (id: string) => void;
-  setSettingsInitialTab: (t: string) => void;
-  setShowSettings: (s: boolean) => void;
   showQuickCommandsRef: RefObject<boolean>;
   bottomSplitHeight: number;
   bottomSplitHeightRef: RefObject<number>;
@@ -99,8 +108,6 @@ export default function useAppSessionHub({
   removeChangeReviewsByRequestId,
   clearAIWorkspaceTabGroupAndReviews,
   recordRecentConnection,
-  setSettingsInitialTab,
-  setShowSettings,
   showQuickCommandsRef,
   bottomSplitHeight,
   bottomSplitHeightRef,
@@ -193,38 +200,40 @@ export default function useAppSessionHub({
   const [monitoringEnabled, setMonitoringEnabled] = useState<Record<string, boolean>>({});
 
   const updateSessionStatus = useCallback((id: string, status: string) => {
-    setSessions(prev => prev.map(s => s.id === id ? { ...s, status } : s));
+    setSessions(prev => prev.map(s => s.id === id ? { ...s, status, pendingMcpTerminals: undefined } : s));
   }, []);
   const markConnectionCancelled = useCallback((terminalIds: string | string[]) => {
-    const ids = Array.from(new Set(
-      (Array.isArray(terminalIds) ? terminalIds : [terminalIds])
-        .map((id) => (typeof id === 'string' ? id.trim() : ''))
-        .filter(Boolean)
-    ));
+    const ids = uniqueTerminalIds(terminalIds);
     ids.forEach((id) => {
       cancelledConnectionsRef.current.add(id);
       setTimeout(() => { cancelledConnectionsRef.current.delete(id); }, 30000);
     });
     return ids;
   }, []);
+  // 可重连的断开：只拆掉当前连接，保留该终端的容器引擎偏好。重连流程（手动重连、断线
+  // 自动重连、工作区恢复）会沿用同一个 id 重新拨号，用户不必重选引擎。
   const awaitDisconnectTerminals = useCallback((terminalIds: string | string[]) => {
-    const ids = Array.from(new Set(
-      (Array.isArray(terminalIds) ? terminalIds : [terminalIds])
-        .map((id) => (typeof id === 'string' ? id.trim() : ''))
-        .filter(Boolean)
-    ));
+    const ids = uniqueTerminalIds(terminalIds);
     if (ids.length === 0) {
       return Promise.resolve([]);
     }
-    return Promise.allSettled(ids.map((id) => window.go?.wailsapp.App.DisconnectSSH(id)));
+    return Promise.allSettled(ids.map((id) => AppGo.DisconnectSSH(id)));
+  }, []);
+  // 永久关闭：终端 id 不会复用，除断开外一并回收该终端的容器引擎偏好与探测缓存。
+  const closeTerminalSessions = useCallback((terminalIds: string | string[]) => {
+    const ids = uniqueTerminalIds(terminalIds);
+    if (ids.length === 0) {
+      return Promise.resolve([]);
+    }
+    return Promise.allSettled(ids.map((id) => AppGo.DisconnectAndForgetSSH(id)));
   }, []);
   const disconnectSessionTerminals = useCallback((terminalIds: string | string[]) => {
     const ids = markConnectionCancelled(terminalIds);
-    return awaitDisconnectTerminals(ids);
-  }, [awaitDisconnectTerminals, markConnectionCancelled]);
+    return closeTerminalSessions(ids);
+  }, [closeTerminalSessions, markConnectionCancelled]);
   const disconnectSessionConnection = useCallback((sessionId: string, terminalIds: string[] = []) => {
     const ids = markConnectionCancelled([sessionId, ...terminalIds]);
-    return window.go?.wailsapp.App.DisconnectSSHConnection(sessionId, terminalIds).then(() => ids) ?? Promise.resolve(ids);
+    return AppGo.DisconnectSSHConnection(sessionId, terminalIds).then(() => ids);
   }, [markConnectionCancelled]);
   const registerServerDisconnect = useCallback((serverId: string, disconnectPromise: Promise<unknown>) => {
     const normalizedServerId = typeof serverId === 'string' ? serverId.trim() : '';
@@ -427,6 +436,7 @@ export default function useAppSessionHub({
     cancelledConnectionsRef,
     clearSessionAuthPrompt,
     cloneSessionFileManagerWorkspaceState: cloneSessionFileManagerWorkspaceState as unknown as (workspace: unknown) => FileManagerWorkspaceState | null,
+    closeTerminalSessions,
     connectingServersRef,
     contentTabRef,
     creatingTerminalRef,
@@ -466,6 +476,7 @@ export default function useAppSessionHub({
     restoringWorkspaceSessionIds,
     serversLoaded,
     serversRef,
+    sessions,
     sessionsRef,
     setActiveSessionId,
     setActiveTerminalId,
@@ -481,8 +492,6 @@ export default function useAppSessionHub({
     setSessionAuthPrompts,
     setSessionFileManagerWorkspace,
     setSessions,
-    setSettingsInitialTab,
-    setShowSettings,
     setSshChannelUsage,
     setSyncFailed: setSyncFailed as React.Dispatch<React.SetStateAction<unknown>>,
     setTabContextMenu: setTabContextMenu as (menu: unknown) => void,
@@ -698,9 +707,14 @@ export default function useAppSessionHub({
     }
   }, [activeSessionId]);
 
+  const reorderSessions = useCallback((draggedSessionId: string, targetSessionId: string, side: TabDropSide) => {
+    setSessions((prev) => reorderByKey(prev, (session) => session.id || '', draggedSessionId, targetSessionId, side));
+  }, []);
+
   return {
     sessions,
     setSessions,
+    reorderSessions,
     sessionsRef,
     activeSession,
     activeSessionId,

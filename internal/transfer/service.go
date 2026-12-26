@@ -52,6 +52,30 @@ func (s *Service) Tuning() Tuning {
 	return settings
 }
 
+// ReleaseIdleUploadChannels 尝试关闭最多 max 个该会话的空闲上传通道，返回实际释放数量。
+// 新建终端等需要保留监控通道时调用，让上传任务主动让出通道。
+func (s *Service) ReleaseIdleUploadChannels(sessionID string, max int) int {
+	if s == nil || max <= 0 {
+		return 0
+	}
+	s.chunkMu.Lock()
+	pools := make([]*sftpUploadPool, 0)
+	for _, task := range s.chunkTasks {
+		if task != nil && task.sessionId == sessionID && task.pool != nil {
+			pools = append(pools, task.pool)
+		}
+	}
+	s.chunkMu.Unlock()
+	freed := 0
+	for _, pool := range pools {
+		if freed >= max {
+			break
+		}
+		freed += pool.CloseIdleClients(max - freed)
+	}
+	return freed
+}
+
 // DisconnectSession 仅做本地确定性回收，不等待已失联服务器删除临时文件。
 func (s *Service) DisconnectSession(sessionID string) {
 	if s == nil {

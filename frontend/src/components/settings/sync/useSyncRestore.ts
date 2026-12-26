@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import * as AppGo from '../../../../wailsjs/go/wailsapp/App.js';
+import * as AppGo from '../../../../bindings/lumeterm/internal/wailsapp/app';
 import { t as $t, type I18nKey } from '../../../i18n.ts';
 import { syncWithRecoveryPassword } from '../../../utils/recoveryPasswordSync.ts';
 import { settingsChoice, settingsPrompt } from '../settingsDialogs.ts';
@@ -40,7 +40,7 @@ export function useSyncRestore({
   const [syncing, setSyncing] = useState(false);
   const [confirmRestore, setConfirmRestore] = useState(false);
   const [confirmRestoreProvider, setConfirmRestoreProvider] = useState(false);
-  // 备份列表来自 AppGo.List*Backups()（wailsjs 生成类型为 Record<string, any>）
+  // 备份列表来自 AppGo.List*Backups()（v3 绑定生成类型为 Record<string, any>）
   const [backupsList, setBackupsList] = useState<Array<Record<string, unknown>>>([]);
   const [selectedBackup, setSelectedBackup] = useState<string | null>(null);
   const [restoreProvider, setRestoreProvider] = useState<ProviderKey | null>(null);

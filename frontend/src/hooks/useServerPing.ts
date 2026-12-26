@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import * as AppGo from '../../wailsjs/go/wailsapp/App.js';
+import * as AppGo from '../../bindings/lumeterm/internal/wailsapp/app';
 
 const DEFAULT_PING_INTERVAL = 2;
 const OFFLINE_FAIL_THRESHOLD = 2;

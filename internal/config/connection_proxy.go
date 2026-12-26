@@ -3,6 +3,7 @@ package config
 import (
 	"bufio"
 	"context"
+	"crypto/tls"
 	"encoding/base64"
 	"fmt"
 	"io"
@@ -37,10 +38,14 @@ func normalizeConnectionProxyMode(value string) string {
 }
 
 func normalizeConnectionProxyType(value string) string {
-	if strings.ToLower(strings.TrimSpace(value)) == "http" {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "http":
 		return "http"
+	case "https":
+		return "https"
+	default:
+		return "socks5"
 	}
-	return "socks5"
 }
 
 func normalizeConnectionProxyPort(port int) int {
@@ -68,15 +73,20 @@ func sanitizeConnectionProxyConfig(conn *Connection) {
 		conn.ProxyPort = 0
 		conn.ProxyUsername = ""
 		conn.ProxyPassword = ""
+		conn.ProxyAllowInsecureTLS = false
 	case "node":
 		conn.ProxyType = ""
 		conn.ProxyHost = ""
 		conn.ProxyPort = 0
 		conn.ProxyUsername = ""
 		conn.ProxyPassword = ""
+		conn.ProxyAllowInsecureTLS = false
 	case "custom":
 		conn.ProxyNodeID = ""
 		conn.ProxyPort = normalizeConnectionProxyPort(conn.ProxyPort)
+		if conn.ProxyType != "https" {
+			conn.ProxyAllowInsecureTLS = false
+		}
 	}
 }
 
@@ -179,6 +189,7 @@ func (c *ConfigManager) ResolveConnectionProxy(conn Connection) (Connection, err
 			conn.ProxyPort = normalizeConnectionProxyPort(node.Port)
 			conn.ProxyUsername = strings.TrimSpace(node.Username)
 			conn.ProxyPassword = node.Password
+			conn.ProxyAllowInsecureTLS = node.AllowInsecureTLS
 			return conn, nil
 		}
 		return conn, fmt.Errorf("所选代理节点不存在或已被删除")
@@ -202,7 +213,7 @@ func dialConnectionTargetContext(ctx context.Context, conn Connection, target st
 	}
 
 	switch normalizeConnectionProxyType(conn.ProxyType) {
-	case "http":
+	case "http", "https":
 		return dialHTTPProxyContext(ctx, conn, target, timeout)
 	default:
 		return dialSOCKS5ProxyContext(ctx, conn, target, timeout)
@@ -218,6 +229,26 @@ func dialHTTPProxyContext(ctx context.Context, conn Connection, target string, t
 	netConn, err := d.DialContext(ctx, "tcp", proxyTarget)
 	if err != nil {
 		return nil, err
+	}
+
+	// HTTPS 代理：先与代理完成 TLS 握手，再在加密通道内发 CONNECT。
+	if normalizeConnectionProxyType(conn.ProxyType) == "https" {
+		handshakeCtx := ctx
+		if timeout > 0 {
+			var cancel context.CancelFunc
+			handshakeCtx, cancel = context.WithTimeout(ctx, timeout)
+			defer cancel()
+		}
+		// 用户显式开启「允许自签证书」时跳过代理证书校验；隧道内 SSH/AI 目标证书仍由各自握手校验。
+		tlsConn := tls.Client(netConn, &tls.Config{ //nolint:gosec -- 用户显式开启的自签代理证书选项
+			ServerName:         strings.Trim(conn.ProxyHost, "[]"),
+			InsecureSkipVerify: conn.ProxyAllowInsecureTLS,
+		})
+		if err := tlsConn.HandshakeContext(handshakeCtx); err != nil {
+			netConn.Close()
+			return nil, err
+		}
+		netConn = tlsConn
 	}
 
 	var builder strings.Builder

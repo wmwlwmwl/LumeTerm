@@ -118,7 +118,7 @@ export function useFileManagerDragDrop(deps: ReturnType<typeof useFileManagerCor
     droppedFiles.forEach((file) => addEntry(file, file.webkitRelativePath || file.name));
 
     if (isCompressedTransferEnabled()) {
-      // 等原生 OnFileDrop 抢先处理；超时再走浏览器 File/Blob 兜底
+      // 等原生 wails:file-drop 抢先处理；超时再走浏览器 File/Blob 兜底
       await new Promise((resolve) => setTimeout(resolve, 3000));
       if (Date.now() < nativeDropHandledUntilRef.current) {
         return;

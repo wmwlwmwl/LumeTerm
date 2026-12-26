@@ -11,10 +11,10 @@ import (
 // 真实网络测速：直连/代理 × 单线程/多线程。
 // 默认跳过；显式运行：
 //
-//	LUMIN_UPDATE_SPEED_TEST=1 go test -count=1 -v -run TestUpdateDownloadSpeedLive -timeout 20m ./internal/updatedownload
+//	LUMETERM_UPDATE_SPEED_TEST=1 go test -count=1 -v -run TestUpdateDownloadSpeedLive -timeout 20m ./internal/updatedownload
 func TestUpdateDownloadSpeedLive(t *testing.T) {
-	if os.Getenv("LUMIN_UPDATE_SPEED_TEST") != "1" {
-		t.Skip("set LUMIN_UPDATE_SPEED_TEST=1 to run live download speed test")
+	if os.Getenv("LUMETERM_UPDATE_SPEED_TEST") != "1" {
+		t.Skip("set LUMETERM_UPDATE_SPEED_TEST=1 to run live download speed test")
 	}
 
 	const (

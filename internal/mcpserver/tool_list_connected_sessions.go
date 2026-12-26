@@ -4,11 +4,11 @@ import "fmt"
 
 func listConnectedSessionsToolDefinition() ToolDefinition {
 	return ToolDefinition{
-		Name: "list_connected_sessions",
-		Description: "List currently connected SSH terminal sessions and return the session_id required by subsequent MCP tools. Each session includes an address field (user@host:port) that distinguishes servers sharing the same display name. When a server has several terminal tabs, the entry marked is_latest_terminal is the most recently opened one; prefer it. If the follow-latest-terminal setting is enabled on the server, requests targeting an older terminal of the same server automatically run in the latest one.",
+		Name:        "list_connected_sessions",
+		Description: "List currently connected SSH terminal sessions and return the session_id required by subsequent MCP tools. Each session includes an address field (user@host:port) that distinguishes servers sharing the same display name. When a server has several terminal tabs, the entry marked is_latest_terminal is the most recently opened one; prefer it. If the follow-latest-terminal setting is enabled on the server, requests targeting an older terminal of the same server automatically run in the latest one. For strict per-terminal targeting or multi-client parallel use, call list_terminals and pass its terminal_id to execute_command instead.",
 		InputSchema: map[string]any{
-			"type": "object",
-			"properties": map[string]any{},
+			"type":                 "object",
+			"properties":           map[string]any{},
 			"additionalProperties": false,
 		},
 	}

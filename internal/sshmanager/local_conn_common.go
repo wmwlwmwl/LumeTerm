@@ -70,6 +70,9 @@ func (m *SSHManager) ConnectSerial(sessionId string, name string, portName strin
 	m.mu.Lock()
 	m.nextGen++
 	sd.Gen = m.nextGen
+	if stale := m.sessions[sessionId]; stale != nil {
+		stale.closeOutputTapsLocked()
+	}
 	m.sessions[sessionId] = sd
 	m.mu.Unlock()
 

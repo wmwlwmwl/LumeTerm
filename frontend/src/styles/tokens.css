@@ -76,6 +76,11 @@
 
   --ease-spring: cubic-bezier(0.16, 1, 0.3, 1);
 
+  /* 控件尺寸：根字号 13px，Tailwind 数值档位按 0.25rem 缩放（8.5 档只有 27.6px），
+     这里显式给出原来的 34px / 28px，避免替换后控件变小 */
+  --spacing-control: 34px;
+  --spacing-control-sm: 28px;
+
   --space-1_5: 6px;
 
   --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
@@ -132,9 +137,9 @@ svg[class*="lucide"] {
 
   /* ── 文本层级（primary > secondary > tertiary > muted） ── */
   --text-primary:    #eef3f9;
-  --text-secondary:  #c8d1dd;
-  --text-tertiary:   #a0aabc;
-  --text-muted:      #7a8698;
+  --text-secondary:  #d5dee9;
+  --text-tertiary:   #b4c0d0;
+  --text-muted:      #9daabd;
 
   /* ── 监控面板专用文字（比全局更清晰） ── */
   --probe-label:     #d8e0ea;
@@ -252,6 +257,8 @@ svg[class*="lucide"] {
 
   /* ── 布局 ── */
   --topbar-h:  40px;
+  --tab-h:     28px;
+  --tab-h-topbar: 34px;
   --probe-w:   300px;
 
   /* ── 通用标签态语义变量 ── */
@@ -263,7 +270,7 @@ svg[class*="lucide"] {
   --tab-active-bg: color-mix(in srgb, var(--accent) 18%, var(--surface-raised));
   --tab-active-border: color-mix(in srgb, var(--accent) 48%, var(--border));
   --tab-active-text: var(--text-primary);
-  --tab-radius: 0;
+  --tab-radius: var(--radius-sm);
 
   --file-manager-panel-bg: var(--surface-base);
   --file-manager-toolbar-bg: var(--surface-raised);
@@ -347,8 +354,8 @@ body.theme-light {
 
   --text-primary:    #111827;
   --text-secondary:  #334155;
-  --text-tertiary:   #526176;
-  --text-muted:      #6b7a8f;
+  --text-tertiary:   #475569;
+  --text-muted:      #4f5f75;
 
   /* File icons (light: deeper/saturated for contrast on light bg) */
   --file-icon-folder: #ca8a04;
@@ -480,7 +487,7 @@ body.theme-light {
   --tab-active-bg: color-mix(in srgb, var(--accent) 14%, #ffffff);
   --tab-active-border: color-mix(in srgb, var(--accent) 42%, var(--border));
   --tab-active-text: #0f172a;
-  --tab-radius: 0;
+  --tab-radius: var(--radius-sm);
 }
 
 .mention-context-textarea-highlight {
