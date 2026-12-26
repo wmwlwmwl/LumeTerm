@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sync"
+	"time"
 
 	"lumeterm/internal/apppaths"
 	"lumeterm/internal/mcpbridge"
@@ -310,10 +311,12 @@ func Run(assets embed.FS, icon []byte) {
 	_, devtools := os.LookupEnv("LUMETERM_OPEN_DEVTOOLS")
 
 	mainWindow := wailsApp.Window.NewWithOptions(application.WebviewWindowOptions{
-		Name:                   "main",
-		Title:                  "LumeTerm",
-		Width:                  width,
-		Height:                 height,
+		Name:   "main",
+		Title:  "LumeTerm",
+		Width:  width,
+		Height: height,
+		// 先隐藏创建，等前端恢复记住的尺寸/最大化状态后再显示，避免先闪默认尺寸再跳变
+		Hidden:                 true,
 		Frameless:              true,
 		EnableFileDrop:         true,
 		BackgroundType:         application.BackgroundTypeSolid,
@@ -333,6 +336,17 @@ func Run(assets embed.FS, icon []byte) {
 			Theme: application.Dark,
 		},
 	})
+
+	// 前端异常未能显示窗口时兜底，避免应用看起来没启动
+	go func() {
+		time.Sleep(5 * time.Second)
+		if app.quitting.Load() {
+			return
+		}
+		if !mainWindow.IsVisible() {
+			mainWindow.Show()
+		}
+	}()
 
 	// 文件拖放（v3 机制）：拖放落到 data-file-drop-target 元素后由 WebView 转给 Go 的
 	// WindowFilesDropped 窗口事件。这里把文件路径转发回前端 "wails:file-drop" 事件，

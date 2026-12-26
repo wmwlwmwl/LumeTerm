@@ -32,17 +32,22 @@ export default function useWindowState(): () => Promise<void> {
     void Window.SetResizable(!maximized).catch(() => {});
   }, [maximized]);
 
+  // 窗口由 Go 侧隐藏创建：先恢复记住的尺寸/最大化状态，再显示，避免先闪默认尺寸。
+  // 不用 requestAnimationFrame：隐藏窗口的 rAF 会被 WebView 暂停，导致窗口永远不显示。
   useEffect(() => {
-    if (!shouldRememberWindowSize()) return undefined;
-    const saved = readSavedWindowSize();
-    if (!saved) return undefined;
-    const frame = window.requestAnimationFrame(async () => {
+    let cancelled = false;
+    const restore = async () => {
       try {
-        await Window.SetSize(saved.w, saved.h);
-        if (saved.maximized) await Window.Maximise();
+        const saved = shouldRememberWindowSize() ? readSavedWindowSize() : null;
+        if (saved) {
+          await Window.SetSize(saved.w, saved.h);
+          if (saved.maximized) await Window.Maximise();
+        }
       } catch { }
-    });
-    return () => window.cancelAnimationFrame(frame);
+      if (!cancelled) void Window.Show().catch(() => {});
+    };
+    void restore();
+    return () => { cancelled = true; };
   }, []);
 
   useEffect(() => {
