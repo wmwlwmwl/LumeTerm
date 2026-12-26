@@ -159,7 +159,7 @@ export function measureAdaptiveLabelTriggerWidth(text: string, fontSize: number,
   return Math.max(minWidth, Math.ceil(contentWidth + horizontalPadding));
 }
 
-export const ADAPTIVE_PROVIDER_MIN_WIDTH = 56;
+export const ADAPTIVE_PROVIDER_MIN_WIDTH = 40;
 export const ADAPTIVE_MODEL_MIN_WIDTH = 48;
 
 export function resolveAdaptiveLabelLayout({

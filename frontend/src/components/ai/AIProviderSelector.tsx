@@ -130,7 +130,7 @@ export default function AIProviderSelector({
             onMouseLeave={closeTooltip}
             onFocus={handleTriggerMouseEnter}
             onBlur={closeTooltip}
-            className={`h-7 inline-flex items-center gap-1.5 px-2.5 text-sm font-medium transition-colors duration-[80ms] whitespace-nowrap max-w-full min-w-[56px] shrink border ${
+            className={`h-7 inline-flex items-center gap-1.5 px-2.5 text-sm font-medium transition-colors duration-[80ms] whitespace-nowrap max-w-full min-w-[40px] shrink border ${
               open ? 'bg-accent-dim border-accent-border' : 'bg-transparent border-line'
             }`}
             style={{
