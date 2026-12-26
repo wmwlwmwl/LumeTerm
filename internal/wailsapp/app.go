@@ -117,6 +117,7 @@ type App struct {
 	liveWorkspaceState      string
 	externalEdit            *externaledit.Manager
 	icon                    []byte
+	mainWindow              *application.WebviewWindow
 	mcpReporter             *mcpActivityReporter
 }
 

@@ -55,6 +55,57 @@ func forceShowWindow() {
 	}()
 }
 
+// RestoreMainWindow 由前端启动时调用：应用记住的窗口尺寸，再显示主窗口并恢复最大化。
+// 最大化启动时先以极低透明度映射正常窗口让合成器记录位置，再最大化并恢复可见，
+// 避免先闪普通尺寸窗口，同时保证取消最大化后回到正确位置。
+func (a *App) RestoreMainWindow(width, height int, maximized bool) {
+	if a.mainWindow == nil {
+		return
+	}
+	if runtime.GOOS == "linux" {
+		setWindowDarkBackground(a.mainWindow)
+	}
+	if maximized && runtime.GOOS == "linux" {
+		// Linux Wayland 下必须先以正常窗口映射再由合成器最大化；若在 Show 前最大化，
+		// 合成器记录不到正常的初始位置，取消最大化后窗口会落到屏幕右下角/越界。
+		// 先以透明度 0.01 显示正常窗口让合成器记录居中几何，再最大化并恢复可见，
+		// 避免先闪一下记住的普通尺寸窗口。
+		application.InvokeSync(func() {
+			if width > 100 && height > 100 {
+				a.mainWindow.SetSize(width, height)
+			}
+			// 不能用 0：GTK 在完全透明时不会绘制 WebView 首帧，窗口不会真正映射；
+			// 0.01 仍会提交正常尺寸首帧让合成器记录位置，肉眼不可见。
+			setWindowOpacity(a.mainWindow, 0.01)
+			a.mainWindow.Show()
+		})
+		go func() {
+			// 等普通窗口首帧真正提交（Wayland 下首帧 buffer 提交后合成器才会记录位置），再请求最大化。
+			time.Sleep(200 * time.Millisecond)
+			a.mainWindow.Maximise()
+			deadline := time.Now().Add(1500 * time.Millisecond)
+			for !a.mainWindow.IsMaximised() && time.Now().Before(deadline) {
+				time.Sleep(25 * time.Millisecond)
+			}
+			// 等最大化后的首帧 buffer 真正提交再恢复可见：软件渲染下 configure 到
+			// commit 可能超过 100ms，过早恢复会先露出旧尺寸 buffer 再跳最大化。
+			time.Sleep(300 * time.Millisecond)
+			setWindowOpacity(a.mainWindow, 1)
+		}()
+		return
+	}
+	application.InvokeSync(func() {
+		if width > 100 && height > 100 {
+			a.mainWindow.SetSize(width, height)
+		}
+		// Windows/macOS 保持最大化后再 Show，避免启动时先闪一下普通尺寸窗口。
+		if maximized {
+			a.mainWindow.Maximise()
+		}
+		a.mainWindow.Show()
+	})
+}
+
 var systrayOnce sync.Once
 
 // setupSystray 用 wails 内置 SystemTray 创建托盘
@@ -336,6 +387,7 @@ func Run(assets embed.FS, icon []byte) {
 			Theme: application.Dark,
 		},
 	})
+	app.mainWindow = mainWindow
 
 	// 前端异常未能显示窗口时兜底，避免应用看起来没启动
 	go func() {

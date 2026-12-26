@@ -1121,6 +1121,15 @@ export function RestoreFromWebdavFileWithPassword(filename: string, password: st
 }
 
 /**
+ * RestoreMainWindow 由前端启动时调用：应用记住的窗口尺寸，再显示主窗口并恢复最大化。
+ * 最大化启动时先以极低透明度映射正常窗口让合成器记录位置，再最大化并恢复可见，
+ * 避免先闪普通尺寸窗口，同时保证取消最大化后回到正确位置。
+ */
+export function RestoreMainWindow(width: number, height: number, maximized: boolean): $CancellablePromise<void> {
+    return $Call.ByID(3934440338, width, height, maximized);
+}
+
+/**
  * RetrySync 手动重试云端同步，返回空字符串表示成功，非空为错误信息
  */
 export function RetrySync(): $CancellablePromise<string> {
