@@ -366,50 +366,6 @@ body.theme-light .terminal-sub-tab.active {
   background: radial-gradient(circle 10px at 100% 0%, transparent 0 9px, var(--tab-arc-border) 9px 10px, var(--tab-arc-bg) 10px);
 }
 
-/* 无融合对象时的退档变体：下方不是 canvas 内容区（如编辑器暗色区域、
-   抽屉内的明细面板），加 no-arc 保持 accent 下划线小胶囊语言。
-   与全局静默语言一致：非激活透明，悬停浮起，激活 accent 下划线 */
-.terminal-sub-tab.no-arc {
-  height: 26px;
-  min-height: 26px;
-  padding: 0 10px;
-  font-size: var(--text-xs);
-  border-radius: var(--radius-sm);
-  background: transparent;
-  border: 1px solid transparent;
-  color: var(--text-secondary);
-  cursor: pointer;
-  user-select: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  transition: var(--transition-fast);
-}
-.terminal-sub-tab.no-arc:hover {
-  background: var(--surface-hover);
-  color: var(--text-primary);
-}
-.terminal-sub-tab.no-arc::after { display: none; }
-.terminal-sub-tab.no-arc.active {
-  background: var(--surface-raised);
-  border: 1px solid var(--border);
-  color: var(--text-primary);
-  font-weight: 600;
-  box-shadow: var(--shadow-xs);
-  border-radius: var(--radius-sm);
-  margin: 0;
-  padding: 0 10px;
-}
-body.theme-light .terminal-sub-tab.no-arc.active {
-  background: #ffffff;
-  border-color: var(--border);
-  box-shadow: var(--shadow-xs);
-}
-.terminal-sub-tab.no-arc.active::before,
-.terminal-sub-tab.no-arc.active::after {
-  display: none;
-}
-
 /* ── 进程/网络明细抽屉标签（浏览器风格无缝贴合） ────────── */
 .drawer-detail-tab {
   display: flex;

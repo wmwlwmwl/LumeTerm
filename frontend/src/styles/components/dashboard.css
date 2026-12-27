@@ -252,19 +252,6 @@ body.theme-light .batch-operation-bar {
   box-shadow: none;
 }
 
-.server-avatar {
-  width: 30px;
-  height: 30px;
-  border-radius: var(--radius-sm);
-  background: var(--surface-sunken);
-  border: 1px solid var(--border-subtle);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: var(--text-sm);
-  flex-shrink: 0;
-}
-
 .server-info { flex: 1; min-width: 0; }
 .server-name {
   font-size: var(--text-sm);
@@ -282,20 +269,6 @@ body.theme-light .batch-operation-bar {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-
-.server-latency {
-  font-size: 11px;
-  font-family: var(--font-mono);
-  font-weight: 600;
-  flex-shrink: 0;
-}
-.server-latency.good { color: var(--success); }
-.server-latency.ok { color: var(--warning); }
-.server-latency.bad { color: var(--danger); }
-.server-latency.offline { color: var(--text-muted); }
-
-.server-actions { display: none; gap: 2px; flex-shrink: 0; }
-.server-card:hover .server-actions { display: flex; }
 
 /* ── 服务器表格（轻表风：圆角悬浮行 + 无底色表头 + 状态胶囊）── */
 .server-table-container {
@@ -392,7 +365,6 @@ body.theme-light .batch-operation-bar {
   gap: 6px;
   align-items: stretch;
 }
-
 
 /* ============================================================
    仪表盘
@@ -630,86 +602,6 @@ body.theme-light .dashboard-server-editor {
   align-items: center;
 }
 
-.server-editor-segment {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 4px;
-  padding: 3px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--surface-sunken);
-}
-
-/* 内容自适应变体：不做等宽拉伸（如 dashboard 图标切换） */
-.server-editor-segment.inline {
-  display: inline-flex;
-}
-
-.server-editor-segment.inline button:first-child,
-.server-editor-segment.inline button:last-child {
-  grid-column: auto;
-}
-
-.server-editor-segment::before {
-  content: none;
-}
-
-.server-editor-segment button {
-  min-height: 28px;
-  min-width: 30px;
-  padding: 2px 9px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: var(--radius-xs);
-  color: var(--text-secondary);
-  font-size: 12px;
-  font-weight: 500;
-  border: 1px solid transparent;
-  background: transparent;
-}
-
-.server-editor-segment button:first-child {
-  grid-column: 1;
-}
-
-.server-editor-segment button:last-child {
-  grid-column: 2;
-}
-
-.server-editor-segment button:hover {
-  background: var(--surface-hover);
-  color: var(--text-primary);
-}
-
-.server-editor-segment button.active {
-  background: var(--accent-dim);
-  color: var(--accent);
-  border-color: var(--accent-border);
-  font-weight: 600;
-}
-
-.server-editor-credential-button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  min-height: 32px;
-  padding: 0 10px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--surface-sunken);
-  color: var(--text-secondary);
-  font-size: 12px;
-  font-weight: 500;
-}
-
-.server-editor-credential-button:hover {
-  background: var(--surface-hover);
-  color: var(--text-primary);
-  border-color: var(--border);
-}
-
 .server-editor-empty,
 .server-editor-credential-summary {
   padding: 8px 0;
@@ -770,17 +662,6 @@ body.theme-light .dashboard-server-editor {
 .stat-lbl { font-size: 11px; color: var(--probe-label); font-weight: 500; margin-top: 3px; }
 
 @layer components {
-  .section-title-container {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px 10px;
-    flex-wrap: wrap;
-    margin-bottom: 0;
-    padding-top: 0;
-    padding-bottom: 0;
-    min-height: 30px;
-  }
   /* 已迁移至 Button，保留空壳避免回退 */
 }
 
@@ -793,73 +674,6 @@ body.theme-light .dashboard-server-editor {
   border-color: var(--border-focus) !important;
   box-shadow: 0 0 0 2px var(--accent-dim) !important;
   outline: none;
-}
-.section-title-icon { font-size: var(--text-sm); display: flex; align-items: center; color: var(--text-tertiary); }
-.section-title { font-size: var(--text-sm); font-weight: 600; color: var(--text-primary); }
-
-/* 主页主机区：主机 / 最近连接 切换 */
-.dashboard-page-switch {
-  flex-shrink: 0;
-}
-.dashboard-page-switch.server-editor-segment {
-  display: inline-flex;
-  gap: 2px;
-}
-.dashboard-page-switch.server-editor-segment button:first-child,
-.dashboard-page-switch.server-editor-segment button:last-child {
-  grid-column: auto;
-}
-.dashboard-page-switch button {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 0 10px;
-  height: 28px;
-  font-size: 12px;
-  font-weight: 500;
-  white-space: nowrap;
-}
-.dashboard-page-switch-count {
-  min-width: 18px;
-  height: 18px;
-  padding: 0 6px;
-  margin-left: 1px;
-  border-radius: 999px;
-  background: var(--accent);
-  color: #fff;
-  font-size: 11px;
-  font-weight: 700;
-  font-family: var(--font-mono);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  line-height: 1;
-  box-shadow: 0 0 0 1px rgba(var(--accent-rgb), 0.2);
-}
-.dashboard-page-switch button:not(.active) .dashboard-page-switch-count {
-  background: rgba(var(--accent-rgb), 0.14);
-  color: var(--accent);
-  box-shadow: inset 0 0 0 1px rgba(var(--accent-rgb), 0.28);
-}
-.dashboard-page-switch button.active .dashboard-page-switch-count {
-  background: var(--accent);
-  color: #fff;
-}
-.recent-remove-btn {
-  height: 26px;
-  padding: 0 8px;
-  gap: 4px;
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--text-secondary);
-  background: var(--surface-raised);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-}
-.recent-remove-btn:hover {
-  color: var(--danger);
-  background: var(--danger-dim);
-  border-color: rgba(var(--danger-rgb), 0.35);
 }
 
 .hosts-section-container { flex: 1; display: flex; flex-direction: column; gap: 6px; overflow: hidden; position: relative; }

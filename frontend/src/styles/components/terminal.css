@@ -2,85 +2,6 @@
    Terminal Command Bar, Search & Palettes Styles
    ============================================================ */
 
-/* ── 终端主题选择卡片 ────────────────────────────────────────── */
-.theme-palette-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: var(--space-2); margin-top: var(--space-1); }
-.theme-palette-card {
-  border: 2px solid var(--border);
-  border-radius: var(--radius-md);
-  padding: 10px;
-  cursor: pointer;
-  transition: var(--transition);
-  background: var(--surface-sunken);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-height: 0;
-}
-.theme-palette-card:hover { border-color: var(--border-focus); background: var(--surface-hover); }
-.theme-palette-card.active {
-  border-color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 12%, var(--surface-raised));
-  box-shadow:
-    inset 0 -2px 0 var(--accent),
-    0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent);
-}
-.theme-palette-name { font-size: var(--text-sm); font-weight: 600; color: var(--text-secondary); text-align: center; }
-.theme-palette-card.active .theme-palette-name {
-  color: var(--text-primary);
-  font-weight: 700;
-}
-/* 迷你终端预览：用真实主题色，不是装饰色点 */
-.theme-palette-term-preview {
-  border-radius: 6px;
-  border: 1px solid transparent;
-  overflow: hidden;
-  min-height: 72px;
-  display: flex;
-  flex-direction: column;
-  font-family: var(--font-mono, ui-monospace, monospace);
-  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.06);
-}
-.theme-palette-term-statusbar {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  padding: 4px 8px;
-  font-size: 10px;
-  line-height: 1.2;
-  border-bottom: 1px solid transparent;
-  opacity: 0.95;
-}
-.theme-palette-term-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  flex-shrink: 0;
-}
-.theme-palette-term-host {
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.theme-palette-term-body {
-  flex: 1;
-  padding: 6px 8px 8px;
-  font-size: 11px;
-  line-height: 1.35;
-  white-space: nowrap;
-  overflow: hidden;
-}
-.theme-palette-term-cursor {
-  display: inline-block;
-  width: 1.5px;
-  height: 1.1em;
-  margin-left: 1px;
-  vertical-align: -0.15em;
-  border-radius: 0;
-}
-
-
 /* ── 终端命令栏按钮 ── */
 .term-btn {
   display: flex;
@@ -380,7 +301,6 @@
   text-overflow: ellipsis;
 }
 
-
 /* ── 终端弹窗通用样式 ── */
 .term-popup {
   position: fixed;
@@ -390,13 +310,4 @@
   box-shadow: var(--shadow-md);
   z-index: 100; /* Z.POPUP — below menus/modals/file editor */
 }
-.term-popup-backdrop {
-  position: fixed;
-  inset: 0;
-  background: transparent;
-}
 
-/* ── 历史条目 hover ── */
-.history-item:hover {
-  background: var(--surface-hover);
-}

@@ -276,94 +276,6 @@ body .tab-item.tab-home-item.active:focus-visible {
     inset -2px 0 0 var(--border-focus);
 }
 
-.topbar-home-btn {
-  width: 36px;
-  min-width: 36px;
-  height: 34px;
-  padding: 0;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: var(--tab-radius) var(--tab-radius) 0 0;
-  border: 1px solid transparent;
-  border-bottom: none;
-  background: transparent;
-  color: color-mix(in srgb, var(--accent) 32%, var(--text-secondary));
-  transition: background var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast);
-  cursor: pointer;
-  position: relative;
-  flex-shrink: 0;
-}
-
-.topbar-home-btn:not(.active)::after {
-  content: '';
-  position: absolute;
-  right: 0;
-  top: 50%;
-  transform: translateY(-50%);
-  width: 1px;
-  height: 14px;
-  background: color-mix(in srgb, var(--accent) 25%, var(--border-subtle));
-  opacity: 0.6;
-  transition: opacity var(--transition-fast);
-}
-
-.topbar-home-btn:hover {
-  background: color-mix(in srgb, var(--accent) 15%, var(--surface-hover));
-  color: var(--text-primary);
-  border-radius: var(--tab-radius) var(--tab-radius) 0 0;
-}
-
-.topbar-home-btn:not(.active):hover::after,
-.tab-bar:has(.tab-item:first-child.active) .topbar-home-btn::after,
-.tab-bar:has(.tab-item:first-child:hover) .topbar-home-btn::after {
-  opacity: 0;
-}
-
-.topbar-home-btn.active {
-  background: var(--surface-canvas);
-  border: 1px solid color-mix(in srgb, var(--accent) 22%, var(--border-subtle));
-  border-bottom: 1px solid var(--surface-canvas);
-  margin-bottom: -1px;
-  padding-bottom: 1px;
-  color: var(--accent);
-  box-shadow: 0 -1px 3px rgba(0, 0, 0, 0.04);
-  font-weight: 600;
-  z-index: 2;
-}
-
-body.theme-light .topbar-home-btn.active {
-  background: #faf9f9;
-  border: 1px solid color-mix(in srgb, var(--accent) 18%, var(--border-subtle));
-  border-bottom: 1px solid #faf9f9;
-}
-
-.tab-close {
-  margin-left: 2px;
-  width: 18px;
-  height: 18px;
-  border-radius: var(--radius-xs);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--text-muted);
-  font-size: var(--text-xs);
-  opacity: 0;
-  flex-shrink: 0;
-  transition: opacity var(--transition-fast), background var(--transition-fast), color var(--transition-fast);
-}
-.tab-item:hover .tab-close {
-  opacity: 0.7;
-}
-.tab-item.active .tab-close {
-  opacity: 0.75;
-}
-.tab-close:hover {
-  opacity: 1 !important;
-  background: color-mix(in srgb, var(--danger) 10%, transparent);
-  color: var(--danger);
-}
-
 .tab-reconnect {
   display: inline-flex;
   align-items: center;
@@ -388,7 +300,6 @@ body.theme-light .topbar-home-btn.active {
   background: color-mix(in srgb, var(--accent) 10%, transparent);
   color: var(--accent);
 }
-
 
 /* ── 标签右键菜单 ───────────────────────────────────────────── */
 .tab-context-menu {
