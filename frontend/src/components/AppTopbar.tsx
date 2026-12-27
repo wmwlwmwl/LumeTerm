@@ -1,5 +1,5 @@
 import { useRef } from 'react';
-import { House, Minus, Square, X, Bot, Settings, RefreshCw, Rocket, Sun, Moon, ChevronDown, MonitorUp } from 'lucide-react';
+import { House, Minus, Square, Copy, X, Bot, Settings, RefreshCw, Rocket, Sun, Moon, ChevronDown, MonitorUp } from 'lucide-react';
 import Tiptop from './Tiptop.tsx';
 import TabItem from './TabItem.tsx';
 
@@ -7,6 +7,7 @@ import { Window } from '@wailsio/runtime';
 import { Z } from '../constants/zIndex.ts';
 import { cn } from '../utils/cn.ts';
 import useTabStripWheelScroll from '../hooks/useTabStripWheelScroll.ts';
+import useIsWindowMaximized from '../hooks/useIsWindowMaximized.ts';
 import { useTabDragReorder } from '../hooks/useTabDragReorder.ts';
 import type { TabDropSide } from '../utils/tabReorder.ts';
 import type { SessionAuthPrompt, SshChannelUsage } from '../hooks/useSessionConnections.ts';
@@ -82,6 +83,7 @@ export default function AppTopbar({
   handleCloseWindow, reconnectSession, onOpenBigScreen,
 }: AppTopbarProps) {
   const topbarRef = useRef<HTMLDivElement | null>(null);
+  const maximized = useIsWindowMaximized();
   // 顶栏会话标签条：普通滚轮直接横向滚动（与其他标签条统一，不依赖 Shift）
   useTabStripWheelScroll(tabScrollRef, sessions.length > 0);
   const { draggingId, getTabDragProps } = useTabDragReorder(reorderSessions);
@@ -369,14 +371,14 @@ export default function AppTopbar({
                 <Minus size={14} />
               </button>
             </Tiptop>
-            <Tiptop text={t('最大化')} placement="bottom">
+            <Tiptop text={maximized ? t('还原') : t('最大化')} placement="bottom">
               <button
                 type="button"
                 className="no-drag w-7 h-7 p-0 rounded-[var(--radius-sm)] inline-flex items-center justify-center shrink-0 text-secondary transition-colors duration-[80ms] hover:bg-hover hover:text-primary"
                 onClick={handleToggleMaximise}
-                aria-label={t('最大化')}
+                aria-label={maximized ? t('还原') : t('最大化')}
               >
-                <Square size={14} />
+                {maximized ? <Copy size={14} /> : <Square size={14} />}
               </button>
             </Tiptop>
             <Tiptop text={t('关闭')} placement="bottom">

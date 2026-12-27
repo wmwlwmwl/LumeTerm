@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Check, ChevronDown, Eye, EyeOff, ListChecks, Maximize, Minimize, Minus, Monitor, MonitorUp, RefreshCw, Square, X } from 'lucide-react';
+import { Check, ChevronDown, Copy, Eye, EyeOff, ListChecks, Maximize, Minimize, Minus, Monitor, MonitorUp, RefreshCw, Square, X } from 'lucide-react';
 import { System, Window } from '@wailsio/runtime';
 import { useTranslation, type LanguageCode } from '../../i18n.ts';
 import { Z } from '../../constants/zIndex.ts';
@@ -415,7 +415,7 @@ export default function BigScreenPage({ visible, servers, sessions, hideSensitiv
                 aria-label={maximized ? t('还原') : t('最大化')}
                 title={maximized ? t('还原') : t('最大化')}
               >
-                <Square size={13} />
+                {maximized ? <Copy size={13} /> : <Square size={13} />}
               </button>
               <button
                 type="button"
