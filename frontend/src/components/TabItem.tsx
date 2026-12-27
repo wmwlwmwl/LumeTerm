@@ -45,6 +45,9 @@ export default function TabItem({
     <div
       {...dataAttributes}
       {...dragProps}
+      role="tab"
+      aria-selected={active}
+      tabIndex={0}
       style={{ opacity: dragging ? 0 : 1, ...style }}
       className={`app-tab ${className}${active ? ' active' : ''}`.trim()}
       title={title}
@@ -52,6 +55,13 @@ export default function TabItem({
       onDoubleClick={onDoubleClick}
       onContextMenu={onContextMenu}
       onMouseDown={onMouseDown}
+      onKeyDown={(event) => {
+        if (event.target !== event.currentTarget) return;
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          event.currentTarget.click();
+        }
+      }}
     >
       {children}
       {close ? (
@@ -67,6 +77,13 @@ export default function TabItem({
             close.onClose(event);
           }}
           onDoubleClick={(event) => event.stopPropagation()}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' || event.key === ' ') {
+              event.preventDefault();
+              event.stopPropagation();
+              event.currentTarget.click();
+            }
+          }}
         >
           <X size={close.iconSize ?? 10} />
         </span>

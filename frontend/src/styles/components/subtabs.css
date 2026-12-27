@@ -22,7 +22,8 @@
   min-width: 0;
   overflow-x: auto;
   overflow-y: hidden;
-  padding-bottom: 0;
+  /* 左右留出激活标签外凹圆弧的 10px 空间，避免首尾标签圆弧被滚动容器裁掉 */
+  padding: 0 10px;
   scrollbar-width: none;
   -ms-overflow-style: none;
   overscroll-behavior-x: contain;
@@ -324,10 +325,12 @@
   padding: 0 8px;
 }
 .terminal-sub-tab.active {
-  background: var(--surface-canvas);
+  --tab-arc-bg: var(--surface-canvas);
+  --tab-arc-border: color-mix(in srgb, var(--accent) 22%, var(--border-subtle));
+  background: var(--tab-arc-bg);
   color: var(--text-primary);
-  border-color: color-mix(in srgb, var(--accent) 22%, var(--border-subtle));
-  border-bottom-color: var(--surface-canvas);
+  border-color: var(--tab-arc-border);
+  border-bottom-color: var(--tab-arc-bg);
   margin-bottom: -1px;
   padding-bottom: 1px;
   box-shadow: none;
@@ -336,12 +339,14 @@
   z-index: 2;
 }
 body.theme-light .terminal-sub-tab.active {
-  background: #faf9f9;
-  border-color: color-mix(in srgb, var(--accent) 18%, var(--border-subtle));
-  border-bottom-color: #faf9f9;
+  --tab-arc-bg: #faf9f9;
+  --tab-arc-border: color-mix(in srgb, var(--accent) 18%, var(--border-subtle));
+  background: var(--tab-arc-bg);
+  border-color: var(--tab-arc-border);
+  border-bottom-color: var(--tab-arc-bg);
 }
 
-/* 子标签 Chrome 外凹反弧：与主工作区 .tab-item 同源（含深浅色填充与描边） */
+/* 子标签 Chrome 外凹反弧：与主工作区 .tab-item 同源，填充/描边取激活标签变量 */
 .terminal-sub-tab.active::before,
 .terminal-sub-tab.active::after {
   content: '';
@@ -351,22 +356,14 @@ body.theme-light .terminal-sub-tab.active {
   height: 10px;
   pointer-events: none;
   z-index: 3;
-  background-size: 10px 10px;
-  background-repeat: no-repeat;
 }
 .terminal-sub-tab.active::before {
   left: -10px;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 10 10'%3E%3Cpath d='M0 10 C6.4 10 10 6.4 10 0 L10 10 Z' fill='%230d1117'/%3E%3Cpath d='M0 10 C6.4 10 10 6.4 10 0' fill='none' stroke='%232a4160' stroke-width='1'/%3E%3C/svg%3E");
+  background: radial-gradient(circle 10px at 0% 0%, transparent 0 9px, var(--tab-arc-border) 9px 10px, var(--tab-arc-bg) 10px);
 }
 .terminal-sub-tab.active::after {
   right: -10px;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 10 10'%3E%3Cpath d='M10 10 C3.6 10 0 6.4 0 0 L0 10 Z' fill='%230d1117'/%3E%3Cpath d='M10 10 C3.6 10 0 6.4 0 0' fill='none' stroke='%232a4160' stroke-width='1'/%3E%3C/svg%3E");
-}
-body.theme-light .terminal-sub-tab.active::before {
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 10 10'%3E%3Cpath d='M0 10 C6.4 10 10 6.4 10 0 L10 10 Z' fill='%23faf9f9'/%3E%3Cpath d='M0 10 C6.4 10 10 6.4 10 0' fill='none' stroke='%23c1cce6' stroke-width='1'/%3E%3C/svg%3E");
-}
-body.theme-light .terminal-sub-tab.active::after {
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 10 10'%3E%3Cpath d='M10 10 C3.6 10 0 6.4 0 0 L0 10 Z' fill='%23faf9f9'/%3E%3Cpath d='M10 10 C3.6 10 0 6.4 0 0' fill='none' stroke='%23c1cce6' stroke-width='1'/%3E%3C/svg%3E");
+  background: radial-gradient(circle 10px at 100% 0%, transparent 0 9px, var(--tab-arc-border) 9px 10px, var(--tab-arc-bg) 10px);
 }
 
 /* 无融合对象时的退档变体：下方不是 canvas 内容区（如编辑器暗色区域、
@@ -463,10 +460,12 @@ body.theme-light .terminal-sub-tab.no-arc.active {
 }
 
 .drawer-detail-tab.active {
-  background: var(--surface-canvas);
+  --tab-arc-bg: var(--surface-canvas);
+  --tab-arc-border: color-mix(in srgb, var(--accent) 22%, var(--border-subtle));
+  background: var(--tab-arc-bg);
   color: var(--text-primary);
-  border: 1px solid color-mix(in srgb, var(--accent) 22%, var(--border-subtle));
-  border-bottom: 1px solid var(--surface-canvas);
+  border: 1px solid var(--tab-arc-border);
+  border-bottom: 1px solid var(--tab-arc-bg);
   margin-bottom: -1px;
   padding-bottom: 1px;
   box-shadow: 0 -1px 3px rgba(0, 0, 0, 0.04);
@@ -474,7 +473,7 @@ body.theme-light .terminal-sub-tab.no-arc.active {
   z-index: 2;
 }
 
-/* 激活标签：8px 外凹圆弧平滑过渡 */
+/* 激活标签：8px 外凹圆弧平滑过渡（填充/描边取激活标签变量） */
 .drawer-detail-tab.active::before,
 .drawer-detail-tab.active::after {
   content: '';
@@ -484,34 +483,24 @@ body.theme-light .terminal-sub-tab.no-arc.active {
   height: 8px;
   pointer-events: none;
   z-index: 3;
-  background-size: 8px 8px;
-  background-repeat: no-repeat;
 }
 
-/* 深色模式左/右外凹圆弧 */
 .drawer-detail-tab.active::before {
   left: -8px;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='8' viewBox='0 0 8 8' shape-rendering='geometricPrecision'%3E%3Cpath d='M0 8 A8 8 0 0 0 8 0 L8 8 Z' fill='%230d1117'/%3E%3Cpath d='M0 8 A8 8 0 0 0 8 0' fill='none' stroke='rgba(255,255,255,0.16)' stroke-width='1.1'/%3E%3C/svg%3E");
+  background: radial-gradient(circle 8px at 0% 0%, transparent 0 7px, var(--tab-arc-border) 7px 8px, var(--tab-arc-bg) 8px);
 }
 
 .drawer-detail-tab.active::after {
   right: -8px;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='8' viewBox='0 0 8 8' shape-rendering='geometricPrecision'%3E%3Cpath d='M0 0 A8 8 0 0 0 8 8 L0 8 Z' fill='%230d1117'/%3E%3Cpath d='M0 0 A8 8 0 0 0 8 8' fill='none' stroke='rgba(255,255,255,0.16)' stroke-width='1.1'/%3E%3C/svg%3E");
+  background: radial-gradient(circle 8px at 100% 0%, transparent 0 7px, var(--tab-arc-border) 7px 8px, var(--tab-arc-bg) 8px);
 }
 
 body.theme-light .drawer-detail-tab.active {
-  background: #faf9f9;
-  border: 1px solid color-mix(in srgb, var(--accent) 18%, var(--border-subtle));
-  border-bottom: 1px solid #faf9f9;
-}
-
-/* 浅色模式左/右外凹圆弧 */
-body.theme-light .drawer-detail-tab.active::before {
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='8' viewBox='0 0 8 8' shape-rendering='geometricPrecision'%3E%3Cpath d='M0 8 A8 8 0 0 0 8 0 L8 8 Z' fill='%23faf9f9'/%3E%3Cpath d='M0 8 A8 8 0 0 0 8 0' fill='none' stroke='rgba(28,35,45,0.18)' stroke-width='1.1'/%3E%3C/svg%3E");
-}
-
-body.theme-light .drawer-detail-tab.active::after {
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='8' viewBox='0 0 8 8' shape-rendering='geometricPrecision'%3E%3Cpath d='M0 0 A8 8 0 0 0 8 8 L0 8 Z' fill='%23faf9f9'/%3E%3Cpath d='M0 0 A8 8 0 0 0 8 8' fill='none' stroke='rgba(28,35,45,0.18)' stroke-width='1.1'/%3E%3C/svg%3E");
+  --tab-arc-bg: #faf9f9;
+  --tab-arc-border: color-mix(in srgb, var(--accent) 18%, var(--border-subtle));
+  background: var(--tab-arc-bg);
+  border: 1px solid var(--tab-arc-border);
+  border-bottom: 1px solid var(--tab-arc-bg);
 }
 
 .drawer-detail-tab-close {

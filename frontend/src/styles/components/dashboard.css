@@ -341,6 +341,15 @@ body.theme-light .batch-operation-bar {
   background: color-mix(in srgb, var(--accent) 22%, var(--surface-hover));
 }
 
+/* 焦点环内嵌：卡片/表格行/工具栏按钮位于滚动或裁切容器内，
+   外扩焦点环会被容器裁掉或压到相邻分组头，改为内嵌描边保持完整 */
+.server-card:focus-visible,
+.server-table-row:focus-visible,
+.hosts-section-container button:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: -2px;
+}
+
 .save-flow-target {
   display: inline-flex;
   align-items: center;

@@ -107,7 +107,8 @@
   cursor: pointer;
   user-select: none;
   align-self: flex-end;
-  margin-bottom: 3px;
+  /* 焦点环外扩 4px，底部留 4px 才不会被 .tab-scroll 的 overflow-y: hidden 裁掉 */
+  margin-bottom: 4px;
   margin-right: 4px;
   margin-left: 2px;
   color: var(--text-secondary);
@@ -199,10 +200,12 @@
 }
 
 .tab-item.active {
-  background: var(--surface-canvas);
+  --tab-arc-bg: var(--surface-canvas);
+  --tab-arc-border: color-mix(in srgb, var(--accent) 22%, var(--border-subtle));
+  background: var(--tab-arc-bg);
   color: var(--text-primary);
-  border: 1px solid color-mix(in srgb, var(--accent) 22%, var(--border-subtle));
-  border-bottom: 1px solid var(--surface-canvas);
+  border: 1px solid var(--tab-arc-border);
+  border-bottom: 1px solid var(--tab-arc-bg);
   margin-bottom: -1px;
   padding-bottom: 1px;
   box-shadow: 0 -1px 3px rgba(0, 0, 0, 0.04);
@@ -210,7 +213,9 @@
   z-index: 2;
 }
 
-/* 激活标签：Chrome 经典外凹圆弧（带连续 1px 边框线，10px 弧度） */
+/* 激活标签：Chrome 经典外凹圆弧（带连续 1px 边框线，10px 弧度）
+   用径向渐变代替硬编码 SVG：填充/描边直接取激活标签的 CSS 变量，
+   主题包换色、浅色与壁纸模式都能与标签边框/底色保持连续，不再出现蓝灰缺口 */
 .tab-item.active::before,
 .tab-item.active::after {
   content: '';
@@ -220,55 +225,55 @@
   height: 10px;
   pointer-events: none;
   z-index: 3;
-  background-size: 10px 10px;
-  background-repeat: no-repeat;
 }
 
-/* 深色模式左/右连续外凹圆弧
-   曲线用缓出三次贝塞尔（控制臂 6.4 > 圆弧值 5.52），端点切线仍严格水平/垂直，
-   中段比正圆略平，消除正圆弧与直线相接处的曲率突变感；
-   描边色 = 标签边框 color-mix 叠加标签底色的最终渲染色，接缝无亮度差 */
 .tab-item.active::before {
   left: -10px;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 10 10'%3E%3Cpath d='M0 10 C6.4 10 10 6.4 10 0 L10 10 Z' fill='%230d1117'/%3E%3Cpath d='M0 10 C6.4 10 10 6.4 10 0' fill='none' stroke='%232a4160' stroke-width='1'/%3E%3C/svg%3E");
+  background: radial-gradient(circle 10px at 0% 0%, transparent 0 9px, var(--tab-arc-border) 9px 10px, var(--tab-arc-bg) 10px);
 }
 
 .tab-item.active::after {
   right: -10px;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 10 10'%3E%3Cpath d='M10 10 C3.6 10 0 6.4 0 0 L0 10 Z' fill='%230d1117'/%3E%3Cpath d='M10 10 C3.6 10 0 6.4 0 0' fill='none' stroke='%232a4160' stroke-width='1'/%3E%3C/svg%3E");
+  background: radial-gradient(circle 10px at 100% 0%, transparent 0 9px, var(--tab-arc-border) 9px 10px, var(--tab-arc-bg) 10px);
 }
 
 body.theme-light .tab-item.active {
-  background: #faf9f9;
-  border: 1px solid color-mix(in srgb, var(--accent) 18%, var(--border-subtle));
-  border-bottom: 1px solid #faf9f9;
+  --tab-arc-bg: #faf9f9;
+  --tab-arc-border: color-mix(in srgb, var(--accent) 18%, var(--border-subtle));
+  background: var(--tab-arc-bg);
+  border: 1px solid var(--tab-arc-border);
+  border-bottom: 1px solid var(--tab-arc-bg);
 }
 
-/* 浅色模式左/右连续外凹圆弧（#faf9f9 填充 + 与标签边框精确同色的连续描边） */
-body.theme-light .tab-item.active::before {
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 10 10'%3E%3Cpath d='M0 10 C6.4 10 10 6.4 10 0 L10 10 Z' fill='%23faf9f9'/%3E%3Cpath d='M0 10 C6.4 10 10 6.4 10 0' fill='none' stroke='%23c1cce6' stroke-width='1'/%3E%3C/svg%3E");
+/* 壁纸模式：填充改用激活标签的半透明磨砂配方，与磨砂标签连为一体 */
+.has-global-wallpaper .tab-item.active {
+  --tab-arc-bg: color-mix(in srgb, var(--surface-canvas) 92%, transparent);
+  --tab-arc-border: color-mix(in srgb, var(--accent) 24%, var(--border-subtle));
+  background: var(--tab-arc-bg);
+  border: 1px solid var(--tab-arc-border);
+  border-bottom: 1px solid var(--tab-arc-bg);
+  backdrop-filter: blur(16px);
+  box-shadow: 0 -1px 6px rgba(0, 0, 0, 0.12);
 }
 
-body.theme-light .tab-item.active::after {
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 10 10'%3E%3Cpath d='M10 10 C3.6 10 0 6.4 0 0 L0 10 Z' fill='%23faf9f9'/%3E%3Cpath d='M10 10 C3.6 10 0 6.4 0 0' fill='none' stroke='%23c1cce6' stroke-width='1'/%3E%3C/svg%3E");
+body.theme-light.has-global-wallpaper .tab-item.active {
+  --tab-arc-bg: rgba(250, 249, 249, 0.94);
+  --tab-arc-border: color-mix(in srgb, var(--accent) 20%, var(--border-subtle));
+  background: var(--tab-arc-bg);
+  border: 1px solid var(--tab-arc-border);
+  border-bottom: 1px solid var(--tab-arc-bg);
+  backdrop-filter: blur(16px);
+  box-shadow: 0 -1px 6px rgba(0, 0, 0, 0.06);
 }
 
-/* 壁纸模式下保留外凹反弧：填充改用激活标签的半透明磨砂配方（canvas 92%/浅色 .94），
-   与磨砂标签连为一体而非实心浮块；描边沿用各主题标签边框渲染色 */
-.has-global-wallpaper .tab-item.active::before {
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 10 10'%3E%3Cpath d='M0 10 C6.4 10 10 6.4 10 0 L10 10 Z' fill='rgba(13,17,23,0.92)'/%3E%3Cpath d='M0 10 C6.4 10 10 6.4 10 0' fill='none' stroke='%232a4160' stroke-width='1'/%3E%3C/svg%3E");
-}
-
-.has-global-wallpaper .tab-item.active::after {
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 10 10'%3E%3Cpath d='M10 10 C3.6 10 0 6.4 0 0 L0 10 Z' fill='rgba(13,17,23,0.92)'/%3E%3Cpath d='M10 10 C3.6 10 0 6.4 0 0' fill='none' stroke='%232a4160' stroke-width='1'/%3E%3C/svg%3E");
-}
-
-body.theme-light.has-global-wallpaper .tab-item.active::before {
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 10 10'%3E%3Cpath d='M0 10 C6.4 10 10 6.4 10 0 L10 10 Z' fill='rgba(250,249,249,0.94)'/%3E%3Cpath d='M0 10 C6.4 10 10 6.4 10 0' fill='none' stroke='%23c1cce6' stroke-width='1'/%3E%3C/svg%3E");
-}
-
-body.theme-light.has-global-wallpaper .tab-item.active::after {
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 10 10'%3E%3Cpath d='M10 10 C3.6 10 0 6.4 0 0 L0 10 Z' fill='rgba(250,249,249,0.94)'/%3E%3Cpath d='M10 10 C3.6 10 0 6.4 0 0' fill='none' stroke='%23c1cce6' stroke-width='1'/%3E%3C/svg%3E");
+/* 主页标签焦点环只描上/左/右，底部跟随标签开放 */
+body .tab-item.tab-home-item:focus-visible,
+body .tab-item.tab-home-item.active:focus-visible {
+  outline: none;
+  box-shadow:
+    inset 0 2px 0 var(--border-focus),
+    inset 2px 0 0 var(--border-focus),
+    inset -2px 0 0 var(--border-focus);
 }
 
 .topbar-home-btn {
@@ -472,10 +477,12 @@ body.tab-dragging * {
   opacity: 0;
 }
 .app-tab.active {
-  background: var(--surface-canvas);
+  --tab-arc-bg: var(--surface-canvas);
+  --tab-arc-border: color-mix(in srgb, var(--accent) 22%, var(--border-subtle));
+  background: var(--tab-arc-bg);
   color: var(--text-primary);
-  border: 1px solid color-mix(in srgb, var(--accent) 22%, var(--border-subtle));
-  border-bottom: 1px solid var(--surface-canvas);
+  border: 1px solid var(--tab-arc-border);
+  border-bottom: 1px solid var(--tab-arc-bg);
   margin-bottom: -1px;
   padding-bottom: 1px;
   box-shadow: 0 -1px 3px rgba(0, 0, 0, 0.04);
@@ -491,27 +498,21 @@ body.tab-dragging * {
   height: 10px;
   pointer-events: none;
   z-index: 3;
-  background-size: 10px 10px;
-  background-repeat: no-repeat;
 }
 .app-tab.active::before {
   left: -10px;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 10 10'%3E%3Cpath d='M0 10 C6.4 10 10 6.4 10 0 L10 10 Z' fill='%230d1117'/%3E%3Cpath d='M0 10 C6.4 10 10 6.4 10 0' fill='none' stroke='%232a4160' stroke-width='1'/%3E%3C/svg%3E");
+  background: radial-gradient(circle 10px at 0% 0%, transparent 0 9px, var(--tab-arc-border) 9px 10px, var(--tab-arc-bg) 10px);
 }
 .app-tab.active::after {
   right: -10px;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 10 10'%3E%3Cpath d='M10 10 C3.6 10 0 6.4 0 0 L0 10 Z' fill='%230d1117'/%3E%3Cpath d='M10 10 C3.6 10 0 6.4 0 0' fill='none' stroke='%232a4160' stroke-width='1'/%3E%3C/svg%3E");
+  background: radial-gradient(circle 10px at 100% 0%, transparent 0 9px, var(--tab-arc-border) 9px 10px, var(--tab-arc-bg) 10px);
 }
 body.theme-light .app-tab.active {
-  background: #faf9f9;
-  border: 1px solid color-mix(in srgb, var(--accent) 18%, var(--border-subtle));
-  border-bottom: 1px solid #faf9f9;
-}
-body.theme-light .app-tab.active::before {
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 10 10'%3E%3Cpath d='M0 10 C6.4 10 10 6.4 10 0 L10 10 Z' fill='%23faf9f9'/%3E%3Cpath d='M0 10 C6.4 10 10 6.4 10 0' fill='none' stroke='%23c1cce6' stroke-width='1'/%3E%3C/svg%3E");
-}
-body.theme-light .app-tab.active::after {
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 10 10'%3E%3Cpath d='M10 10 C3.6 10 0 6.4 0 0 L0 10 Z' fill='%23faf9f9'/%3E%3Cpath d='M10 10 C3.6 10 0 6.4 0 0' fill='none' stroke='%23c1cce6' stroke-width='1'/%3E%3C/svg%3E");
+  --tab-arc-bg: #faf9f9;
+  --tab-arc-border: color-mix(in srgb, var(--accent) 18%, var(--border-subtle));
+  background: var(--tab-arc-bg);
+  border: 1px solid var(--tab-arc-border);
+  border-bottom: 1px solid var(--tab-arc-bg);
 }
 .has-global-wallpaper .app-tab {
   background: transparent;
@@ -523,31 +524,34 @@ body.theme-light .app-tab.active::after {
   backdrop-filter: blur(8px);
 }
 .has-global-wallpaper .app-tab.active {
-  background: color-mix(in srgb, var(--surface-canvas) 92%, transparent);
-  border: 1px solid color-mix(in srgb, var(--accent) 24%, var(--border-subtle));
-  border-bottom: 1px solid color-mix(in srgb, var(--surface-canvas) 92%, transparent);
+  --tab-arc-bg: color-mix(in srgb, var(--surface-canvas) 92%, transparent);
+  --tab-arc-border: color-mix(in srgb, var(--accent) 24%, var(--border-subtle));
+  background: var(--tab-arc-bg);
+  border: 1px solid var(--tab-arc-border);
+  border-bottom: 1px solid var(--tab-arc-bg);
   backdrop-filter: blur(16px);
   box-shadow: 0 -1px 6px rgba(0, 0, 0, 0.12);
 }
 body.theme-light.has-global-wallpaper .app-tab.active {
-  background: rgba(250, 249, 249, 0.94);
-  border: 1px solid color-mix(in srgb, var(--accent) 20%, var(--border-subtle));
-  border-bottom: 1px solid rgba(250, 249, 249, 0.94);
+  --tab-arc-bg: rgba(250, 249, 249, 0.94);
+  --tab-arc-border: color-mix(in srgb, var(--accent) 20%, var(--border-subtle));
+  background: var(--tab-arc-bg);
+  border: 1px solid var(--tab-arc-border);
+  border-bottom: 1px solid var(--tab-arc-bg);
   backdrop-filter: blur(16px);
   box-shadow: 0 -1px 6px rgba(0, 0, 0, 0.06);
 }
-.has-global-wallpaper .app-tab.active::before {
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 10 10'%3E%3Cpath d='M0 10 C6.4 10 10 6.4 10 0 L10 10 Z' fill='rgba(13,17,23,0.92)'/%3E%3Cpath d='M0 10 C6.4 10 10 6.4 10 0' fill='none' stroke='%232a4160' stroke-width='1'/%3E%3C/svg%3E");
+/* 服务器/AI/编辑器/文件管理器标签可键盘聚焦：焦点环只描上/左/右，底部跟随标签开放 */
+.app-tab:focus-visible,
+.has-global-wallpaper .app-tab:focus-visible,
+body.theme-light.has-global-wallpaper .app-tab:focus-visible {
+  outline: none;
+  box-shadow:
+    inset 0 2px 0 var(--border-focus),
+    inset 2px 0 0 var(--border-focus),
+    inset -2px 0 0 var(--border-focus);
 }
-.has-global-wallpaper .app-tab.active::after {
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 10 10'%3E%3Cpath d='M10 10 C3.6 10 0 6.4 0 0 L0 10 Z' fill='rgba(13,17,23,0.92)'/%3E%3Cpath d='M10 10 C3.6 10 0 6.4 0 0' fill='none' stroke='%232a4160' stroke-width='1'/%3E%3C/svg%3E");
-}
-body.theme-light.has-global-wallpaper .app-tab.active::before {
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 10 10'%3E%3Cpath d='M0 10 C6.4 10 10 6.4 10 0 L10 10 Z' fill='rgba(250,249,249,0.94)'/%3E%3Cpath d='M0 10 C6.4 10 10 6.4 10 0' fill='none' stroke='%23c1cce6' stroke-width='1'/%3E%3C/svg%3E");
-}
-body.theme-light.has-global-wallpaper .app-tab.active::after {
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 10 10'%3E%3Cpath d='M10 10 C3.6 10 0 6.4 0 0 L0 10 Z' fill='rgba(250,249,249,0.94)'/%3E%3Cpath d='M10 10 C3.6 10 0 6.4 0 0' fill='none' stroke='%23c1cce6' stroke-width='1'/%3E%3C/svg%3E");
-}
+
 .app-tab-close {
   margin-left: 2px;
   width: 18px;

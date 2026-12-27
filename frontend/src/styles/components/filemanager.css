@@ -189,6 +189,10 @@
   background: var(--surface-active);
 }
 
+.file-toolbar-outline-btn:focus-visible {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 50%, transparent);
+}
+
 .file-toolbar-outline-btn svg {
   width: 13px;
   height: 13px;
@@ -449,7 +453,8 @@
   animation: fileItemRemovedCollapse 3000ms ease-in 1 both;
   max-height: var(--file-row-height, 36px);
 }
-.file-item:hover .file-actions { opacity: 1; }
+.file-item:hover .file-actions,
+.file-item:focus-within .file-actions { opacity: 1; }
 
 .file-name-cell { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
 .file-icon { font-size: var(--text-md); flex-shrink: 0; transform: translateY(1px); }

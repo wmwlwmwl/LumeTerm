@@ -158,7 +158,7 @@ export function ServerCardItem({
                 triggerEdit(server, e.currentTarget.closest('.server-card'));
               }}
               aria-label={t('编辑服务器')}
-              className="flex items-center bg-transparent border-none cursor-pointer py-[3px] px-1 rounded-sm text-base text-muted opacity-0 group-hover:opacity-100 group-hover:text-primary transition-[opacity,color] duration-[120ms]"
+              className="flex items-center bg-transparent border-none cursor-pointer py-[3px] px-1 rounded-sm text-base text-muted opacity-0 group-hover:opacity-100 group-hover:text-primary group-focus-within:opacity-100 group-focus-within:text-primary transition-[opacity,color] duration-[120ms]"
             >
               <SquarePen size={13} />
             </button>
