@@ -110,6 +110,7 @@ type App struct {
 	mainLivenessLockPath    string
 	mainLivenessLockRelease func()
 	quitting                atomic.Bool
+	windowRestored          atomic.Bool
 	shutdownOnce            sync.Once
 	quitOnce                sync.Once
 	onBeforeQuit            func() // 退出清理前钩子（仅测试注入，用于验证 shutdown 幂等；生产路径不再需要托盘清理）

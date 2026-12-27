@@ -55,6 +55,12 @@ func forceShowWindow() {
 	}()
 }
 
+// shouldFallbackShow 判断启动兜底是否需要显示主窗口：
+// 仅当前端未接管显示、未在退出、且窗口仍不可见时才兜底。
+func shouldFallbackShow(restored, quitting, visible bool) bool {
+	return !restored && !quitting && !visible
+}
+
 // RestoreMainWindow 由前端启动时调用：应用记住的窗口尺寸，再显示主窗口并恢复最大化。
 // 最大化启动时先以极低透明度映射正常窗口让合成器记录位置，再最大化并恢复可见，
 // 避免先闪普通尺寸窗口，同时保证取消最大化后回到正确位置。
@@ -62,6 +68,8 @@ func (a *App) RestoreMainWindow(width, height int, maximized bool) {
 	if a.mainWindow == nil {
 		return
 	}
+	// 前端已接管显示；此后窗口隐藏只可能是用户主动隐藏到托盘，兜底不得再 Show。
+	a.windowRestored.Store(true)
 	if runtime.GOOS == "linux" {
 		setWindowDarkBackground(a.mainWindow)
 	}
@@ -389,13 +397,12 @@ func Run(assets embed.FS, icon []byte) {
 	})
 	app.mainWindow = mainWindow
 
-	// 前端异常未能显示窗口时兜底，避免应用看起来没启动
+	// 前端异常未能显示窗口时兜底，避免应用看起来没启动。
+	// 前端已调用 RestoreMainWindow 后不再兜底：此时窗口不可见是用户主动隐藏到托盘，
+	// 再 Show 会把刚收起的窗口弹回来（启动 5 秒内隐藏到托盘必现）。
 	go func() {
 		time.Sleep(5 * time.Second)
-		if app.quitting.Load() {
-			return
-		}
-		if !mainWindow.IsVisible() {
+		if shouldFallbackShow(app.windowRestored.Load(), app.quitting.Load(), mainWindow.IsVisible()) {
 			mainWindow.Show()
 		}
 	}()

@@ -145,3 +145,22 @@ func TestValidateSerialConfig(t *testing.T) {
 		})
 	}
 }
+
+func TestShouldFallbackShow(t *testing.T) {
+	for _, tc := range []struct {
+		name                        string
+		restored, quitting, visible bool
+		want                        bool
+	}{
+		{"前端未接管且窗口不可见", false, false, false, true},
+		{"前端未接管但窗口已可见", false, false, true, false},
+		{"前端已接管（隐藏到托盘）", true, false, false, false},
+		{"退出中", false, true, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := shouldFallbackShow(tc.restored, tc.quitting, tc.visible); got != tc.want {
+				t.Fatalf("shouldFallbackShow(%v, %v, %v) = %v，期望 %v", tc.restored, tc.quitting, tc.visible, got, tc.want)
+			}
+		})
+	}
+}
