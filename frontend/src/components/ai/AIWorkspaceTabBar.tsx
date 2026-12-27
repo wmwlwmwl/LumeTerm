@@ -100,6 +100,7 @@ export function renderAIWorkspaceTabBar({
               active={active}
               dragging={draggingTabId === tab.id}
               dragProps={getTabDragProps(tab.id)}
+              onClick={() => activateWorkspaceTab(tab.id)}
               onContextMenu={(event) => {
                 event.preventDefault()
                 event.stopPropagation()
@@ -175,7 +176,11 @@ export function renderAIWorkspaceTabBar({
                 }}>
                 <button
                   type="button"
-                  onClick={() => activateWorkspaceTab(tab.id)}
+                  tabIndex={-1}
+                  onClick={(event) => {
+                    event.stopPropagation()
+                    activateWorkspaceTab(tab.id)
+                  }}
                   onDoubleClick={(event) => {
                     if (tabGroupRef.current.tabs.length <= 1 || aiWorkspaceTabCloseLockRef.current) {
                       return

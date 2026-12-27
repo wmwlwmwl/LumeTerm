@@ -245,6 +245,13 @@
   font-weight: 600;
 }
 
+/* 工具栏按钮位于 29px 高的标签栏内，外扩焦点环会被下方内容裁掉，改为内嵌描边 */
+.terminal-create-btn:focus-visible,
+.terminal-tab-list-btn:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: -2px;
+}
+
 .terminal-tool-btn {
   flex-shrink: 0;
 }
@@ -310,13 +317,13 @@
   transition: opacity var(--transition-fast);
 }
 .terminal-sub-tab:not(.active):hover::after,
-.terminal-sub-tab-scroll > .terminal-sub-tab:last-child::after,
-.terminal-sub-tab-scroll > .terminal-sub-tab:has(+ .terminal-sub-tab.active)::after,
-.terminal-sub-tab-scroll > .terminal-sub-tab:has(+ .terminal-sub-tab:hover)::after,
-.terminal-sub-tab-scroll > .tiptop:has(.terminal-sub-tab:hover) .terminal-sub-tab::after,
-.terminal-sub-tab-scroll > .tiptop:has(+ .tiptop .terminal-sub-tab.active) .terminal-sub-tab::after,
-.terminal-sub-tab-scroll > .tiptop:has(+ .tiptop .terminal-sub-tab:hover) .terminal-sub-tab::after,
-.terminal-sub-tab-scroll > .tiptop:last-child .terminal-sub-tab::after {
+.terminal-sub-tab-scroll > .terminal-sub-tab:not(.active):last-child::after,
+.terminal-sub-tab-scroll > .terminal-sub-tab:not(.active):has(+ .terminal-sub-tab.active)::after,
+.terminal-sub-tab-scroll > .terminal-sub-tab:not(.active):has(+ .terminal-sub-tab:hover)::after,
+.terminal-sub-tab-scroll > .tiptop:has(.terminal-sub-tab:hover) .terminal-sub-tab:not(.active)::after,
+.terminal-sub-tab-scroll > .tiptop:has(+ .tiptop .terminal-sub-tab.active) .terminal-sub-tab:not(.active)::after,
+.terminal-sub-tab-scroll > .tiptop:has(+ .tiptop .terminal-sub-tab:hover) .terminal-sub-tab:not(.active)::after,
+.terminal-sub-tab-scroll > .tiptop:last-child .terminal-sub-tab:not(.active)::after {
   opacity: 0;
 }
 .file-editor-tab-bar {
@@ -364,6 +371,14 @@ body.theme-light .terminal-sub-tab.active {
 .terminal-sub-tab.active::after {
   right: -10px;
   background: radial-gradient(circle 10px at 100% 0%, transparent 0 9px, var(--tab-arc-border) 9px 10px, var(--tab-arc-bg) 10px);
+}
+/* 终端子标签可键盘聚焦：焦点环内嵌上/左/右，底部跟随标签开放，避免被滚动容器裁切 */
+.terminal-sub-tab:focus-visible {
+  outline: none;
+  box-shadow:
+    inset 0 2px 0 var(--border-focus),
+    inset 2px 0 0 var(--border-focus),
+    inset -2px 0 0 var(--border-focus);
 }
 
 /* ── 进程/网络明细抽屉标签（浏览器风格无缝贴合） ────────── */
@@ -581,6 +596,12 @@ body.theme-light .drawer-detail-tab.active {
 .terminal-sub-tab-icon-only.active svg {
   color: currentColor;
   filter: none;
+}
+
+/* 对话历史分组筛选标签在横向滚动容器内，外扩焦点环会被裁掉，改为内嵌描边 */
+.ai-conversation-filter-tabs button:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: -2px;
 }
 
 .ai-conversation-row-action:hover,

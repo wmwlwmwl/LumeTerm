@@ -172,6 +172,11 @@
   background: var(--surface-active);
   color: var(--text-primary);
 }
+/* 圆形新建按钮位于标签栏内，外扩焦点环会被滚动容器裁掉，改为内嵌描边 */
+.tab-create-btn:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: -2px;
+}
 
 .tab-item:not(.active)::after {
   content: '';

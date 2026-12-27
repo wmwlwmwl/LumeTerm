@@ -281,7 +281,7 @@ export function renderAIHomeView({
               </button>
             </div>
           </div>
-          <div role="tablist" aria-label={t('分组')} className="flex gap-1.5 overflow-x-auto [scrollbar-width:none] pb-px">
+          <div role="tablist" aria-label={t('分组')} className="ai-conversation-filter-tabs flex gap-1.5 overflow-x-auto [scrollbar-width:none] pb-px">
             <button role="tab" aria-selected={conversationFilter === 'all'} type="button" onClick={() => { setConversationFilter('all'); clearConversationSelection(); cancelRenameConversationGroup() }} onDoubleClick={showSystemGroupRenameUnsupported} className={cn(
               'h-[26px] px-[9px] rounded-[var(--radius-sm)] border text-xs whitespace-nowrap cursor-pointer shrink-0 transition-colors font-medium',
               conversationFilter === 'all'

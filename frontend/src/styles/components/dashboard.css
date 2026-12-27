@@ -295,7 +295,7 @@ body.theme-light .batch-operation-bar {
   border-bottom: none;
   white-space: nowrap;
 }
-.server-table-row { cursor: pointer; transition: var(--transition-fast); }
+.server-table-row { cursor: pointer; transition: var(--transition-fast); border-radius: var(--radius-md); }
 .server-table-row > td {
   background: var(--surface-raised);
   transition: background var(--transition-fast);
