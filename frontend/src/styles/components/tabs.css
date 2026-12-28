@@ -10,7 +10,7 @@
   border-bottom: none;
   padding: 0 4px;
   gap: 4px;
-  height: var(--topbar-h);
+  height: 100%;
   flex: 1;
   flex-shrink: 0;
   min-width: 0;

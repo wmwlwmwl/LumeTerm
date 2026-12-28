@@ -50,7 +50,7 @@ body.theme-light.has-global-wallpaper .tab-item.active {
 
 .topbar-content {
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   width: 100%;
   height: 100%;
   gap: var(--space-1);
@@ -75,7 +75,7 @@ body.theme-light.has-global-wallpaper .tab-item.active {
   height: 34px;
   padding: 0 4px;
   border-radius: var(--radius-xs);
-  align-self: flex-end;
+  align-self: center;
 }
 
 /* 尺寸由 JSX 的 w-full h-full 跟随容器（rem 基准）；此处仅定形状，勿写死 px（rem 漂移会溢出裁切） */
@@ -97,7 +97,7 @@ body.theme-light.has-global-wallpaper .tab-item.active {
   gap: 2px;
   margin-left: auto;
   height: 34px;
-  align-self: flex-end;
+  align-self: center;
 }
 
 .window-controls button {
