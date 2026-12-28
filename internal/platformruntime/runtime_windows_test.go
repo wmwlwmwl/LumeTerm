@@ -3,6 +3,7 @@
 package platformruntime
 
 import (
+	"path/filepath"
 	"syscall"
 	"testing"
 
@@ -111,5 +112,14 @@ func TestWndProcInterceptorCapturesMainWindow(t *testing.T) {
 	}
 	if gotHelper {
 		t.Fatalf("WS_DISABLED 辅助窗不应被捕获: cands=%v helper=%v", cands, helperWin)
+	}
+}
+
+func TestWebview2DLLPath(t *testing.T) {
+	dir := t.TempDir()
+	got := webview2DLLPath(dir, "x64")
+	want := filepath.Join(dir, "EBWebView", "x64", "EmbeddedBrowserWebView.dll")
+	if got != want {
+		t.Fatalf("webview2DLLPath = %q，期望 %q", got, want)
 	}
 }

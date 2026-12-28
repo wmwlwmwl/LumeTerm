@@ -5,9 +5,14 @@ package platformruntime
 import (
 	"lumeterm/internal/apppaths"
 	"os"
+	"path/filepath"
+	"runtime"
 	"sync"
 	"syscall"
 	"unsafe"
+
+	"github.com/wailsapp/wails/v3/pkg/w32"
+	"golang.org/x/sys/windows/registry"
 )
 
 var (
@@ -360,4 +365,65 @@ func WebviewGPUArgs(disabled bool) []string {
 		return []string{"--disable-gpu"}
 	}
 	return nil
+}
+
+// WebView2 运行时检测与缺失提示。
+// 检测方式与 Wails v3 webviewloader 保持一致（ClientState 下的 EBWebView 路径 +
+// 对应架构的 EmbeddedBrowserWebView.dll），避免注册表判定已安装但 Wails 实际找不到。
+var webview2ChannelGUIDs = []string{
+	"{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}", // stable
+	"{2CD8A007-E189-409D-A2C8-9AF4EF3C72AA}", // beta
+	"{0D50BFEC-CD6A-4F9A-964C-C7416E3ACB10}", // dev
+	"{65C35B14-6C1D-4122-AC46-7148CC9D6497}", // canary
+}
+
+const webview2DownloadURL = "https://go.microsoft.com/fwlink/p/?LinkId=2124703"
+
+func webview2DLLPath(folder, arch string) string {
+	return filepath.Join(folder, "EBWebView", arch, "EmbeddedBrowserWebView.dll")
+}
+
+func webview2RuntimeInstalled() bool {
+	arch := ""
+	switch runtime.GOARCH {
+	case "amd64":
+		arch = "x64"
+	case "arm64":
+		arch = "arm64"
+	case "386":
+		arch = "x86"
+	default:
+		return false
+	}
+	for _, guid := range webview2ChannelGUIDs {
+		subKey := `Software\Microsoft\EdgeUpdate\ClientState\` + guid
+		for _, root := range []registry.Key{registry.LOCAL_MACHINE, registry.CURRENT_USER} {
+			key, err := registry.OpenKey(root, subKey, registry.READ|registry.WOW64_32KEY)
+			if err != nil {
+				continue
+			}
+			folder, _, err := key.GetStringValue("EBWebView")
+			_ = key.Close()
+			if err != nil || folder == "" {
+				continue
+			}
+			if _, err := os.Stat(webview2DLLPath(folder, arch)); err == nil {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// EnsureWebView2Runtime 检查 WebView2 运行时；缺失时弹窗提示并可打开下载页。
+// 返回 false 表示运行时缺失，调用方应退出（便携版没有安装器兜底）。
+func EnsureWebView2Runtime() bool {
+	if webview2RuntimeInstalled() {
+		return true
+	}
+	text := "未检测到 Microsoft Edge WebView2 运行时，LumeTerm 无法启动。\n\n是否现在打开下载页面安装 WebView2？安装完成后请重新打开 LumeTerm。"
+	if w32.MessageBox(0, text, "LumeTerm", w32.MB_YESNO|w32.MB_ICONWARNING) == w32.IDYES {
+		_ = w32.ShellExecute(0, "open", webview2DownloadURL, "", "", w32.SW_SHOWNORMAL)
+	}
+	return false
 }

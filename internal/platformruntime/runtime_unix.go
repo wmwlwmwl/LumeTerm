@@ -38,3 +38,6 @@ func ForceShowWindow() {}
 func WndProcInterceptor() func(hwnd uintptr, msg uint32, wParam, lParam uintptr) (uintptr, bool) {
 	return nil
 }
+
+// EnsureWebView2Runtime 仅 Windows 需要 WebView2。
+func EnsureWebView2Runtime() bool { return true }

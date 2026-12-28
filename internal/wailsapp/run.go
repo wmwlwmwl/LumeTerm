@@ -298,6 +298,12 @@ func Run(assets embed.FS, icon []byte) {
 	// 日志落盘：先于一切业务日志，保证 [channel-diag] 等诊断可追溯
 	closeLogs := initLogFile()
 
+	if !platformruntime.EnsureWebView2Runtime() {
+		log.Println("[Startup] WebView2 runtime not found, exiting")
+		closeLogs()
+		return
+	}
+
 	app := NewApp()
 	app.icon = icon
 
