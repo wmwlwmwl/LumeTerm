@@ -298,12 +298,6 @@ func Run(assets embed.FS, icon []byte) {
 	// 日志落盘：先于一切业务日志，保证 [channel-diag] 等诊断可追溯
 	closeLogs := initLogFile()
 
-	if !platformruntime.EnsureWebView2Runtime() {
-		log.Println("[Startup] WebView2 runtime not found, exiting")
-		closeLogs()
-		return
-	}
-
 	app := NewApp()
 	app.icon = icon
 
@@ -323,6 +317,12 @@ func Run(assets embed.FS, icon []byte) {
 		Name:        "LumeTerm",
 		Description: "Lightweight Terminal Client",
 		Icon:        icon,
+		ErrorHandler: func(err error) {
+			log.Printf("[Error] %v", err)
+			if platformruntime.IsWebView2UnavailableError(err) {
+				platformruntime.PromptWebView2Install()
+			}
+		},
 		Linux: application.LinuxOptions{
 			// GTK4 Wayland 以 GtkApplication 的 ApplicationID 作为 xdg_toplevel app_id，
 			// 须与 lumeterm.desktop 的 StartupWMClass 保持一致；否则 GNOME 会把窗口

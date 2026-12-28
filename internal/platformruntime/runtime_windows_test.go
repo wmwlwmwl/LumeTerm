@@ -3,7 +3,7 @@
 package platformruntime
 
 import (
-	"path/filepath"
+	"errors"
 	"syscall"
 	"testing"
 
@@ -115,11 +115,22 @@ func TestWndProcInterceptorCapturesMainWindow(t *testing.T) {
 	}
 }
 
-func TestWebview2DLLPath(t *testing.T) {
-	dir := t.TempDir()
-	got := webview2DLLPath(dir, "x64")
-	want := filepath.Join(dir, "EBWebView", "x64", "EmbeddedBrowserWebView.dll")
-	if got != want {
-		t.Fatalf("webview2DLLPath = %q，期望 %q", got, want)
+func TestIsWebView2UnavailableError(t *testing.T) {
+	tests := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{name: "nil"},
+		{name: "missing runtime", err: errors.New("error calling Webview2Loader: no webview2 found"), want: true},
+		{name: "init failed", err: errors.New(`unable to initialise WebView2 for window "LumeTerm"`), want: true},
+		{name: "other error", err: errors.New("some unrelated failure")},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := IsWebView2UnavailableError(tt.err); got != tt.want {
+				t.Fatalf("IsWebView2UnavailableError(%v) = %v，期望 %v", tt.err, got, tt.want)
+			}
+		})
 	}
 }
