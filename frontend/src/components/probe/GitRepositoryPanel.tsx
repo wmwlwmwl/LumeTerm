@@ -14,7 +14,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import * as AppGo from '../../../wailsjs/go/wailsapp/App.js';
+import * as AppGo from '../../../bindings/lumeterm/internal/wailsapp/app';
 import { t as strictTranslate } from '../../i18n.ts';
 import { openGlobalContextMenu, type GlobalContextMenuItem } from '../../utils/contextMenu.ts';
 const translate = strictTranslate as unknown as (key: string, vars?: Record<string, unknown>) => string;
@@ -1741,9 +1741,9 @@ function GitRepositoryPanel({
           <div className="git-repository-header-main">
             <GitBranch size={14} className="shrink-0 text-accent" />
             <div className="min-w-0 flex-1">
-              <div className="flex min-w-0 items-center gap-2">
+              <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
                 <span className="min-w-0 truncate text-sm font-bold text-primary">{repoPath.split('/').filter(Boolean).pop() || repoPath}</span>
-                {state.branchName ? <span className="git-repository-branch">{state.branchName}</span> : null}
+                {state.branchName ? <span className="git-repository-branch" title={state.branchName}>{state.branchName}</span> : null}
               </div>
               <Tiptop text={copiedRepositoryPath === repoPath ? translate('已复制!') : repoPath} className="min-w-0">
                 <button type="button" className="git-repository-path-button" onClick={() => void handleCopyRepositoryPath(repoPath)}>

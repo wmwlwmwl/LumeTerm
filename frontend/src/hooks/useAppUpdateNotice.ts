@@ -14,7 +14,7 @@ export default function useAppUpdateNotice({ addToast, t }: UseAppUpdateNoticeOp
   const updateBubbleRemainingRef = useRef(4000);
   const updateBubbleStartedAtRef = useRef(0);
 
-  const { checkUpdate, applyUpdate, downloadProgress } = useUpdateChecker({
+  const { checkUpdate, applyUpdate, downloadProgress, pendingRestart } = useUpdateChecker({
     onResult: (result) => {
       if (result.hasUpdate) {
         setStartupUpdateInfo({
@@ -109,6 +109,7 @@ export default function useAppUpdateNotice({ addToast, t }: UseAppUpdateNoticeOp
     showUpdateBubble,
     setShowUpdateBubble,
     downloadProgress,
+    pendingRestart,
     handleApplyStartupUpdate,
   };
 }

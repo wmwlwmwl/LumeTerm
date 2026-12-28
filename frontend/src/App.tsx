@@ -20,6 +20,10 @@ export default function App() {
     orchestrator.sessionState.setActiveTerminalId(null);
   }, [orchestrator.bigScreen.close, orchestrator.sessionState]);
 
+  const handleBigScreenToggleHideSensitive = useCallback(() => {
+    orchestrator.preferences.setHideSensitive(!orchestrator.preferences.hideSensitive);
+  }, [orchestrator.preferences.hideSensitive, orchestrator.preferences.setHideSensitive]);
+
   return (
     <div className="app-layout">
       <AppTopbar {...orchestrator.topbarProps} />
@@ -32,6 +36,9 @@ export default function App() {
             visible
             servers={orchestrator.servers}
             sessions={orchestrator.sessionState.connectedSessions}
+            hideSensitive={orchestrator.preferences.hideSensitive}
+            onToggleHideSensitive={handleBigScreenToggleHideSensitive}
+            onCloseWindow={orchestrator.sessionState.handleCloseWindow}
             onClose={orchestrator.bigScreen.close}
             onGoHome={handleBigScreenGoHome}
           />

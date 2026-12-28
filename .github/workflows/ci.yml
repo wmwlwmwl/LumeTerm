@@ -1,9 +1,9 @@
 # 依赖验证 CI：负责在 PR/push 上跑构建与测试，验证 dependabot 升级后的依赖
 # 是否仍能编译通过。release.yml 只在打 tag 时触发，dependabot PR 走这里。
 #
-# 说明：不能手工拆分 wails generate module + npm run build —— 两者互相依赖
-# （generate 需 dist、npm build 需 wailsjs），会形成死锁。必须用一个
-# `wails build` 由 Wails 自己按序生成绑定、构建前端、再编译 Go。
+# v3 说明：构建统一走 `wails3 task build`（由 Taskfile 编排：安装前端依赖 ->
+# 全量重建 v3 绑定 -> 前端产物 -> Go 编译）。绑定生成是 -clean 重建且前端
+# 打包会引用生成的绑定，无法拆开单独执行，必须由 task 按序完成。
 
 name: CI
 
@@ -20,10 +20,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: 安装系统依赖（wails build 需要 GTK/WebKit 开发库）
+      - name: 安装系统依赖（wails3 v3 Linux 默认 GTK4/WebkitGTK6.0 后端，CLI 编译同样需要）
         run: |
           sudo apt-get update
           sudo apt-get install -y \
+            libgtk-4-dev libwebkitgtk-6.0-dev \
             libgtk-3-dev libwebkit2gtk-4.1-dev libglib2.0-dev \
             libc6-dev libayatana-appindicator3-dev
 
@@ -41,9 +42,17 @@ jobs:
         # 版本跟随 go.mod：CLI 必须与库版本一致，免手工维护（dependabot 升级后自动跟随）
         run: |
           set -euo pipefail
-          WAILS_VERSION=$(go list -m -f '{{.Version}}' github.com/wailsapp/wails/v2)
-          echo "wails ${WAILS_VERSION}"
-          go install "github.com/wailsapp/wails/v2/cmd/wails@${WAILS_VERSION}"
+          WAILS_VERSION=$(go list -m -f '{{.Version}}' github.com/wailsapp/wails/v3)
+          echo "wails3 ${WAILS_VERSION}"
+          go install "github.com/wailsapp/wails/v3/cmd/wails3@${WAILS_VERSION}"
+
+      - name: Lockfile 完整性检查
+        # npm ≤11.6 在 Windows 重新生成 lock 会裁剪 wasm 平台回退子树
+        # （@tailwindcss/oxide-wasm32-wasi 下的 @emnapi/* 等），上游合并对 lock 的
+        # 文本 auto-merge 也可能拼出悬空依赖边；两者都会让 Linux npm ci 报
+        # 难以定位的 EUSAGE。提前校验并给出明确修复提示（npm ≥11.19 已修复裁剪）。
+        run: npm run lock:check
+        working-directory: frontend
 
       - name: 安装前端依赖
         # runner 全局默认走腾讯云 npm 镜像且可能超时；GitHub runner 上用官方源更稳，
@@ -56,10 +65,10 @@ jobs:
           --fetch-retry-maxtimeout=120000
         working-directory: frontend
 
-      - name: Wails 完整构建（生成绑定 + 前端产物 + Go 编译）
+      - name: Wails3 完整构建（生成绑定 + 前端产物 + Go 编译）
         run: |
           export PATH=$HOME/go/bin:$PATH
-          wails build -clean -tags webkit2_41
+          wails3 task build
 
       - name: Go 静态检查
         run: go vet ./...
@@ -85,6 +94,11 @@ jobs:
 
       - name: Go 测试
         run: go test ./...
+
+      - name: 前端类型检查
+        # vite build 不做类型检查；UI 代码与 v3 生成绑定的类型偏差在此拦截
+        run: npx tsc --noEmit
+        working-directory: frontend
 
       - name: i18n 校验
         run: npm run i18n:check

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
-import { EventsOn } from '../../wailsjs/runtime/runtime.js'
+import { Events } from '@wailsio/runtime'
+import * as AppGo from '../../bindings/lumeterm/internal/wailsapp/app'
 import { Activity } from 'lucide-react'
 import { useTranslation, type I18nKey } from '../i18n.js'
 import { Z } from '../constants/zIndex.ts'
@@ -70,14 +71,7 @@ function formatTime(ts: number): string {
 }
 
 async function resolveApproval(requestId: string, approved: boolean): Promise<void> {
-  const w = window as unknown as {
-    go?: { wailsapp?: { App?: { ResolveMCPApproval?: (id: string, a: boolean) => Promise<void> } } }
-  }
-  const resolver = w.go?.wailsapp?.App?.ResolveMCPApproval
-  if (typeof resolver !== 'function') {
-    throw new Error('MCP approval bridge is unavailable')
-  }
-  await resolver.call(w.go?.wailsapp?.App, requestId, approved)
+  await AppGo.ResolveMCPApproval(requestId, approved)
 }
 
 export interface MCPActivityPanelProps {
@@ -133,7 +127,8 @@ export default function MCPActivityPanel({ height = '100%', onClose, onApprovalR
   }, [])
 
   useEffect(() => {
-    const unbind = EventsOn('mcp-activity', (payload: MCPActivityEvent) => {
+    const unbind = Events.On('mcp-activity', (event) => {
+      const payload = event.data as MCPActivityEvent
       if (!payload?.requestId) return
       const map = activitiesRef.current
       const existing = map.get(payload.requestId)

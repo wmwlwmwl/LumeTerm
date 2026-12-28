@@ -1,7 +1,6 @@
 package config
 
 import (
-	"context"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
@@ -211,7 +210,6 @@ type ConfigManager struct {
 	orderIntentVersion        atomic.Int64 // 手动排序代次：旧分组顺序迁移写入前核对，避免覆盖更新的手动排序
 	syncDoneSinceStart        atomic.Bool  // 本次启动后已有同步完成（旧分组顺序迁移判定用）
 	lastSyncRemoteOrderWon    atomic.Bool  // 最近一次同步是否采用了远端连接顺序（粘性，判定后失效）
-	wailsCtx                  context.Context
 	syncEventForTest          func(string, map[string]interface{})
 	syncProvidersForTest      func() ([]providerEntry, []providerFailure)
 	onDeleteConnection        func(string) // 删除连接时回调（清理 pingStates 等包级状态）
@@ -2924,11 +2922,6 @@ func (c *ConfigManager) CleanupOrphanedHistory() {
 // SetProgramDir 注入程序目录路径（用于内置主题包等需要程序路径的场景）
 func (c *ConfigManager) SetProgramDir(dir string) {
 	c.programDir = dir
-}
-
-// SetWailsCtx 注入 Wails 上下文（用于向前端发送同步事件）
-func (c *ConfigManager) SetWailsCtx(ctx context.Context) {
-	c.wailsCtx = ctx
 }
 
 // SetOnDeleteConnection 注入删除连接回调（清理 pingStates 等包级状态）

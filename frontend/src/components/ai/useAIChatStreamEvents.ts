@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef } from 'react'
-import { EventsOn } from '../../../wailsjs/runtime/runtime.js'
+import { Events } from '@wailsio/runtime'
 import {
   buildAIUpstreamTokenUsage,
   normalizeAIUpstreamTokenValue,
@@ -192,7 +192,8 @@ export function useAIChatStreamEvents({
   }, [flushPendingDeltas])
 
   useEffect(() => {
-    const unbind = EventsOn('ai-chat-stream', (payload) => {
+    const unbind = Events.On('ai-chat-stream', (event) => {
+      const payload = event.data
       const requestId = payload?.requestId
       if (!requestId) {
         return

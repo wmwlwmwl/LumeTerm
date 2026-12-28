@@ -26,7 +26,7 @@ const isEntry = (item: MenuItem): item is MenuEntry => item !== 'separator' && !
 
 function itemClasses(entry: MenuEntry): string {
   const base =
-    'flex items-center gap-2 w-full h-7 px-3 rounded-sm text-sm text-left whitespace-nowrap cursor-pointer outline-none border-none bg-transparent transition-colors duration-[80ms]';
+    'flex items-center gap-2 w-full h-7 px-3 rounded-sm text-sm text-left whitespace-nowrap cursor-pointer border-none bg-transparent transition-colors duration-[80ms] focus-visible:outline-offset-[-2px]';
   if (entry.disabled) return `${base} opacity-40 pointer-events-none text-secondary`;
   if (entry.danger) return `${base} text-danger hover:bg-danger-dim`;
   return `${base} text-secondary hover:bg-hover hover:text-primary`;

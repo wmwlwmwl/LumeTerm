@@ -4,21 +4,14 @@
 *.dll
 *.so
 *.dylib
-/build/bin/
-/build/*.deb
-/build/*.rpm
-/build/*.sha256
-/build/deb/usr/bin/
-/build/deb/usr/share/doc/lumeterm/*.gz
-/build/x86_64/
-/build/windows/installer/Output/
-/build/windows/installer/wails_tools.nsh
 /bin/
+/dist/
+/.task/
+*.syso
 
 # ── Wails 自动生成 ──
-/frontend/wailsjs/
+# v3 生成绑定在 frontend/bindings/，随仓库提交以便 CI 直接构建。
 /frontend/package.json.md5
-/.task/
 
 # ── 前端 ──
 /frontend/node_modules/

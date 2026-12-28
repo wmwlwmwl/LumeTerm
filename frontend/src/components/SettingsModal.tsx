@@ -27,6 +27,7 @@ export interface SettingsModalProps {
   onProbePanelPositionChange: (pos: 'left' | 'right') => void;
   forceDarkTheme?: boolean;
   initialTab?: string;
+  startupUpdateInfo?: { version: string; url?: string; filename?: string } | null;
 }
 
 export default function SettingsModal({
@@ -37,12 +38,35 @@ export default function SettingsModal({
   onProbePanelPositionChange,
   forceDarkTheme = false,
   initialTab = 'general',
+  startupUpdateInfo = null,
 }: SettingsModalProps) {
   const CURRENT_VERSION = APP_VERSION;
   const CURRENT_BUILD_TIME = APP_BUILD_TIME;
-  const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
+  const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(() => {
+    if (!startupUpdateInfo?.version) return null;
+    return {
+      hasUpdate: true,
+      latestVersion: startupUpdateInfo.version,
+      url: startupUpdateInfo.url || '',
+      filename: startupUpdateInfo.filename || '',
+      assetReady: true,
+      reason: 'ready',
+    };
+  });
 
-  const { checking: checkingUpdate, downloadProgress, checkUpdate, applyUpdate } = useUpdateChecker({
+  useEffect(() => {
+    if (!startupUpdateInfo?.version) return;
+    setUpdateInfo((current) => current ?? {
+      hasUpdate: true,
+      latestVersion: startupUpdateInfo.version,
+      url: startupUpdateInfo.url || '',
+      filename: startupUpdateInfo.filename || '',
+      assetReady: true,
+      reason: 'ready',
+    });
+  }, [startupUpdateInfo]);
+
+  const { checking: checkingUpdate, downloadProgress, pendingRestart, checkUpdate, applyUpdate } = useUpdateChecker({
     onResult: (result) => {
       if (result.hasUpdate) {
         setUpdateInfo({
@@ -259,6 +283,7 @@ export default function SettingsModal({
                 updateInfo={updateInfo}
                 checkingUpdate={checkingUpdate}
                 downloadProgress={downloadProgress}
+                pendingRestart={pendingRestart}
                 onCheckUpdate={handleCheckUpdate}
                 onApplyUpdate={handleApplyUpdate}
               />

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from 'react';
 import type React from 'react';
-import * as AppGo from '../../../wailsjs/go/wailsapp/App.js';
+import * as AppGo from '../../../bindings/lumeterm/internal/wailsapp/app';
 import { useTranslation } from '../../i18n.ts';
 import { warnDev } from '../../utils/devLog';
 import { resolveSessionLiveTerminalId } from '../../utils/sessionWorkspace.ts';

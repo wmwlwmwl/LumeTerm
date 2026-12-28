@@ -51,6 +51,29 @@ jobs:
           fetch-depth: 0
           fetch-tags: true
 
+      - name: Verify version consistency
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          fail=0
+          check() {
+            if ! grep -qF "$2" "$1"; then
+              echo "::error file=$1::版本不一致，期望包含: $2"
+              fail=1
+            fi
+          }
+          check build/config.yml "version: \"${VERSION}\""
+          check build/linux/nfpm/nfpm.yaml "version: \"${VERSION}\""
+          check build/windows/nsis/wails_tools.nsh "INFO_PRODUCTVERSION \"${VERSION}\""
+          check build/windows/wails.exe.manifest "version=\"${VERSION}\""
+          check build/windows/info.json "\"ProductVersion\": \"${VERSION}\""
+          check build/darwin/Info.plist "<string>${VERSION}</string>"
+          check build/darwin/Info.dev.plist "<string>${VERSION}</string>"
+          check frontend/src/config.ts "APP_VERSION = '${VERSION}'"
+          node -e "const p=require('./frontend/package.json'); if (p.version !== process.env.VERSION) { console.error('frontend/package.json version mismatch'); process.exit(1); }"
+          exit $fail
+
       - name: Create draft release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -107,9 +130,12 @@ jobs:
           ref: ${{ needs.create-draft.outputs.tag }}
 
       - name: Install system dependencies
+        # wails3 v3 Linux 默认走 GTK4/WebKitGTK6.0 后端（CLI 编译同样需要）；
+        # GTK3/WebkitGTK4.1 仅显式 gtk3 build tag 时使用，保留以防回退。
         run: |
           sudo apt-get update
           sudo apt-get install -y \
+            libgtk-4-dev libwebkitgtk-6.0-dev \
             libgtk-3-dev libwebkit2gtk-4.1-dev libglib2.0-dev \
             libc6-dev libayatana-appindicator3-dev \
             rpm upx-ucl
@@ -124,16 +150,21 @@ jobs:
           cache: 'npm'
           cache-dependency-path: frontend/package-lock.json
 
-      - name: Install Wails
+      - name: Install Wails CLI
         # 版本跟随 go.mod：CLI 必须与库版本一致，免手工维护
         run: |
           set -euo pipefail
-          WAILS_VERSION=$(go list -m -f '{{.Version}}' github.com/wailsapp/wails/v2)
-          echo "wails ${WAILS_VERSION}"
-          go install "github.com/wailsapp/wails/v2/cmd/wails@${WAILS_VERSION}"
+          WAILS_VERSION=$(go list -m -f '{{.Version}}' github.com/wailsapp/wails/v3)
+          echo "wails3 ${WAILS_VERSION}"
+          go install "github.com/wailsapp/wails/v3/cmd/wails3@${WAILS_VERSION}"
 
       - name: Install frontend dependencies
-        run: npm install
+        run: >
+          npm ci
+          --registry=https://registry.npmjs.org/
+          --fetch-retries=5
+          --fetch-retry-mintimeout=5000
+          --fetch-retry-maxtimeout=120000
         working-directory: frontend
 
       - name: Build Wails
@@ -141,52 +172,55 @@ jobs:
           VERSION: ${{ needs.create-draft.outputs.version }}
         run: |
           export PATH=$HOME/go/bin:$PATH
-          wails build -clean -tags webkit2_41 -ldflags "-s -w" -upx -o LumeTerm
-          cp build/bin/LumeTerm "build/LumeTerm-${VERSION}-linux-amd64"
-          shasum -a 256 "build/LumeTerm-${VERSION}-linux-amd64" | sed 's|build/||' > "build/LumeTerm-${VERSION}-linux-amd64.sha256"
-          echo "binary=${{ github.workspace }}/build/LumeTerm-${VERSION}-linux-amd64" >> $GITHUB_ENV
-          echo "binary_sha=${{ github.workspace }}/build/LumeTerm-${VERSION}-linux-amd64.sha256" >> $GITHUB_ENV
+          mkdir -p dist
+          wails3 task build
+          # v3 CLI 无 -upx；压缩失败不阻断发布
+          upx -q --best --lzma bin/LumeTerm || echo "UPX failed, keeping uncompressed binary"
+          cp bin/LumeTerm "dist/LumeTerm-${VERSION}-linux-amd64"
+          shasum -a 256 "dist/LumeTerm-${VERSION}-linux-amd64" | sed 's|dist/||' > "dist/LumeTerm-${VERSION}-linux-amd64.sha256"
+          echo "binary=${{ github.workspace }}/dist/LumeTerm-${VERSION}-linux-amd64" >> $GITHUB_ENV
+          echo "binary_sha=${{ github.workspace }}/dist/LumeTerm-${VERSION}-linux-amd64.sha256" >> $GITHUB_ENV
 
       - name: Package .deb & .rpm
         env:
           VERSION: ${{ needs.create-draft.outputs.version }}
         run: |
           # ===== .deb =====
-          mkdir -p build/deb/DEBIAN
-          mkdir -p build/deb/usr/bin
-          mkdir -p build/deb/usr/share/applications
-          mkdir -p build/deb/usr/share/icons/hicolor/256x256/apps
+          mkdir -p dist/deb/DEBIAN
+          mkdir -p dist/deb/usr/bin
+          mkdir -p dist/deb/usr/share/applications
+          mkdir -p dist/deb/usr/share/icons/hicolor/256x256/apps
           {
             echo "Package: lumeterm"
             echo "Version: ${VERSION}"
             echo "Section: net"
             echo "Priority: optional"
             echo "Architecture: amd64"
-            echo "Depends: libgtk-3-0, libwebkit2gtk-4.1-0, libglib2.0-0, libc6, libayatana-appindicator3-1"
+            echo "Depends: libgtk-4-1, libwebkitgtk-6.0-0, libglib2.0-0, libc6"
             echo "Maintainer: LumeTerm <admin@662662.xyz>"
             echo "Description: Lightweight Terminal Client"
             echo " A modern, lightweight terminal client built with Wails."
             echo " Quickly manage and connect to your SSH servers."
-          } > build/deb/DEBIAN/control
-          cp build/bin/LumeTerm build/deb/usr/bin/lumeterm
-          sudo chown root:root build/deb/usr/bin/lumeterm
-          cp build/appicon.png build/deb/usr/share/icons/hicolor/256x256/apps/lumeterm.png
-          cp build/linux/lumeterm.desktop build/deb/usr/share/applications/lumeterm.desktop
+          } > dist/deb/DEBIAN/control
+          cp bin/LumeTerm dist/deb/usr/bin/lumeterm
+          sudo chown root:root dist/deb/usr/bin/lumeterm
+          cp build/appicon.png dist/deb/usr/share/icons/hicolor/256x256/apps/lumeterm.png
+          cp build/linux/lumeterm.desktop dist/deb/usr/share/applications/lumeterm.desktop
           # postinst/postrm 用独立脚本文件安装（不用 heredoc）：
           # heredoc 顶格会破坏 YAML 结构，带缩进又会破坏 shebang，两者无法兼得。
-          cp build/linux/postinst build/deb/DEBIAN/postinst
-          cp build/linux/postrm build/deb/DEBIAN/postrm
-          sudo chmod 755 build/deb/DEBIAN/postinst build/deb/DEBIAN/postrm
-          sudo chown root:root build/deb/DEBIAN/postinst build/deb/DEBIAN/postrm
-          sudo dpkg-deb --root-owner-group --build build/deb "build/LumeTerm-${VERSION}-linux-amd64.deb"
-          shasum -a 256 "build/LumeTerm-${VERSION}-linux-amd64.deb" | sed 's|build/||' > "build/LumeTerm-${VERSION}-linux-amd64.deb.sha256"
-          echo "deb=${{ github.workspace }}/build/LumeTerm-${VERSION}-linux-amd64.deb" >> $GITHUB_ENV
-          echo "deb_sha=${{ github.workspace }}/build/LumeTerm-${VERSION}-linux-amd64.deb.sha256" >> $GITHUB_ENV
+          cp build/linux/postinst dist/deb/DEBIAN/postinst
+          cp build/linux/postrm dist/deb/DEBIAN/postrm
+          sudo chmod 755 dist/deb/DEBIAN/postinst dist/deb/DEBIAN/postrm
+          sudo chown root:root dist/deb/DEBIAN/postinst dist/deb/DEBIAN/postrm
+          sudo dpkg-deb --root-owner-group --build dist/deb "dist/LumeTerm-${VERSION}-linux-amd64.deb"
+          shasum -a 256 "dist/LumeTerm-${VERSION}-linux-amd64.deb" | sed 's|dist/||' > "dist/LumeTerm-${VERSION}-linux-amd64.deb.sha256"
+          echo "deb=${{ github.workspace }}/dist/LumeTerm-${VERSION}-linux-amd64.deb" >> $GITHUB_ENV
+          echo "deb_sha=${{ github.workspace }}/dist/LumeTerm-${VERSION}-linux-amd64.deb.sha256" >> $GITHUB_ENV
 
           # ===== .rpm（rpmbuild 原生构建，不再依赖 alien 转换）=====
           RPM_TOPDIR="$HOME/rpmbuild"
           mkdir -p "${RPM_TOPDIR}/SOURCES" "${RPM_TOPDIR}/SPECS" "${RPM_TOPDIR}/BUILD" "${RPM_TOPDIR}/RPMS" "${RPM_TOPDIR}/SRPMS"
-          cp build/bin/LumeTerm "${RPM_TOPDIR}/SOURCES/LumeTerm"
+          cp bin/LumeTerm "${RPM_TOPDIR}/SOURCES/LumeTerm"
           cp build/appicon.png "${RPM_TOPDIR}/SOURCES/appicon.png"
           cp build/linux/lumeterm.desktop "${RPM_TOPDIR}/SOURCES/lumeterm.desktop"
           cp build/linux/lumeterm.spec "${RPM_TOPDIR}/SPECS/lumeterm.spec"
@@ -206,10 +240,10 @@ jobs:
             --define "_topdir ${RPM_TOPDIR}" \
             --target x86_64
           BUILT_RPM=$(find "${RPM_TOPDIR}/RPMS" -name "lumeterm-*.x86_64.rpm" | head -1)
-          cp "${BUILT_RPM}" "build/LumeTerm-${VERSION}-linux-amd64.rpm"
-          shasum -a 256 "build/LumeTerm-${VERSION}-linux-amd64.rpm" | sed 's|build/||' > "build/LumeTerm-${VERSION}-linux-amd64.rpm.sha256"
-          echo "rpm=${{ github.workspace }}/build/LumeTerm-${VERSION}-linux-amd64.rpm" >> $GITHUB_ENV
-          echo "rpm_sha=${{ github.workspace }}/build/LumeTerm-${VERSION}-linux-amd64.rpm.sha256" >> $GITHUB_ENV
+          cp "${BUILT_RPM}" "dist/LumeTerm-${VERSION}-linux-amd64.rpm"
+          shasum -a 256 "dist/LumeTerm-${VERSION}-linux-amd64.rpm" | sed 's|dist/||' > "dist/LumeTerm-${VERSION}-linux-amd64.rpm.sha256"
+          echo "rpm=${{ github.workspace }}/dist/LumeTerm-${VERSION}-linux-amd64.rpm" >> $GITHUB_ENV
+          echo "rpm_sha=${{ github.workspace }}/dist/LumeTerm-${VERSION}-linux-amd64.rpm.sha256" >> $GITHUB_ENV
 
       - name: Upload to Draft Release
         env:
@@ -248,36 +282,46 @@ jobs:
           cache: 'npm'
           cache-dependency-path: frontend/package-lock.json
 
-      - name: Install Wails
+      - name: Install Wails CLI
         # 版本跟随 go.mod：CLI 必须与库版本一致，免手工维护
         run: |
           set -euo pipefail
-          WAILS_VERSION=$(go list -m -f '{{.Version}}' github.com/wailsapp/wails/v2)
-          echo "wails ${WAILS_VERSION}"
-          go install "github.com/wailsapp/wails/v2/cmd/wails@${WAILS_VERSION}"
+          WAILS_VERSION=$(go list -m -f '{{.Version}}' github.com/wailsapp/wails/v3)
+          echo "wails3 ${WAILS_VERSION}"
+          go install "github.com/wailsapp/wails/v3/cmd/wails3@${WAILS_VERSION}"
 
       - name: Install frontend dependencies
-        run: npm install
+        run: >
+          npm ci
+          --registry=https://registry.npmjs.org/
+          --fetch-retries=5
+          --fetch-retry-mintimeout=5000
+          --fetch-retry-maxtimeout=120000
         working-directory: frontend
 
-      - name: Build Wails
+      - name: Build Wails (.app bundle)
         run: |
           export PATH=$HOME/go/bin:$PATH
-          wails build -clean -ldflags "-s -w" -o LumeTerm
+          # beta.19 起 macOS 私有 API 需显式 build tag 启用（默认 no-op），
+          # 打开以保持原有窗口行为；不走 App Store 分发，无审核风险。
+          wails3 task build EXTRA_TAGS=private_mac_apis
+          # darwin:package 依赖 build 并生成 bin/LumeTerm.app（含 ad-hoc 签名）
+          wails3 task package EXTRA_TAGS=private_mac_apis
           uname -m
-          file build/bin/LumeTerm.app/Contents/MacOS/LumeTerm
-          lipo -archs build/bin/LumeTerm.app/Contents/MacOS/LumeTerm
+          file bin/LumeTerm.app/Contents/MacOS/LumeTerm
+          lipo -archs bin/LumeTerm.app/Contents/MacOS/LumeTerm
 
       - name: Package .app to .dmg
         env:
           VERSION: ${{ needs.create-draft.outputs.version }}
           ARCH: ${{ matrix.arch }}
         run: |
-          cp -r build/bin/LumeTerm.app build/LumeTerm.app
-          hdiutil create -volname "LumeTerm" -srcfolder build/LumeTerm.app -ov -format UDZO "build/LumeTerm-${VERSION}-macos-${ARCH}.dmg"
-          shasum -a 256 "build/LumeTerm-${VERSION}-macos-${ARCH}.dmg" | sed 's|build/||' > "build/LumeTerm-${VERSION}-macos-${ARCH}.dmg.sha256"
-          echo "app_dmg=${{ github.workspace }}/build/LumeTerm-${VERSION}-macos-${ARCH}.dmg" >> $GITHUB_ENV
-          echo "app_sha=${{ github.workspace }}/build/LumeTerm-${VERSION}-macos-${ARCH}.dmg.sha256" >> $GITHUB_ENV
+          mkdir -p dist
+          cp -r bin/LumeTerm.app dist/LumeTerm.app
+          hdiutil create -volname "LumeTerm" -srcfolder dist/LumeTerm.app -ov -format UDZO "dist/LumeTerm-${VERSION}-macos-${ARCH}.dmg"
+          shasum -a 256 "dist/LumeTerm-${VERSION}-macos-${ARCH}.dmg" | sed 's|dist/||' > "dist/LumeTerm-${VERSION}-macos-${ARCH}.dmg.sha256"
+          echo "app_dmg=${{ github.workspace }}/dist/LumeTerm-${VERSION}-macos-${ARCH}.dmg" >> $GITHUB_ENV
+          echo "app_sha=${{ github.workspace }}/dist/LumeTerm-${VERSION}-macos-${ARCH}.dmg.sha256" >> $GITHUB_ENV
 
       - name: Upload to Draft Release
         env:
@@ -308,27 +352,38 @@ jobs:
           cache: 'npm'
           cache-dependency-path: frontend/package-lock.json
 
-      - name: Install Wails
+      - name: Install Wails CLI
         # 版本跟随 go.mod：CLI 必须与库版本一致，免手工维护
         shell: bash
         run: |
           set -euo pipefail
-          WAILS_VERSION=$(go list -m -f '{{.Version}}' github.com/wailsapp/wails/v2)
-          echo "wails ${WAILS_VERSION}"
-          go install "github.com/wailsapp/wails/v2/cmd/wails@${WAILS_VERSION}"
+          WAILS_VERSION=$(go list -m -f '{{.Version}}' github.com/wailsapp/wails/v3)
+          echo "wails3 ${WAILS_VERSION}"
+          go install "github.com/wailsapp/wails/v3/cmd/wails3@${WAILS_VERSION}"
 
       - name: Install NSIS & UPX
         run: choco install nsis upx -y
+        shell: pwsh
 
       - name: Install frontend dependencies
-        run: npm install
+        run: >
+          npm ci
+          --registry=https://registry.npmjs.org/
+          --fetch-retries=5
+          --fetch-retry-mintimeout=5000
+          --fetch-retry-maxtimeout=120000
         working-directory: frontend
 
       - name: Build Wails (binary + NSIS installer)
+        shell: pwsh
         run: |
           $env:PATH = "$env:USERPROFILE\go\bin;C:\Program Files (x86)\NSIS;" + $env:PATH
-          # 不加 -upx：安装包内放未压缩 exe，由 project.nsi 的 LZMA solid 压缩，体积更小；便携版在打包步骤单独 UPX
-          wails build -clean -o LumeTerm.exe --nsis -ldflags "-s -w" -trimpath
+          wails3 task build
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          # NSIS 安装器（内部会重新 go build 并覆盖 bin\LumeTerm.exe）。
+          # 不做 UPX：安装包内放未压缩 exe，由 project.nsi 的 LZMA solid 压缩，体积更小；便携版在打包步骤单独 UPX。
+          wails3 task windows:package
+          if ($LASTEXITCODE -ne 0) { exit 1 }
 
       - name: Package portable & installer
         shell: bash
@@ -337,12 +392,13 @@ jobs:
         run: |
           set -euo pipefail
           # Windows runner 上 sha256sum / shasum 不一定都有
+          mkdir -p dist
           sha256_file() {
             local f="$1"
             if command -v sha256sum >/dev/null 2>&1; then
-              sha256sum "$f" | sed 's|build/||'
+              sha256sum "$f" | sed "s|  .*|  $(basename "$f")|"
             elif command -v shasum >/dev/null 2>&1; then
-              shasum -a 256 "$f" | sed 's|build/||'
+              shasum -a 256 "$f" | sed "s|  .*|  $(basename "$f")|"
             else
               # Git Bash 常见：certutil
               local h
@@ -350,19 +406,19 @@ jobs:
               echo "${h}  $(basename "$f")"
             fi
           }
-          cp build/bin/LumeTerm.exe "build/LumeTerm-${VERSION}-windows-amd64-portable.exe"
+          cp bin/LumeTerm.exe "dist/LumeTerm-${VERSION}-windows-amd64-portable.exe"
           # 便携版单独 UPX（--best 对齐本地 build_release.ps1），压缩后再算哈希
-          upx --best "build/LumeTerm-${VERSION}-windows-amd64-portable.exe" >/dev/null
-          sha256_file "build/LumeTerm-${VERSION}-windows-amd64-portable.exe" > "build/LumeTerm-${VERSION}-windows-amd64-portable.exe.sha256"
-          installer=$(ls build/bin/*-installer.exe | head -1)
-          cp "${installer}" "build/LumeTerm-${VERSION}-windows-amd64-installer.exe"
-          sha256_file "build/LumeTerm-${VERSION}-windows-amd64-installer.exe" > "build/LumeTerm-${VERSION}-windows-amd64-installer.exe.sha256"
+          upx --best "dist/LumeTerm-${VERSION}-windows-amd64-portable.exe" >/dev/null
+          sha256_file "dist/LumeTerm-${VERSION}-windows-amd64-portable.exe" > "dist/LumeTerm-${VERSION}-windows-amd64-portable.exe.sha256"
+          installer=$(ls bin/LumeTerm-amd64-installer.exe | head -1)
+          cp "${installer}" "dist/LumeTerm-${VERSION}-windows-amd64-installer.exe"
+          sha256_file "dist/LumeTerm-${VERSION}-windows-amd64-installer.exe" > "dist/LumeTerm-${VERSION}-windows-amd64-installer.exe.sha256"
           # GITHUB_ENV 在 Windows 上用正斜杠更稳
           WS="${GITHUB_WORKSPACE//\\//}"
-          echo "portable=${WS}/build/LumeTerm-${VERSION}-windows-amd64-portable.exe" >> "$GITHUB_ENV"
-          echo "portable_sha=${WS}/build/LumeTerm-${VERSION}-windows-amd64-portable.exe.sha256" >> "$GITHUB_ENV"
-          echo "installer=${WS}/build/LumeTerm-${VERSION}-windows-amd64-installer.exe" >> "$GITHUB_ENV"
-          echo "installer_sha=${WS}/build/LumeTerm-${VERSION}-windows-amd64-installer.exe.sha256" >> "$GITHUB_ENV"
+          echo "portable=${WS}/dist/LumeTerm-${VERSION}-windows-amd64-portable.exe" >> "$GITHUB_ENV"
+          echo "portable_sha=${WS}/dist/LumeTerm-${VERSION}-windows-amd64-portable.exe.sha256" >> "$GITHUB_ENV"
+          echo "installer=${WS}/dist/LumeTerm-${VERSION}-windows-amd64-installer.exe" >> "$GITHUB_ENV"
+          echo "installer_sha=${WS}/dist/LumeTerm-${VERSION}-windows-amd64-installer.exe.sha256" >> "$GITHUB_ENV"
 
       - name: Upload to Draft Release
         shell: bash

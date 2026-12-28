@@ -1,5 +1,5 @@
-import * as AppGo from '../../wailsjs/go/wailsapp/App.js'
-import type { programfonts } from '../../wailsjs/go/models.ts'
+import * as AppGo from '../../bindings/lumeterm/internal/wailsapp/app'
+import type * as programfonts from '../../bindings/lumeterm/internal/programfonts/models';
 
 const PROGRAM_FONT_STORAGE_KEYS = {
   ui: 'programFont.ui.fileName',

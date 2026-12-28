@@ -1,10 +1,10 @@
 // 终端纯辅助函数：URL 识别、命令提取、粘贴归一化、缓冲区快照等。
 // 从 Terminal.tsx 抽出，无 React 状态依赖。
 import type { Terminal as XTerm, IBufferLine, IBufferRange } from '@xterm/xterm';
+import { Clipboard } from '@wailsio/runtime';
 import { isDarkTerminalSurface, type TerminalTheme } from './theme.ts';
 import { parseCommandInputContext } from './terminalCommandAutocompleteParser.ts';
 import { warnDev } from './devLog';
-import * as AppGo from '../../wailsjs/go/wailsapp/App.js';
 
 export interface LineSegment {
   y0: number;
@@ -850,13 +850,13 @@ export function createGatedLineSender(opts: {
 }
 
 /**
- * 读取剪贴板文本：优先走 Wails 原生剪贴板接口，绕开 navigator.clipboard.readText()
+ * 读取剪贴板文本：优先走 Wails v3 原生剪贴板接口，绕开 navigator.clipboard.readText()
  * 在 macOS WKWebView 下弹出的 "Paste" 提示气泡（issue #263）；非 Wails 运行时
- * （浏览器 dev）调用绑定会抛错，此时回退 Clipboard API。
+ * （浏览器 dev）调用会抛错，此时回退 Clipboard API。
  */
 export async function readClipboardText(): Promise<string> {
   try {
-    const text = await AppGo.ClipboardGetText();
+    const text = await Clipboard.Text();
     if (typeof text === 'string') return text;
   } catch {
     // 非 Wails 环境，回退
@@ -870,8 +870,8 @@ export async function readClipboardText(): Promise<string> {
  */
 export async function writeClipboardText(text: string): Promise<void> {
   try {
-    const { ClipboardSetText } = await import('../../wailsjs/runtime/runtime.js');
-    if (await ClipboardSetText(text)) return;
+    await Clipboard.SetText(text);
+    return;
   } catch {
     // 原生接口不可用时回退
   }

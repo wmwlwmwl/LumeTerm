@@ -22,9 +22,10 @@ import (
 	"lumeterm/internal/localsftp"
 	"lumeterm/internal/terminalstream"
 	"lumeterm/internal/transfer"
+	"lumeterm/internal/wailsevents"
 
 	"github.com/pkg/sftp"
-	"github.com/wailsapp/wails/v2/pkg/runtime"
+
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
 )
@@ -259,8 +260,8 @@ func (s transferSink) Emit(event string, payload any) {
 			"detail":        progress.Detail,
 		}
 	}
-	if s.manager != nil && s.manager.ctx != nil {
-		runtime.EventsEmit(s.manager.ctx, event, payload)
+	if s.manager != nil {
+		wailsevents.Emit(event, payload)
 	}
 }
 
@@ -388,8 +389,8 @@ func (m *SSHManager) SetConfigManager(cm *config.ConfigManager) {
 	m.configManager = cm
 }
 
-// SetCtx 注入 Wails 上下文（用于事件发射等）
-func (m *SSHManager) SetCtx(ctx context.Context) {
+// SetLifecycleContext 注入应用生命周期上下文（连接与后台任务随应用退出取消）。
+func (m *SSHManager) SetLifecycleContext(ctx context.Context) {
 	m.ctx = ctx
 }
 
@@ -530,8 +531,8 @@ func (m *SSHManager) runPostAuthStep(ctx context.Context, cancel context.CancelF
 		case <-ctx.Done():
 			return terminalChannel{}, fmt.Errorf("连接已取消")
 		case <-noticeTimer.C:
-			if m != nil && m.ctx != nil {
-				runtime.EventsEmit(m.ctx, "ssh-status", map[string]interface{}{
+			if m != nil {
+				wailsevents.Emit("ssh-status", map[string]interface{}{
 					"sessionId": sessionId,
 					"status":    "post-auth-slow",
 					"message":   "SSH 已认证，但打开终端通道响应较慢，服务器可能正在恢复或负载较高。",
@@ -684,16 +685,14 @@ func (m *SSHManager) Connect(sessionId string, conn Connection) error {
 				}
 				errStr := dialErr.Error()
 				if strings.Contains(errStr, "connection refused") {
-					if m.ctx != nil {
-						runtime.EventsEmit(m.ctx, "ssh-connection-failed", map[string]interface{}{
-							"sessionId": sessionId,
-							"connId":    conn.ID,
-							"host":      conn.Host,
-							"port":      conn.Port,
-							"username":  conn.Username,
-							"error":     errStr,
-						})
-					}
+					wailsevents.Emit("ssh-connection-failed", map[string]interface{}{
+						"sessionId": sessionId,
+						"connId":    conn.ID,
+						"host":      conn.Host,
+						"port":      conn.Port,
+						"username":  conn.Username,
+						"error":     errStr,
+					})
 					return fmt.Errorf("连接被拒绝")
 				}
 				if attempt < maxRetries && isTransientNetError(dialErr) {
@@ -721,47 +720,43 @@ func (m *SSHManager) Connect(sessionId string, conn Connection) error {
 				}
 				if errors.Is(handshakeErr, ErrHostKeyChanged) {
 					netConn.Close()
-					if m.ctx != nil {
-						m.mu.RLock()
-						pending, ok := m.pendingHostKeys[sessionId]
-						if !ok || pending == nil {
-							m.mu.RUnlock()
-							return fmt.Errorf("主机密钥已变更，但未找到待确认信息")
-						}
-						hostname := pending.Hostname
-						newFingerprint := pending.NewFingerprint
-						oldFingerprints := make([]string, 0, len(pending.OldKeys))
-						for _, k := range pending.OldKeys {
-							oldFingerprints = append(oldFingerprints, ssh.FingerprintSHA256(k.Key))
-						}
-						isNew := len(pending.OldKeys) == 0
+					m.mu.RLock()
+					pending, ok := m.pendingHostKeys[sessionId]
+					if !ok || pending == nil {
 						m.mu.RUnlock()
-						runtime.EventsEmit(m.ctx, "ssh-host-key-changed", map[string]interface{}{
-							"sessionId":       sessionId,
-							"hostname":        hostname,
-							"host":            conn.Host,
-							"port":            conn.Port,
-							"newFingerprint":  newFingerprint,
-							"oldFingerprints": oldFingerprints,
-							"isNew":           isNew,
-						})
+						return fmt.Errorf("主机密钥已变更，但未找到待确认信息")
 					}
+					hostname := pending.Hostname
+					newFingerprint := pending.NewFingerprint
+					oldFingerprints := make([]string, 0, len(pending.OldKeys))
+					for _, k := range pending.OldKeys {
+						oldFingerprints = append(oldFingerprints, ssh.FingerprintSHA256(k.Key))
+					}
+					isNew := len(pending.OldKeys) == 0
+					m.mu.RUnlock()
+					wailsevents.Emit("ssh-host-key-changed", map[string]interface{}{
+						"sessionId":       sessionId,
+						"hostname":        hostname,
+						"host":            conn.Host,
+						"port":            conn.Port,
+						"newFingerprint":  newFingerprint,
+						"oldFingerprints": oldFingerprints,
+						"isNew":           isNew,
+					})
 					return fmt.Errorf("主机密钥已变更，请在弹窗中确认")
 				}
 
 				errStr := handshakeErr.Error()
 				if strings.Contains(errStr, "unable to authenticate") ||
 					strings.Contains(errStr, "no supported methods remain") {
-					if m.ctx != nil {
-						runtime.EventsEmit(m.ctx, "ssh-auth-failed", map[string]interface{}{
-							"sessionId": sessionId,
-							"connId":    conn.ID,
-							"host":      conn.Host,
-							"port":      conn.Port,
-							"username":  conn.Username,
-							"error":     errStr,
-						})
-					}
+					wailsevents.Emit("ssh-auth-failed", map[string]interface{}{
+						"sessionId": sessionId,
+						"connId":    conn.ID,
+						"host":      conn.Host,
+						"port":      conn.Port,
+						"username":  conn.Username,
+						"error":     errStr,
+					})
 					return ErrAuthFailed
 				}
 
@@ -849,11 +844,9 @@ func (m *SSHManager) Connect(sessionId string, conn Connection) error {
 	if clientCreated {
 		go m.initSFTPClient(sessionId, connKey, conn, client)
 	}
-	if m.ctx != nil {
-		runtime.EventsEmit(m.ctx, "ssh-command-ready", map[string]interface{}{
-			"sessionId": sessionId,
-		})
-	}
+	wailsevents.Emit("ssh-command-ready", map[string]interface{}{
+		"sessionId": sessionId,
+	})
 	return nil
 }
 
@@ -1109,7 +1102,7 @@ func (m *SSHManager) initSFTPClient(sessionId string, connKey string, conn Conne
 		go m.probeSSHMaxSessions(connKey)
 	}
 
-	if err != nil && m.ctx != nil {
+	if err != nil {
 		event := map[string]interface{}{
 			"sessionId": sessionId,
 			"status":    "sftp-unavailable",
@@ -1123,7 +1116,7 @@ func (m *SSHManager) initSFTPClient(sessionId string, connKey string, conn Conne
 			event["openwrt"] = true
 			event["installCmd"] = sftpInstallCmd
 		}
-		runtime.EventsEmit(m.ctx, "ssh-status", event)
+		wailsevents.Emit("ssh-status", event)
 	}
 }
 
@@ -1159,9 +1152,6 @@ func (m *SSHManager) disconnectAndNotify(sessionId string, expectedSession *ssh.
 	if !m.disconnect(sessionId, expected) {
 		return
 	}
-	if m.ctx == nil {
-		return
-	}
 
 	connectionClosed := false
 	if connKey != "" {
@@ -1173,7 +1163,7 @@ func (m *SSHManager) disconnectAndNotify(sessionId string, expectedSession *ssh.
 		connectionClosed = !clientAlive || (terminalsBefore > 0 && terminalsAfter == 0)
 	}
 
-	runtime.EventsEmit(m.ctx, "ssh-disconnected", map[string]interface{}{
+	wailsevents.Emit("ssh-disconnected", map[string]interface{}{
 		"sessionId":        sessionId,
 		"parentSessionId":  parentSessionId,
 		"terminalIds":      []string{sessionId},
@@ -1205,10 +1195,10 @@ func (m *SSHManager) disconnectCurrentGen(sessionId string, gen uint64) {
 	}
 	m.mu.RUnlock()
 
-	if !m.Disconnect(sessionId) || m.ctx == nil {
+	if !m.Disconnect(sessionId) {
 		return
 	}
-	runtime.EventsEmit(m.ctx, "ssh-disconnected", map[string]interface{}{
+	wailsevents.Emit("ssh-disconnected", map[string]interface{}{
 		"sessionId":        sessionId,
 		"parentSessionId":  parentSessionId,
 		"terminalIds":      []string{sessionId},

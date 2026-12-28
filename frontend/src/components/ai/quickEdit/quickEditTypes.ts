@@ -52,10 +52,6 @@ export function getProviderDisplayLabel(provider: { value?: string; label?: stri
   return `(${t(highlightLabelKey as I18nKey)})${provider.label || ''}`;
 }
 
-export function getAppBridge() {
-  return window?.go?.wailsapp?.AIBindings || window?.go?.wailsapp?.AIProviderBindings || window?.go?.wailsapp?.App;
-}
-
 export function normalizePositiveInteger(value: unknown, fallback = 0) {
   const nextValue = Number(value);
   if (!Number.isFinite(nextValue) || nextValue <= 0) {

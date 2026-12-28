@@ -322,7 +322,7 @@ export default function AIChatCommandCard({ purpose, command, output, status = r
 
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-2">
-      <div className="flex items-center justify-between gap-3 text-sm">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 text-sm">
         <div className="inline-flex min-w-0 items-center gap-1.5">
           <TerminalSquare size={14} color="var(--text-secondary)" />
           <span className="font-bold text-primary">{t('执行命令')}</span>
@@ -351,7 +351,7 @@ export default function AIChatCommandCard({ purpose, command, output, status = r
               aria-label={t(expanded ? '收起' : '展开')}
               aria-expanded={expanded}
               onClick={() => setExpandedOverride(!expanded)}
-              className="inline-flex h-6 w-6 cursor-pointer items-center justify-center border-none bg-transparent">
+              className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-md border-none bg-transparent hover:bg-hover">
               <ChevronDown
                 size={14}
                 color="var(--text-tertiary)"

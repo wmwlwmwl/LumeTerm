@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type * as React from 'react';
 import type { Terminal as XTerm } from '@xterm/xterm';
-import * as AppGo from '../../../wailsjs/go/wailsapp/App.js';
-import { EventsOn } from '../../../wailsjs/runtime/runtime.js';
+import * as AppGo from '../../../bindings/lumeterm/internal/wailsapp/app';
+import { Events } from '@wailsio/runtime';
 import { extractQuickCommandParams } from '../../utils/quickCommandParams.ts';
 import { buildWrappedMultiLineCommand, createGatedLineSender, getTextareaAutocompletePopupPosition, isInteractivePromptText, type GatedLineSenderApi } from '../../utils/terminalHelpers.ts';
 import { warnDev } from '../../utils/devLog';
@@ -413,7 +413,7 @@ export function useTerminalCommandInput(deps: {
     let cancelled = false;
     setTerminalCwd('/');
 
-    if (!sessionId) {
+    if (!sessionId || !isConnected) {
       return () => {
         cancelled = true;
       };
@@ -433,7 +433,8 @@ export function useTerminalCommandInput(deps: {
         });
     }
 
-    const off = EventsOn(`ssh-terminal-cwd-${sessionId}`, (cwd) => {
+    const off = Events.On(`ssh-terminal-cwd-${sessionId}`, (event) => {
+      const cwd = event.data;
       if (cancelled) {
         return;
       }
@@ -447,7 +448,7 @@ export function useTerminalCommandInput(deps: {
       cancelled = true;
       off?.();
     };
-  }, [sessionId]);
+  }, [sessionId, isConnected]);
 
   useEffect(() => {
     const invalidate = () => {

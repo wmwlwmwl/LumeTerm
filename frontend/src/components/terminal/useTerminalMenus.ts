@@ -4,6 +4,7 @@ import type { Terminal as XTerm } from '@xterm/xterm';
 import { readClipboardText, writeClipboardText } from '../../utils/terminalHelpers.ts';
 import { warnDev } from '../../utils/devLog';
 import type { I18nKey } from '../../i18n.ts';
+import { openExternalUrl } from '../../utils/openExternal.ts';
 
 type LooseT = (key: I18nKey, vars?: Record<string, unknown>) => string;
 
@@ -99,15 +100,6 @@ export function useTerminalMenus(deps: {
     if (linkMenu) setLinkMenu(null);
   };
 
-  const openExternalUrl = (url: string) => {
-    if (!url) return;
-    if (typeof window.runtime?.BrowserOpenURL === 'function') {
-      window.runtime.BrowserOpenURL(url);
-      return;
-    }
-    window.open(url, '_blank', 'noopener,noreferrer');
-  };
-
   const handleLinkMenuAction = (action: string) => {
     const url = linkMenu?.url || '';
     closeLinkMenu();
@@ -121,7 +113,7 @@ export function useTerminalMenus(deps: {
       return;
     }
     if (action === 'open') {
-      openExternalUrl(url);
+      void openExternalUrl(url);
       termRef.current?.focus();
     }
   };

@@ -1,6 +1,6 @@
 import { useEffect, useCallback, useRef } from 'react';
-import * as AppGo from '../../../wailsjs/go/wailsapp/App.js';
-import { EventsOn } from '../../../wailsjs/runtime/runtime.js';
+import * as AppGo from '../../../bindings/lumeterm/internal/wailsapp/app';
+import { Events } from '@wailsio/runtime';
 import {
   FILE_MANAGER_NEW_TAB_PATH_MODE_ROOT,
   FILE_MANAGER_NEW_TAB_PATH_MODE_SESSION_INITIAL_PATH,
@@ -571,8 +571,8 @@ export function useFileManagerDirectoryLoader(deps: ReturnType<typeof useFileMan
   // 始终订阅终端 cwd（不依赖 isActive），避免面板隐藏时丢事件
   useEffect(() => {
     if (!sessionId) return undefined;
-    const off = EventsOn(`ssh-terminal-cwd-${sessionId}`, (cwd) => {
-      void applyTerminalCwdFollow(cwd);
+    const off = Events.On(`ssh-terminal-cwd-${sessionId}`, (event) => {
+      void applyTerminalCwdFollow(event.data);
     });
     return () => {
       off?.();
@@ -580,7 +580,16 @@ export function useFileManagerDirectoryLoader(deps: ReturnType<typeof useFileMan
   }, [applyTerminalCwdFollow, sessionId]);
 
   useEffect(() => {
-    const offCompressed = EventsOn(`compressed-upload-progress-${sessionId}`, (payload = {}) => {
+    const offCompressed = Events.On(`compressed-upload-progress-${sessionId}`, (event) => {
+      const payload = (event.data ?? {}) as {
+        uploadId?: string;
+        phase?: string;
+        phaseProgress?: number;
+        bytesDone?: number;
+        bytesTotal?: number;
+        current?: string;
+        detail?: string;
+      };
       const uploadId = typeof payload.uploadId === 'string' ? payload.uploadId.trim() : '';
       if (!uploadId) return;
       if (abortedUploadIdsRef.current.has(uploadId)) return;
@@ -609,7 +618,18 @@ export function useFileManagerDirectoryLoader(deps: ReturnType<typeof useFileMan
   }, [sessionId, sessionGroupId]);
 
   useEffect(() => {
-    const offDownload = EventsOn(`download-transfer-progress-${sessionId}`, (payload = {}) => {
+    const offDownload = Events.On(`download-transfer-progress-${sessionId}`, (event) => {
+      const payload = (event.data ?? {}) as {
+        downloadId?: string;
+        status?: string;
+        phase?: string;
+        progress?: number;
+        bytesDone?: number;
+        bytesTotal?: number;
+        mode?: string;
+        current?: string;
+        detail?: string;
+      };
       const downloadId = typeof payload.downloadId === 'string' ? payload.downloadId.trim() : '';
       if (!downloadId) return;
       if (abortedUploadIdsRef.current.has(downloadId)) return;

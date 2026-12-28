@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
 import type React from 'react';
-import type { config } from '../../../wailsjs/go/models.ts';
+import type * as config from '../../../bindings/lumeterm/internal/config/models';
 import { clampMenuPosition } from '../../utils/menuPosition.ts';
 import {
   MENU_ESTIMATED_HEIGHT,

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type * as React from 'react';
 import type { Terminal as XTerm } from '@xterm/xterm';
-import * as AppGo from '../../../wailsjs/go/wailsapp/App.js';
+import * as AppGo from '../../../bindings/lumeterm/internal/wailsapp/app';
 import { extractQuickCommandParams, fillQuickCommandParams, normalizeQuickCommandParamHistory, type QuickCommandParamHistory } from '../../utils/quickCommandParams.ts';
 import { buildWrappedMultiLineCommand, createGatedLineSender, isInteractivePromptText, type GatedLineSenderApi } from '../../utils/terminalHelpers.ts';
 import { warnDev } from '../../utils/devLog';

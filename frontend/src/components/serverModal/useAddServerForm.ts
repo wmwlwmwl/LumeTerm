@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent, type MouseEvent as ReactMouseEvent } from 'react';
-import * as AppGo from '../../../wailsjs/go/wailsapp/App.js';
-import type { config } from '../../../wailsjs/go/models.ts';
+import * as AppGo from '../../../bindings/lumeterm/internal/wailsapp/app';
+import type * as config from '../../../bindings/lumeterm/internal/config/models';
 import { useTranslation } from '../../i18n.ts';
 import { getAIGlobalSettings } from '../ai/aiGlobalSettingsBridge.ts';
 import type { ServerFormData } from '../../hooks/useServerCatalog.ts';

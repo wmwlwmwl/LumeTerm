@@ -1,4 +1,5 @@
 import { t as $t } from '../../../i18n.ts';
+import * as AppGo from '../../../../bindings/lumeterm/internal/wailsapp/app';
 import { Button } from '../../ui';
 import { RadioOption, ToggleSwitch, SettingRow, SettingsDivider, SettingsPanel, SettingsSectionTitle } from '../SharedComponents';
 import { settings } from '../settingDefinitions';
@@ -31,7 +32,7 @@ export default function FileManagerDownloadSection({
 
   const handlePickDownloadDefaultDir = async () => {
     try {
-      const selected = await window?.go?.wailsapp?.App?.SelectDownloadDirectory?.(fileManagerDownloadDefaultDir);
+      const selected = await AppGo.SelectDownloadDirectory(fileManagerDownloadDefaultDir);
       if (typeof selected === 'string' && selected) onFileManagerDownloadDefaultDirPick(selected);
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e || '');

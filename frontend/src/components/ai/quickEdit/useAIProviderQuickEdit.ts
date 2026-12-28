@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import * as AIBindings from '../../../../bindings/lumeterm/internal/wailsapp/aibindings';
 import { useTranslation, type I18nKey } from '../../../i18n.ts';
 import {
   getAIGlobalSettings,
@@ -27,7 +28,6 @@ import {
   defaultCacheOptions,
   DEFAULT_MAX_OUTPUT_TOKENS,
   DEFAULT_MAX_THINKING_TOKENS,
-  getAppBridge,
   getProviderDisplayLabel,
   normalizeOptionalNumber,
   normalizePositiveInteger,
@@ -271,13 +271,6 @@ export function useAIProviderQuickEdit({
     setModelRefreshing(true);
     setModelRefreshError('');
 
-    const bridge = getAppBridge();
-    if (!bridge?.RequestAIProviderModels) {
-      setModelRefreshing(false);
-      setModelRefreshError(t('当前环境不支持刷新模型'));
-      return false;
-    }
-
     try {
       const requestProfile = {
         ...draft,
@@ -288,9 +281,7 @@ export function useAIProviderQuickEdit({
         dedicatedProxyEnabled: Boolean(draft.dedicatedProxyEnabled),
         dedicatedProxyId: draft.dedicatedProxyId || '',
       };
-      const models = bridge?.RequestAIProviderModelsWithProfile
-        ? await bridge.RequestAIProviderModelsWithProfile(JSON.stringify(requestProfile))
-        : await bridge.RequestAIProviderModels(trimmedBaseUrl, trimmedApiKey);
+      const models = await AIBindings.RequestAIProviderModelsWithProfile(JSON.stringify(requestProfile));
       const normalizedModels = Array.isArray(models)
         ? models.filter((item) => typeof item === 'string' && item.trim()).map((item) => item.trim())
         : [];
@@ -582,13 +573,6 @@ export function useAIProviderQuickEdit({
     if (!canValidateWebSearch || validatingWebSearch) {
       return;
     }
-    const bridge = getAppBridge();
-    if (!bridge?.ValidateAIProviderWebSearch) {
-      setWebSearchValidationPassed(false);
-      setWebSearchValidationMessage(t('不支持'));
-      return;
-    }
-
     setValidatingWebSearch(true);
     setWebSearchValidationPassed(false);
     setWebSearchValidationMessage('');
@@ -598,7 +582,7 @@ export function useAIProviderQuickEdit({
         ? draft.dedicatedWebSearchProviderId
         : selfWebSearchProviderValue;
       const useDedicatedWebSearchProvider = resolvedWebSearchProviderValue !== selfWebSearchProviderValue;
-      const result = await bridge.ValidateAIProviderWebSearch(JSON.stringify({
+      const result = await AIBindings.ValidateAIProviderWebSearch(JSON.stringify({
         ...draft,
         provider: providerDefinition.value,
         model: draft.model?.trim() || '',

@@ -5,6 +5,7 @@ const FILE_MANAGER_LEFT_MIN = 180;
 const FILE_MANAGER_BOTTOM_MIN = 100;
 const PROBE_PANEL_MIN = 280;
 const AI_PANEL_MIN = 280;
+const AI_PANEL_MAX = 720;
 const COLLAPSE_ARMED_SIZE = 52;
 
 export type FileManagerDockPosition = 'tab' | 'left' | 'right' | 'bottom';
@@ -238,7 +239,7 @@ export default function useWorkspacePanelDocking({
       }
       if (direction === 'ai') {
         const rawSize = startAiWidth + (probePanelPosition === 'left' ? startX - clientX : clientX - startX);
-        return { clampedSize: clampPanelWidth(rawSize, AI_PANEL_MIN), armed: rawSize <= AI_PANEL_MIN - COLLAPSE_ARMED_SIZE };
+        return { clampedSize: clampPanelWidth(rawSize, AI_PANEL_MIN, AI_PANEL_MAX), armed: rawSize <= AI_PANEL_MIN - COLLAPSE_ARMED_SIZE };
       }
       if (direction === 'bottom') {
         const rawSize = startHeight + (startY - clientY);

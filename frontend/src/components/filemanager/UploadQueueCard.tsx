@@ -1,4 +1,5 @@
 import { FolderOpen } from 'lucide-react';
+import * as AppGo from '../../../bindings/lumeterm/internal/wailsapp/app';
 import Tiptop from '../Tiptop.tsx';
 import { cn } from '../../utils/cn.ts';
 import { type TransferQueueItem } from '../../utils/fileWorkbench.ts';
@@ -33,7 +34,7 @@ export default function UploadQueueCard({ item, isAbortable, onAbortItem, onRemo
       return;
     }
     try {
-      await window?.go?.wailsapp?.App?.OpenLocalPathInExplorer?.(localPath, item.mode !== 'download-file');
+      await AppGo.OpenLocalPathInExplorer(localPath, item.mode !== 'download-file');
     } catch (err) {
       window.lumeDialog?.alert?.(`${t('打开所在目录失败')}: ${err}`);
     }

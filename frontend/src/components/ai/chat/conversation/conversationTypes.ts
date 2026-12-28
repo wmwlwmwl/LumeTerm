@@ -60,21 +60,7 @@ export interface ConversationEntryMeta {
   isFirstUserMessage?: boolean;
 }
 
-export function getEntryKey(entry: GroupedConversationEntry, index: number) {
-  if (entry?.id) {
-    return entry.id;
-  }
-  if (entry?.type === 'assistant-turn') {
-    return entry.turnId || entry.assistant?.id || `assistant-${index}`;
-  }
-  if (entry?.type === 'user') {
-    return entry.message?.id || `user-${index}`;
-  }
-  if (entry?.type === 'reasoning') {
-    return entry.message?.id || `reasoning-${index}`;
-  }
-  return `entry-${index}`;
-}
+export { getEntryKey, getAIChatMessageEntryAnimationClass } from './conversationEntryKeys.ts';
 
 export function getLastAssistantTurnIndex(entries: GroupedConversationEntry[]) {
   for (let index = entries.length - 1; index >= 0; index -= 1) {
@@ -92,13 +78,6 @@ export function hasSubsequentAssistantTurn(entries: GroupedConversationEntry[], 
     }
   }
   return false;
-}
-
-export function getAIChatMessageEntryAnimationClass(entry: GroupedConversationEntry) {
-  if (entry?.type === 'user') {
-    return 'animate-[ai-chat-msg-enter-right_1500ms_cubic-bezier(0.16,1,0.3,1)_both]';
-  }
-  return 'animate-[ai-chat-msg-enter-left_1500ms_cubic-bezier(0.16,1,0.3,1)_both]';
 }
 
 export function isVerticallyScrollableElement(element: Element) {

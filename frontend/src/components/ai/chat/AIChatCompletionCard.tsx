@@ -41,7 +41,7 @@ export default function AIChatCompletionCard({ title = completionTitleKey, summa
         })
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-2">
-      <div className="flex items-center justify-between gap-3 text-sm">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 text-sm">
         <div className="inline-flex min-w-0 items-center gap-1.5">
           <CheckCircle2 size={14} color={normalizedStatus === completionStatusKey ? 'var(--success)' : 'var(--accent)'} />
           {/* title 为 AI 返回动态文案（可能不在翻译表），t() 内部有兜底 */}

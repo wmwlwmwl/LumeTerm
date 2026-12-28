@@ -603,7 +603,6 @@ export default {
   "新建终端": "Vytvořte nový terminál",
   "发现新版本": "nalezena nová verze",
   "为了给您提供更极致的体验，建议您立即升级。": "Abychom vám poskytli extrémnější zážitek, doporučujeme vám okamžitě upgradovat.",
-  "稍等": "Vydrž",
   "最大化": "maximalizovat",
   "系统托盘": "systémové liště",
   "关闭窗口": "zavřít okno",
@@ -2202,4 +2201,7 @@ export default {
   "已清理 {count} 个镜像": "Vyčištěno {count} obrazů",
   "没有可清理的镜像（可能仍被容器使用）": "Žádné obrazy k vyčištění (mohou je stále používat kontejnery)",
   "没有可检查的镜像": "Žádné obrazy k dispozici ke kontrole aktualizací.",
+  "稍后": "Později",
+  "更新已下载，是否立即重启？": "Aktualizace byla stažena. Restartovat nyní?",
+  "更新已就绪": "Aktualizace je připravena",
 } satisfies I18nDict;

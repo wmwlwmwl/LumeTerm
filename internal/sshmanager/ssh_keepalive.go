@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/wailsapp/wails/v2/pkg/runtime"
 	"golang.org/x/crypto/ssh"
+	"lumeterm/internal/wailsevents"
 )
 
 func (m *SSHManager) watchClient(connKey string, client *ssh.Client) {
@@ -60,7 +60,7 @@ func (m *SSHManager) checkClientKeepalive(connKey string, client *ssh.Client, ti
 	go func() {
 		// 用 OpenSSH 标准保活请求名：绝大多数服务器（含 OpenSSH）会回包，
 		// 既能真正维持空闲连接、又能让探活拿到正常响应。自定义名（如
-		// keepalive@lumin-ssh）会被部分服务器静默丢弃 → 探活 20s 超时 → 误断。
+		// keepalive@lumeterm）会被部分服务器静默丢弃 → 探活 20s 超时 → 误断。
 		_, _, err := client.SendRequest("keepalive@openssh.com", true, nil)
 		done <- err
 	}()
@@ -185,11 +185,11 @@ func (m *SSHManager) cleanupClientTransport(connKey string, client *ssh.Client, 
 	}
 	closeWithTimeout(client, 3*time.Second)
 
-	if m.ctx != nil && len(terminalIds) > 0 {
+	if len(terminalIds) > 0 {
 		if parentSessionId == "" {
 			parentSessionId = terminalIds[0]
 		}
-		runtime.EventsEmit(m.ctx, "ssh-disconnected", map[string]interface{}{
+		wailsevents.Emit("ssh-disconnected", map[string]interface{}{
 			"sessionId":        terminalIds[0],
 			"parentSessionId":  parentSessionId,
 			"terminalIds":      terminalIds,

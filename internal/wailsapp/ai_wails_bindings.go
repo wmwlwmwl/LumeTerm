@@ -19,9 +19,10 @@ import (
 	"lumeterm/internal/mcpbridge"
 	"lumeterm/internal/mcpserver"
 	"lumeterm/internal/sshmanager"
+	"lumeterm/internal/wailsevents"
 
 	"github.com/pkg/sftp"
-	"github.com/wailsapp/wails/v2/pkg/runtime"
+
 	"golang.org/x/crypto/ssh"
 )
 
@@ -165,10 +166,9 @@ func (b *AIBindings) runtime() *ai.Service {
 			sessionProvider = mcpbridge.SessionProvider{Host: newMCPHost(b.app)}
 			sshDelegate = aiSSHDelegate{manager: b.app.sshManager}
 		}
-		b.runtimeApp = ai.NewService(context.Background(), configDir, sessionProvider, sshDelegate)
+		b.runtimeApp = ai.NewService(configDir, sessionProvider, sshDelegate)
 	}
 	if b.app != nil {
-		b.runtimeApp.SetContext(b.app.ctx)
 		b.runtimeApp.SetThemeToolDelegate(b.app)
 	}
 	return b.runtimeApp
@@ -372,9 +372,7 @@ func (b *AIBindings) SaveAIGlobalSettings(jsonStr string) error {
 		mcpbridge.ApplyServiceState(b.app.configManager.GetConfigDir(), newMCPHost(b.app))
 	}
 	if previous.MCPActivityVisible != current.MCPActivityVisible {
-		if b != nil && b.app != nil && b.app.ctx != nil {
-			runtime.EventsEmit(b.app.ctx, "mcp-activity-visibility-changed", current.MCPActivityVisible)
-		}
+		wailsevents.Emit("mcp-activity-visibility-changed", current.MCPActivityVisible)
 	}
 	previous.CurrentProviderID = ""
 	current.CurrentProviderID = ""

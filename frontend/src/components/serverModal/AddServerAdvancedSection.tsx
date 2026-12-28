@@ -1,5 +1,5 @@
 import { FolderOpen } from 'lucide-react';
-import type { ChangeEvent } from 'react';
+import type { ChangeEvent, KeyboardEvent } from 'react';
 import { TERMINAL_ENCODING_GROUPS } from '../../constants/terminalEncodings.ts';
 import { useTranslation, type I18nKey } from '../../i18n.ts';
 import SearchableGroupedSelect from '../SearchableGroupedSelect.tsx';
@@ -21,6 +21,11 @@ export function AddServerAdvancedSection({
   inputShellClass,
 }: AddServerAdvancedSectionProps) {
   const { t } = useTranslation();
+  const toggleOnEnter = (key: 'allowLegacySshRsa' | 'autoReconnect') => (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key !== 'Enter') return;
+    event.preventDefault();
+    setForm((f) => ({ ...f, [key]: !f[key] }));
+  };
 
   return (
     <div className="webdav-section server-editor-section">
@@ -85,6 +90,7 @@ export function AddServerAdvancedSection({
             type="checkbox"
             checked={!!form.allowLegacySshRsa}
             onChange={(e) => setForm((f) => ({ ...f, allowLegacySshRsa: e.target.checked }))}
+            onKeyDown={toggleOnEnter('allowLegacySshRsa')}
           />
           <span>
             <strong>{t('兼容旧版 ssh-rsa 主机密钥')}</strong>
@@ -98,6 +104,7 @@ export function AddServerAdvancedSection({
             type="checkbox"
             checked={!!form.autoReconnect}
             onChange={(e) => setForm((f) => ({ ...f, autoReconnect: e.target.checked }))}
+            onKeyDown={toggleOnEnter('autoReconnect')}
           />
           <span>
             <strong>{t('自动重连')}</strong>

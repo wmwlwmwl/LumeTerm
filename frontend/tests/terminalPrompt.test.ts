@@ -36,7 +36,7 @@ test('fish 默认提示符：只保留命令', () => {
     ['hank@hankreed ~>', ''],
     ['hank@hankreed ~> ', ''],
     // 深路径
-    ['hank@hankreed /home/hank/allcode/golang/Lumin-SSH> ls', 'ls'],
+    ['hank@hankreed /home/hank/allcode/golang/LumeTerm> ls', 'ls'],
     // 命令内重定向不能被非贪婪的 > 切走
     ['hank@hankreed ~> cat a > b', 'cat a > b'],
     ['hank@hankreed ~> ls > out.txt', 'ls > out.txt'],

@@ -187,7 +187,7 @@ export function Modal({
                 type="button"
                 aria-label={t('关闭')}
                 onClick={onClose}
-                className="shrink-0 inline-flex items-center justify-center w-8 h-8 rounded-[var(--radius-sm)] border border-line bg-raised text-secondary cursor-pointer outline-none transition-colors duration-[80ms] hover:bg-hover hover:text-danger"
+                className="shrink-0 inline-flex items-center justify-center w-8 h-8 rounded-[var(--radius-sm)] border border-line bg-raised text-secondary cursor-pointer transition-colors duration-[80ms] hover:bg-hover hover:text-danger"
               >
                 <X size={16} />
               </button>

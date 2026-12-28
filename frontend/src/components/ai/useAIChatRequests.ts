@@ -1,6 +1,6 @@
 import { useCallback, useEffect } from 'react'
 import type * as React from 'react'
-import * as AppGo from '../../../wailsjs/go/wailsapp/App.js'
+import * as AppGo from '../../../bindings/lumeterm/internal/wailsapp/app'
 import { getLanguage, t as translate, type I18nKey } from '../../i18n.ts'
 import { getAIProviderState } from './aiProviderBridge.ts'
 import { rejectAIChatToolsForQueuedSubmission, resolveAIChatFollowup, startAIChat } from './aiChatBridge.ts'

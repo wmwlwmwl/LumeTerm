@@ -22,6 +22,7 @@ import { renderFileManagerOverlays } from './filemanager/FileManagerOverlays.tsx
 import type { FileManagerController } from './filemanager/fileManagerController.ts';
 import type { FileManagerProps } from './filemanager/fileManagerTypes.ts';
 import { FILE_LIST_NAME_MIN_WIDTH, FILE_LIST_ACTIONS_COLUMN_WIDTH } from '../utils/fileManagerFormat.ts';
+import { useTabDragReorder } from '../hooks/useTabDragReorder.ts';
 
 // FileManager 编排层：按声明顺序组合各领域 hook（保证 effect 执行顺序与
 // 拆分前一致），并把控制器对象分发给各渲染段（Toolbar/TabBar/Content/Overlays）。
@@ -52,6 +53,7 @@ export default function FileManager({ sessionId, sessionGroupId = sessionId, add
     handleDragEnter, handleDragOver, handleDragLeave, handleDrop,
     fileListColumnWidths, uploadInputRef, uploadFolderInputRef, handleSelectedFiles,
   } = fm;
+  const { draggingId: draggingFileManagerTabId, getTabDragProps: getFileManagerTabDragProps } = useTabDragReorder(fm.reorderFileManagerTabs);
 
   return (
     <div
@@ -59,7 +61,6 @@ export default function FileManager({ sessionId, sessionGroupId = sessionId, add
       className={`file-manager${isDualPaneLayout ? ' file-manager-dual' : ''}${contextMenu ? ' file-manager-context-menu-open' : ''}`}
       style={{
         position: 'relative',
-        '--wails-drop-target': 'drop',
         '--file-col-name-min': `${FILE_LIST_NAME_MIN_WIDTH}px`,
         '--file-col-size': `${fileListColumnWidths.size}px`,
         '--file-col-permission': `${fileListColumnWidths.permission}px`,
@@ -104,7 +105,7 @@ export default function FileManager({ sessionId, sessionGroupId = sessionId, add
         onChange={(e) => { void handleSelectedFiles(e); }}
       />
       {renderFileManagerToolbar(fm)}
-      {renderFileManagerTabBar(fm)}
+      {renderFileManagerTabBar(fm, { draggingTabId: draggingFileManagerTabId, getTabDragProps: getFileManagerTabDragProps })}
       {renderFileManagerContent(fm)}
       {renderFileManagerOverlays(fm)}
     </div>

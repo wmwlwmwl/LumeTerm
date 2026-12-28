@@ -7,7 +7,7 @@ import type { SessionLike } from '../../utils/sessionWorkspace.ts';
 import type { TopbarSession } from '../AppTopbar.tsx';
 import type { SerialFormConfig } from '../SerialConfigModal.tsx';
 import type { SyncFailureState } from '../SyncFailureToast.tsx';
-import type { config } from '../../../wailsjs/go/models.ts';
+import type * as config from '../../../bindings/lumeterm/internal/config/models';
 
 /** 标签栏右键菜单 */
 export interface TabContextMenuState {
@@ -80,13 +80,14 @@ export interface AppOverlaysProps {
   };
   notifications: {
     downloadProgress: number;
+    pendingRestart: boolean;
     handleApplyStartupUpdate: () => Promise<void>;
     handleToastAction: (id: number, action: ToastAction) => void;
     isUpdateModalVisible: boolean;
     removeToast: (id: number) => void;
     setIsUpdateModalVisible: (v: boolean) => void;
     setSyncFailed: Dispatch<SetStateAction<SyncFailureState | null>>;
-    startupUpdateInfo: { version: string } | null;
+    startupUpdateInfo: { version: string; url?: string; filename?: string } | null;
     syncFailed: SyncFailureState | null;
     toasts: ToastItem[];
   };

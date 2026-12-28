@@ -1,5 +1,5 @@
 import { Check, Plus, SquarePen } from 'lucide-react';
-import type { config } from '../../wailsjs/go/models.ts';
+import type * as config from '../../bindings/lumeterm/internal/config/models';
 import type { ServerFormData } from '../hooks/useServerCatalog.ts';
 import { useTranslation } from '../i18n.ts';
 import { Button, Modal } from './ui';
@@ -112,10 +112,10 @@ export default function AddServerModal({
 
   const footerButtons = isEditing ? (
     <>
-      <Button variant="secondary" onClick={handleCancel}>
+      <Button variant="secondary" className="server-editor-footer-btn" onClick={handleCancel}>
         {t('取消')}
       </Button>
-      <Button variant="primary" disabled={saving} onClick={() => void submitForm('save')}>
+      <Button variant="primary" className="server-editor-footer-btn" disabled={saving} onClick={() => void submitForm('save')}>
         {saving ? t('保存中...') : t('保存配置')}
       </Button>
     </>
@@ -127,7 +127,7 @@ export default function AddServerModal({
         aria-checked={clearAfterAdd}
         title={t('添加成功后清空表单，方便连续添加多台服务器')}
         onClick={() => setClearAfterAdd((current) => !current)}
-        className="server-editor-clear-check"
+        className="server-editor-clear-check server-editor-footer-btn"
       >
         <span className={'custom-checkbox' + (clearAfterAdd ? ' checked' : '')}>
           {clearAfterAdd && <Check size={10} strokeWidth={4} />}
@@ -135,14 +135,14 @@ export default function AddServerModal({
         {t('添加后清空')}
       </button>
       {server && (
-        <Button variant="secondary" onClick={handleCancel}>
+        <Button variant="secondary" className="server-editor-footer-btn" onClick={handleCancel}>
           {t('取消')}
         </Button>
       )}
-      <Button data-submit-action="save" disabled={saving} onClick={() => void submitForm('save')}>
+      <Button data-submit-action="save" className="server-editor-footer-btn" disabled={saving} onClick={() => void submitForm('save')}>
         {saving ? t('保存中...') : t('添加')}
       </Button>
-      <Button data-submit-action="connect" variant="primary" disabled={saving} onClick={() => void submitForm('connect')}>
+      <Button data-submit-action="connect" variant="primary" className="server-editor-footer-btn" disabled={saving} onClick={() => void submitForm('connect')}>
         {saving ? t('保存中...') : t('添加并链接')}
       </Button>
     </>

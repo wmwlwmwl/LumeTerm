@@ -1,4 +1,5 @@
 // 桥接模块（自 .js 收编后类型化）：AI 全局设置归一化与持久化
+import * as AIBindings from '../../../bindings/lumeterm/internal/wailsapp/aibindings'
 import { normalizeAISlashCommands, type AISlashCommand } from './aiSlashCommands.ts'
 import { getProxyNodes, type ProxyNode } from '../settings/proxyNodesBridge.ts'
 
@@ -123,10 +124,6 @@ let saveAIGlobalSettingsQueue: Promise<void> = Promise.resolve()
 
 export function getCachedAIGlobalSettings(): AIGlobalSettings | null {
   return cachedAIGlobalSettings
-}
-
-function getAppBridge() {
-  return window?.go?.wailsapp?.AIBindings || window?.go?.wailsapp?.App
 }
 
 function normalizeStringList(values: unknown): string[] {
@@ -379,13 +376,8 @@ export function normalizeAIGlobalSettings(settings: unknown): AIGlobalSettings {
 }
 
 export async function getAIGlobalSettings(): Promise<AIGlobalSettings> {
-  const bridge = getAppBridge()
-  if (!bridge?.GetAIGlobalSettings) {
-    cachedAIGlobalSettings = DEFAULT_AI_GLOBAL_SETTINGS
-    return cachedAIGlobalSettings
-  }
   try {
-    const [settings, proxyNodes] = await Promise.all([bridge.GetAIGlobalSettings(), getProxyNodes()])
+    const [settings, proxyNodes] = await Promise.all([AIBindings.GetAIGlobalSettings(), getProxyNodes()])
     cachedAIGlobalSettings = normalizeAIGlobalSettings({ ...settings, proxyNodes })
     return cachedAIGlobalSettings
   } catch {
@@ -401,13 +393,8 @@ export async function saveAIGlobalSettings(settings: unknown): Promise<AIGlobalS
   }
   const settingsToSave = { ...normalizedSettings } as Omit<AIGlobalSettings, 'proxyNodes'> & { proxyNodes?: ProxyNode[] }
   delete settingsToSave.proxyNodes
-  const bridge = getAppBridge()
-  if (!bridge?.SaveAIGlobalSettings) {
-    cachedAIGlobalSettings = normalizedSettings
-    return normalizedSettings
-  }
   const save = saveAIGlobalSettingsQueue.then(async () => {
-    await bridge.SaveAIGlobalSettings(JSON.stringify(settingsToSave))
+    await AIBindings.SaveAIGlobalSettings(JSON.stringify(settingsToSave))
     // Do not let a failed write poison the process cache with settings that
     // were never persisted. The queue also makes last invocation win even
     // when the bridge resolves concurrent writes out of order.

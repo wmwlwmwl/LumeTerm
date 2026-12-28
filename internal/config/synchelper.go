@@ -16,7 +16,7 @@ import (
 	aitypes "lumeterm/internal/aitypes"
 	"lumeterm/internal/atomicfile"
 
-	"github.com/wailsapp/wails/v2/pkg/runtime"
+	"lumeterm/internal/wailsevents"
 )
 
 // ─── 通用接口 ─────────────────────────────────────────────
@@ -53,29 +53,29 @@ type storageCloser interface {
 
 // SyncSnapshot 同步快照，包含连接和快捷命令等所有可同步数据
 type SyncSnapshot struct {
-	Connections            []Connection           `json:"connections"`
-	Credentials            []Credential           `json:"credentials"`
-	QuickCommands          string                 `json:"quick_commands"`
-	AIProviders            []aitypes.AIProviderProfile `json:"ai_providers"`
-	AIGlobalSettings       *aitypes.AIGlobalSettings   `json:"-"` // ponytail: ai_global_settings 不再同步, 字段保留仅供本地读写
-	ProxyNodes             []aitypes.AIProxyNode       `json:"proxy_nodes"`
+	Connections      []Connection                `json:"connections"`
+	Credentials      []Credential                `json:"credentials"`
+	QuickCommands    string                      `json:"quick_commands"`
+	AIProviders      []aitypes.AIProviderProfile `json:"ai_providers"`
+	AIGlobalSettings *aitypes.AIGlobalSettings   `json:"-"` // ponytail: ai_global_settings 不再同步, 字段保留仅供本地读写
+	ProxyNodes       []aitypes.AIProxyNode       `json:"proxy_nodes"`
 	// PortForwards 端口映射持久化(按 serverId 分组)。不同设备端口占用不同, 不同步。
 	PortForwards map[string][]PersistedPortForward `json:"-"` // ponytail: 端口映射不同步, 设备运行时状态
 	// deleted_* 始终写出（含 []），与安卓 desktopSnapshotJson 一致，避免「字段缺失 vs 空数组」语义分叉。
 	DeletedConnections []SyncTombstone `json:"deleted_connections"`
 	DeletedCredentials []SyncTombstone `json:"deleted_credentials"`
 	// TombstonePrunedBefore：清理删除记录水位线。合并时远端 deleted_at 早于此值的墓碑丢弃。
-	TombstonePrunedBefore int64 `json:"tombstone_pruned_before,omitempty"`
-	SnapshotTime          int64 `json:"snapshot_time,omitempty"` // 快照总时间戳（Unix 毫秒），用于判断同步方向
-	HasCredentials         bool                   `json:"-"`
-	HasQuickCommands       bool                   `json:"-"`
-	HasAIProviders         bool                   `json:"-"`
-	HasAIGlobalSettings    bool                   `json:"-"`
-	HasProxyNodes          bool                   `json:"-"`
-	HasPortForwards        bool                   `json:"-"`
-	HasDeletedConnections  bool                   `json:"-"`
-	HasDeletedCredentials  bool                   `json:"-"`
-	HasTombstonePrunedBefore bool                 `json:"-"`
+	TombstonePrunedBefore    int64 `json:"tombstone_pruned_before,omitempty"`
+	SnapshotTime             int64 `json:"snapshot_time,omitempty"` // 快照总时间戳（Unix 毫秒），用于判断同步方向
+	HasCredentials           bool  `json:"-"`
+	HasQuickCommands         bool  `json:"-"`
+	HasAIProviders           bool  `json:"-"`
+	HasAIGlobalSettings      bool  `json:"-"`
+	HasProxyNodes            bool  `json:"-"`
+	HasPortForwards          bool  `json:"-"`
+	HasDeletedConnections    bool  `json:"-"`
+	HasDeletedCredentials    bool  `json:"-"`
+	HasTombstonePrunedBefore bool  `json:"-"`
 }
 
 func (s *SyncSnapshot) UnmarshalJSON(data []byte) error {
@@ -1172,15 +1172,13 @@ func (c *ConfigManager) syncAllProviders(entries []providerEntry, password strin
 	}, nil
 }
 
-// emitSyncEvent 向前端发送同步状态事件（ponytail: wailsCtx 可能为 nil，静默跳过）
+// emitSyncEvent 向前端发送同步状态事件（应用未启动时由 wailsevents 静默丢弃）
 func (c *ConfigManager) emitSyncEvent(event string, data map[string]interface{}) {
 	if c.syncEventForTest != nil {
 		c.syncEventForTest(event, data)
 		return
 	}
-	if c.wailsCtx != nil {
-		runtime.EventsEmit(c.wailsCtx, event, data)
-	}
+	wailsevents.Emit(event, data)
 }
 
 // recordSyncCompleted 记录指定后端的同步完成时间；多后端时批量写入同一时间戳。
@@ -1801,7 +1799,7 @@ type TombstoneConflictItem struct {
 
 // TombstoneConflictPreview 合并同步前预检结果：先读远端再算「墓碑 ∩ 远端仍在」。
 type TombstoneConflictPreview struct {
-	Providers             []string                `json:"providers"`
+	Providers              []string                `json:"providers"`
 	WouldDeleteConnections []TombstoneConflictItem `json:"wouldDeleteConnections"`
 	WouldDeleteCredentials []TombstoneConflictItem `json:"wouldDeleteCredentials"`
 }
@@ -1989,7 +1987,7 @@ func (c *ConfigManager) PruneSyncTombstones(days int) (SyncTombstonePruneResult,
 	}
 	for _, p := range providers {
 		// 清理删除记录：严格按本机已裁剪的墓碑上传，禁止再与远端并集
-			if _, err := c.uploadSnapshot(p.storage, c.localSyncSnapshot(), password, p.maxBackups, false); err != nil {
+		if _, err := c.uploadSnapshot(p.storage, c.localSyncSnapshot(), password, p.maxBackups, false); err != nil {
 			uploadErrs = append(uploadErrs, fmt.Errorf("%s 上传失败：%w", p.provider, err))
 			continue
 		}

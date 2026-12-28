@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-const BrowserCallsDisabledOriginSentinel = "__lumin_browser_calls_disabled__"
+const BrowserCallsDisabledOriginSentinel = "__lumeterm_browser_calls_disabled__"
 
 // ParseClientName derives a human-readable client label from the HTTP
 // User-Agent header. Returns "unknown" when the header is absent or

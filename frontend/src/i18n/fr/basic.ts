@@ -603,7 +603,6 @@ export default {
   "新建终端": "Créer un nouveau terminal",
   "发现新版本": "nouvelle version trouvée",
   "为了给您提供更极致的体验，建议您立即升级。": "Afin de vous offrir une expérience plus extrême, il est recommandé de procéder à une mise à niveau immédiate.",
-  "稍等": "Attendez",
   "最大化": "maximiser",
   "系统托盘": "barre d'état système",
   "关闭窗口": "fermer la fenêtre",
@@ -2202,4 +2201,7 @@ export default {
   "已清理 {count} 个镜像": "Images nettoyées : {count}",
   "没有可清理的镜像（可能仍被容器使用）": "Aucune image à nettoyer (elles sont peut-être encore utilisées par des conteneurs)",
   "没有可检查的镜像": "Aucune image à vérifier pour les mises à jour.",
+  "稍后": "Plus tard",
+  "更新已下载，是否立即重启？": "Mise à jour téléchargée. Redémarrer maintenant ?",
+  "更新已就绪": "Mise à jour prête",
 } satisfies I18nDict;
