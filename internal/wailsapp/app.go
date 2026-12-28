@@ -120,6 +120,21 @@ type App struct {
 	icon                    []byte
 	mainWindow              *application.WebviewWindow
 	mcpReporter             *mcpActivityReporter
+	pendingUpdateMu         sync.Mutex
+	pendingUpdate           *pendingUpdateState
+	applyPendingOnExit      bool
+}
+
+type pendingUpdateState struct {
+	targetPath       string
+	exePath          string
+	filename         string
+	isDeb            bool
+	isRpm            bool
+	isDmg            bool
+	isSetup          bool
+	needsElevated    bool
+	portableReplaced bool
 }
 
 type GitHubContributorAuthor struct {
@@ -158,6 +173,113 @@ func cleanupOldExecutable(exePath string) {
 	if info, err := os.Lstat(backupPath); err == nil && info.Mode().IsRegular() {
 		_ = os.Remove(backupPath)
 	}
+}
+
+func replacePortableExecutable(targetPath, exePath string) error {
+	oldPath := exePath + oldExecutableSuffix
+	cleanupOldExecutable(exePath)
+	if err := os.Rename(exePath, oldPath); err != nil {
+		return fmt.Errorf("failed to rename current executable: %w", err)
+	}
+	if err := os.Rename(targetPath, exePath); err != nil {
+		_ = os.Rename(oldPath, exePath)
+		return fmt.Errorf("failed to apply update file: %w", err)
+	}
+	return nil
+}
+
+func (a *App) setPendingUpdate(state *pendingUpdateState) {
+	a.pendingUpdateMu.Lock()
+	a.pendingUpdate = state
+	a.applyPendingOnExit = false
+	a.pendingUpdateMu.Unlock()
+}
+
+func (a *App) takePendingUpdate() *pendingUpdateState {
+	a.pendingUpdateMu.Lock()
+	defer a.pendingUpdateMu.Unlock()
+	state := a.pendingUpdate
+	a.pendingUpdate = nil
+	a.applyPendingOnExit = false
+	return state
+}
+
+func (a *App) clearPendingUpdate() {
+	a.pendingUpdateMu.Lock()
+	a.pendingUpdate = nil
+	a.applyPendingOnExit = false
+	a.pendingUpdateMu.Unlock()
+}
+
+func parseExpectedSHA256(body []byte) (string, error) {
+	fields := strings.Fields(strings.TrimSpace(string(body)))
+	if len(fields) == 0 {
+		return "", fmt.Errorf("empty .sha256 file")
+	}
+	expected := fields[0]
+	if len(expected) != sha256.Size*2 {
+		return "", fmt.Errorf("invalid SHA256 length: %d", len(expected))
+	}
+	if _, err := hex.DecodeString(expected); err != nil {
+		return "", fmt.Errorf("invalid SHA256 hex: %w", err)
+	}
+	return strings.ToLower(expected), nil
+}
+
+func fileSHA256(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+func fileMatchesSHA256(path, expected string) bool {
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	actual, err := fileSHA256(path)
+	if err != nil {
+		return false
+	}
+	return strings.EqualFold(actual, expected)
+}
+
+func fetchExpectedSHA256(client *http.Client, tryUrls []string) (string, error) {
+	var lastErr error
+	for _, u := range tryUrls {
+		resp, err := client.Get(u + ".sha256")
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		body, readErr := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			lastErr = fmt.Errorf(".sha256 file returned %d", resp.StatusCode)
+			continue
+		}
+		if readErr != nil {
+			lastErr = fmt.Errorf("failed to read .sha256 file: %w", readErr)
+			continue
+		}
+		expected, parseErr := parseExpectedSHA256(body)
+		if parseErr != nil {
+			lastErr = parseErr
+			continue
+		}
+		return expected, nil
+	}
+	if lastErr == nil {
+		lastErr = fmt.Errorf("no download source available")
+	}
+	return "", lastErr
 }
 
 // NewApp creates a new App application struct
@@ -239,8 +361,64 @@ func (a *App) shutdown() {
 			a.wsServer.Stop()
 			a.wsServer = nil
 		}
+		a.applyPendingUpdateOnExit()
 		a.releaseMainLivenessLock()
 	})
+}
+
+// applyPendingUpdateOnExit 在用户选择“稍后”并正常退出时应用已下载的更新。
+func (a *App) applyPendingUpdateOnExit() {
+	a.pendingUpdateMu.Lock()
+	if !a.applyPendingOnExit || a.pendingUpdate == nil {
+		a.pendingUpdateMu.Unlock()
+		return
+	}
+	pending := a.pendingUpdate
+	a.pendingUpdate = nil
+	a.applyPendingOnExit = false
+	a.pendingUpdateMu.Unlock()
+
+	if pending.portableReplaced {
+		return
+	}
+	if _, err := os.Stat(pending.targetPath); err != nil {
+		log.Printf("[Update] 退出时应用更新失败，更新包不存在: %v", err)
+		return
+	}
+
+	switch {
+	case pending.isDeb:
+		if err := platformupdate.InstallDeb(pending.targetPath); err != nil {
+			log.Printf("[Update] 退出时安装 deb 失败: %v", err)
+		}
+	case pending.isRpm:
+		if err := platformupdate.InstallRPM(pending.targetPath); err != nil {
+			log.Printf("[Update] 退出时安装 rpm 失败: %v", err)
+		}
+	case pending.isDmg:
+		if err := platformupdate.InstallDMG(pending.targetPath, pending.exePath); err != nil {
+			log.Printf("[Update] 退出时启动 macOS 更新失败: %v", err)
+		}
+	case pending.isSetup:
+		if err := platformupdate.LaunchInstaller(pending.targetPath); err != nil {
+			log.Printf("[Update] 退出时启动安装程序失败: %v", err)
+		}
+	case pending.needsElevated:
+		if err := platformupdate.ApplyElevated(pending.targetPath, pending.exePath); err != nil {
+			log.Printf("[Update] 退出时替换便携版失败: %v", err)
+		}
+	default:
+		oldPath := pending.exePath + oldExecutableSuffix
+		cleanupOldExecutable(pending.exePath)
+		if err := os.Rename(pending.exePath, oldPath); err != nil {
+			log.Printf("[Update] 退出时重命名当前程序失败: %v", err)
+			return
+		}
+		if err := os.Rename(pending.targetPath, pending.exePath); err != nil {
+			_ = os.Rename(oldPath, pending.exePath)
+			log.Printf("[Update] 退出时替换便携版失败: %v", err)
+		}
+	}
 }
 
 // DoQuit 用户确认退出，设标记让 WindowClosing 钩子放行并清理应用资源。
@@ -2169,9 +2347,11 @@ func (a *App) PingServer(connId string, mode string) map[string]interface{} {
 	return ping.PingServer(resolvedConn, mode)
 }
 
-// UpdateApp downloads a platform update package, verifies it, and starts the
-// platform-specific installation or executable replacement flow.
+// UpdateApp downloads a platform update package, verifies it, and stores it as
+// pending. Windows portable builds replace the executable immediately; other
+// platforms apply the update in ApplyUpdate or on normal exit after DeferUpdate.
 func (a *App) UpdateApp(downloadUrl string, filename string, proxyFirst bool) error {
+	a.clearPendingUpdate()
 	// 1. 强制 HTTPS + 仅允许 GitHub Release 资产下载地址
 	if !strings.HasPrefix(downloadUrl, "https://") {
 		return fmt.Errorf("更新地址必须使用 HTTPS")
@@ -2253,97 +2433,110 @@ func (a *App) UpdateApp(downloadUrl string, filename string, proxyFirst bool) er
 			wailsevents.Emit("app-update-progress", progress)
 		},
 	}
-	var lastErr error
-	var failedSources []string
-	for i, u := range tryUrls {
-		src := updatedownload.SourceLabel(u)
-		err := downloader.Download(a.ctx, u, targetPath)
-		if err != nil {
-			_ = os.Remove(targetPath)
-			failedSources = append(failedSources, src)
-			lastErr = err
-			if i+1 < len(tryUrls) {
-				next := updatedownload.SourceLabel(tryUrls[i+1])
-				fmt.Printf("[UpdateApp] %s 整源失败，换源 → %s: %v\n", src, next, err)
-				// 换源时进度归零，避免接在上一源半成品后面
-				downloader.Progress(0)
-			} else {
-				fmt.Printf("[UpdateApp] %s 整源失败，无更多源: %v\n", src, err)
-			}
-			continue
-		}
 
-		downloadUrl = u
-		lastErr = nil
-		break
-	}
-	if lastErr != nil {
-		if len(failedSources) == 0 {
-			return fmt.Errorf("更新下载失败: %w", lastErr)
-		}
-		return fmt.Errorf("所有下载源均失败（%s）: %w", strings.Join(failedSources, " → "), lastErr)
-	}
-
-	// 2.5 强制校验下载文件的 SHA256，校验失败不得继续安装/替换。
-	shaResp, shaErr := client.Get(downloadUrl + ".sha256")
+	// 2.5 先取远端 SHA256：既用于校验新下载的包，也用于判断上次已下载的包能否直接复用。
+	expectedHash, shaErr := fetchExpectedSHA256(client, tryUrls)
 	if shaErr != nil {
-		os.Remove(targetPath)
 		return fmt.Errorf("failed to fetch .sha256 file: %w", shaErr)
 	}
-	defer shaResp.Body.Close()
-	if shaResp.StatusCode != http.StatusOK {
-		os.Remove(targetPath)
-		return fmt.Errorf(".sha256 file returned %d", shaResp.StatusCode)
+
+	if fileMatchesSHA256(targetPath, expectedHash) {
+		downloader.Progress(100)
+		fmt.Printf("[UpdateApp] 复用已下载更新包: %s\n", targetPath)
+	} else {
+		_ = os.Remove(targetPath)
+		var lastErr error
+		var failedSources []string
+		for i, u := range tryUrls {
+			src := updatedownload.SourceLabel(u)
+			err := downloader.Download(a.ctx, u, targetPath)
+			if err != nil {
+				_ = os.Remove(targetPath)
+				failedSources = append(failedSources, src)
+				lastErr = err
+				if i+1 < len(tryUrls) {
+					next := updatedownload.SourceLabel(tryUrls[i+1])
+					fmt.Printf("[UpdateApp] %s 整源失败，换源 → %s: %v\n", src, next, err)
+					// 换源时进度归零，避免接在上一源半成品后面
+					downloader.Progress(0)
+				} else {
+					fmt.Printf("[UpdateApp] %s 整源失败，无更多源: %v\n", src, err)
+				}
+				continue
+			}
+
+			lastErr = nil
+			break
+		}
+		if lastErr != nil {
+			if len(failedSources) == 0 {
+				return fmt.Errorf("更新下载失败: %w", lastErr)
+			}
+			return fmt.Errorf("所有下载源均失败（%s）: %w", strings.Join(failedSources, " → "), lastErr)
+		}
+
+		actualHashHex, hashErr := fileSHA256(targetPath)
+		if hashErr != nil {
+			_ = os.Remove(targetPath)
+			return fmt.Errorf("failed to hash downloaded file: %w", hashErr)
+		}
+		if !strings.EqualFold(actualHashHex, expectedHash) {
+			_ = os.Remove(targetPath)
+			return fmt.Errorf("SHA256 mismatch: expected %s, got %s", expectedHash, actualHashHex)
+		}
 	}
 
-	shaBody, shaReadErr := io.ReadAll(shaResp.Body)
-	if shaReadErr != nil {
-		os.Remove(targetPath)
-		return fmt.Errorf("failed to read .sha256 file: %w", shaReadErr)
+	portableReplaced := false
+	if goruntime.GOOS == "windows" && !isSetup && !isDeb && !isRpm && !isDmg {
+		if needsElevated {
+			if err := platformupdate.ApplyElevated(targetPath, exePath); err != nil {
+				return err
+			}
+		} else if err := replacePortableExecutable(targetPath, exePath); err != nil {
+			return err
+		}
+		portableReplaced = true
 	}
 
-	// .sha256 文件内容通常是 "<hash>  <filename>" 格式，取第一个字段。
-	expectedHashFields := strings.Fields(strings.TrimSpace(string(shaBody)))
-	if len(expectedHashFields) == 0 {
-		os.Remove(targetPath)
-		return fmt.Errorf("empty .sha256 file")
-	}
-	expectedHash := expectedHashFields[0]
-	if len(expectedHash) != sha256.Size*2 {
-		os.Remove(targetPath)
-		return fmt.Errorf("invalid SHA256 length: %d", len(expectedHash))
-	}
-	if _, decodeErr := hex.DecodeString(expectedHash); decodeErr != nil {
-		os.Remove(targetPath)
-		return fmt.Errorf("invalid SHA256 hex: %w", decodeErr)
-	}
+	a.setPendingUpdate(&pendingUpdateState{
+		targetPath:       targetPath,
+		exePath:          exePath,
+		filename:         filename,
+		isDeb:            isDeb,
+		isRpm:            isRpm,
+		isDmg:            isDmg,
+		isSetup:          isSetup,
+		needsElevated:    needsElevated,
+		portableReplaced: portableReplaced,
+	})
+	return nil
+}
 
-	// 计算下载文件的 SHA256（流式读取，避免将整个安装包读入内存）
-	f, openErr := os.Open(targetPath)
-	if openErr != nil {
-		os.Remove(targetPath)
-		return fmt.Errorf("failed to open downloaded file for verification: %w", openErr)
+// ApplyUpdate applies the update package downloaded by UpdateApp and restarts
+// the application. It is called only after the user confirms the restart.
+func (a *App) ApplyUpdate() error {
+	pending := a.takePendingUpdate()
+	if pending == nil {
+		return fmt.Errorf("没有待应用的更新")
 	}
-	h := sha256.New()
-	if _, copyErr := io.Copy(h, f); copyErr != nil {
-		f.Close()
-		os.Remove(targetPath)
-		return fmt.Errorf("failed to hash downloaded file: %w", copyErr)
+	if pending.portableReplaced {
+		if err := platformupdate.Restart(pending.exePath); err != nil {
+			return err
+		}
+		os.Exit(0)
+		return nil
 	}
-	f.Close()
-	actualHashHex := hex.EncodeToString(h.Sum(nil))
-	if !strings.EqualFold(actualHashHex, expectedHash) {
-		os.Remove(targetPath)
-		return fmt.Errorf("SHA256 mismatch: expected %s, got %s", expectedHash, actualHashHex)
+	if _, err := os.Stat(pending.targetPath); err != nil {
+		return fmt.Errorf("更新包不存在，请重新下载: %w", err)
 	}
 
 	// 3. 处理 .deb 包安装（Linux）
-	if isDeb {
-		if err := platformupdate.InstallDeb(targetPath); err != nil {
+	if pending.isDeb {
+		if err := platformupdate.InstallDeb(pending.targetPath); err != nil {
 			return err
 		}
 		// dpkg -i 已替换 /usr/bin/lumeterm，重启为新版本
-		if err := platformupdate.Restart(exePath); err != nil {
+		if err := platformupdate.Restart(pending.exePath); err != nil {
 			return err
 		}
 		os.Exit(0)
@@ -2351,11 +2544,11 @@ func (a *App) UpdateApp(downloadUrl string, filename string, proxyFirst bool) er
 	}
 
 	// 3.5 处理 .rpm 包安装（Linux）
-	if isRpm {
-		if err := platformupdate.InstallRPM(targetPath); err != nil {
+	if pending.isRpm {
+		if err := platformupdate.InstallRPM(pending.targetPath); err != nil {
 			return err
 		}
-		if err := platformupdate.Restart(exePath); err != nil {
+		if err := platformupdate.Restart(pending.exePath); err != nil {
 			return err
 		}
 		os.Exit(0)
@@ -2363,8 +2556,8 @@ func (a *App) UpdateApp(downloadUrl string, filename string, proxyFirst bool) er
 	}
 
 	// 4. macOS DMG 由独立更新进程替换 .app，并在旧进程退出后重启。
-	if isDmg {
-		if err := platformupdate.InstallDMG(targetPath, exePath); err != nil {
+	if pending.isDmg {
+		if err := platformupdate.InstallDMG(pending.targetPath, pending.exePath); err != nil {
 			return err
 		}
 		os.Exit(0)
@@ -2372,8 +2565,8 @@ func (a *App) UpdateApp(downloadUrl string, filename string, proxyFirst bool) er
 	}
 
 	// Windows 安装包交给系统安装器处理；其他文件走 Portable 替换。
-	if isSetup {
-		if err := platformupdate.LaunchInstaller(targetPath); err != nil {
+	if pending.isSetup {
+		if err := platformupdate.LaunchInstaller(pending.targetPath); err != nil {
 			return err
 		}
 		// 退出当前应用以解除目录锁定
@@ -2382,31 +2575,30 @@ func (a *App) UpdateApp(downloadUrl string, filename string, proxyFirst bool) er
 	}
 
 	// Portable 热更替换逻辑
-	if needsElevated {
-		if err := platformupdate.ApplyElevated(targetPath, exePath); err != nil {
+	if pending.needsElevated {
+		if err := platformupdate.ApplyElevated(pending.targetPath, pending.exePath); err != nil {
 			return err
 		}
-		os.Exit(0)
-		return nil
+	} else if err := replacePortableExecutable(pending.targetPath, pending.exePath); err != nil {
+		return err
 	}
 
-	oldPath := exePath + oldExecutableSuffix
-	cleanupOldExecutable(exePath)
-	if err := os.Rename(exePath, oldPath); err != nil {
-		os.Remove(targetPath)
-		return fmt.Errorf("failed to rename current executable: %w", err)
-	}
-
-	if err := os.Rename(targetPath, exePath); err != nil {
-		os.Rename(oldPath, exePath)
-		return fmt.Errorf("failed to apply update file: %w", err)
-	}
-
-	if err := platformupdate.Restart(exePath); err != nil {
+	if err := platformupdate.Restart(pending.exePath); err != nil {
 		return err
 	}
 
 	os.Exit(0)
+	return nil
+}
+
+// DeferUpdate marks the downloaded update to be applied when the app exits normally.
+func (a *App) DeferUpdate() error {
+	a.pendingUpdateMu.Lock()
+	defer a.pendingUpdateMu.Unlock()
+	if a.pendingUpdate == nil {
+		return nil
+	}
+	a.applyPendingOnExit = true
 	return nil
 }
 

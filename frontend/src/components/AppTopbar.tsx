@@ -59,6 +59,7 @@ export interface AppTopbarProps {
   startupUpdateInfo: { version: string } | null;
   showUpdateBubble: boolean;
   isUpdateModalVisible: boolean;
+  pendingRestart: boolean;
   setShowUpdateBubble: (v: boolean) => void;
   setIsUpdateModalVisible: (v: boolean) => void;
   setSettingsInitialTab: (tab: string) => void;
@@ -78,7 +79,7 @@ export default function AppTopbar({
    closeAllSessions, showThemeQuickEntry, showBigScreenQuickEntry, showAIQuickEntry,
   resolvedQuickThemeMode, handleQuickThemeToggle, isActiveSessionConnected,
   showAIPanel, setAIPanelVisibility, startupUpdateInfo, showUpdateBubble,
-  isUpdateModalVisible, setShowUpdateBubble,
+  isUpdateModalVisible, pendingRestart, setShowUpdateBubble,
   setIsUpdateModalVisible, setSettingsInitialTab, handleToggleMaximise,
   handleCloseWindow, reconnectSession, onOpenBigScreen,
 }: AppTopbarProps) {
@@ -310,7 +311,7 @@ export default function AppTopbar({
               </Tiptop>
             )}
             {startupUpdateInfo && (
-              <Tiptop text={`${t('发现新版本')} ${startupUpdateInfo.version}`} placement="bottom">
+              <Tiptop text={pendingRestart ? t('更新已下载，是否立即重启？') : `${t('发现新版本')} ${startupUpdateInfo.version}`} placement="bottom">
                 <div className="update-entry no-drag relative flex items-center">
                   <div
                     className={`update-bubble${showUpdateBubble ? ' visible' : ''} top-[calc(100%+10px)] -right-1 pointer-events-none`}
@@ -324,7 +325,7 @@ export default function AppTopbar({
                     <span className="update-bubble-pulse" />
                     <span className="update-bubble-dot" />
                     <div className="update-bubble-content">
-                      <span className="update-bubble-pill">{t('发现新版本')}</span>
+                      <span className="update-bubble-pill">{pendingRestart ? t('重启') : t('发现新版本')}</span>
                       <span className="update-bubble-text">{startupUpdateInfo.version}</span>
                     </div>
                   </div>
@@ -339,7 +340,7 @@ export default function AppTopbar({
                       setShowUpdateBubble(false);
                       setIsUpdateModalVisible(true);
                     }}
-                    aria-label={`${t('发现新版本')} ${startupUpdateInfo.version}`}
+                    aria-label={pendingRestart ? t('更新已下载，是否立即重启？') : `${t('发现新版本')} ${startupUpdateInfo.version}`}
                   >
                     <Rocket size={16} />
                     <span className="update-entry-badge absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-danger shadow-[0_0_0_2px_var(--surface-base)]" />

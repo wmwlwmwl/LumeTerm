@@ -603,7 +603,6 @@ export default {
   "新建终端": "Creați un nou terminal",
   "发现新版本": "versiune nouă găsită",
   "为了给您提供更极致的体验，建议您立即升级。": "Pentru a vă oferi o experiență mai extremă, este recomandat să faceți upgrade imediat.",
-  "稍等": "Stai",
   "最大化": "maximiza",
   "系统托盘": "tava de sistem",
   "关闭窗口": "închide fereastra",
@@ -2202,4 +2201,7 @@ export default {
   "已清理 {count} 个镜像": "Imagini curățate: {count}",
   "没有可清理的镜像（可能仍被容器使用）": "Nu există imagini de curățat (este posibil să fie încă folosite de containere)",
   "没有可检查的镜像": "Nu există imagini disponibile pentru verificarea actualizărilor.",
+  "稍后": "Mai târziu",
+  "更新已下载，是否立即重启？": "Actualizarea a fost descărcată. Reporniți acum?",
+  "更新已就绪": "Actualizarea este gata",
 } satisfies I18nDict;

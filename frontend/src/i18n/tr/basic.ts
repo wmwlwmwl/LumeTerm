@@ -603,7 +603,6 @@ export default {
   "新建终端": "Yeni bir terminal oluştur",
   "发现新版本": "yeni sürüm bulundu",
   "为了给您提供更极致的体验，建议您立即升级。": "Size daha ekstrem bir deneyim sunabilmek için hemen yükseltme yapmanız önerilir.",
-  "稍等": "Devam etmek",
   "最大化": "maksimize etmek",
   "系统托盘": "sistem tepsisi",
   "关闭窗口": "pencereyi kapat",
@@ -2202,4 +2201,7 @@ export default {
   "已清理 {count} 个镜像": "{count} imaj temizlendi",
   "没有可清理的镜像（可能仍被容器使用）": "Temizlenecek imaj yok (kapsayıcılar tarafından hâlâ kullanılıyor olabilir)",
   "没有可检查的镜像": "Güncellemeleri denetlemek için kullanılabilir görüntü yok.",
+  "稍后": "Daha sonra",
+  "更新已下载，是否立即重启？": "Güncelleme indirildi. Şimdi yeniden başlatılsın mı?",
+  "更新已就绪": "Güncelleme hazır",
 } satisfies I18nDict;

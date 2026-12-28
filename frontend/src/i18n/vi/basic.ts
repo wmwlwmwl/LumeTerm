@@ -603,7 +603,6 @@ export default {
   "新建终端": "Tạo một thiết bị đầu cuối mới",
   "发现新版本": "phiên bản mới được tìm thấy",
   "为了给您提供更极致的体验，建议您立即升级。": "Để mang đến cho bạn trải nghiệm tuyệt vời hơn, bạn nên nâng cấp ngay lập tức.",
-  "稍等": "Giữ lấy",
   "最大化": "tối đa hóa",
   "系统托盘": "khay hệ thống",
   "关闭窗口": "đóng cửa sổ",
@@ -2202,4 +2201,7 @@ export default {
   "已清理 {count} 个镜像": "Đã dọn {count} image",
   "没有可清理的镜像（可能仍被容器使用）": "Không có image nào để dọn (có thể chúng vẫn đang được container sử dụng)",
   "没有可检查的镜像": "Không có image nào để kiểm tra cập nhật.",
+  "稍后": "Sau",
+  "更新已下载，是否立即重启？": "Đã tải xuống bản cập nhật. Khởi động lại ngay?",
+  "更新已就绪": "Bản cập nhật đã sẵn sàng",
 } satisfies I18nDict;

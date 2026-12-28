@@ -71,6 +71,14 @@ export function AddGitIgnoreEntries(sessionID: string, repoPath: string, filePat
     return $Call.ByID(2640210124, sessionID, repoPath, filePaths);
 }
 
+/**
+ * ApplyUpdate applies the update package downloaded by UpdateApp and restarts
+ * the application. It is called only after the user confirms the restart.
+ */
+export function ApplyUpdate(): $CancellablePromise<void> {
+    return $Call.ByID(4154125720);
+}
+
 export function AutoRepairCompressedUploadTargets(sessionId: string, localPaths: string[], remoteDir: string): $CancellablePromise<void> {
     return $Call.ByID(469525837, sessionId, localPaths, remoteDir);
 }
@@ -204,6 +212,13 @@ export function CopyThemePackageToMode(themeID: string, targetMode: string): $Ca
     return $Call.ByID(112299383, themeID, targetMode).then(($result: any) => {
         return $$createType0($result);
     });
+}
+
+/**
+ * DeferUpdate marks the downloaded update to be applied when the app exits normally.
+ */
+export function DeferUpdate(): $CancellablePromise<void> {
+    return $Call.ByID(1626514256);
 }
 
 /**
@@ -1525,8 +1540,9 @@ export function UncompressItemWithStrategy(sessionId: string, remotePath: string
 }
 
 /**
- * UpdateApp downloads a platform update package, verifies it, and starts the
- * platform-specific installation or executable replacement flow.
+ * UpdateApp downloads a platform update package, verifies it, and stores it as
+ * pending. Windows portable builds replace the executable immediately; other
+ * platforms apply the update in ApplyUpdate or on normal exit after DeferUpdate.
  */
 export function UpdateApp(downloadUrl: string, filename: string, proxyFirst: boolean): $CancellablePromise<void> {
     return $Call.ByID(2722255277, downloadUrl, filename, proxyFirst);

@@ -66,7 +66,7 @@ export default function SettingsModal({
     });
   }, [startupUpdateInfo]);
 
-  const { checking: checkingUpdate, downloadProgress, checkUpdate, applyUpdate } = useUpdateChecker({
+  const { checking: checkingUpdate, downloadProgress, pendingRestart, checkUpdate, applyUpdate } = useUpdateChecker({
     onResult: (result) => {
       if (result.hasUpdate) {
         setUpdateInfo({
@@ -283,6 +283,7 @@ export default function SettingsModal({
                 updateInfo={updateInfo}
                 checkingUpdate={checkingUpdate}
                 downloadProgress={downloadProgress}
+                pendingRestart={pendingRestart}
                 onCheckUpdate={handleCheckUpdate}
                 onApplyUpdate={handleApplyUpdate}
               />

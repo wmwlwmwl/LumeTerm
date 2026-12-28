@@ -32,11 +32,12 @@ export interface AppTabProps {
   updateInfo: { hasUpdate?: boolean; latestVersion?: string } | null;
   checkingUpdate: boolean;
   downloadProgress: number;
+  pendingRestart: boolean;
   onCheckUpdate: () => void;
   onApplyUpdate: () => void;
 }
 
-export default function AppTab({ CURRENT_VERSION, BUILD_TIME, updateInfo, checkingUpdate, downloadProgress, onCheckUpdate, onApplyUpdate }: AppTabProps) {
+export default function AppTab({ CURRENT_VERSION, BUILD_TIME, updateInfo, checkingUpdate, downloadProgress, pendingRestart, onCheckUpdate, onApplyUpdate }: AppTabProps) {
   const [contributors, setContributors] = useState<Contributor[]>(() => getFreshContributorsCache() || []);
   const [contributorsLoading, setContributorsLoading] = useState(() => !getFreshContributorsCache());
   const [resolvedThemeMode, setResolvedThemeMode] = useState<'light' | 'dark'>(() => getResolvedThemeMode());
@@ -136,7 +137,7 @@ export default function AppTab({ CURRENT_VERSION, BUILD_TIME, updateInfo, checki
                  ? $t('检查中...')
                  : $t('检查更新')}
             </button>
-            {(updateInfo?.hasUpdate || downloadProgress >= 0) && (
+            {(updateInfo?.hasUpdate || downloadProgress >= 0 || pendingRestart) && (
               <span
                 onClick={onApplyUpdate}
                 className={cn(
@@ -154,6 +155,11 @@ export default function AppTab({ CURRENT_VERSION, BUILD_TIME, updateInfo, checki
                     <>
                       <RefreshCw size={12} strokeWidth={2.5} className="animate-[spin_1s_linear_infinite]" />
                       {Math.round(downloadProgress)}%
+                    </>
+                  ) : pendingRestart ? (
+                    <>
+                      <ArrowUp size={12} />
+                      {(updateInfo?.latestVersion)} {$t('重启')}
                     </>
                   ) : (
                     <>

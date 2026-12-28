@@ -80,6 +80,7 @@ export interface AppOverlaysProps {
   };
   notifications: {
     downloadProgress: number;
+    pendingRestart: boolean;
     handleApplyStartupUpdate: () => Promise<void>;
     handleToastAction: (id: number, action: ToastAction) => void;
     isUpdateModalVisible: boolean;

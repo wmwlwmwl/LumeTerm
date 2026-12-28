@@ -211,6 +211,7 @@ export default function useAppOrchestrator() {
     showUpdateBubble,
     setShowUpdateBubble,
     downloadProgress,
+    pendingRestart,
     handleApplyStartupUpdate,
   } = useAppUpdateNotice({ addToast: looseAddToast, t: looseT });
 
@@ -305,6 +306,7 @@ export default function useAppOrchestrator() {
     startupUpdateInfo,
     showUpdateBubble,
     isUpdateModalVisible,
+    pendingRestart,
     setShowUpdateBubble,
     setIsUpdateModalVisible,
     setSettingsInitialTab,
@@ -327,7 +329,7 @@ export default function useAppOrchestrator() {
   };
 
   const notificationsProps = {
-    downloadProgress, handleApplyStartupUpdate, handleToastAction, isUpdateModalVisible, removeToast, setIsUpdateModalVisible, setSyncFailed: sessionState.setSyncFailed, startupUpdateInfo, syncFailed: sessionState.syncFailed, toasts,
+    downloadProgress, pendingRestart, handleApplyStartupUpdate, handleToastAction, isUpdateModalVisible, removeToast, setIsUpdateModalVisible, setSyncFailed: sessionState.setSyncFailed, startupUpdateInfo, syncFailed: sessionState.syncFailed, toasts,
   };
 
   const menusProps = {

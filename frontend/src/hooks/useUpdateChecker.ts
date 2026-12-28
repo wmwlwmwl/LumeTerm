@@ -15,6 +15,14 @@ function setSharedDownloadProgress(progress: number): void {
   downloadProgressListeners.forEach((listener) => listener(progress));
 }
 
+let sharedPendingRestart = false;
+const pendingRestartListeners = new Set<(pending: boolean) => void>();
+
+function setSharedPendingRestart(pending: boolean): void {
+  sharedPendingRestart = pending;
+  pendingRestartListeners.forEach((listener) => listener(pending));
+}
+
 // 语义化版本比较：latest > current 返回 true
 function compareVersions(latestVer: string, currentVer: string): boolean {
   if (latestVer === currentVer) return false;
@@ -166,6 +174,7 @@ export interface UseUpdateCheckerOptions {
 export interface UseUpdateCheckerResult {
   checking: boolean;
   downloadProgress: number;
+  pendingRestart: boolean;
   checkUpdate: () => Promise<UpdateCheckResult | null>;
   applyUpdate: (updateInfo: UpdateCheckResult | null | undefined) => Promise<void>;
 }
@@ -179,18 +188,21 @@ export interface UseUpdateCheckerResult {
 export function useUpdateChecker({ onResult, onError }: UseUpdateCheckerOptions = {}): UseUpdateCheckerResult {
   const [checking, setChecking] = useState(false);
   const [downloadProgress, setDownloadProgress] = useState(sharedDownloadProgress);
+  const [pendingRestart, setPendingRestart] = useState(sharedPendingRestart);
 
   const cbRef = useRef({ onResult, onError });
   cbRef.current = { onResult, onError };
 
   useEffect(() => {
     downloadProgressListeners.add(setDownloadProgress);
+    pendingRestartListeners.add(setPendingRestart);
     const off = Events.On('app-update-progress', (event) => {
       const progress = event.data;
       if (typeof progress === 'number') setSharedDownloadProgress(progress);
     });
     return () => {
       downloadProgressListeners.delete(setDownloadProgress);
+      pendingRestartListeners.delete(setPendingRestart);
       off?.();
     };
   }, []);
@@ -208,6 +220,7 @@ export function useUpdateChecker({ onResult, onError }: UseUpdateCheckerOptions 
       const latest = String(data.tag_name).replace(/^v+/i, '');
       const versionNewer = compareVersions(latest, APP_VERSION);
       if (!versionNewer) {
+        setSharedPendingRestart(false);
         const result: UpdateCheckResult = {
           hasUpdate: false,
           latestVersion: latest,
@@ -255,6 +268,15 @@ export function useUpdateChecker({ onResult, onError }: UseUpdateCheckerOptions 
   }, []);
 
   const applyUpdate = useCallback(async (updateInfo: UpdateCheckResult | null | undefined) => {
+    if (sharedPendingRestart) {
+      try {
+        await AppGo.ApplyUpdate();
+      } catch (err) {
+        setSharedPendingRestart(false);
+        throw err;
+      }
+      return;
+    }
     if (!updateInfo || !updateInfo.url) {
       throw new Error('当前平台安装包尚未就绪，请稍后再试');
     }
@@ -274,13 +296,37 @@ export function useUpdateChecker({ onResult, onError }: UseUpdateCheckerOptions 
     try {
       const proxyFirst = localStorage.getItem('updateUseProxy') === 'true';
       await AppGo.UpdateApp(updateInfo.url, updateInfo.filename, proxyFirst);
+      setSharedPendingRestart(true);
+      setSharedDownloadProgress(-1);
+      const choice = window.lumeDialog?.choice
+        ? await window.lumeDialog.choice(
+            t('更新已下载，是否立即重启？'),
+            t('更新已就绪'),
+            [
+              { label: t('重启'), value: 'restart', primary: true },
+              { label: t('稍后'), value: 'later' },
+            ],
+            '',
+            { priority: 'system' },
+          )
+        : 'restart';
+      if (choice === 'restart') {
+        try {
+          await AppGo.ApplyUpdate();
+        } catch (err) {
+          setSharedPendingRestart(false);
+          throw err;
+        }
+        return;
+      }
+      await AppGo.DeferUpdate();
     } catch (err) {
       setSharedDownloadProgress(-1);
       throw err;
     }
   }, [downloadProgress]);
 
-  return { checking, downloadProgress, checkUpdate, applyUpdate };
+  return { checking, downloadProgress, pendingRestart, checkUpdate, applyUpdate };
 }
 
 /** 将后端/前端更新错误翻成当前语言（中文 key 稳定匹配）。 */
