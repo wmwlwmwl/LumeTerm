@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type * as config from '../../bindings/lumeterm/internal/config/models';
 import type { DashboardHostPageMode, ServerListViewMode } from '../hooks/useDashboardPreferences.ts';
 import type { ServerFormData } from '../hooks/useServerCatalog.ts';
-import type { PingCounts, ServerPingResult } from '../hooks/useServerPing.ts';
+import useServerPing from '../hooks/useServerPing.ts';
 import { useTranslation } from '../i18n.ts';
 import { warnDev } from '../utils/devLog';
 import AddServerModal from './AddServerModal.tsx';
@@ -14,6 +14,8 @@ import { type DashboardSessionLike } from './dashboard/dashboardTypes.ts';
 import ServerList from './ServerList.tsx';
 import type { MenuItem } from './ui';
 import { GetLocalShells } from '../../bindings/lumeterm/internal/wailsapp/app';
+
+const LEFT_PANEL_COLLAPSED_KEY = 'dashboardLeftCollapsed';
 
 export interface DashboardProps {
   editorServer: (config.Connection & { authType?: string }) | null;
@@ -33,12 +35,7 @@ export interface DashboardProps {
   serverListViewMode: ServerListViewMode;
   onViewModeChange: (mode: ServerListViewMode) => void;
   servers: config.Connection[];
-  pingEnabled: boolean;
-  pingCounts: PingCounts;
-  isRefreshingPing: boolean;
-  onRefreshPing: () => void;
   filteredServers: config.Connection[];
-  pings: Record<string, ServerPingResult>;
   sessions: DashboardSessionLike[];
   activeSessionId: string | null;
   recentConnectionIds?: string[];
@@ -91,12 +88,7 @@ export default function Dashboard({
   serverListViewMode,
   onViewModeChange,
   servers,
-  pingEnabled,
-  pingCounts,
-  isRefreshingPing,
-  onRefreshPing,
   filteredServers,
-  pings,
   sessions,
   activeSessionId,
   recentConnectionIds = [],
@@ -137,8 +129,74 @@ export default function Dashboard({
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set());
   const [localMenuPos, setLocalMenuPos] = useState<{ x: number; y: number } | null>(null);
   const [localShells, setLocalShells] = useState<string[]>([]);
+  const [leftCollapsed, setLeftCollapsed] = useState(() => localStorage.getItem(LEFT_PANEL_COLLAPSED_KEY) === 'true');
   const hostPageMode = hostPageModeProp === 'recent' ? 'recent' : 'hosts';
   const moveGroupMenuRef = useRef<HTMLDivElement | null>(null);
+  const editorRef = useRef<HTMLDivElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const focusEditorRef = useRef(false);
+  const serversRef = useRef<config.Connection[]>([]);
+
+  useEffect(() => {
+    serversRef.current = servers;
+  }, [servers]);
+
+  const { pings, pingEnabled, pingCounts, isRefreshingPing, handleRefreshPing } = useServerPing({
+    serversRef,
+    activeSessionId,
+    dashboardHostPageMode: hostPageMode,
+  });
+
+  const expandLeftPanel = useCallback(() => {
+    setLeftCollapsed((prev) => {
+      if (!prev) return prev;
+      localStorage.setItem(LEFT_PANEL_COLLAPSED_KEY, 'false');
+      return false;
+    });
+  }, []);
+
+  const toggleLeftPanel = useCallback(() => {
+    setLeftCollapsed((prev) => {
+      const next = !prev;
+      localStorage.setItem(LEFT_PANEL_COLLAPSED_KEY, next ? 'true' : 'false');
+      return next;
+    });
+  }, []);
+
+  const focusEditor = useCallback(() => {
+    editorRef.current?.querySelector<HTMLInputElement>('input, select, textarea')?.focus();
+  }, []);
+
+  const handleAddFirstServer = useCallback(() => {
+    if (leftCollapsed) {
+      focusEditorRef.current = true;
+      expandLeftPanel();
+    } else {
+      focusEditor();
+    }
+  }, [expandLeftPanel, focusEditor, leftCollapsed]);
+
+  useEffect(() => {
+    if (editorServer) expandLeftPanel();
+  }, [editorServer, expandLeftPanel]);
+
+  useEffect(() => {
+    if (leftCollapsed || !focusEditorRef.current) return;
+    focusEditorRef.current = false;
+    focusEditor();
+  }, [focusEditor, leftCollapsed]);
+
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => {
+      if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (target && (['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable || target.closest('.xterm'))) return;
+      e.preventDefault();
+      searchInputRef.current?.focus();
+    };
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  }, []);
 
   useEffect(() => {
     GetLocalShells()
@@ -150,9 +208,13 @@ export default function Dashboard({
       });
   }, []);
 
-  const switchHostPageMode = (mode: string) => {
+  const switchHostPageMode = useCallback((mode: string) => {
     onHostPageModeChange?.(mode === 'recent' ? 'recent' : 'hosts');
-  };
+  }, [onHostPageModeChange]);
+
+  const handleGoHosts = useCallback(() => {
+    switchHostPageMode('hosts');
+  }, [switchHostPageMode]);
 
   const recentServers = useMemo(() => {
     if (!Array.isArray(recentConnectionIds) || recentConnectionIds.length === 0) return [] as config.Connection[];
@@ -175,12 +237,16 @@ export default function Dashboard({
     });
   }, [recentServers, searchQuery]);
 
-  const handleClearRecent = async () => {
+  const handleClearRecent = useCallback(async () => {
     if (!recentServers.length) return;
     const ok = await window.lumeDialog?.confirm?.(t('确定清空最近连接列表吗？'), t('操作确认'));
     if (!ok) return;
     onClearRecentConnections?.();
-  };
+  }, [onClearRecentConnections, recentServers.length, t]);
+
+  const handleClearSearch = useCallback(() => {
+    onSearchChange({ target: { value: '' } } as unknown as React.ChangeEvent<HTMLInputElement>);
+  }, [onSearchChange]);
 
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
@@ -249,37 +315,39 @@ export default function Dashboard({
     return visibleGroupNames.every((name) => collapsedGroups.has(name));
   }, [visibleGroupNames, collapsedGroups]);
 
-  const toggleCollapseAllGroups = () => {
+  const toggleCollapseAllGroups = useCallback(() => {
     if (allCollapsed) {
       setCollapsedGroups(new Set());
     } else {
       setCollapsedGroups(new Set(visibleGroupNames));
     }
-  };
+  }, [allCollapsed, visibleGroupNames]);
 
   return (
     <div className="dashboard-container">
-      <div className="dashboard-left">
-        <AddServerModal
-          inline
-          server={editorServer}
-          shiningFields={editorShiningFields}
-          onSave={onSaveServer}
-          onSaveAndConnect={onSaveAndConnectServer}
-          onClose={onCancelEditor}
-          allGroups={allGroups}
-          credentials={credentials}
-          onOpenCredentials={onOpenCredentials}
-        />
+      {!leftCollapsed && (
+        <div className="dashboard-left" ref={editorRef}>
+          <AddServerModal
+            inline
+            server={editorServer}
+            shiningFields={editorShiningFields}
+            onSave={onSaveServer}
+            onSaveAndConnect={onSaveAndConnectServer}
+            onClose={onCancelEditor}
+            allGroups={allGroups}
+            credentials={credentials}
+            onOpenCredentials={onOpenCredentials}
+          />
 
-        <DashboardStatusOverview
-          servers={servers}
-          pingEnabled={pingEnabled}
-          pingCounts={pingCounts}
-          isRefreshingPing={isRefreshingPing}
-          onRefreshPing={onRefreshPing}
-        />
-      </div>
+          <DashboardStatusOverview
+            servers={servers}
+            pingEnabled={pingEnabled}
+            pingCounts={pingCounts}
+            isRefreshingPing={isRefreshingPing}
+            onRefreshPing={handleRefreshPing}
+          />
+        </div>
+      )}
 
       <div className="dashboard-right">
         <div className="hosts-section-container">
@@ -289,6 +357,8 @@ export default function Dashboard({
             recentServersCount={recentServers.length}
             searchQuery={searchQuery}
             onSearchChange={onSearchChange}
+            onClearSearch={handleClearSearch}
+            searchInputRef={searchInputRef}
             localMenuPos={localMenuPos}
             setLocalMenuPos={setLocalMenuPos}
             localMenuItems={localMenuItems}
@@ -304,6 +374,8 @@ export default function Dashboard({
             onOpenImportExport={onOpenImportExport}
             onClearRecent={handleClearRecent}
             hasRecentServers={recentServers.length > 0}
+            leftPanelCollapsed={leftCollapsed}
+            onToggleLeftPanel={toggleLeftPanel}
           />
 
           {hostPageMode === 'hosts' ? (
@@ -318,6 +390,9 @@ export default function Dashboard({
                 saveFlowHighlights={saveFlowHighlights}
                 viewMode={serverListViewMode}
                 hideSensitive={hideSensitive}
+                searchQuery={searchQuery}
+                onClearSearch={handleClearSearch}
+                onAddFirstServer={handleAddFirstServer}
                 onConnect={onConnect}
                 onEdit={onEdit}
                 onClone={onClone}
@@ -351,6 +426,7 @@ export default function Dashboard({
                 hideSensitive={hideSensitive}
                 onConnect={onConnect}
                 onRemoveRecentConnection={onRemoveRecentConnection}
+                onGoHosts={handleGoHosts}
               />
             </div>
           )}

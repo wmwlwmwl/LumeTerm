@@ -1,28 +1,27 @@
 import { Check, X } from 'lucide-react';
+import { memo } from 'react';
 import type React from 'react';
 import type * as config from '../../../bindings/lumeterm/internal/config/models';
 import type { ServerPingResult } from '../../hooks/useServerPing.ts';
 import { useTranslation } from '../../i18n.ts';
 import { cn } from '../../utils/cn.ts';
 import { Button } from '../ui';
-import type { ServerDragProps } from './serverListTypes.ts';
+import { getSaveFlowTokens, type SaveFlowHighlights, type ServerDragProps } from './serverListTypes.ts';
 import { getOSInfo, LATENCY_CLASS } from './serverIcons.tsx';
 
 export interface ServerTableItemProps {
   server: config.Connection;
   flatIdx: number;
-  pingEnabled: boolean;
-  pings: Record<string, ServerPingResult>;
-  connectedSessionMap: Map<string, { id?: string; serverId?: string; status?: string; osInfo?: unknown; [key: string]: unknown }>;
-  isActive: (server: config.Connection) => boolean | undefined;
-  hasSession: (server: config.Connection) => boolean;
-  getSaveFlowTokens: (server: config.Connection) => { rowToken: unknown; nameToken: unknown; hostToken: unknown; usernameToken?: unknown };
+  ping?: ServerPingResult;
+  active: boolean;
+  connected: boolean;
+  sessionOsInfo?: unknown;
+  saveFlowHighlights?: SaveFlowHighlights;
   selectedSet: Set<string>;
   selectionMode: boolean;
   handleShiftClick: (server: config.Connection, flatIdx: number) => void;
   handleServerClick: (server: config.Connection, flatIdx: number) => void;
   tryConnect: (server: config.Connection) => void;
-  pointerSelectHandlers: Record<string, unknown>;
   handleContextMenu: (e: React.MouseEvent, server: config.Connection) => void;
   onSelectChange: (id: string) => void;
   hideSensitive: boolean;
@@ -31,21 +30,19 @@ export interface ServerTableItemProps {
   dragProps?: ServerDragProps;
 }
 
-export function ServerTableItem({
+export const ServerTableItem = memo(function ServerTableItem({
   server,
   flatIdx,
-  pingEnabled,
-  pings,
-  connectedSessionMap,
-  isActive,
-  hasSession,
-  getSaveFlowTokens,
+  ping,
+  active,
+  connected,
+  sessionOsInfo,
+  saveFlowHighlights,
   selectedSet,
   selectionMode,
   handleShiftClick,
   handleServerClick,
   tryConnect,
-  pointerSelectHandlers,
   handleContextMenu,
   onSelectChange,
   hideSensitive,
@@ -54,13 +51,9 @@ export function ServerTableItem({
   dragProps,
 }: ServerTableItemProps) {
   const { t } = useTranslation();
-  const ping = pingEnabled ? pings[server.id] : undefined;
   const latClass = ping ? LATENCY_CLASS(ping.latency) : 'offline';
-  const active = isActive(server);
-  const connected = hasSession(server);
-  const sessionForServer = connectedSessionMap.get(server.id);
-  const osInfo = getOSInfo(server.name, server.os, (sessionForServer?.osInfo as Record<string, unknown> | null | undefined) || null);
-  const { rowToken, nameToken, hostToken, usernameToken } = getSaveFlowTokens(server);
+  const osInfo = getOSInfo(server.name, server.os, (sessionOsInfo as Record<string, unknown> | null | undefined) || null);
+  const { rowToken, nameToken, hostToken, usernameToken } = getSaveFlowTokens(saveFlowHighlights, server.id);
   const isChecked = selectedSet.has(server.id);
   const { className: dragClassName, ...dragHandlers } = dragProps || {};
 
@@ -81,8 +74,8 @@ export function ServerTableItem({
     <tr
       key={`${server.id}-${rowToken || 'stable'}`}
       data-server-update-id={server.id}
+      data-server-drop-id={server.id}
       className={cn('server-table-row', active && 'active', Boolean(rowToken) && 'save-flow-hit', selectionMode && isChecked && 'selected', dragClassName)}
-      {...pointerSelectHandlers}
       {...dragHandlers}
       onClick={handleTableRowClick}
       onContextMenu={(e) => handleContextMenu(e, server)}
@@ -159,4 +152,4 @@ export function ServerTableItem({
       </td>
     </tr>
   );
-}
+});

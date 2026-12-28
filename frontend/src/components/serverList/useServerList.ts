@@ -1,7 +1,9 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type React from 'react';
 import type * as config from '../../../bindings/lumeterm/internal/config/models';
 import { clampMenuPosition } from '../../utils/menuPosition.ts';
+import { resolveGroupDropPosition, type GroupBlock } from '../../utils/groupDrop.ts';
+import { useTranslation } from '../../i18n.ts';
 import {
   MENU_ESTIMATED_HEIGHT,
   MENU_ESTIMATED_WIDTH,
@@ -32,7 +34,6 @@ export function useServerList(props: ServerListProps) {
     hideSensitive = false,
     onConnect,
     onEdit,
-    saveFlowHighlights = { serverId: null, rowPulse: null, fields: {} },
     selectionMode = false,
     selectedIds = [],
     onSelectChange,
@@ -44,6 +45,7 @@ export function useServerList(props: ServerListProps) {
     onMoveServerToGroup,
   } = props;
 
+  const { t } = useTranslation();
   const [menuServer, setMenuServer] = useState<config.Connection | null>(null);
   const [menuPos, setMenuPos] = useState({ x: 0, y: 0 });
   const [groupHeaderMenu, setGroupHeaderMenu] = useState<{ groupName: string; x: number; y: number } | null>(null);
@@ -57,6 +59,7 @@ export function useServerList(props: ServerListProps) {
 
   const suppressClickRef = useRef(false);
   const activeDragRef = useRef<DragPayload | null>(null);
+  const dragCleanupRef = useRef<(() => void) | null>(null);
   const [dragging, setDragging] = useState<DragPayload | null>(null);
   const [dragOver, setDragOver] = useState<DragOverState | null>(null);
   const [groupDropLine, setGroupDropLine] = useState<{ top: number; left: number; width: number } | null>(null);
@@ -68,192 +71,241 @@ export function useServerList(props: ServerListProps) {
 
   const pointerGestureRef = useRef({ x: 0, y: 0, moved: false, active: false });
 
-  const clearTextSelection = () => {
-    try {
-      window.getSelection?.()?.removeAllRanges?.();
-    } catch {}
-  };
+  useEffect(() => () => dragCleanupRef.current?.(), []);
 
-  const hasMeaningfulTextSelection = () => {
-    try {
-      const sel = window.getSelection?.();
-      return !!(sel && String(sel.toString() || '').trim());
-    } catch {
-      return false;
-    }
-  };
-
-  const markPointerDown = (e: React.PointerEvent) => {
-    if (e.button != null && e.button !== 0) return;
-    pointerGestureRef.current = {
-      x: e.clientX,
-      y: e.clientY,
-      moved: false,
-      active: true,
-    };
-  };
-
-  const markPointerMove = (e: React.PointerEvent) => {
-    const g = pointerGestureRef.current;
-    if (!g.active || g.moved) return;
-    const dx = Math.abs(e.clientX - g.x);
-    const dy = Math.abs(e.clientY - g.y);
-    if (dx > DRAG_SELECT_THRESHOLD_PX || dy > DRAG_SELECT_THRESHOLD_PX) {
-      g.moved = true;
-    }
-  };
-
-  const markPointerUp = () => {
-    pointerGestureRef.current.active = false;
-  };
-
-  const wasDragSelect = () => pointerGestureRef.current.moved;
-
-  const tryConnect = (server: config.Connection) => {
+  const tryConnect = useCallback((server: config.Connection) => {
     if (!server || typeof onConnect !== 'function') return;
     if (suppressClickRef.current) return;
-    if (wasDragSelect()) return;
-    if (hasMeaningfulTextSelection()) return;
-    clearTextSelection();
-    onConnect(server);
-  };
-
-  const pointerSelectHandlers = {
-    onPointerDown: markPointerDown,
-    onPointerMove: markPointerMove,
-    onPointerUp: markPointerUp,
-    onPointerCancel: markPointerUp,
-  };
-
-  // 左键按住直接拖动：卡片/行/分组头本身就是 draggable，按钮等交互控件除外。
-  const handleDragStart = useCallback((e: React.DragEvent, payload: DragPayload) => {
-    const target = e.target as HTMLElement | null;
-    if (target?.closest(INTERACTIVE_DRAG_SELECTOR)) {
-      e.preventDefault();
-      return;
-    }
-    activeDragRef.current = payload;
-    suppressClickRef.current = true;
-    e.dataTransfer.effectAllowed = 'move';
+    if (pointerGestureRef.current.moved) return;
     try {
-      e.dataTransfer.setData('application/x-lumeterm-sort', JSON.stringify(payload));
-    } catch { /* ignore */ }
-    setDragging(payload);
-  }, []);
+      const sel = window.getSelection?.();
+      if (sel && String(sel.toString() || '').trim()) return;
+      sel?.removeAllRanges?.();
+    } catch {}
+    onConnect(server);
+  }, [onConnect]);
 
-  // 分组拖动时解析实际目标分组：落在分组头或该分组的任意服务器上都可以。
-  const resolveGroupDropTarget = useCallback((
-    active: DragPayload,
-    target: DragPayload,
-  ): { groupName: string } | null => {
-    if (active.type !== 'group') return null;
-    if (target.type === 'group') {
-      if (active.id === target.id) return null;
-      return { groupName: target.id };
-    }
-    if (active.id === target.group) return null;
-    return { groupName: target.group };
-  }, []);
-
-  // 分组落点按整组区块（分组头到下一个分组头之间）的中点判定前/后，
-  // 并给出一条整组级别的插入线，不在服务器卡片上显示落点。
-  const resolveGroupDropGeometry = useCallback((groupName: string, clientY: number) => {
-    const allHeaders = Array.from(document.querySelectorAll<HTMLElement>('[data-group-header]'))
+  // 分组落点按整组区块（分组头到下一个分组头之间）判定，
+  // 卡片间隙、首尾空白区域也能落点；首组整块算最前、末组整块算最后。
+  const resolveGroupDropByPointer = useCallback((clientY: number) => {
+    const headers = Array.from(document.querySelectorAll<HTMLElement>('[data-group-header]'))
       .filter((el) => el.getBoundingClientRect().height > 0);
-    const headerEl = allHeaders.find((el) => el.dataset.groupHeader === groupName);
-    if (!headerEl) return null;
-    const containerRect = headerEl.parentElement?.getBoundingClientRect();
+    if (headers.length === 0) return null;
+    const containerRect = headers[0].parentElement?.getBoundingClientRect();
     if (!containerRect) return null;
-    const idx = allHeaders.indexOf(headerEl);
-    const nextHeader = idx >= 0 ? allHeaders[idx + 1] : null;
-    const blockTop = headerEl.getBoundingClientRect().top;
-    const blockBottom = nextHeader ? nextHeader.getBoundingClientRect().top : containerRect.bottom;
-    const position: ReorderPosition = clientY < blockTop + (blockBottom - blockTop) / 2 ? 'before' : 'after';
-    const lineTop = position === 'before' ? blockTop : blockBottom;
+    const blocks: GroupBlock[] = headers.map((el, i) => ({
+      groupName: el.dataset.groupHeader ?? '',
+      top: el.getBoundingClientRect().top,
+      bottom: i + 1 < headers.length ? headers[i + 1].getBoundingClientRect().top : containerRect.bottom,
+    }));
+    const resolved = resolveGroupDropPosition(blocks, clientY);
+    if (!resolved) return null;
     return {
-      position,
-      line: { top: lineTop, left: containerRect.left, width: containerRect.width },
+      groupName: resolved.groupName,
+      position: resolved.position,
+      line: { top: resolved.lineTop, left: containerRect.left, width: containerRect.width },
     };
   }, []);
 
-  const handleDragOver = useCallback((e: React.DragEvent, target: DragPayload) => {
-    const active = activeDragRef.current;
-    if (!active) return;
-    if (active.type === 'group') {
-      const groupDrop = resolveGroupDropTarget(active, target);
-      if (!groupDrop) return;
-      const geo = resolveGroupDropGeometry(groupDrop.groupName, e.clientY);
-      if (!geo) return;
-      e.preventDefault();
-      e.dataTransfer.dropEffect = 'move';
+  // 指针拖拽：卡片/行/分组头共用，跟随幽灵 + 插入线，松手才提交排序。
+  const beginPointerDrag = useCallback((
+    event: React.PointerEvent<Element>,
+    payload: DragPayload,
+  ) => {
+    if (event.button !== 0) return;
+    const target = event.target as HTMLElement | null;
+    if (target?.closest(INTERACTIVE_DRAG_SELECTOR)) return;
+    const sourceEl = event.currentTarget as HTMLElement;
+    const startX = event.clientX;
+    const startY = event.clientY;
+    const scrollEl = sourceEl.closest<HTMLElement>('.hosts-scroll-area');
+    pointerGestureRef.current = { x: startX, y: startY, moved: false, active: true };
+
+    let started = false;
+    let ghost: HTMLElement | null = null;
+    let lastX = startX;
+    let lastY = startY;
+    let rafId = 0;
+    let currentOver: DragOverState | null = null;
+
+    function createGhost(): HTMLElement {
+      const chip = document.createElement('div');
+      chip.className = 'server-drag-ghost server-drag-chip';
+      const nameEl = document.createElement('span');
+      nameEl.className = 'server-drag-chip-name';
+      if (payload.type === 'server') {
+        const server = servers.find((item) => item.id === payload.id);
+        const name = server?.name || server?.host || '';
+        const host = server ? `${server.username}@${server.host}` : '';
+        nameEl.textContent = name;
+        const hostEl = document.createElement('span');
+        hostEl.className = 'server-drag-chip-host';
+        hostEl.textContent = hideSensitive ? host.replace(/[^@.:/\s-]/g, '*') : host;
+        chip.append(nameEl, hostEl);
+      } else {
+        nameEl.textContent = payload.id || t('未分组');
+        chip.appendChild(nameEl);
+      }
+      chip.style.position = 'fixed';
+      chip.style.pointerEvents = 'none';
+      document.body.appendChild(chip);
+      return chip;
+    }
+
+    function updateGhost() {
+      if (!ghost) return;
+      const rect = ghost.getBoundingClientRect();
+      const left = lastX + 14 + rect.width > window.innerWidth ? lastX - rect.width - 14 : lastX + 14;
+      const top = lastY + 14 + rect.height > window.innerHeight ? lastY - rect.height - 14 : lastY + 14;
+      ghost.style.left = `${Math.max(0, left)}px`;
+      ghost.style.top = `${Math.max(0, top)}px`;
+    }
+
+    function resolveDropAt(x: number, y: number) {
+      if (payload.type === 'group') {
+        const geo = resolveGroupDropByPointer(y);
+        const valid = geo && geo.groupName !== payload.id ? geo : null;
+        setDragOver((prev) => (prev === null ? prev : null));
+        setGroupDropLine((prev) => {
+          if (!valid) return prev === null ? prev : null;
+          return prev && prev.top === valid.line.top && prev.left === valid.line.left && prev.width === valid.line.width
+            ? prev
+            : valid.line;
+        });
+        return;
+      }
+      const el = document.elementFromPoint(x, y) as HTMLElement | null;
+      const groupHeader = el?.closest<HTMLElement>('[data-group-header]');
+      if (groupHeader) {
+        const groupName = groupHeader.dataset.groupHeader ?? '';
+        if (groupName === payload.group) {
+          currentOver = null;
+          setDragOver((prev) => (prev === null ? prev : null));
+          return;
+        }
+        currentOver = { type: 'group', id: groupName, position: 'after' };
+        setDragOver((prev) => (prev && prev.type === 'group' && prev.id === groupName ? prev : currentOver));
+        return;
+      }
+      const serverEl = el?.closest<HTMLElement>('[data-server-drop-id]');
+      if (serverEl) {
+        const id = serverEl.dataset.serverDropId || '';
+        if (id === payload.id) {
+          currentOver = null;
+          setDragOver((prev) => (prev === null ? prev : null));
+          return;
+        }
+        const rect = serverEl.getBoundingClientRect();
+        const position: ReorderPosition = y < rect.top + rect.height / 2 ? 'before' : 'after';
+        currentOver = { type: 'server', id, position };
+        setDragOver((prev) => (
+          prev && prev.type === 'server' && prev.id === id && prev.position === position ? prev : currentOver
+        ));
+        return;
+      }
+      currentOver = null;
+      setDragOver((prev) => (prev === null ? prev : null));
+    }
+
+    function autoScroll() {
+      if (!started) return;
+      if (scrollEl) {
+        const rect = scrollEl.getBoundingClientRect();
+        const edge = 48;
+        let delta = 0;
+        if (lastY < rect.top + edge) delta = -Math.ceil(((rect.top + edge - lastY) / edge) * 14);
+        else if (lastY > rect.bottom - edge) delta = Math.ceil(((lastY - (rect.bottom - edge)) / edge) * 14);
+        if (delta !== 0) {
+          scrollEl.scrollTop += delta;
+          resolveDropAt(lastX, lastY);
+        }
+      }
+      rafId = window.requestAnimationFrame(autoScroll);
+    }
+
+    function cleanup() {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onCancel);
+      window.removeEventListener('blur', onCancel);
+      window.removeEventListener('keydown', onKeyDown);
+      window.cancelAnimationFrame(rafId);
+      ghost?.remove();
+      ghost = null;
+      document.body.classList.remove('server-dragging');
+      activeDragRef.current = null;
+      pointerGestureRef.current.active = false;
+      suppressClickRef.current = false;
+      setDragging(null);
       setDragOver(null);
-      setGroupDropLine((prev) => (
-        prev && prev.top === geo.line.top && prev.left === geo.line.left && prev.width === geo.line.width
-          ? prev
-          : geo.line
-      ));
-      return;
-    }
-    if (active.type !== 'server') return;
-    if (target.type === 'group') {
-      // 拖到别的分组头：移动到该分组（空分组名表示移出分组）。
-      if (target.id === active.group) return;
-      e.preventDefault();
-      e.dataTransfer.dropEffect = 'move';
       setGroupDropLine(null);
-      setDragOver((prev) => (
-        prev && prev.type === 'group' && prev.id === target.id
-          ? prev
-          : { type: 'group', id: target.id, position: 'after' }
-      ));
-      return;
+      dragCleanupRef.current = null;
     }
-    if (target.type !== 'server' || active.id === target.id) return;
-    e.preventDefault();
-    e.dataTransfer.dropEffect = 'move';
-    const rect = e.currentTarget.getBoundingClientRect();
-    const position: ReorderPosition = e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
-    setDragOver((prev) => (
-      prev && prev.type === 'server' && prev.id === target.id && prev.position === position
-        ? prev
-        : { type: 'server', id: target.id, position }
-    ));
-  }, [resolveGroupDropGeometry, resolveGroupDropTarget]);
 
-  const handleDrop = useCallback((e: React.DragEvent, target: DragPayload) => {
-    const active = activeDragRef.current;
-    setDragOver(null);
-    setGroupDropLine(null);
-    if (!active) return;
-    if (active.type === 'group') {
-      const groupDrop = resolveGroupDropTarget(active, target);
-      if (!groupDrop) return;
-      const geo = resolveGroupDropGeometry(groupDrop.groupName, e.clientY);
-      if (!geo) return;
-      e.preventDefault();
-      onReorderGroup?.(active.id, groupDrop.groupName, geo.position);
-      return;
+    function onMove(moveEvent: PointerEvent) {
+      lastX = moveEvent.clientX;
+      lastY = moveEvent.clientY;
+      if (!started) {
+        if (Math.hypot(lastX - startX, lastY - startY) < DRAG_SELECT_THRESHOLD_PX) return;
+        started = true;
+        pointerGestureRef.current.moved = true;
+        suppressClickRef.current = true;
+        activeDragRef.current = payload;
+        setDragging(payload);
+        document.body.classList.add('server-dragging');
+        ghost = createGhost();
+        rafId = window.requestAnimationFrame(autoScroll);
+      }
+      updateGhost();
+      resolveDropAt(lastX, lastY);
     }
-    if (target.type === 'group') {
-      if (target.id === active.group) return;
-      e.preventDefault();
-      onMoveServerToGroup?.(active.id, target.id);
-      return;
-    }
-    if (target.type !== 'server' || active.id === target.id) return;
-    e.preventDefault();
-    const rect = e.currentTarget.getBoundingClientRect();
-    const position: ReorderPosition = e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
-    onReorderServer?.(active.id, target.id, position);
-  }, [onMoveServerToGroup, onReorderGroup, onReorderServer, resolveGroupDropGeometry, resolveGroupDropTarget]);
 
-  const handleDragEnd = useCallback(() => {
-    activeDragRef.current = null;
-    setDragging(null);
-    setDragOver(null);
-    setGroupDropLine(null);
-    window.setTimeout(() => { suppressClickRef.current = false; }, 0);
-  }, []);
+    function onUp() {
+      const wasDragging = started;
+      if (wasDragging) {
+        if (payload.type === 'group') {
+          const geo = resolveGroupDropByPointer(lastY);
+          if (geo && geo.groupName !== payload.id) {
+            onReorderGroup?.(payload.id, geo.groupName, geo.position);
+          }
+        } else if (currentOver) {
+          if (currentOver.type === 'group') {
+            onMoveServerToGroup?.(payload.id, currentOver.id);
+          } else {
+            onReorderServer?.(payload.id, currentOver.id, currentOver.position);
+          }
+        }
+      }
+      cleanup();
+      if (wasDragging) {
+        const swallowClick = (clickEvent: MouseEvent) => {
+          clickEvent.preventDefault();
+          clickEvent.stopPropagation();
+        };
+        window.addEventListener('click', swallowClick, true);
+        window.setTimeout(() => window.removeEventListener('click', swallowClick, true), 0);
+      }
+    }
+
+    function onCancel() {
+      cleanup();
+    }
+
+    function onKeyDown(keyEvent: KeyboardEvent) {
+      if (keyEvent.key === 'Escape' && started) {
+        keyEvent.preventDefault();
+        cleanup();
+      }
+    }
+
+    dragCleanupRef.current?.();
+    dragCleanupRef.current = cleanup;
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onCancel);
+    window.addEventListener('blur', onCancel);
+    window.addEventListener('keydown', onKeyDown);
+  }, [hideSensitive, onMoveServerToGroup, onReorderGroup, onReorderServer, resolveGroupDropByPointer, servers, t]);
 
   // 键盘等价操作：卡片/行可聚焦，Enter/Space 连接，Alt+↑/↓ 在同组内上下换位
   const handleServerKeyDown = useCallback((e: React.KeyboardEvent, server: config.Connection) => {
@@ -276,39 +328,35 @@ export function useServerList(props: ServerListProps) {
 
   const getServerDragProps = useCallback((server: config.Connection): ServerDragProps => {
     if (selectionMode) return {};
-    const payload: DragPayload = { type: 'server', id: server.id, group: server.group || '' };
     const classes: string[] = [];
     if (dragging?.type === 'server' && dragging.id === server.id) classes.push('dragging');
     if (dragOver?.type === 'server' && dragOver.id === server.id) classes.push(`drag-over-${dragOver.position}`);
     return {
-      draggable: true,
       className: classes.join(' '),
       tabIndex: 0,
       'aria-keyshortcuts': 'Alt+ArrowUp Alt+ArrowDown',
       onKeyDown: (e) => handleServerKeyDown(e, server),
-      onDragStart: (e) => handleDragStart(e, payload),
-      onDragOver: (e) => handleDragOver(e, payload),
-      onDrop: (e) => handleDrop(e, payload),
-      onDragEnd: handleDragEnd,
+      onPointerDown: (e) => beginPointerDrag(e, { type: 'server', id: server.id, group: server.group || '' }),
     };
-  }, [dragging, dragOver, handleDragEnd, handleDragOver, handleDragStart, handleDrop, handleServerKeyDown, selectionMode]);
+  }, [beginPointerDrag, dragging, dragOver, handleServerKeyDown, selectionMode]);
+
+  const serverDragProps = useMemo(() => {
+    const map = new Map<string, ServerDragProps>();
+    for (const server of servers) map.set(server.id, getServerDragProps(server));
+    return map;
+  }, [servers, getServerDragProps]);
 
   const getGroupDragProps = useCallback((groupName: string): ServerDragProps => {
-    const payload: DragPayload = { type: 'group', id: groupName, group: groupName };
     const classes: string[] = [];
     if (dragging?.type === 'server' && dragOver?.type === 'group' && dragOver.id === groupName) {
       classes.push('drag-over-group');
     }
     if (dragging?.type === 'group' && dragging.id === groupName) classes.push('dragging');
     return {
-      draggable: true,
       className: classes.join(' '),
-      onDragStart: (e) => handleDragStart(e, payload),
-      onDragOver: (e) => handleDragOver(e, payload),
-      onDrop: (e) => handleDrop(e, payload),
-      onDragEnd: handleDragEnd,
+      onPointerDown: (e) => beginPointerDrag(e, { type: 'group', id: groupName, group: groupName }),
     };
-  }, [dragging, dragOver, handleDragEnd, handleDragOver, handleDragStart, handleDrop]);
+  }, [beginPointerDrag, dragging, dragOver]);
 
   const connectedSessionMap = useMemo(() => {
     const m = new Map<string, (typeof sessions)[number]>();
@@ -318,9 +366,9 @@ export function useServerList(props: ServerListProps) {
     return m;
   }, [sessions]);
 
-  const mask = (text: string) => (hideSensitive ? String(text || '').replace(/[^@.:/\s-]/g, '*') : text);
+  const mask = useCallback((text: string) => (hideSensitive ? String(text || '').replace(/[^@.:/\s-]/g, '*') : text), [hideSensitive]);
 
-  const getEditAnimationPayload = (server: config.Connection, sourceRoot: HTMLElement | null) => {
+  const getEditAnimationPayload = useCallback((server: config.Connection, sourceRoot: HTMLElement | null) => {
     const root = sourceRoot || null;
     const sourceRect = root?.getBoundingClientRect?.();
     const getRect = (field: string) => {
@@ -363,39 +411,33 @@ export function useServerList(props: ServerListProps) {
         fileManagerInitPath: server.fileManagerInitPath || '',
       },
     };
-  };
+  }, [hideSensitive, mask]);
 
-  const triggerEdit = (server: config.Connection, sourceRoot: HTMLElement | null) => {
+  const triggerEdit = useCallback((server: config.Connection, sourceRoot: HTMLElement | null) => {
     onEdit(server, getEditAnimationPayload(server, sourceRoot));
-  };
+  }, [onEdit, getEditAnimationPayload]);
 
-  const handleContextMenu = (e: React.MouseEvent, server: config.Connection) => {
+  const handleContextMenu = useCallback((e: React.MouseEvent, server: config.Connection) => {
     e.preventDefault();
     e.stopPropagation();
     menuSourceRef.current = e.currentTarget as HTMLElement;
     setMenuServer(server);
     setMenuPos(clampMenuPosition(e.clientX, e.clientY, MENU_ESTIMATED_WIDTH, MENU_ESTIMATED_HEIGHT));
-  };
+  }, []);
 
-  const isActive = (server: config.Connection) => {
-    const session = sessions.find((s) => s.serverId === server.id && s.status !== 'closed');
-    return session && session.id === activeSessionId;
-  };
-
-  const hasSession = (server: config.Connection) => sessions.some((s) => s.serverId === server.id && s.status !== 'closed');
-
-  const getSaveFlowTokens = (server: config.Connection) => {
-    if (saveFlowHighlights?.serverId !== server.id) {
-      return { rowToken: null, nameToken: null, hostToken: null, usernameToken: null };
+  const { connectedServerIds, activeServerId } = useMemo(() => {
+    const connected = new Set<string>();
+    let activeId: string | null = null;
+    const seen = new Set<string>();
+    for (const s of sessions) {
+      if (!s.serverId || s.status === 'closed') continue;
+      connected.add(s.serverId);
+      if (seen.has(s.serverId)) continue;
+      seen.add(s.serverId);
+      if (s.id === activeSessionId) activeId = s.serverId;
     }
-    const fields = saveFlowHighlights.fields || {};
-    return {
-      rowToken: saveFlowHighlights.rowPulse || null,
-      nameToken: fields.name || null,
-      hostToken: fields.host || fields.port || fields.username || null,
-      usernameToken: fields.username || null,
-    };
-  };
+    return { connectedServerIds: connected, activeServerId: activeId };
+  }, [sessions, activeSessionId]);
 
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
   const allGroupServerIds = useMemo(() => {
@@ -539,15 +581,13 @@ export function useServerList(props: ServerListProps) {
     submenuToggleRef,
     closeServerMenu,
     tryConnect,
-    pointerSelectHandlers,
     connectedSessionMap,
     mask,
     getEditAnimationPayload,
     triggerEdit,
     handleContextMenu,
-    isActive,
-    hasSession,
-    getSaveFlowTokens,
+    connectedServerIds,
+    activeServerId,
     selectedSet,
     allGroupServerIds,
     handleServerClick,
@@ -560,7 +600,7 @@ export function useServerList(props: ServerListProps) {
     openGroupHeaderMenu,
     handleRenameGroupFromMenu,
     moveGroup,
-    getServerDragProps,
+    serverDragProps,
     getGroupDragProps,
     groupDropLine,
     flatItems,

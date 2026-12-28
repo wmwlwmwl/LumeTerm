@@ -1,4 +1,5 @@
 import { Check, Plus, SquarePen } from 'lucide-react';
+import { memo } from 'react';
 import type * as config from '../../bindings/lumeterm/internal/config/models';
 import type { ServerFormData } from '../hooks/useServerCatalog.ts';
 import { useTranslation } from '../i18n.ts';
@@ -21,7 +22,7 @@ export interface AddServerModalProps {
   shiningFields?: Record<string, unknown>;
 }
 
-export default function AddServerModal({
+function AddServerModal({
   server,
   onSave,
   onSaveAndConnect,
@@ -196,3 +197,5 @@ export default function AddServerModal({
     </Modal>
   );
 }
+
+export default memo(AddServerModal);

@@ -1,28 +1,27 @@
 import { Check, SquarePen, X } from 'lucide-react';
+import { memo } from 'react';
 import type React from 'react';
 import type * as config from '../../../bindings/lumeterm/internal/config/models';
 import type { ServerPingResult } from '../../hooks/useServerPing.ts';
 import { useTranslation } from '../../i18n.ts';
 import { cn } from '../../utils/cn.ts';
 import Tiptop from '../Tiptop.tsx';
-import type { ServerDragProps } from './serverListTypes.ts';
+import { getSaveFlowTokens, type SaveFlowHighlights, type ServerDragProps } from './serverListTypes.ts';
 import { getOSInfo, LATENCY_CLASS } from './serverIcons.tsx';
 
 export interface ServerCardItemProps {
   server: config.Connection;
   flatIdx: number;
-  pingEnabled: boolean;
-  pings: Record<string, ServerPingResult>;
-  connectedSessionMap: Map<string, { id?: string; serverId?: string; status?: string; osInfo?: unknown; [key: string]: unknown }>;
-  isActive: (server: config.Connection) => boolean | undefined;
-  hasSession: (server: config.Connection) => boolean;
-  getSaveFlowTokens: (server: config.Connection) => { rowToken: unknown; nameToken: unknown; hostToken: unknown };
+  ping?: ServerPingResult;
+  active: boolean;
+  connected: boolean;
+  sessionOsInfo?: unknown;
+  saveFlowHighlights?: SaveFlowHighlights;
   selectedSet: Set<string>;
   selectionMode: boolean;
   handleShiftClick: (server: config.Connection, flatIdx: number) => void;
   handleServerClick: (server: config.Connection, flatIdx: number) => void;
   tryConnect: (server: config.Connection) => void;
-  pointerSelectHandlers: Record<string, unknown>;
   handleContextMenu: (e: React.MouseEvent, server: config.Connection) => void;
   onSelectChange: (id: string) => void;
   hideSensitive: boolean;
@@ -31,21 +30,19 @@ export interface ServerCardItemProps {
   dragProps?: ServerDragProps;
 }
 
-export function ServerCardItem({
+export const ServerCardItem = memo(function ServerCardItem({
   server,
   flatIdx,
-  pingEnabled,
-  pings,
-  connectedSessionMap,
-  isActive,
-  hasSession,
-  getSaveFlowTokens,
+  ping,
+  active,
+  connected,
+  sessionOsInfo,
+  saveFlowHighlights,
   selectedSet,
   selectionMode,
   handleShiftClick,
   handleServerClick,
   tryConnect,
-  pointerSelectHandlers,
   handleContextMenu,
   onSelectChange,
   hideSensitive,
@@ -54,13 +51,9 @@ export function ServerCardItem({
   dragProps,
 }: ServerCardItemProps) {
   const { t } = useTranslation();
-  const ping = pingEnabled ? pings[server.id] : undefined;
   const latClass = ping ? LATENCY_CLASS(ping.latency) : 'offline';
-  const active = isActive(server);
-  const connected = hasSession(server);
-  const sessionForServer = connectedSessionMap.get(server.id);
-  const osInfo = getOSInfo(server.name, server.os, (sessionForServer?.osInfo as Record<string, unknown> | null | undefined) || null);
-  const { rowToken, nameToken, hostToken } = getSaveFlowTokens(server);
+  const osInfo = getOSInfo(server.name, server.os, (sessionOsInfo as Record<string, unknown> | null | undefined) || null);
+  const { rowToken, nameToken, hostToken } = getSaveFlowTokens(saveFlowHighlights, server.id);
   const isChecked = selectedSet.has(server.id);
   const { className: dragClassName, ...dragHandlers } = dragProps || {};
 
@@ -81,8 +74,8 @@ export function ServerCardItem({
     <Tiptop key={`${server.id}-${rowToken || 'stable'}`} text={`${server.username}@${server.host}:${server.port || 22}`}>
       <div
         data-server-update-id={server.id}
+        data-server-drop-id={server.id}
         className={cn('server-card group m-0', active && 'active', Boolean(rowToken) && 'save-flow-hit', selectionMode && isChecked && 'selected', dragClassName)}
-        {...pointerSelectHandlers}
         {...dragHandlers}
         onClick={handleCardClick}
         onContextMenu={(e) => handleContextMenu(e, server)}
@@ -158,7 +151,7 @@ export function ServerCardItem({
                 triggerEdit(server, e.currentTarget.closest('.server-card'));
               }}
               aria-label={t('编辑服务器')}
-              className="flex items-center bg-transparent border-none cursor-pointer py-[3px] px-1 rounded-sm text-base text-muted opacity-0 group-hover:opacity-100 group-hover:text-primary group-focus-within:opacity-100 group-focus-within:text-primary transition-[opacity,color] duration-[120ms]"
+              className="server-card-edit-btn flex items-center bg-transparent border-none cursor-pointer py-[3px] px-1 rounded-sm text-base text-muted opacity-0 group-hover:opacity-100 group-hover:text-primary group-focus-within:opacity-100 group-focus-within:text-primary transition-[opacity,color] duration-[120ms]"
             >
               <SquarePen size={13} />
             </button>
@@ -167,4 +160,4 @@ export function ServerCardItem({
       </div>
     </Tiptop>
   );
-}
+});

@@ -13,7 +13,6 @@ export interface ServerPingResult {
 /** 服务器列表项（宽松形状） */
 export interface PingServerLike {
   id: string;
-  [key: string]: unknown;
 }
 
 export interface UseServerPingOptions {
@@ -113,18 +112,27 @@ export default function useServerPing({ serversRef, activeSessionId, dashboardHo
       const failCounts = pingFailCountRef.current;
       setPings((prev) => {
         const next: Record<string, ServerPingResult> = {};
+        let changed = Object.keys(prev).length !== results.length;
         results.forEach((result) => {
+          const old = prev[result.id];
+          let value: ServerPingResult;
           if (result.online) {
             delete failCounts[result.id];
-            next[result.id] = { online: true, latency: result.latency };
-            return;
+            value = { online: true, latency: result.latency };
+          } else {
+            failCounts[result.id] = (failCounts[result.id] || 0) + 1;
+            value = failCounts[result.id] >= OFFLINE_FAIL_THRESHOLD
+              ? { online: false, latency: old?.latency ?? null }
+              : (old ?? { online: false, latency: null });
           }
-          failCounts[result.id] = (failCounts[result.id] || 0) + 1;
-          next[result.id] = failCounts[result.id] >= OFFLINE_FAIL_THRESHOLD
-            ? { online: false, latency: prev[result.id]?.latency ?? null }
-            : (prev[result.id] ? { ...prev[result.id] } : { online: false, latency: null });
+          if (old && old.online === value.online && old.latency === value.latency) {
+            next[result.id] = old;
+          } else {
+            next[result.id] = value;
+            changed = true;
+          }
         });
-        return next;
+        return changed ? next : prev;
       });
     } finally {
       pingInFlightRef.current = false;
@@ -138,11 +146,19 @@ export default function useServerPing({ serversRef, activeSessionId, dashboardHo
       pingFailCountRef.current = {};
       return undefined;
     }
-    void pingAll();
-    pingTimerRef.current = window.setInterval(pingAll, pingInterval * 1000);
+    const tick = () => {
+      if (!document.hidden) void pingAll();
+    };
+    const onVisibilityChange = () => {
+      if (!document.hidden) void pingAll();
+    };
+    void tick();
+    pingTimerRef.current = window.setInterval(tick, pingInterval * 1000);
+    document.addEventListener('visibilitychange', onVisibilityChange);
     return () => {
       window.clearInterval(pingTimerRef.current!);
       pingTimerRef.current = null;
+      document.removeEventListener('visibilitychange', onVisibilityChange);
     };
   }, [activeSessionId, dashboardHostPageMode, pingAll, pingEnabled, pingInterval]);
 

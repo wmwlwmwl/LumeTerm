@@ -1,4 +1,5 @@
 import { BarChart3, RefreshCw } from 'lucide-react';
+import { memo } from 'react';
 import type * as config from '../../../bindings/lumeterm/internal/config/models';
 import type { PingCounts } from '../../hooks/useServerPing.ts';
 import { useTranslation } from '../../i18n.ts';
@@ -14,7 +15,7 @@ export interface DashboardStatusOverviewProps {
   onRefreshPing: () => void;
 }
 
-export function DashboardStatusOverview({
+export const DashboardStatusOverview = memo(function DashboardStatusOverview({
   servers,
   pingEnabled,
   pingCounts,
@@ -22,6 +23,8 @@ export function DashboardStatusOverview({
   onRefreshPing,
 }: DashboardStatusOverviewProps) {
   const { t } = useTranslation();
+  const total = servers.length;
+  const onlinePercent = total > 0 ? Math.round((pingCounts.online / total) * 100) : 0;
 
   return (
     <div className="glass-card status-overview-box">
@@ -44,18 +47,30 @@ export function DashboardStatusOverview({
       </div>
       <div className="stats-grid">
         <div className="stat-item">
-          <div className="stat-val">{servers.length}</div>
+          <div className="stat-val">{total}</div>
           <div className="stat-lbl">{t('服务器总数')}</div>
         </div>
         <div className="stat-item">
-          <div className="stat-val" style={{ color: 'var(--success)' }}>{pingEnabled ? pingCounts.online : '—'}</div>
+          <div className="stat-val text-success">{pingEnabled ? pingCounts.online : '—'}</div>
           <div className="stat-lbl">{t('在线节点')}</div>
         </div>
         <div className="stat-item">
-          <div className="stat-val" style={{ color: 'var(--danger)' }}>{pingEnabled ? pingCounts.offline : '—'}</div>
+          <div className="stat-val text-danger">{pingEnabled ? pingCounts.offline : '—'}</div>
           <div className="stat-lbl">{t('离线节点')}</div>
         </div>
       </div>
+      {pingEnabled && total > 0 && (
+        <div
+          className="status-ratio"
+          role="img"
+          aria-label={`${t('在线节点')} ${onlinePercent}%`}
+        >
+          <div className="status-ratio-bar">
+            <span className="status-ratio-online" style={{ width: `${onlinePercent}%` }} />
+          </div>
+          <span className="status-ratio-label">{onlinePercent}%</span>
+        </div>
+      )}
     </div>
   );
-}
+});
