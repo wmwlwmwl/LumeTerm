@@ -73,9 +73,9 @@ export default function BackgroundPanel({
         {hasImage && (
           <Button size="sm" onClick={() => onBgReset(target)}>{$t('恢复默认')}</Button>
         )}
-        <label htmlFor={`appearance-bg-upload-${target}`} className="inline-flex items-center justify-center gap-1 min-h-6 py-[3px] px-[7px] rounded-sm text-sm font-medium leading-none whitespace-nowrap border select-none cursor-pointer outline-none transition-colors duration-[80ms] bg-raised text-secondary border-line hover:bg-hover hover:text-primary hover:border-focus active:bg-active">
+        <label htmlFor={`appearance-bg-upload-${target}`} className="inline-flex items-center justify-center gap-1 min-h-6 py-[3px] px-[7px] rounded-sm text-sm font-medium leading-none whitespace-nowrap border select-none cursor-pointer transition-colors duration-[80ms] bg-raised text-secondary border-line hover:bg-hover hover:text-primary hover:border-focus active:bg-active focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-[var(--border-focus)]">
           {$t('上传图片')}
-          <input id={`appearance-bg-upload-${target}`} type="file" accept="image/*" className="hidden" onChange={(e) => onBgUpload(target, e)} />
+          <input id={`appearance-bg-upload-${target}`} type="file" accept="image/*" className="sr-only" onChange={(e) => onBgUpload(target, e)} />
         </label>
       </div>
     </div>

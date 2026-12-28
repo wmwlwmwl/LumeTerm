@@ -188,6 +188,11 @@ export function AddServerProxySection({
                   type="checkbox"
                   checked={!!form.proxyAllowInsecureTLS}
                   onChange={(e) => set('proxyAllowInsecureTLS')({ target: { value: e.target.checked } } as unknown as ChangeEvent<HTMLInputElement>)}
+                  onKeyDown={(e) => {
+                    if (e.key !== 'Enter') return;
+                    e.preventDefault();
+                    set('proxyAllowInsecureTLS')({ target: { value: !form.proxyAllowInsecureTLS } } as unknown as ChangeEvent<HTMLInputElement>);
+                  }}
                 />
                 <span>
                   <strong>{t('允许自签证书')}</strong>

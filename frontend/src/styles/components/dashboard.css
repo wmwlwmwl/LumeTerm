@@ -630,11 +630,18 @@ body.theme-light .dashboard-server-editor {
   background: var(--editor-head);
   flex-shrink: 0;
 }
+/* 底部按钮的焦点环：Button 默认的 accent/50 环在主题色按钮上对比不足，改为外扩实线描边 */
+.server-editor-footer-btn:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 2px;
+  box-shadow: none;
+}
 .server-editor-clear-check {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   margin-right: auto;
+  border-radius: var(--radius-xs);
   font-size: var(--text-sm);
   color: var(--text-secondary);
   cursor: pointer;
