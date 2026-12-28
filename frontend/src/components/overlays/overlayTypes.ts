@@ -86,7 +86,7 @@ export interface AppOverlaysProps {
     removeToast: (id: number) => void;
     setIsUpdateModalVisible: (v: boolean) => void;
     setSyncFailed: Dispatch<SetStateAction<SyncFailureState | null>>;
-    startupUpdateInfo: { version: string } | null;
+    startupUpdateInfo: { version: string; url?: string; filename?: string } | null;
     syncFailed: SyncFailureState | null;
     toasts: ToastItem[];
   };

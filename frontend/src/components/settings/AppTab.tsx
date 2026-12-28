@@ -8,7 +8,6 @@ import {
   APP_GITHUB_RELEASES_URL,
   APP_GITHUB_REPO_URL,
 } from '../../config.ts';
-import logoImg from '../../assets/logo.webp';
 import logoLightImg from '../../assets/logo_q.webp';
 import logoDarkImg from '../../assets/logo_s.webp';
 import { Z } from '../../constants/zIndex';
@@ -40,21 +39,11 @@ export interface AppTabProps {
 export default function AppTab({ CURRENT_VERSION, BUILD_TIME, updateInfo, checkingUpdate, downloadProgress, onCheckUpdate, onApplyUpdate }: AppTabProps) {
   const [contributors, setContributors] = useState<Contributor[]>(() => getFreshContributorsCache() || []);
   const [contributorsLoading, setContributorsLoading] = useState(() => !getFreshContributorsCache());
-  const [showRefreshedLogo, setShowRefreshedLogo] = useState(false);
   const [resolvedThemeMode, setResolvedThemeMode] = useState<'light' | 'dark'>(() => getResolvedThemeMode());
-  const logoTransitionImg = resolvedThemeMode === 'light' ? logoLightImg : logoDarkImg;
+  const logoSrc = resolvedThemeMode === 'light' ? logoLightImg : logoDarkImg;
   // settingDefinitions.ts 已类型化，直接使用 settings 注册表
   const settingsData = settings;
   const appSettings = settingsData.app;
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      setShowRefreshedLogo(true);
-    }, 260);
-    return () => {
-      window.clearTimeout(timer);
-    };
-  }, []);
 
   useEffect(() => {
     const refreshThemeMode = () => {
@@ -108,34 +97,15 @@ export default function AppTab({ CURRENT_VERSION, BUILD_TIME, updateInfo, checki
     };
   }, []);
 
-  const LOGO_IMG_TRANSITION = 'opacity 0.6s ease, transform 0.7s cubic-bezier(0.22, 1, 0.36, 1), filter 0.6s ease';
-
   return (
     <div className="flex flex-col w-full max-w-none px-6 py-4 gap-8">
       {/* 顶部布局：图标与标题 */}
       <div className="flex items-center gap-6">
         <div className="relative w-24 h-24 rounded-3xl overflow-hidden shadow-sm border border-line-light bg-overlay shrink-0">
           <img
-            src={logoImg}
+            src={logoSrc}
             alt="LumeTerm"
             className="absolute inset-0 w-full h-full object-contain"
-            style={{
-              opacity: showRefreshedLogo ? 0 : 1,
-              transform: showRefreshedLogo ? 'scale(0.9) rotate(-8deg)' : 'scale(1) rotate(0deg)',
-              filter: showRefreshedLogo ? 'blur(8px)' : 'blur(0px)',
-              transition: LOGO_IMG_TRANSITION,
-            }}
-          />
-          <img
-            src={logoTransitionImg}
-            alt="LumeTerm Refresh"
-            className="absolute inset-0 w-full h-full object-contain"
-            style={{
-              opacity: showRefreshedLogo ? 1 : 0,
-              transform: showRefreshedLogo ? 'scale(1) rotate(0deg)' : 'scale(1.12) rotate(8deg)',
-              filter: showRefreshedLogo ? 'blur(0px)' : 'blur(10px)',
-              transition: LOGO_IMG_TRANSITION,
-            }}
           />
         </div>
         <div className="flex flex-col gap-1.5">

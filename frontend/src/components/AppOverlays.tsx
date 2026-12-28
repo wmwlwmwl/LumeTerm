@@ -154,6 +154,7 @@ export default function AppOverlays({ dialogs, importExport, notifications, menu
             onRestored={loadServers}
             probePanelPosition={probePanelPosition}
             onProbePanelPositionChange={setProbePanelPosition}
+            startupUpdateInfo={startupUpdateInfo}
           />
         </Suspense>
       )}
