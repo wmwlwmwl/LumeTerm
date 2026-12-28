@@ -72,6 +72,10 @@ export function useServerList(props: ServerListProps) {
   const pointerGestureRef = useRef({ x: 0, y: 0, moved: false, active: false });
   const hideSensitiveRef = useRef(hideSensitive);
   hideSensitiveRef.current = hideSensitive;
+  const applyGhostHostRef = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    applyGhostHostRef.current?.();
+  }, [hideSensitive]);
 
   useEffect(() => () => dragCleanupRef.current?.(), []);
 
@@ -142,6 +146,7 @@ export function useServerList(props: ServerListProps) {
       if (!ghostHostEl) return;
       ghostHostEl.textContent = hideSensitiveRef.current ? ghostRawHost.replace(/[^@.:/\s-]/g, '*') : ghostRawHost;
     }
+    applyGhostHostRef.current = applyGhostHost;
 
     function createGhost(): HTMLElement {
       const chip = document.createElement('div');
@@ -227,13 +232,15 @@ export function useServerList(props: ServerListProps) {
       if (!started) return;
       if (scrollEl) {
         const rect = scrollEl.getBoundingClientRect();
-        const edge = 48;
-        let delta = 0;
-        if (lastY < rect.top + edge) delta = -Math.ceil(((rect.top + edge - lastY) / edge) * 14);
-        else if (lastY > rect.bottom - edge) delta = Math.ceil(((lastY - (rect.bottom - edge)) / edge) * 14);
-        if (delta !== 0) {
-          scrollEl.scrollTop += delta;
-          resolveDropAt(lastX, lastY);
+        if (lastX >= rect.left && lastX <= rect.right) {
+          const edge = 48;
+          let delta = 0;
+          if (lastY < rect.top + edge) delta = -Math.ceil(((rect.top + edge - lastY) / edge) * 14);
+          else if (lastY > rect.bottom - edge) delta = Math.ceil(((lastY - (rect.bottom - edge)) / edge) * 14);
+          if (delta !== 0) {
+            scrollEl.scrollTop += delta;
+            resolveDropAt(lastX, lastY);
+          }
         }
       }
       rafId = window.requestAnimationFrame(autoScroll);
@@ -258,6 +265,7 @@ export function useServerList(props: ServerListProps) {
       ghost?.remove();
       ghost = null;
       ghostHostEl = null;
+      applyGhostHostRef.current = null;
       document.body.classList.remove('server-dragging');
       activeDragRef.current = null;
       pointerGestureRef.current.active = false;
@@ -296,11 +304,14 @@ export function useServerList(props: ServerListProps) {
           if (geo && geo.groupName !== payload.id) {
             onReorderGroup?.(payload.id, geo.groupName, geo.position);
           }
-        } else if (currentOver) {
-          if (currentOver.type === 'group') {
-            onMoveServerToGroup?.(payload.id, currentOver.id);
-          } else {
-            onReorderServer?.(payload.id, currentOver.id, currentOver.position);
+        } else {
+          resolveDropAt(lastX, lastY);
+          if (currentOver) {
+            if (currentOver.type === 'group') {
+              onMoveServerToGroup?.(payload.id, currentOver.id);
+            } else {
+              onReorderServer?.(payload.id, currentOver.id, currentOver.position);
+            }
           }
         }
       }
@@ -321,7 +332,24 @@ export function useServerList(props: ServerListProps) {
       if (keyEvent.key === 'Escape' && started) {
         keyEvent.preventDefault();
         cleanup();
-        swallowNextClick();
+        suppressClickRef.current = true;
+        const onRelease = (releaseEvent: PointerEvent) => {
+          if (releaseEvent.pointerId !== pointerId) return;
+          window.removeEventListener('pointerup', onRelease);
+          window.removeEventListener('pointercancel', onRelease);
+          window.removeEventListener('blur', onReleaseBlur);
+          swallowNextClick();
+          window.setTimeout(() => { suppressClickRef.current = false; }, 0);
+        };
+        const onReleaseBlur = () => {
+          window.removeEventListener('pointerup', onRelease);
+          window.removeEventListener('pointercancel', onRelease);
+          window.removeEventListener('blur', onReleaseBlur);
+          suppressClickRef.current = false;
+        };
+        window.addEventListener('pointerup', onRelease);
+        window.addEventListener('pointercancel', onRelease);
+        window.addEventListener('blur', onReleaseBlur);
       }
     }
 
@@ -455,12 +483,9 @@ export function useServerList(props: ServerListProps) {
   const { connectedServerIds, activeServerId } = useMemo(() => {
     const connected = new Set<string>();
     let activeId: string | null = null;
-    const seen = new Set<string>();
     for (const s of sessions) {
       if (!s.serverId || s.status === 'closed') continue;
       connected.add(s.serverId);
-      if (seen.has(s.serverId)) continue;
-      seen.add(s.serverId);
       if (s.id === activeSessionId) activeId = s.serverId;
     }
     return { connectedServerIds: connected, activeServerId: activeId };
