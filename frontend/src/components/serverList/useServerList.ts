@@ -70,6 +70,8 @@ export function useServerList(props: ServerListProps) {
   };
 
   const pointerGestureRef = useRef({ x: 0, y: 0, moved: false, active: false });
+  const hideSensitiveRef = useRef(hideSensitive);
+  hideSensitiveRef.current = hideSensitive;
 
   useEffect(() => () => dragCleanupRef.current?.(), []);
 
@@ -87,12 +89,17 @@ export function useServerList(props: ServerListProps) {
 
   // 分组落点按整组区块（分组头到下一个分组头之间）判定，
   // 卡片间隙、首尾空白区域也能落点；首组整块算最前、末组整块算最后。
-  const resolveGroupDropByPointer = useCallback((clientY: number) => {
+  const resolveGroupDropByPointer = useCallback((clientX: number, clientY: number) => {
     const headers = Array.from(document.querySelectorAll<HTMLElement>('[data-group-header]'))
       .filter((el) => el.getBoundingClientRect().height > 0);
     if (headers.length === 0) return null;
-    const containerRect = headers[0].parentElement?.getBoundingClientRect();
-    if (!containerRect) return null;
+    const container = headers[0].parentElement;
+    if (!container) return null;
+    const containerRect = container.getBoundingClientRect();
+    const boundsRect = (headers[0].closest('.hosts-scroll-area') ?? container).getBoundingClientRect();
+    if (clientX < boundsRect.left || clientX > boundsRect.right || clientY < boundsRect.top || clientY > boundsRect.bottom) {
+      return null;
+    }
     const blocks: GroupBlock[] = headers.map((el, i) => ({
       groupName: el.dataset.groupHeader ?? '',
       top: el.getBoundingClientRect().top,
@@ -118,15 +125,23 @@ export function useServerList(props: ServerListProps) {
     const sourceEl = event.currentTarget as HTMLElement;
     const startX = event.clientX;
     const startY = event.clientY;
+    const pointerId = event.pointerId;
     const scrollEl = sourceEl.closest<HTMLElement>('.hosts-scroll-area');
     pointerGestureRef.current = { x: startX, y: startY, moved: false, active: true };
 
     let started = false;
     let ghost: HTMLElement | null = null;
+    let ghostHostEl: HTMLElement | null = null;
+    let ghostRawHost = '';
     let lastX = startX;
     let lastY = startY;
     let rafId = 0;
     let currentOver: DragOverState | null = null;
+
+    function applyGhostHost() {
+      if (!ghostHostEl) return;
+      ghostHostEl.textContent = hideSensitiveRef.current ? ghostRawHost.replace(/[^@.:/\s-]/g, '*') : ghostRawHost;
+    }
 
     function createGhost(): HTMLElement {
       const chip = document.createElement('div');
@@ -136,12 +151,12 @@ export function useServerList(props: ServerListProps) {
       if (payload.type === 'server') {
         const server = servers.find((item) => item.id === payload.id);
         const name = server?.name || server?.host || '';
-        const host = server ? `${server.username}@${server.host}` : '';
+        ghostRawHost = server ? `${server.username}@${server.host}` : '';
         nameEl.textContent = name;
-        const hostEl = document.createElement('span');
-        hostEl.className = 'server-drag-chip-host';
-        hostEl.textContent = hideSensitive ? host.replace(/[^@.:/\s-]/g, '*') : host;
-        chip.append(nameEl, hostEl);
+        ghostHostEl = document.createElement('span');
+        ghostHostEl.className = 'server-drag-chip-host';
+        applyGhostHost();
+        chip.append(nameEl, ghostHostEl);
       } else {
         nameEl.textContent = payload.id || t('未分组');
         chip.appendChild(nameEl);
@@ -154,6 +169,7 @@ export function useServerList(props: ServerListProps) {
 
     function updateGhost() {
       if (!ghost) return;
+      applyGhostHost();
       const rect = ghost.getBoundingClientRect();
       const left = lastX + 14 + rect.width > window.innerWidth ? lastX - rect.width - 14 : lastX + 14;
       const top = lastY + 14 + rect.height > window.innerHeight ? lastY - rect.height - 14 : lastY + 14;
@@ -163,7 +179,7 @@ export function useServerList(props: ServerListProps) {
 
     function resolveDropAt(x: number, y: number) {
       if (payload.type === 'group') {
-        const geo = resolveGroupDropByPointer(y);
+        const geo = resolveGroupDropByPointer(x, y);
         const valid = geo && geo.groupName !== payload.id ? geo : null;
         setDragOver((prev) => (prev === null ? prev : null));
         setGroupDropLine((prev) => {
@@ -223,15 +239,25 @@ export function useServerList(props: ServerListProps) {
       rafId = window.requestAnimationFrame(autoScroll);
     }
 
+    function swallowNextClick() {
+      const swallowClick = (clickEvent: MouseEvent) => {
+        clickEvent.preventDefault();
+        clickEvent.stopPropagation();
+      };
+      window.addEventListener('click', swallowClick, true);
+      window.setTimeout(() => window.removeEventListener('click', swallowClick, true), 0);
+    }
+
     function cleanup() {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
-      window.removeEventListener('pointercancel', onCancel);
-      window.removeEventListener('blur', onCancel);
+      window.removeEventListener('pointercancel', onPointerCancel);
+      window.removeEventListener('blur', onBlur);
       window.removeEventListener('keydown', onKeyDown);
       window.cancelAnimationFrame(rafId);
       ghost?.remove();
       ghost = null;
+      ghostHostEl = null;
       document.body.classList.remove('server-dragging');
       activeDragRef.current = null;
       pointerGestureRef.current.active = false;
@@ -243,6 +269,7 @@ export function useServerList(props: ServerListProps) {
     }
 
     function onMove(moveEvent: PointerEvent) {
+      if (moveEvent.pointerId !== pointerId) return;
       lastX = moveEvent.clientX;
       lastY = moveEvent.clientY;
       if (!started) {
@@ -260,11 +287,12 @@ export function useServerList(props: ServerListProps) {
       resolveDropAt(lastX, lastY);
     }
 
-    function onUp() {
+    function onUp(upEvent: PointerEvent) {
+      if (upEvent.pointerId !== pointerId) return;
       const wasDragging = started;
       if (wasDragging) {
         if (payload.type === 'group') {
-          const geo = resolveGroupDropByPointer(lastY);
+          const geo = resolveGroupDropByPointer(lastX, lastY);
           if (geo && geo.groupName !== payload.id) {
             onReorderGroup?.(payload.id, geo.groupName, geo.position);
           }
@@ -277,17 +305,15 @@ export function useServerList(props: ServerListProps) {
         }
       }
       cleanup();
-      if (wasDragging) {
-        const swallowClick = (clickEvent: MouseEvent) => {
-          clickEvent.preventDefault();
-          clickEvent.stopPropagation();
-        };
-        window.addEventListener('click', swallowClick, true);
-        window.setTimeout(() => window.removeEventListener('click', swallowClick, true), 0);
-      }
+      if (wasDragging) swallowNextClick();
     }
 
-    function onCancel() {
+    function onPointerCancel(cancelEvent: PointerEvent) {
+      if (cancelEvent.pointerId !== pointerId) return;
+      cleanup();
+    }
+
+    function onBlur() {
       cleanup();
     }
 
@@ -295,6 +321,7 @@ export function useServerList(props: ServerListProps) {
       if (keyEvent.key === 'Escape' && started) {
         keyEvent.preventDefault();
         cleanup();
+        swallowNextClick();
       }
     }
 
@@ -302,10 +329,10 @@ export function useServerList(props: ServerListProps) {
     dragCleanupRef.current = cleanup;
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
-    window.addEventListener('pointercancel', onCancel);
-    window.addEventListener('blur', onCancel);
+    window.addEventListener('pointercancel', onPointerCancel);
+    window.addEventListener('blur', onBlur);
     window.addEventListener('keydown', onKeyDown);
-  }, [hideSensitive, onMoveServerToGroup, onReorderGroup, onReorderServer, resolveGroupDropByPointer, servers, t]);
+  }, [onMoveServerToGroup, onReorderGroup, onReorderServer, resolveGroupDropByPointer, servers, t]);
 
   // 键盘等价操作：卡片/行可聚焦，Enter/Space 连接，Alt+↑/↓ 在同组内上下换位
   const handleServerKeyDown = useCallback((e: React.KeyboardEvent, server: config.Connection) => {

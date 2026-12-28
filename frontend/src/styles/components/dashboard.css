@@ -322,6 +322,10 @@ body.theme-light .batch-operation-bar {
   outline: 2px solid var(--border-focus);
   outline-offset: -2px;
 }
+/* 列表内容区的按钮（空状态等）不贴容器边缘，沿用全局外扩焦点环 */
+.hosts-scroll-area button:focus-visible {
+  outline-offset: 2px;
+}
 
 .save-flow-target {
   display: inline-flex;
@@ -391,6 +395,7 @@ body.theme-light .batch-operation-bar {
   min-height: 0;
   flex-shrink: 0;
 }
+.dashboard-left.collapsed { display: none; }
 
 .dashboard-right {
   flex: 1;
@@ -666,6 +671,8 @@ body.theme-light .dashboard-server-editor {
 }
 .stat-item:hover { border-color: var(--border); background: var(--surface-hover); box-shadow: none; }
 .stat-val { font-size: 15px; font-weight: 700; font-family: var(--font-mono); color: var(--text-primary); line-height: 1.15; }
+.stat-val.stat-online { color: var(--success); }
+.stat-val.stat-offline { color: var(--danger); }
 .stat-lbl { font-size: 11px; color: var(--probe-label); font-weight: 500; margin-top: 3px; }
 
 .status-ratio {

@@ -4,6 +4,7 @@ import type { DashboardHostPageMode, ServerListViewMode } from '../hooks/useDash
 import type { ServerFormData } from '../hooks/useServerCatalog.ts';
 import useServerPing from '../hooks/useServerPing.ts';
 import { useTranslation } from '../i18n.ts';
+import { cn } from '../utils/cn.ts';
 import { warnDev } from '../utils/devLog';
 import AddServerModal from './AddServerModal.tsx';
 import { DashboardBatchOperationBar } from './dashboard/DashboardBatchOperationBar.tsx';
@@ -141,7 +142,7 @@ export default function Dashboard({
     serversRef.current = servers;
   }, [servers]);
 
-  const { pings, pingEnabled, pingCounts, isRefreshingPing, handleRefreshPing } = useServerPing({
+  const { pings, pingEnabled, isRefreshingPing, handleRefreshPing } = useServerPing({
     serversRef,
     activeSessionId,
     dashboardHostPageMode: hostPageMode,
@@ -188,7 +189,9 @@ export default function Dashboard({
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.defaultPrevented || e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (activeSessionId !== null) return;
+      if (document.querySelector('[data-modal-overlay="true"], .bs-root')) return;
       const target = e.target as HTMLElement | null;
       if (target && (['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable || target.closest('.xterm'))) return;
       e.preventDefault();
@@ -196,7 +199,7 @@ export default function Dashboard({
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, []);
+  }, [activeSessionId]);
 
   useEffect(() => {
     GetLocalShells()
@@ -325,29 +328,27 @@ export default function Dashboard({
 
   return (
     <div className="dashboard-container">
-      {!leftCollapsed && (
-        <div className="dashboard-left" ref={editorRef}>
-          <AddServerModal
-            inline
-            server={editorServer}
-            shiningFields={editorShiningFields}
-            onSave={onSaveServer}
-            onSaveAndConnect={onSaveAndConnectServer}
-            onClose={onCancelEditor}
-            allGroups={allGroups}
-            credentials={credentials}
-            onOpenCredentials={onOpenCredentials}
-          />
+      <div className={cn('dashboard-left', leftCollapsed && 'collapsed')} ref={editorRef}>
+        <AddServerModal
+          inline
+          server={editorServer}
+          shiningFields={editorShiningFields}
+          onSave={onSaveServer}
+          onSaveAndConnect={onSaveAndConnectServer}
+          onClose={onCancelEditor}
+          allGroups={allGroups}
+          credentials={credentials}
+          onOpenCredentials={onOpenCredentials}
+        />
 
-          <DashboardStatusOverview
-            servers={servers}
-            pingEnabled={pingEnabled}
-            pingCounts={pingCounts}
-            isRefreshingPing={isRefreshingPing}
-            onRefreshPing={handleRefreshPing}
-          />
-        </div>
-      )}
+        <DashboardStatusOverview
+          servers={servers}
+          pings={pings}
+          pingEnabled={pingEnabled}
+          isRefreshingPing={isRefreshingPing}
+          onRefreshPing={handleRefreshPing}
+        />
+      </div>
 
       <div className="dashboard-right">
         <div className="hosts-section-container">
