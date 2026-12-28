@@ -283,8 +283,8 @@
   flex-shrink: 0;
   flex-wrap: nowrap;
   min-height: 34px;
-  align-items: stretch;
-  gap: 2px;
+  align-items: center;
+  gap: 4px;
   padding: 0 8px;
   overflow-x: auto;
   overflow-y: hidden;
@@ -302,32 +302,35 @@
   flex: 0 0 auto;
   align-items: center;
   gap: 5px;
-  padding: 0 9px;
-  border: 0;
+  height: 24px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
   background: transparent;
-  color: var(--text-tertiary);
+  color: var(--text-secondary);
   font-size: 11px;
   font-weight: 600;
   line-height: 1.4;
   white-space: nowrap;
   cursor: pointer;
+  transition: background var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast);
 }
 .probe-extension-subtab > svg {
   flex-shrink: 0;
 }
-.probe-extension-subtab:hover,
-.probe-extension-subtab.active {
+.probe-extension-subtab:hover {
+  background: var(--surface-hover);
   color: var(--text-primary);
 }
-.probe-extension-subtab.active::after {
-  position: absolute;
-  right: 7px;
-  bottom: 0;
-  left: 7px;
-  height: 2px;
-  border-radius: 2px 2px 0 0;
-  background: var(--accent);
-  content: '';
+.probe-extension-subtab.active {
+  background: var(--accent-dim);
+  border-color: var(--accent-border);
+  color: var(--accent);
+  box-shadow: var(--shadow-xs);
+}
+.probe-extension-subtab:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: -2px;
 }
 .git-repository-content {
   display: flex;
@@ -2164,27 +2167,35 @@ button.docker-chip:hover {
 .docker-form-tabs {
   display: flex;
   flex-wrap: wrap;
-  gap: 2px;
+  gap: 4px;
   padding-bottom: 6px;
   border-bottom: 1px solid var(--border);
 }
 .docker-form-tab {
-  padding: 4px 9px;
-  border: 0;
+  height: 24px;
+  padding: 0 10px;
+  border: 1px solid transparent;
   border-radius: var(--radius-sm);
   background: transparent;
-  color: var(--text-tertiary);
+  color: var(--text-secondary);
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
+  transition: background var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast);
 }
-.docker-form-tab:hover,
-.docker-form-tab.active {
-  background: var(--surface-hover, var(--surface-raised));
+.docker-form-tab:hover {
+  background: var(--surface-hover);
   color: var(--text-primary);
 }
 .docker-form-tab.active {
+  background: var(--accent-dim);
+  border-color: var(--accent-border);
   color: var(--accent);
+  box-shadow: var(--shadow-xs);
+}
+.docker-form-tab:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: -2px;
 }
 .docker-kv-editor {
   display: flex;

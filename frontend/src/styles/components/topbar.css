@@ -34,18 +34,18 @@ body.theme-light .topbar {
   backdrop-filter: blur(8px);
 }
 .has-global-wallpaper .tab-item.active {
-  background: color-mix(in srgb, var(--surface-canvas) 92%, transparent);
-  border: 1px solid color-mix(in srgb, var(--accent) 24%, var(--border-subtle));
-  border-bottom: 1px solid color-mix(in srgb, var(--surface-canvas) 92%, transparent);
+  background: color-mix(in srgb, var(--accent) 16%, color-mix(in srgb, var(--surface-canvas) 70%, transparent));
+  border: 1px solid var(--accent-border);
+  color: var(--accent);
   backdrop-filter: blur(16px);
-  box-shadow: 0 -1px 6px rgba(0, 0, 0, 0.12);
+  box-shadow: var(--shadow-xs);
 }
 body.theme-light.has-global-wallpaper .tab-item.active {
-  background: rgba(250, 249, 249, 0.94);
-  border: 1px solid color-mix(in srgb, var(--accent) 20%, var(--border-subtle));
-  border-bottom: 1px solid rgba(250, 249, 249, 0.94);
+  background: color-mix(in srgb, var(--accent) 12%, rgba(250, 249, 249, 0.92));
+  border: 1px solid var(--accent-border);
+  color: var(--accent);
   backdrop-filter: blur(16px);
-  box-shadow: 0 -1px 6px rgba(0, 0, 0, 0.06);
+  box-shadow: var(--shadow-xs);
 }
 
 .topbar-content {
