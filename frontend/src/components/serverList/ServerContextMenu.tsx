@@ -2,7 +2,7 @@ import { createPortal } from 'react-dom';
 import { Copy, Folder, Link, PenLine, SquarePen, Trash2, X } from 'lucide-react';
 import { useLayoutEffect, useRef, useState } from 'react';
 import type React from 'react';
-import type { config } from '../../../wailsjs/go/models.ts';
+import type * as config from '../../../bindings/lumeterm/internal/config/models';
 import { Z } from '../../constants/zIndex.ts';
 import { useTranslation } from '../../i18n.ts';
 import { ContextMenu, MenuList, MenuPanel } from '../ui';

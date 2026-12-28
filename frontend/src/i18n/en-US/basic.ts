@@ -603,7 +603,6 @@ export default {
   "新建终端": "New Terminal",
   "发现新版本": "New Version Available",
   "为了给您提供更极致的体验，建议您立即升级。": "A new version is available. Upgrade now for the best experience.",
-  "稍等": "Later",
   "最大化": "Maximize",
   "系统托盘": "System Tray",
   "关闭窗口": "Close Window",
@@ -2202,4 +2201,7 @@ export default {
   "已清理 {count} 个镜像": "Images cleaned up: {count}",
   "没有可清理的镜像（可能仍被容器使用）": "No images to clean up (they may still be in use by containers)",
   "没有可检查的镜像": "No images available to check for updates.",
+  "稍后": "Later",
+  "更新已下载，是否立即重启？": "Update downloaded. Restart now?",
+  "更新已就绪": "Update ready",
 } satisfies I18nDict;

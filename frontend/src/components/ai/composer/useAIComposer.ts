@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import * as AppGo from '../../../../wailsjs/go/wailsapp/App.js';
-import { ClipboardGetText } from '../../../../wailsjs/runtime/runtime.js';
+import * as AppGo from '../../../../bindings/lumeterm/internal/wailsapp/app';
+import { Clipboard } from '@wailsio/runtime';
 import { useTranslation, t as translate } from '../../../i18n.ts';
 import {
   buildRemoteFileMention,
@@ -340,7 +340,7 @@ export function useAIComposer({
       }
     } catch {}
     try {
-      const text = await ClipboardGetText();
+      const text = await Clipboard.Text();
       if (text) {
         return text;
       }

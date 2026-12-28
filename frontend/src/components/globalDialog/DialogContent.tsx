@@ -1,5 +1,6 @@
 import { useState, useEffect, useId, useRef } from 'react';
 import { Check, CircleAlert, Eye, EyeOff, Clipboard } from 'lucide-react';
+import { Clipboard as WailsClipboard } from '@wailsio/runtime';
 import { writeClipboardText } from '../../utils/terminalHelpers.ts';
 import { useTranslation } from '../../i18n.ts';
 import Tiptop from '../Tiptop.tsx';
@@ -338,8 +339,7 @@ export function DialogContent({ current, active, onClose, onConfirm, onChoice }:
                     }
                   } catch {
                     try {
-                      const { ClipboardGetText } = await import('../../../wailsjs/runtime/runtime.js');
-                      const text = await ClipboardGetText();
+                      const text = await WailsClipboard.Text();
                       if (text) {
                         setInputValue(text);
                         if (inputError) setInputError('');

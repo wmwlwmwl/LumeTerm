@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type * as React from 'react';
-import * as AppGo from '../../../wailsjs/go/wailsapp/App.js';
+import * as AppGo from '../../../bindings/lumeterm/internal/wailsapp/app';
 import type { I18nKey } from '../../i18n.ts';
 import { warnDev } from '../../utils/devLog';
 import type { QuickCommandsHandle } from '../QuickCommands.tsx';

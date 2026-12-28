@@ -1,6 +1,7 @@
-import { X } from 'lucide-react';
 import { useTranslation } from '../../i18n.ts';
-import { cn } from '../../utils/cn.ts';
+import { useTabDragReorder } from '../../hooks/useTabDragReorder.ts';
+import TabItem from '../TabItem.tsx';
+import type { TabDropSide } from '../../utils/tabReorder.ts';
 import type { FileEditorFile } from './fileEditorTypes.ts';
 
 export interface FileEditorTabsProps {
@@ -9,6 +10,7 @@ export interface FileEditorTabsProps {
   dirtyPaths: ReadonlySet<string>;
   onActivate: (path: string) => void;
   closeFileWithConfirm: (path: string) => Promise<void>;
+  onReorder?: (draggedPath: string, targetPath: string, side: TabDropSide) => void;
 }
 
 export function FileEditorTabs({
@@ -17,8 +19,12 @@ export function FileEditorTabs({
   dirtyPaths,
   onActivate,
   closeFileWithConfirm,
+  onReorder,
 }: FileEditorTabsProps) {
   const { t } = useTranslation();
+  const { draggingId, getTabDragProps } = useTabDragReorder((draggedPath, targetPath, side) => {
+    onReorder?.(draggedPath, targetPath, side);
+  });
   if (files.length <= 1) return null;
 
   return (
@@ -28,29 +34,25 @@ export function FileEditorTabs({
           const isActive = f.path === activeFile?.path;
           const fModified = dirtyPaths.has(f.path);
           return (
-            <div
+            <TabItem
               key={f.path}
-              className={cn('terminal-sub-tab font-mono', isActive && 'active')}
-              onClick={() => onActivate(f.path)}
+              active={isActive}
+              dragging={draggingId === f.path}
+              dragProps={getTabDragProps(f.path)}
+              className="font-mono"
               title={f.path}
+              onClick={() => onActivate(f.path)}
+              close={{
+                label: t('关闭'),
+                iconSize: 11,
+                onClose: () => { void closeFileWithConfirm(f.path); },
+              }}
             >
               {fModified && (
                 <span className="w-1.5 h-1.5 rounded-full bg-warning shrink-0" />
               )}
               <span className="truncate max-w-[180px]">{f.name}</span>
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  void closeFileWithConfirm(f.path);
-                }}
-                className="terminal-sub-tab-close p-0.5 border-0 bg-transparent"
-                title={t('关闭')}
-                aria-label={t('关闭')}
-              >
-                <X size={11} />
-              </button>
-            </div>
+            </TabItem>
           );
         })}
       </div>

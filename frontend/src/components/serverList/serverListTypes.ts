@@ -1,5 +1,5 @@
 import type React from 'react';
-import type { config } from '../../../wailsjs/go/models.ts';
+import type * as config from '../../../bindings/lumeterm/internal/config/models';
 import type { ServerListViewMode } from '../../hooks/useDashboardPreferences.ts';
 import type { ServerPingResult } from '../../hooks/useServerPing.ts';
 

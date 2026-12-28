@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react';
-import * as AppGo from '../../wailsjs/go/wailsapp/App.js';
+import * as AppGo from '../../bindings/lumeterm/internal/wailsapp/app';
 
 /** 导出选项 */
 export interface ExportOptions {

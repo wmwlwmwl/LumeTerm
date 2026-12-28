@@ -1,6 +1,6 @@
 import { Eye, EyeOff, FolderOpen, Key, KeyRound } from 'lucide-react';
 import type { ChangeEvent } from 'react';
-import type { config } from '../../../wailsjs/go/models.ts';
+import type * as config from '../../../bindings/lumeterm/internal/config/models';
 import { useTranslation } from '../../i18n.ts';
 import { cn } from '../../utils/cn.ts';
 import { Button, Select } from '../ui';

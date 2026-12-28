@@ -1,6 +1,6 @@
 import { Check, X } from 'lucide-react';
 import type React from 'react';
-import type { config } from '../../../wailsjs/go/models.ts';
+import type * as config from '../../../bindings/lumeterm/internal/config/models';
 import type { ServerPingResult } from '../../hooks/useServerPing.ts';
 import { useTranslation } from '../../i18n.ts';
 import { cn } from '../../utils/cn.ts';

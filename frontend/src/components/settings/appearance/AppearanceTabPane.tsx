@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { t as $t } from '../../../i18n.ts';
-import { WindowSetSize, WindowUnmaximise } from '../../../../wailsjs/runtime/runtime.js';
+import { Screens, Window } from '@wailsio/runtime';
 import { getTerminalTheme } from '../../../utils/theme.ts';
 import AppearanceTab from '../AppearanceTab';
 import { useThemePackages } from './useThemePackages.ts';
@@ -76,12 +76,19 @@ export default function AppearanceTabPane({
     if (!next) localStorage.removeItem('windowSize');
   };
 
-  const handleResetWindowSize = () => {
+  const handleResetWindowSize = async () => {
     localStorage.removeItem('windowSize');
-    WindowUnmaximise();
-    const w = Math.min(1440, Math.floor(screen.width * 0.9));
-    const h = Math.min(900, Math.floor(screen.height * 0.9));
-    WindowSetSize(w, h);
+    void Window.UnMaximise().catch(() => {});
+    let w = Math.min(1440, Math.floor(window.screen.width * 0.9));
+    let h = Math.min(900, Math.floor(window.screen.height * 0.9));
+    try {
+      const primary = await Screens.GetPrimary();
+      if (primary?.Size?.Width && primary?.Size?.Height) {
+        w = Math.min(1440, Math.floor(primary.Size.Width * 0.9));
+        h = Math.min(900, Math.floor(primary.Size.Height * 0.9));
+      }
+    } catch { /* 浏览器 dev 无 Wails 屏幕 API 时沿用 window.screen */ }
+    void Window.SetSize(w, h).catch(() => {});
     addToast($t('窗口大小已恢复默认'), 'success');
   };
 

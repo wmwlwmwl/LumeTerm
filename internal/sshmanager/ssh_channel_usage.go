@@ -5,7 +5,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/wailsapp/wails/v2/pkg/runtime"
+	"lumeterm/internal/wailsevents"
 )
 
 const defaultSSHMaxSessions = 10
@@ -159,12 +159,12 @@ func (m *SSHManager) sessionIdsForConnKey(connKey string) []string {
 }
 
 func (m *SSHManager) emitSSHChannelUsage(connKey string) {
-	if m.ctx == nil || connKey == "" {
+	if connKey == "" {
 		return
 	}
 	usage := m.collectSSHChannelUsage(connKey)
 	sessionIds := m.sessionIdsForConnKey(connKey)
-	runtime.EventsEmit(m.ctx, "ssh-channel-usage", map[string]interface{}{
+	wailsevents.Emit("ssh-channel-usage", map[string]interface{}{
 		"connKey":     connKey,
 		"sessionIds":  sessionIds,
 		"terminals":   usage.Terminals,

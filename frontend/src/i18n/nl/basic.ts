@@ -603,7 +603,6 @@ export default {
   "新建终端": "Maak een nieuwe terminal",
   "发现新版本": "nieuwe versie gevonden",
   "为了给您提供更极致的体验，建议您立即升级。": "Om u een extremere ervaring te bieden, raden wij u aan onmiddellijk te upgraden.",
-  "稍等": "Wacht even",
   "最大化": "maximaliseren",
   "系统托盘": "systeemvak",
   "关闭窗口": "venster sluiten",
@@ -2202,4 +2201,7 @@ export default {
   "已清理 {count} 个镜像": "Opgeschoonde images: {count}",
   "没有可清理的镜像（可能仍被容器使用）": "Geen images om op te schonen (ze worden mogelijk nog door containers gebruikt)",
   "没有可检查的镜像": "Geen images beschikbaar om te controleren op updates.",
+  "稍后": "Later",
+  "更新已下载，是否立即重启？": "Update gedownload. Nu opnieuw starten?",
+  "更新已就绪": "Update is klaar",
 } satisfies I18nDict;

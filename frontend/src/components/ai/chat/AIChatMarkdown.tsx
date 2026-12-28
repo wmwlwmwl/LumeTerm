@@ -8,6 +8,7 @@ import { openGlobalContextMenu } from '../../../utils/contextMenu.ts'
 import { cn } from '../../../utils/cn.ts'
 import Tiptop from '../../Tiptop.tsx'
 import { writeClipboardText } from '../../../utils/terminalHelpers.ts'
+import { openExternalUrl } from '../../../utils/openExternal.ts'
 import { useAIWorkspaceTabContext } from '../aiWorkspaceTabContext.ts'
 
 // 清理 GFM 自动链接中误吞的非 URL 字符
@@ -104,11 +105,8 @@ function MarkdownLink({ href, children }: { href?: string; children?: ReactNode 
       target="_blank"
       rel="noreferrer"
       onClick={(event) => {
-        const openUrl = window.runtime?.BrowserOpenURL
-        if (typeof openUrl === 'function') {
-          event.preventDefault()
-          openUrl(url)
-        }
+        event.preventDefault()
+        void openExternalUrl(url)
       }}
       className="text-accent underline underline-offset-[3px]"
     >
@@ -278,7 +276,7 @@ function MarkdownCodeBlock({ children }: { children?: ReactNode }) {
 }
 
 const markdownComponents: Components = {
-  p: ({ children }) => <p className="m-0 whitespace-pre-wrap leading-[1.7]">{children}</p>,
+  p: ({ children }) => <p className="mb-2.5 whitespace-pre-wrap leading-[1.7] last:mb-0">{children}</p>,
   ul: ({ children }) => <ul className="mb-2.5 pl-5">{children}</ul>,
   ol: ({ children }) => <ol className="mb-2.5 pl-5">{children}</ol>,
   li: ({ children }) => <li className="my-0.5 leading-[1.7]">{children}</li>,
@@ -292,21 +290,21 @@ const markdownComponents: Components = {
       {children}
     </blockquote>
   ),
-  h1: ({ children }) => <h1 className="mb-3 text-3xl leading-[1.35]">{children}</h1>,
-  h2: ({ children }) => <h2 className="mb-2.5 text-[18px] leading-[1.4]">{children}</h2>,
-  h3: ({ children }) => <h3 className="mb-2 text-[16px] leading-[1.45]">{children}</h3>,
+  h1: ({ children }) => <h1 className="mb-3 text-[22px] leading-[1.35]">{children}</h1>,
+  h2: ({ children }) => <h2 className="mb-2.5 text-[17px] leading-[1.4]">{children}</h2>,
+  h3: ({ children }) => <h3 className="mb-2 text-[15px] leading-[1.45]">{children}</h3>,
   table: ({ children }) => (
     <div className="mb-3 overflow-x-auto">
       <table className="w-full border-collapse text-sm">{children}</table>
     </div>
   ),
   th: ({ children }) => (
-    <th className="border border-line bg-canvas px-2.5 py-2 text-left">
+    <th className="border border-line bg-canvas px-2.5 py-2 text-left [word-break:break-word]">
       {children}
     </th>
   ),
   td: ({ children }) => (
-    <td className="border border-line px-2.5 py-2 align-top">
+    <td className="border border-line px-2.5 py-2 align-top [word-break:break-word]">
       {children}
     </td>
   ),

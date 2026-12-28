@@ -71,10 +71,9 @@ func quoteShellArg(value string) string {
 	return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'"
 }
 
-// ApplyElevated 以提权方式执行便携版热替换。
+// ApplyElevated 以提权方式执行便携版热替换（只替换，不重启）。
 // 当 LumeTerm 安装在 /usr/bin/ 等系统目录时，普通用户无写入权限，
 // 需要借助 pkexec（优先）或 sudo 执行替换操作。
-// 同时，只提权做文件替换，新程序以普通用户权限启动（更安全）。
 func ApplyElevated(targetPath, exePath string) error {
 	cmdStr := fmt.Sprintf(`mv -f -- %s %s && mv -f -- %s %s`,
 		quoteShellArg(exePath), quoteShellArg(exePath+".old"), quoteShellArg(targetPath), quoteShellArg(exePath))
@@ -91,11 +90,6 @@ func ApplyElevated(targetPath, exePath string) error {
 		if err := cmd.Run(); err != nil {
 			return fmt.Errorf("elevated update failed: neither pkexec nor sudo is available, or user cancelled: %w", err)
 		}
-	}
-
-	// 替换成功，以普通用户权限重启应用
-	if err := Restart(exePath); err != nil {
-		return fmt.Errorf("elevated update succeeded but failed to restart: %w", err)
 	}
 	return nil
 }

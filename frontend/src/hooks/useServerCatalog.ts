@@ -1,6 +1,6 @@
 import { useCallback, useMemo } from 'react';
-import * as AppGo from '../../wailsjs/go/wailsapp/App.js';
-import type { config } from '../../wailsjs/go/models.ts';
+import * as AppGo from '../../bindings/lumeterm/internal/wailsapp/app';
+import type * as config from '../../bindings/lumeterm/internal/config/models';
 
 /** 用户手动排序后旧分组顺序偏好即失效，清掉待重试的迁移键。 */
 function clearLegacyGroupOrderKey() {
@@ -215,15 +215,8 @@ export default function useServerCatalog({
     }
   }, [addToast, loadServers]);
 
-  // 直接走 Wails 运行时绑定，避免 dev 模式下 wailsjs 绑定文件未刷新导致的 “is not a function”。
   const moveConnectionToGroup = async (id: string, group: string, orderedIDs: string[]) => {
-    const runtimeFn = (globalThis as unknown as {
-      go?: { wailsapp?: { App?: { MoveConnectionToGroup?: (a: string, b: string, c: string[]) => Promise<void> } } };
-    }).go?.wailsapp?.App?.MoveConnectionToGroup;
-    const run = typeof runtimeFn === 'function'
-      ? runtimeFn(id, group, orderedIDs)
-      : AppGo.MoveConnectionToGroup(id, group, orderedIDs);
-    await run;
+    await AppGo.MoveConnectionToGroup(id, group, orderedIDs);
     // 保存成功才丢弃旧偏好：失败时保留它，下次启动还能重试迁移
     clearLegacyGroupOrderKey();
   };

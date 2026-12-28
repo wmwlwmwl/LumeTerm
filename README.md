@@ -250,7 +250,7 @@ LumeTerm 是一款面向开发者和运维人员的桌面终端客户端。基�
 2. 按平台匹配安装包 / 便携包  
 3. HTTPS 下载（可镜像）→ **`.sha256` 校验** → 平台安装或热替换  
 
-版本号以 `wails.json`、`frontend/src/config.ts`、`frontend/package.json`、`frontend/package-lock.json` 为准，当前为 **1.4.0**。
+版本号以 `build/config.yml`（Wails v3 构建版本真源，`build_release.ps1` 会同步写入其生成的 `Info.plist`、`build/windows/info.json`、`nfpm.yaml`）、`frontend/src/config.ts`、`frontend/package.json`、`frontend/package-lock.json` 为准，当前为 **1.4.1**。
 
 ---
 
@@ -275,26 +275,26 @@ LumeTerm 是一款面向开发者和运维人员的桌面终端客户端。基�
 ### 环境
 - Go **1.26+**（见 `go.mod`）
 - Node.js 18+
-- [Wails v2](https://wails.io/) CLI
+- [Wails v3](https://v3.wails.io/) CLI
 
 ### 命令
 
 ```bash
-go install github.com/wailsapp/wails/v2/cmd/wails@latest
+go install github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0
 git clone https://github.com/wmwlwmwl/LumeTerm.git
 cd LumeTerm
 
-wails dev            # 启动开发模式
-wails build          # 便携/平台默认产物
-wails build -nsis    # Windows 安装包（需 NSIS）
+wails3 task dev      # 启动开发模式（vite 热更新 + Go 自动重编）
+wails3 task build    # 生产构建，产物在 bin/LumeTerm(.exe)
+wails3 task package  # 平台安装包（Windows NSIS 需本地安装 makensis）
 ```
 
-常见产物：`build/bin/LumeTerm` / `LumeTerm.exe`；安装包与 deb/rpm/dmg 由 CI 或本地脚本按平台生成。
+常见产物：`bin/LumeTerm` / `LumeTerm.exe`（Wails 中间产物）；带版本号的最终发行包（deb/rpm/dmg/exe 及 `.sha256`）统一输出到 `dist/`。
 
-Windows 本地一键构建（自动同步版本号、UPX 压缩、输出 `LumeTerm-V{版本}-portable.exe` 与 `LumeTerm-V{版本}-amd64-installer.exe`）：
+Windows 本地一键构建（自动同步版本号、输出 `dist\LumeTerm-{版本}-windows-amd64-portable.exe` 与 `dist\LumeTerm-{版本}-windows-amd64-installer.exe`）：
 
 ```powershell
-.\build_release.ps1    # 需本地具备 Go、NSIS、UPX 环境
+.\build_release.ps1    # 需本地具备 Go、NSIS 环境
 ```
 
 正式发版（打 tag、更新日志、多平台包）见 [.github/RELEASE.md](.github/RELEASE.md)。

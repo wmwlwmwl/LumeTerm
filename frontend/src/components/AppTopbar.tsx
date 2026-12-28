@@ -1,11 +1,15 @@
 import { useRef } from 'react';
-import { House, Minus, Square, X, Bot, Settings, RefreshCw, Rocket, Sun, Moon, ChevronDown, MonitorUp } from 'lucide-react';
+import { House, Minus, Square, Copy, X, Bot, Settings, RefreshCw, Rocket, Sun, Moon, ChevronDown, MonitorUp } from 'lucide-react';
 import Tiptop from './Tiptop.tsx';
+import TabItem from './TabItem.tsx';
 
-import { WindowMinimise } from '../../wailsjs/runtime/runtime.js';
+import { Window } from '@wailsio/runtime';
 import { Z } from '../constants/zIndex.ts';
 import { cn } from '../utils/cn.ts';
 import useTabStripWheelScroll from '../hooks/useTabStripWheelScroll.ts';
+import useIsWindowMaximized from '../hooks/useIsWindowMaximized.ts';
+import { useTabDragReorder } from '../hooks/useTabDragReorder.ts';
+import type { TabDropSide } from '../utils/tabReorder.ts';
 import type { SessionAuthPrompt, SshChannelUsage } from '../hooks/useSessionConnections.ts';
 import type { SessionLike } from '../utils/sessionWorkspace.ts';
 
@@ -33,6 +37,7 @@ export interface AppTopbarProps {
   tabListRef: React.RefObject<HTMLDivElement | null>;
   activeSessionId: string | null;
   handleTabClick: (sessionId: string) => void;
+  reorderSessions: (draggedSessionId: string, targetSessionId: string, side: TabDropSide) => void;
   closeSession: (sessionId: string, e?: React.MouseEvent) => Promise<void>;
   setTabContextMenu: (menu: { sessionId: string; serverName: string; x: number; y: number } | null) => void;
   sessionAuthPrompts: Record<string, SessionAuthPrompt>;
@@ -54,6 +59,7 @@ export interface AppTopbarProps {
   startupUpdateInfo: { version: string } | null;
   showUpdateBubble: boolean;
   isUpdateModalVisible: boolean;
+  pendingRestart: boolean;
   setShowUpdateBubble: (v: boolean) => void;
   setIsUpdateModalVisible: (v: boolean) => void;
   setSettingsInitialTab: (tab: string) => void;
@@ -67,19 +73,21 @@ export default function AppTopbar({
   t, handleTopbarDoubleClick, markWorkspaceRestoreNavigationOverride,
   setActiveSessionId, setActiveTerminalId, setShowSettings,
   logoImg, showTopbarRefreshedLogo, topbarLogoTransitionImg,
-  sessions, tabScrollRef, tabListRef, activeSessionId, handleTabClick,
+  sessions, tabScrollRef, tabListRef, activeSessionId, handleTabClick, reorderSessions,
   closeSession, setTabContextMenu, sessionAuthPrompts, sshChannelUsage,
   tabActionsRef, sessionListBtnRef, showSessionList, toggleSessionList,
    closeAllSessions, showThemeQuickEntry, showBigScreenQuickEntry, showAIQuickEntry,
   resolvedQuickThemeMode, handleQuickThemeToggle, isActiveSessionConnected,
   showAIPanel, setAIPanelVisibility, startupUpdateInfo, showUpdateBubble,
-  isUpdateModalVisible, setShowUpdateBubble,
+  isUpdateModalVisible, pendingRestart, setShowUpdateBubble,
   setIsUpdateModalVisible, setSettingsInitialTab, handleToggleMaximise,
   handleCloseWindow, reconnectSession, onOpenBigScreen,
 }: AppTopbarProps) {
   const topbarRef = useRef<HTMLDivElement | null>(null);
+  const maximized = useIsWindowMaximized();
   // 顶栏会话标签条：普通滚轮直接横向滚动（与其他标签条统一，不依赖 Shift）
   useTabStripWheelScroll(tabScrollRef, sessions.length > 0);
+  const { draggingId, getTabDragProps } = useTabDragReorder(reorderSessions);
 
   return (
     <>
@@ -151,9 +159,13 @@ export default function AppTopbar({
                 </button>
               </Tiptop>
                   {sessions.map((s) => (
-                    <div
+                    <TabItem
                       key={s.id}
-                      className={`tab-item no-drag ${activeSessionId === s.id ? 'active' : ''}`}
+                      active={activeSessionId === s.id}
+                      dragging={draggingId === s.id}
+                      dragProps={getTabDragProps(s.id)}
+                      className="no-drag app-tab-topbar"
+                      style={{ maxWidth: 180 }}
                       onClick={() => handleTabClick(s.id)}
                       onDoubleClick={(e) => { void closeSession(s.id, e); }}
                       onMouseDown={(e) => {
@@ -171,6 +183,11 @@ export default function AppTopbar({
                           x: rect.left,
                           y: rect.bottom + 4,
                         });
+                      }}
+                      close={{
+                        label: t('关闭'),
+                        iconSize: 12,
+                        onClose: (e) => { void closeSession(s.id, e); },
                       }}
                     >
                       <span
@@ -231,14 +248,7 @@ export default function AppTopbar({
                           </span>
                         </Tiptop>
                       )}
-                      <span
-                        className="tab-close no-drag"
-                        onClick={(e) => closeSession(s.id, e)}
-                        onDoubleClick={(e) => e.stopPropagation()}
-                      >
-                        <X size={12} />
-                      </span>
-                    </div>
+                    </TabItem>
                   ))}
                 </div>
               </div>
@@ -301,7 +311,7 @@ export default function AppTopbar({
               </Tiptop>
             )}
             {startupUpdateInfo && (
-              <Tiptop text={`${t('发现新版本')} ${startupUpdateInfo.version}`} placement="bottom">
+              <Tiptop text={pendingRestart ? t('更新已下载，是否立即重启？') : `${t('发现新版本')} ${startupUpdateInfo.version}`} placement="bottom">
                 <div className="update-entry no-drag relative flex items-center">
                   <div
                     className={`update-bubble${showUpdateBubble ? ' visible' : ''} top-[calc(100%+10px)] -right-1 pointer-events-none`}
@@ -315,7 +325,7 @@ export default function AppTopbar({
                     <span className="update-bubble-pulse" />
                     <span className="update-bubble-dot" />
                     <div className="update-bubble-content">
-                      <span className="update-bubble-pill">{t('发现新版本')}</span>
+                      <span className="update-bubble-pill">{pendingRestart ? t('重启') : t('发现新版本')}</span>
                       <span className="update-bubble-text">{startupUpdateInfo.version}</span>
                     </div>
                   </div>
@@ -330,7 +340,7 @@ export default function AppTopbar({
                       setShowUpdateBubble(false);
                       setIsUpdateModalVisible(true);
                     }}
-                    aria-label={`${t('发现新版本')} ${startupUpdateInfo.version}`}
+                    aria-label={pendingRestart ? t('更新已下载，是否立即重启？') : `${t('发现新版本')} ${startupUpdateInfo.version}`}
                   >
                     <Rocket size={16} />
                     <span className="update-entry-badge absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-danger shadow-[0_0_0_2px_var(--surface-base)]" />
@@ -356,20 +366,20 @@ export default function AppTopbar({
               <button
                 type="button"
                 className="no-drag w-7 h-7 p-0 rounded-[var(--radius-sm)] inline-flex items-center justify-center shrink-0 text-secondary transition-colors duration-[80ms] hover:bg-hover hover:text-primary"
-                onClick={WindowMinimise}
+                onClick={() => { void Window.Minimise().catch(() => {}); }}
                 aria-label={t('最小化')}
               >
                 <Minus size={14} />
               </button>
             </Tiptop>
-            <Tiptop text={t('最大化')} placement="bottom">
+            <Tiptop text={maximized ? t('还原') : t('最大化')} placement="bottom">
               <button
                 type="button"
                 className="no-drag w-7 h-7 p-0 rounded-[var(--radius-sm)] inline-flex items-center justify-center shrink-0 text-secondary transition-colors duration-[80ms] hover:bg-hover hover:text-primary"
                 onClick={handleToggleMaximise}
-                aria-label={t('最大化')}
+                aria-label={maximized ? t('还原') : t('最大化')}
               >
-                <Square size={14} />
+                {maximized ? <Copy size={14} /> : <Square size={14} />}
               </button>
             </Tiptop>
             <Tiptop text={t('关闭')} placement="bottom">

@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
+import { useTranslation } from '../../../i18n.ts'
 import AIChatMarkdown from './AIChatMarkdown.tsx'
+import { isRawAIToolProtocolText } from './aiToolProtocolText.ts'
 
 const STREAM_RENDER_INTERVAL_MS = 100
 
@@ -41,7 +43,10 @@ interface AIChatAssistantBodyPaneProps {
   isStreaming?: boolean
 }
 
+const bodyCardClass = 'min-w-0 rounded-[var(--radius-md)] border border-line bg-overlay px-3 py-2.5 text-base leading-[1.7] text-primary'
+
 export default function AIChatAssistantBodyPane({ text, isStreaming = false }: AIChatAssistantBodyPaneProps) {
+  const { t } = useTranslation()
   const content = typeof text === 'string' ? text.trim() : ''
   const displayContent = isStreaming && content.endsWith('▍') ? content.slice(0, -1) : content
   const throttledContent = useStreamingText(displayContent, isStreaming)
@@ -49,14 +54,23 @@ export default function AIChatAssistantBodyPane({ text, isStreaming = false }: A
 
   if (!renderText) {
     return isStreaming ? (
-      <div className="min-h-[1.6em] min-w-0">
+      <div className={`${bodyCardClass} min-h-[1.6em]`}>
         <StreamingCursor />
       </div>
     ) : null
   }
 
+  if (isRawAIToolProtocolText(renderText)) {
+    return (
+      <div className={bodyCardClass}>
+        <div className="mb-1.5 text-xs font-semibold text-tertiary">{t('原始输出')}</div>
+        <pre className="m-0 max-h-[420px] overflow-auto whitespace-pre rounded-[var(--radius-sm)] border border-line-subtle bg-canvas p-3 font-mono text-sm leading-[1.65] text-secondary">{renderText}</pre>
+      </div>
+    )
+  }
+
   return (
-    <div className="min-w-0 text-base leading-[1.7] text-primary">
+    <div className={bodyCardClass}>
       <AIChatMarkdown
         text={renderText}
         enableQuoteContextMenu={!isStreaming}

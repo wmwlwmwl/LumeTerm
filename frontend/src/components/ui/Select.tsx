@@ -172,11 +172,11 @@ export function Select({
         }}
         className={cn(
           'rounded-[var(--radius-sm)] border border-line bg-sunken text-primary font-medium',
-          'inline-flex items-center justify-between gap-2 transition-colors cursor-pointer outline-none select-none',
+          'inline-flex items-center justify-between gap-2 transition-colors cursor-pointer select-none',
           sizeClasses,
           open
             ? 'border-accent bg-accent-dim/30 ring-2 ring-accent/20'
-            : 'hover:border-focus hover:bg-hover/60 focus:border-accent focus:ring-2 focus:ring-accent/20',
+            : 'hover:border-focus hover:bg-hover/60 focus:border-accent',
           disabled && 'opacity-60 cursor-not-allowed pointer-events-none',
           className,
         )}
@@ -218,7 +218,7 @@ export function Select({
                 disabled={option.disabled}
                 onClick={() => handleSelect(option.value, option.disabled)}
                 className={cn(
-                  'min-h-[30px] px-2.5 rounded-[6px] text-xs font-medium flex items-center justify-between transition-colors cursor-pointer text-left select-none',
+                  'min-h-[30px] px-2.5 rounded-[6px] text-xs font-medium flex items-center justify-between transition-colors cursor-pointer text-left select-none focus-visible:outline-offset-[-2px]',
                   isSelected
                     ? 'bg-accent-dim text-accent font-semibold'
                     : 'text-secondary hover:bg-hover hover:text-primary',

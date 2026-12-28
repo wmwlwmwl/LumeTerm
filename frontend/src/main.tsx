@@ -70,6 +70,10 @@ applyStoredThemePackage();
 // 禁用浏览器默认右键菜单（完全拦截，以便使用统一的自定义玻璃菜单）
 document.addEventListener('contextmenu', (e) => e.preventDefault());
 
+// Wails v3 拖放机制：只有带 data-file-drop-target 属性的元素才接受文件拖放。
+// 挂在 body 上作为全局拖放目标，具体落点由各处回调自行判定。
+document.body.setAttribute('data-file-drop-target', 'true');
+
 // 全局未捕获错误捕获，帮助定位白屏原因
 window.addEventListener('error', (e) => {
   console.error('[Global Error]', e.message, e.filename, e.lineno, e.colno, e.error);

@@ -202,7 +202,7 @@ export default function AIChatToolCard({
 
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-2">
-      <div className="flex items-center justify-between gap-3 text-sm">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 text-sm">
         <div className="inline-flex min-w-0 flex-wrap items-center gap-2">
           <FileCode2 size={14} color="var(--text-secondary)" />
           <span className="font-bold text-primary">{t(title as I18nKey)}</span>
@@ -301,7 +301,7 @@ export default function AIChatToolCard({
           <button
             type="button"
             onClick={handleToggleExpand}
-            className="inline-flex h-6 w-6 cursor-pointer items-center justify-center border-none bg-transparent">
+            className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-md border-none bg-transparent hover:bg-hover">
             <ChevronDown
               size={14}
               color="var(--text-tertiary)"
@@ -326,7 +326,7 @@ export default function AIChatToolCard({
               <span>{t('预计剩余 {count} 个编辑文件').replace('{count}', String(normalizedRemainingFileEdits))}</span>
             </div>
           ) : (
-            <div className="text-[10px] font-bold uppercase tracking-[0.5px] text-tertiary">{actionLabel}</div>
+            <div className="text-[11px] font-bold uppercase tracking-[0.5px] text-tertiary">{actionLabel}</div>
           )}
           {readFileTokenEstimates.length > 0 ? (
             <ReadFileTokenList items={readFileTokenEstimates} t={t} />

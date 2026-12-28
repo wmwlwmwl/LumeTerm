@@ -1,5 +1,5 @@
 import { useCallback, useRef } from 'react';
-import * as AppGo from '../../../wailsjs/go/wailsapp/App.js';
+import * as AppGo from '../../../bindings/lumeterm/internal/wailsapp/app';
 import {
   getParentPath,
   isMissingUnzipError,
@@ -436,15 +436,13 @@ export function useFileManagerItemOps(deps: ReturnType<typeof useFileManagerCore
     const isZip = String(item.name || '').toLowerCase().endsWith('.zip');
     const autoInstallAttempted = typeof options === 'object' && options !== null && options.__autoInstallUnzipAttempted === true;
     try {
-      const previewSmartUncompressItem = window?.go?.wailsapp?.App?.PreviewSmartUncompressItem;
-      const uncompressItemWithStrategy = window?.go?.wailsapp?.App?.UncompressItemWithStrategy;
       let requestedStrategy = fileManagerSmartUncompressConflictStrategy;
-      if (requestedStrategy === 'prompt' && typeof previewSmartUncompressItem === 'function') {
+      if (requestedStrategy === 'prompt') {
         const previewOperationId = createFileOperationId('uncompress-preview');
         const preview = await withCancelToast(
           `${t('正在解压')} ${item.name}...`,
           previewOperationId,
-          () => previewSmartUncompressItem(sessionId, remotePath, previewOperationId),
+          () => AppGo.PreviewSmartUncompressItem(sessionId, remotePath, previewOperationId),
         );
         if (preview?.mode === 'folder' && preview?.targetExists === true) {
           const targetName = String(preview?.targetName || item.name || '').trim() || t('文件夹');
@@ -468,11 +466,7 @@ export function useFileManagerItemOps(deps: ReturnType<typeof useFileManagerCore
       }
       const extractOperationId = createFileOperationId('uncompress');
       await withCancelToast(`${t('正在解压')} ${item.name}...`, extractOperationId, async () => {
-        if (typeof uncompressItemWithStrategy === 'function') {
-          await uncompressItemWithStrategy(sessionId, remotePath, requestedStrategy, extractOperationId);
-        } else {
-          await AppGo.UncompressItem(sessionId, remotePath, extractOperationId);
-        }
+        await AppGo.UncompressItemWithStrategy(sessionId, remotePath, requestedStrategy, extractOperationId);
       });
       addToast?.(t('解压成功'), 'success');
       if (basePath === currentPathRef.current) {
@@ -487,19 +481,16 @@ export function useFileManagerItemOps(deps: ReturnType<typeof useFileManagerCore
         return;
       }
       if (isZip && !autoInstallAttempted && isMissingUnzipError(err)) {
-        const installUnzip = window?.go?.wailsapp?.App?.InstallUnzip;
-        if (typeof installUnzip === 'function') {
-          try {
-            await installUnzip(sessionId);
-            const nextOptions = typeof options === 'string'
-              ? { basePath: options, __autoInstallUnzipAttempted: true }
-              : { ...options, __autoInstallUnzipAttempted: true };
-            await handleUncompress(item, nextOptions);
-            return;
-          } catch (installErr) {
-            addToast?.(`${t('解压失败')}: ${installErr}`, 'error');
-            return;
-          }
+        try {
+          await AppGo.InstallUnzip(sessionId);
+          const nextOptions = typeof options === 'string'
+            ? { basePath: options, __autoInstallUnzipAttempted: true }
+            : { ...options, __autoInstallUnzipAttempted: true };
+          await handleUncompress(item, nextOptions);
+          return;
+        } catch (installErr) {
+          addToast?.(`${t('解压失败')}: ${installErr}`, 'error');
+          return;
         }
       }
       addToast?.(`${t('解压失败')}: ${err}`, 'error');
@@ -585,7 +576,6 @@ export function useFileManagerItemOps(deps: ReturnType<typeof useFileManagerCore
     } catch (_) {}
 
     const primaryPath = String(itemPath ?? '');
-    const getPathOwnership = window?.go?.wailsapp?.App?.GetPathOwnership;
     const resolveItemOwnership = async (targetPath: string, targetItem: FileManagerFileItem) => {
       let resolvedTargetItem = targetItem;
       const needsMetadata = !targetItem?.permission
@@ -594,9 +584,9 @@ export function useFileManagerItemOps(deps: ReturnType<typeof useFileManagerCore
         || targetItem?.uid === '-'
         || !targetItem?.gid
         || targetItem?.gid === '-';
-      if (needsMetadata && typeof getPathOwnership === 'function') {
+      if (needsMetadata) {
         try {
-          const ownership = await getPathOwnership(sessionId, targetPath);
+          const ownership = await AppGo.GetPathOwnership(sessionId, targetPath);
           if (ownership && typeof ownership === 'object') {
             const ownershipData = ownership as unknown as Record<string, unknown>;
             resolvedTargetItem = {
@@ -644,7 +634,6 @@ export function useFileManagerItemOps(deps: ReturnType<typeof useFileManagerCore
         items: uniqueTargets,
       });
     }
-    const listOwnershipCandidates = window?.go?.wailsapp?.App?.ListOwnershipCandidates;
     // 逐个 stat 与账号列表互不依赖，一起并行跑，不再串行叠加往返延迟。
     // 兜底超时：断线或 SSH 卡住时调用可能长时间不返回，不能让「确定」一直不可点；
     // 超时后按「无元数据」放行，用户可手动输入属主/属组后提交。
@@ -655,12 +644,10 @@ export function useFileManagerItemOps(deps: ReturnType<typeof useFileManagerCore
           item: await resolveItemOwnership(target.path, target.item),
           path: target.path,
         }))),
-        typeof listOwnershipCandidates === 'function'
-          ? listOwnershipCandidates(sessionId).catch((error) => {
-              warnDev('ListOwnershipCandidates failed:', error);
-              return null;
-            })
-          : Promise.resolve(null),
+        AppGo.ListOwnershipCandidates(sessionId).catch((error) => {
+          warnDev('ListOwnershipCandidates failed:', error);
+          return null;
+        }),
       ]),
       new Promise<null>((resolve) => {
         metadataTimer = setTimeout(() => resolve(null), 5000);
@@ -744,14 +731,6 @@ export function useFileManagerItemOps(deps: ReturnType<typeof useFileManagerCore
     const ownerSpec = ownerChanged ? resolveIdentityInputSpec(ownerValue, ownerCandidates, currentOwnerId) : '';
     const groupSpec = groupChanged ? resolveIdentityInputSpec(groupValue, groupCandidates, currentGroupId) : '';
 
-    const requireChownFile = () => {
-      const chownFile = window?.go?.wailsapp?.App?.ChownFile;
-      if (typeof chownFile !== 'function') {
-        throw new Error(t('应用不可用'));
-      }
-      return chownFile;
-    };
-
     if (!modeChanged && !ownerChanged && !groupChanged && !isBatch) {
       setChmodTarget(null);
       return;
@@ -816,7 +795,7 @@ export function useFileManagerItemOps(deps: ReturnType<typeof useFileManagerCore
         };
         try {
           if (ownerChanged || groupChanged) {
-            await requireChownFile()(sessionId, target.path, ownerSpec, groupSpec, targetRecursive, chmodOperationId);
+            await AppGo.ChownFile(sessionId, target.path, ownerSpec, groupSpec, targetRecursive, chmodOperationId);
             applied.ownerApplied = true;
           }
           // chown 成功返回不代表用户没取消：abort 只作用于「当时注册的那个操作」，
@@ -859,7 +838,7 @@ export function useFileManagerItemOps(deps: ReturnType<typeof useFileManagerCore
           for (let index = undoTargets.length - 1; index >= 0; index -= 1) {
             const target = undoTargets[index];
             if (target.ownerApplied) {
-              await requireChownFile()(
+              await AppGo.ChownFile(
                 sessionId,
                 target.path,
                 ownerChanged ? target.currentOwnerId : '',

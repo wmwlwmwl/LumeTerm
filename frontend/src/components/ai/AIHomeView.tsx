@@ -19,6 +19,7 @@ type LooseT = (key: I18nKey, vars?: Record<string, unknown>) => string
 // 闭包依赖经 deps 同名注入，行渲染委托 renderAIConversationListRow。
 export interface AIHomeViewDeps {
   t: LooseT
+  side: 'left' | 'right'
   conversationList: ConversationSummary[]
   conversationOrganizer: AIConversationOrganizerState
   conversationFilter: string
@@ -68,6 +69,7 @@ export interface AIHomeViewDeps {
 
 export function renderAIHomeView({
   t,
+  side,
   conversationList,
   conversationOrganizer,
   conversationFilter,
@@ -279,12 +281,12 @@ export function renderAIHomeView({
               </button>
             </div>
           </div>
-          <div role="tablist" aria-label={t('分组')} className="flex gap-1.5 overflow-x-auto [scrollbar-width:none] pb-px">
+          <div role="tablist" aria-label={t('分组')} className="ai-conversation-filter-tabs flex gap-1.5 overflow-x-auto [scrollbar-width:none] pb-px">
             <button role="tab" aria-selected={conversationFilter === 'all'} type="button" onClick={() => { setConversationFilter('all'); clearConversationSelection(); cancelRenameConversationGroup() }} onDoubleClick={showSystemGroupRenameUnsupported} className={cn(
               'h-[26px] px-[9px] rounded-[var(--radius-sm)] border text-xs whitespace-nowrap cursor-pointer shrink-0 transition-colors font-medium',
               conversationFilter === 'all'
                 ? 'border-accent-border bg-accent-dim text-accent font-semibold shadow-xs'
-                : 'border-line-subtle bg-transparent text-secondary hover:text-primary hover:bg-hover/60',
+                : 'border-transparent bg-transparent text-secondary hover:text-primary hover:bg-hover',
             )}>{t('全部')}</button>
             {conversationOrganizer.groups.map((group) => {
               const selected = conversationFilter === group.id
@@ -327,7 +329,7 @@ export function renderAIHomeView({
                       ? 'border-accent ring-2 ring-accent/20'
                       : (selected
                         ? 'border-accent-border bg-accent-dim text-accent font-semibold shadow-xs'
-                        : 'border-line-subtle bg-transparent text-secondary hover:text-primary hover:bg-hover/60'),
+                        : 'border-transparent bg-transparent text-secondary hover:text-primary hover:bg-hover'),
                   )}
                   style={{
                     cursor: dragging ? 'grabbing' : 'grab',
@@ -342,12 +344,15 @@ export function renderAIHomeView({
               'h-[26px] px-[9px] rounded-[var(--radius-sm)] border text-xs whitespace-nowrap cursor-pointer shrink-0 transition-colors font-medium',
               conversationFilter === 'archived'
                 ? 'border-accent-border bg-accent-dim text-accent font-semibold shadow-xs'
-                : 'border-line-subtle bg-transparent text-secondary hover:text-primary hover:bg-hover/60',
+                : 'border-transparent bg-transparent text-secondary hover:text-primary hover:bg-hover',
             )}>{t('已归档')}</button>
           </div>
         </div>
-        <div className="flex-1 min-h-0 overflow-y-auto">
-          {content}
+        <div
+          className="flex-1 min-h-0 overflow-y-auto"
+          style={{ direction: side !== 'left' ? 'rtl' : 'ltr', marginInlineEnd: 8 }}
+        >
+          <div style={{ direction: 'ltr' }}>{content}</div>
         </div>
         {conversationSelectionMode && selectedConversationIds.size > 0 ? (
           <div className="shrink-0 p-2 border-t border-line bg-raised grid gap-1.5" style={{ zIndex: Z.STACK + 1 }}>

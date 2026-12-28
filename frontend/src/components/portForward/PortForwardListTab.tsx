@@ -1,5 +1,5 @@
 import { ExternalLink, Play, Power, Trash2 } from 'lucide-react';
-import type { sshmanager } from '../../../wailsjs/go/models.ts';
+import type * as sshmanager from '../../../bindings/lumeterm/internal/sshmanager/models';
 import { useTranslation } from '../../i18n.ts';
 import { Button } from '../ui';
 

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import * as AppGo from '../../wailsjs/go/wailsapp/App.js';
-import type { sshmanager } from '../../wailsjs/go/models.ts';
+import * as AppGo from '../../bindings/lumeterm/internal/wailsapp/app';
+import type * as sshmanager from '../../bindings/lumeterm/internal/sshmanager/models';
 import { useTranslation } from '../i18n.ts';
 import { Button, Modal } from './ui';
 import type { PortForwardInitialMapping } from '../hooks/usePortForwardDialog.ts';

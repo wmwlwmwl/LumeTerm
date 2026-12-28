@@ -1,7 +1,5 @@
 // 桥接模块（自 .js 收编后类型化）：代理节点持久化与归一化
-function getAppBridge() {
-  return window?.go?.wailsapp?.App;
-}
+import * as AppGo from '../../../bindings/lumeterm/internal/wailsapp/app';
 
 function createProxyId() {
   return `proxy_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
@@ -55,12 +53,8 @@ function normalizeProxyNodes(nodes: unknown): ProxyNode[] {
 }
 
 export async function getProxyNodes(): Promise<ProxyNode[]> {
-  const bridge = getAppBridge();
-  if (!bridge?.GetProxyNodes) {
-    return [];
-  }
   try {
-    return normalizeProxyNodes(await bridge.GetProxyNodes());
+    return normalizeProxyNodes(await AppGo.GetProxyNodes());
   } catch {
     return [];
   }
@@ -68,9 +62,6 @@ export async function getProxyNodes(): Promise<ProxyNode[]> {
 
 export async function saveProxyNodes(nodes: unknown): Promise<ProxyNode[]> {
   const normalized = normalizeProxyNodes(nodes);
-  const bridge = getAppBridge();
-  if (bridge?.SaveProxyNodes) {
-    await bridge.SaveProxyNodes(JSON.stringify(normalized));
-  }
+  await AppGo.SaveProxyNodes(JSON.stringify(normalized));
   return normalized;
 }

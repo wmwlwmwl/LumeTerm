@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef } from 'react';
 import type React from 'react';
 import { Monitor } from 'lucide-react';
 import { Z } from '../constants/zIndex.ts';
-import * as AppGo from '../../wailsjs/go/wailsapp/App.js';
+import * as AppGo from '../../bindings/lumeterm/internal/wailsapp/app';
 import { warnDev } from '../utils/devLog';
 import WorkspaceDashboardSection from './workspace/WorkspaceDashboardSection.tsx';
 import WorkspaceSubTabBar from './workspace/WorkspaceSubTabBar.tsx';

@@ -283,8 +283,8 @@
   flex-shrink: 0;
   flex-wrap: nowrap;
   min-height: 34px;
-  align-items: stretch;
-  gap: 2px;
+  align-items: center;
+  gap: 4px;
   padding: 0 8px;
   overflow-x: auto;
   overflow-y: hidden;
@@ -302,32 +302,35 @@
   flex: 0 0 auto;
   align-items: center;
   gap: 5px;
-  padding: 0 9px;
-  border: 0;
+  height: 24px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
   background: transparent;
-  color: var(--text-tertiary);
+  color: var(--text-secondary);
   font-size: 11px;
   font-weight: 600;
   line-height: 1.4;
   white-space: nowrap;
   cursor: pointer;
+  transition: background var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast);
 }
 .probe-extension-subtab > svg {
   flex-shrink: 0;
 }
-.probe-extension-subtab:hover,
-.probe-extension-subtab.active {
+.probe-extension-subtab:hover {
+  background: var(--surface-hover);
   color: var(--text-primary);
 }
-.probe-extension-subtab.active::after {
-  position: absolute;
-  right: 7px;
-  bottom: 0;
-  left: 7px;
-  height: 2px;
-  border-radius: 2px 2px 0 0;
-  background: var(--accent);
-  content: '';
+.probe-extension-subtab.active {
+  background: var(--accent-dim);
+  border-color: var(--accent-border);
+  color: var(--accent);
+  box-shadow: var(--shadow-xs);
+}
+.probe-extension-subtab:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: -2px;
 }
 .git-repository-content {
   display: flex;
@@ -338,7 +341,6 @@
   overflow: auto;
   background: var(--surface-base);
 }
-.git-repository-toolbar,
 .git-repository-manager,
 .git-repository-card {
   flex-shrink: 0;
@@ -347,14 +349,7 @@
   border-radius: var(--radius-sm);
   background: var(--surface-raised);
 }
-.git-repository-toolbar {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 0;
-  padding: 8px 10px;
-}
+
 .git-repository-manager {
   margin-top: 8px;
   margin-bottom: 0;
@@ -509,6 +504,14 @@
   color: var(--text-secondary);
   font-family: var(--font-mono);
   font-size: 10px;
+}
+.git-repository-branch {
+  min-width: 0;
+  max-width: 100%;
+  flex-shrink: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .git-repository-icon-button,
 .git-repository-terminal-button,
@@ -1357,7 +1360,6 @@
 .probe-state-desc { font-size: 11.5px; color: var(--text-tertiary); max-width: 200px; line-height: 1.5; }
 .probe-loading-panel { display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100%; gap: 10px; color: var(--success); opacity: 0.65; font-size: 11px; }
 
-
 /* ── ProbePanel 图标按钮 ── */
 .probe-icon-btn {
   background: none;
@@ -1494,12 +1496,7 @@
   color: var(--text-primary);
   font-size: 12px;
 }
-.docker-table-wrap {
-  min-width: 0;
-  min-height: 0;
-  flex: 1;
-  overflow: auto;
-}
+
 .docker-table {
   width: 100%;
   border-collapse: collapse;
@@ -1534,59 +1531,7 @@
   font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
   font-size: 11px;
 }
-.docker-actions-head {
-  width: 30px;
-  text-align: center;
-  white-space: nowrap;
-}
-.docker-expand-cell {
-  width: 30px;
-  padding: 4px 6px;
-  text-align: center;
-}
-.docker-expand-btn {
-  display: inline-flex;
-  width: 20px;
-  height: 20px;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--text-tertiary);
-  cursor: pointer;
-}
-.docker-expand-btn:hover {
-  background: var(--surface-raised);
-  color: var(--text-primary);
-}
-.docker-expand-row td {
-  padding: 0 8px 8px;
-  background: var(--surface-raised);
-}
-.docker-actions-panel {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  padding: 6px 0 2px;
-}
-.docker-name-cell,
-.docker-state-cell {
-  display: flex;
-  min-width: 0;
-  flex-direction: column;
-  gap: 2px;
-}
-.docker-name-cell strong {
-  color: var(--text-primary);
-  font-weight: 600;
-}
-.docker-name-cell span,
-.docker-state-cell span {
-  color: var(--text-tertiary);
-  font-size: 11px;
-}
+
 .docker-badge {
   display: inline-flex;
   align-items: center;
@@ -2105,8 +2050,6 @@ button.docker-chip:hover {
   font-size: 11px;
 }
 
-
-
 .docker-state {
   display: flex;
   flex: 1;
@@ -2224,27 +2167,35 @@ button.docker-chip:hover {
 .docker-form-tabs {
   display: flex;
   flex-wrap: wrap;
-  gap: 2px;
+  gap: 4px;
   padding-bottom: 6px;
   border-bottom: 1px solid var(--border);
 }
 .docker-form-tab {
-  padding: 4px 9px;
-  border: 0;
+  height: 24px;
+  padding: 0 10px;
+  border: 1px solid transparent;
   border-radius: var(--radius-sm);
   background: transparent;
-  color: var(--text-tertiary);
+  color: var(--text-secondary);
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
+  transition: background var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast);
 }
-.docker-form-tab:hover,
-.docker-form-tab.active {
-  background: var(--surface-hover, var(--surface-raised));
+.docker-form-tab:hover {
+  background: var(--surface-hover);
   color: var(--text-primary);
 }
 .docker-form-tab.active {
+  background: var(--accent-dim);
+  border-color: var(--accent-border);
   color: var(--accent);
+  box-shadow: var(--shadow-xs);
+}
+.docker-form-tab:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: -2px;
 }
 .docker-kv-editor {
   display: flex;

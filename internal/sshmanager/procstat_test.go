@@ -444,7 +444,7 @@ func runFeatureProbeWithStubs(t *testing.T, stubs map[string]string) string {
 	if err != nil {
 		t.Skip("no POSIX sh available")
 	}
-	dir := "/tmp/lumin-probe-stub-" + strings.ReplaceAll(t.Name(), "/", "_")
+	dir := "/tmp/lumeterm-probe-stub-" + strings.ReplaceAll(t.Name(), "/", "_")
 	parts := []string{"mkdir -p " + dir}
 	for name, body := range stubs {
 		parts = append(parts, fmt.Sprintf("printf '%s' > %s/%s && chmod 755 %s/%s", body, dir, name, dir, name))
@@ -593,7 +593,7 @@ func TestDynamicProbeScriptLiteModeSkipsProcesses(t *testing.T) {
 		t.Fatal("进程采集必须仍由 procs 参数显式开启")
 	}
 	if strings.Contains(dynamicProbeScript, `if [ "$1" = "lite" ]; then
-mkdir -p /tmp/.lumin`) {
+mkdir -p /tmp/.lumeterm`) {
 		t.Fatal("lite 模式不得创建进程采样临时文件")
 	}
 	if !strings.Contains(buildProbeScriptRunCommand(" lite"), `sh "$f" lite`) {
@@ -882,7 +882,7 @@ func TestDynamicProbeScriptEndToEndCleanProcessNames(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(dir, "proc", "300"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.MkdirAll(filepath.Join(dir, "tmp", ".lumin"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(dir, "tmp", ".lumeterm"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.MkdirAll(filepath.Join(dir, "proc", "net"), 0o755); err != nil {
@@ -912,9 +912,9 @@ func TestDynamicProbeScriptEndToEndCleanProcessNames(t *testing.T) {
 	write("proc/net/dev", "Inter-|   Receive                    |  Transmit\n face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed\n  eth0: 123 4 0 0 0 0 0 0 56 7 0 0 0 0 0 0\n")
 	write("proc/diskstats", "")
 
-	// 把脚本中的 /proc 与 /tmp/.lumin 重定向到临时目录,其余逐字保留
+	// 把脚本中的 /proc 与 /tmp/.lumeterm 重定向到临时目录,其余逐字保留
 	script := strings.ReplaceAll(dynamicProbeScript, "/proc/", procDir+"/")
-	script = strings.ReplaceAll(script, "/tmp/.lumin", filepath.ToSlash(filepath.Join(dir, "tmp", ".lumin")))
+	script = strings.ReplaceAll(script, "/tmp/.lumeterm", filepath.ToSlash(filepath.Join(dir, "tmp", ".lumeterm")))
 	scriptPath := filepath.Join(dir, "probe.sh")
 	if err := os.WriteFile(scriptPath, []byte(script), 0o644); err != nil {
 		t.Fatal(err)

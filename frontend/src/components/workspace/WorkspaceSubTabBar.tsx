@@ -184,6 +184,9 @@ export default function WorkspaceSubTabBar({
                 <div
                   className={`terminal-sub-tab ${activeTerminalId === term.id ? 'active' : ''}`}
                   data-terminal-id={term.id}
+                  role="tab"
+                  aria-selected={activeTerminalId === term.id}
+                  tabIndex={0}
                   onMouseDown={canPreviewDock ? (e) => handleTerminalSubTabDockMouseDown(e, activeSession as SubTabSessionLike, term as unknown as SubTabTerminalLike) : undefined}
                   onContextMenu={(e) => {
                     e.preventDefault();
@@ -219,12 +222,23 @@ export default function WorkspaceSubTabBar({
                       cloneCwd: true,
                     });
                   }}
+                  onKeyDown={(e) => {
+                    if (e.target !== e.currentTarget) return;
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      e.currentTarget.click();
+                    }
+                  }}
                 >
                   <Monitor size={11} />
                   <span>{term.label}</span>
                   {activeSessionRootTerminals.length > 1 && (
                     <span
                       className="terminal-sub-tab-close"
+                      role="button"
+                      tabIndex={0}
+                      aria-label={t('关闭')}
+                      title={t('关闭')}
                       onClick={(e) => {
                         if (term.type === 'group') {
                           closeTerminalGroup(activeSession.id || '', term.id, term.terminalIds || [], e);
@@ -234,6 +248,13 @@ export default function WorkspaceSubTabBar({
                       }}
                       onDoubleClick={(e) => {
                         e.stopPropagation();
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          e.currentTarget.click();
+                        }
                       }}
                     ><X size={10} /></span>
                   )}

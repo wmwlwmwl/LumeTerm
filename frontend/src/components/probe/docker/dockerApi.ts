@@ -1,4 +1,4 @@
-import * as AppGo from '../../../../wailsjs/go/wailsapp/App.js';
+import * as AppGo from '../../../../bindings/lumeterm/internal/wailsapp/app';
 import type { DockerEngineKind } from './dockerEngine.ts';
 import { withDockerOperationPending } from './dockerOperationState.ts';
 import type { DockerPayload } from './dockerTypes.ts';

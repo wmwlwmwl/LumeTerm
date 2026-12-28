@@ -1,5 +1,5 @@
 import type React from 'react';
-import type { config } from '../../../wailsjs/go/models.ts';
+import type * as config from '../../../bindings/lumeterm/internal/config/models';
 import type { ConnectingServer, SessionAuthPrompt } from '../../hooks/useSessionConnections.ts';
 import type { TerminalDockDragPreview, SubTabSessionLike, SubTabTerminalLike } from '../../hooks/useTerminalSubTabs.ts';
 import type { ServerListViewMode, DashboardHostPageMode } from '../../hooks/useDashboardPreferences.ts';

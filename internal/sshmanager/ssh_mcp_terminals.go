@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/wailsapp/wails/v2/pkg/runtime"
+	"lumeterm/internal/wailsevents"
 )
 
 // SessionRuntimeStatus 是单个终端的运行状态快照。
@@ -78,14 +78,12 @@ func (m *SSHManager) CreateTerminalForMCP(ctx context.Context, sessionID string,
 	if err != nil {
 		return MCPTerminalCreationOutcome{}, err
 	}
-	if m.ctx != nil {
-		runtime.EventsEmit(m.ctx, "ssh-mcp-terminal-created", map[string]interface{}{
-			"sessionId":  parentSessionID,
-			"terminalId": newTerminalID,
-			"label":      strings.TrimSpace(title),
-			"connKey":    connKey,
-		})
-	}
+	wailsevents.Emit("ssh-mcp-terminal-created", map[string]interface{}{
+		"sessionId":  parentSessionID,
+		"terminalId": newTerminalID,
+		"label":      strings.TrimSpace(title),
+		"connKey":    connKey,
+	})
 	return MCPTerminalCreationOutcome{
 		ParentSessionID: parentSessionID,
 		TerminalID:      newTerminalID,

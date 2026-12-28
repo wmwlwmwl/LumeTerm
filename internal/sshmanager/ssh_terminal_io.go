@@ -15,8 +15,8 @@ import (
 	"lumeterm/internal/localsftp"
 	"lumeterm/internal/localsysinfo"
 	"lumeterm/internal/terminalstream"
+	"lumeterm/internal/wailsevents"
 
-	"github.com/wailsapp/wails/v2/pkg/runtime"
 	"golang.org/x/text/encoding"
 	"golang.org/x/text/encoding/ianaindex"
 	"golang.org/x/text/transform"
@@ -108,15 +108,15 @@ func (m *SSHManager) pipeOutput(sessionId string, session *SessionData, r io.Rea
 						session.PromptReady = true
 					}
 					m.mu.Unlock()
-					if shouldEmitCwd && m.ctx != nil {
-						runtime.EventsEmit(m.ctx, "ssh-terminal-cwd-"+sessionId, cwd)
+					if shouldEmitCwd {
+						wailsevents.Emit("ssh-terminal-cwd-"+sessionId, cwd)
 					}
 				}
 				for _, command := range commands {
-					if command == "" || m.ctx == nil {
+					if command == "" {
 						continue
 					}
-					runtime.EventsEmit(m.ctx, "ssh-command-executed", map[string]string{
+					wailsevents.Emit("ssh-command-executed", map[string]string{
 						"sessionId": eventSessionId,
 						"command":   command,
 						"time":      time.Now().Format(time.RFC3339),
@@ -137,8 +137,8 @@ func (m *SSHManager) pipeOutput(sessionId string, session *SessionData, r io.Rea
 			}
 			if m.app != nil {
 				m.app.WriteWsOutput(sessionId, data)
-			} else if m.ctx != nil {
-				runtime.EventsEmit(m.ctx, "terminal-data-"+sessionId, string(data))
+			} else {
+				wailsevents.Emit("terminal-data-"+sessionId, string(data))
 			}
 		}
 		if err != nil {
@@ -196,8 +196,8 @@ func (m *SSHManager) pipeLocalOutput(sessionId string, session *SessionData, cpt
 						session.PromptReady = true
 					}
 					m.mu.Unlock()
-					if shouldEmitCwd && m.ctx != nil {
-						runtime.EventsEmit(m.ctx, "ssh-terminal-cwd-"+sessionId, cwd)
+					if shouldEmitCwd {
+						wailsevents.Emit("ssh-terminal-cwd-"+sessionId, cwd)
 					}
 				}
 			} else {
@@ -216,8 +216,8 @@ func (m *SSHManager) pipeLocalOutput(sessionId string, session *SessionData, cpt
 			}
 			if m.app != nil {
 				m.app.WriteWsOutput(sessionId, data)
-			} else if m.ctx != nil {
-				runtime.EventsEmit(m.ctx, "terminal-data-"+sessionId, string(data))
+			} else {
+				wailsevents.Emit("terminal-data-"+sessionId, string(data))
 			}
 			if err != nil {
 				return
@@ -366,8 +366,8 @@ func (m *SSHManager) StartLocalCwdMonitor(sessionId string) {
 					s.CurrentCwd = cwd
 				}
 				m.mu.Unlock()
-				if changed && m.ctx != nil {
-					runtime.EventsEmit(m.ctx, "ssh-terminal-cwd-"+sessionId, cwd)
+				if changed {
+					wailsevents.Emit("ssh-terminal-cwd-"+sessionId, cwd)
 				}
 			}
 		}

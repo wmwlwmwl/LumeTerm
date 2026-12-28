@@ -1,5 +1,5 @@
 import { Clock, X } from 'lucide-react';
-import type { config } from '../../../wailsjs/go/models.ts';
+import type * as config from '../../../bindings/lumeterm/internal/config/models';
 import { useTranslation } from '../../i18n.ts';
 import { Button, EmptyState } from '../ui';
 import { maskSensitiveText, type DashboardSessionLike } from './dashboardTypes.ts';
@@ -71,7 +71,15 @@ export function DashboardRecentTable({
               <tr
                 key={server.id}
                 className={`server-table-row${active ? ' active' : ''}`}
+                tabIndex={0}
                 onClick={() => onConnect?.(server)}
+                onKeyDown={(e) => {
+                  if (e.target !== e.currentTarget) return;
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    onConnect?.(server);
+                  }
+                }}
               >
                 <td style={{ color: 'var(--text-tertiary)', fontFamily: 'var(--font-mono)', fontSize: 12 }}>
                   {index + 1}

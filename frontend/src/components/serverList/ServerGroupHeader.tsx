@@ -80,20 +80,18 @@ export function ServerGroupHeader({
           </button>
         </Tiptop>
       )}
-      {groupName && (
-        <span className={cn('gap-0.5', isTableView ? 'inline-flex' : 'flex')}>
-          <Tiptop text={t('上移')}>
-            <button onClick={(e) => { e.stopPropagation(); moveGroup(groupName, -1); }} className={cn('bg-transparent border-none cursor-pointer p-0.5 text-tertiary rounded-[var(--radius-sm)]', isTableView ? 'inline-flex' : 'flex')} aria-label={t('上移')}>
-              <ChevronUp size={13} />
-            </button>
-          </Tiptop>
-          <Tiptop text={t('下移')}>
-            <button onClick={(e) => { e.stopPropagation(); moveGroup(groupName, 1); }} className={cn('bg-transparent border-none cursor-pointer p-0.5 text-tertiary rounded-[var(--radius-sm)]', isTableView ? 'inline-flex' : 'flex')} aria-label={t('下移')}>
-              <ChevronDown size={13} />
-            </button>
-          </Tiptop>
-        </span>
-      )}
+      <span className={cn('gap-0.5', isTableView ? 'inline-flex' : 'flex')}>
+        <Tiptop text={t('上移')}>
+          <button onClick={(e) => { e.stopPropagation(); moveGroup(groupName, -1); }} className={cn('bg-transparent border-none cursor-pointer p-0.5 text-tertiary rounded-[var(--radius-sm)]', isTableView ? 'inline-flex' : 'flex')} aria-label={t('上移')}>
+            <ChevronUp size={13} />
+          </button>
+        </Tiptop>
+        <Tiptop text={t('下移')}>
+          <button onClick={(e) => { e.stopPropagation(); moveGroup(groupName, 1); }} className={cn('bg-transparent border-none cursor-pointer p-0.5 text-tertiary rounded-[var(--radius-sm)]', isTableView ? 'inline-flex' : 'flex')} aria-label={t('下移')}>
+            <ChevronDown size={13} />
+          </button>
+        </Tiptop>
+      </span>
     </>
   );
 

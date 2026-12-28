@@ -33,10 +33,12 @@ export function renderFileManagerVirtualViewport(fm: FileManagerController, pane
     return (
       <div className="file-list-viewport">
         <div className="file-list-body h-full">
+          {/* 虚拟列表只挂载可见行；预渲染视口外几行，键盘 Tab 才能继续到下一行并触发滚动 */}
           <Virtuoso
             ref={getPaneVirtuosoRefCallback(normalizedPaneKey)}
             className="h-full"
             data={paneRows}
+            increaseViewportBy={200}
             computeItemKey={(index, row) => row?.rowKey || `${normalizedPaneKey}-${index}`}
             scrollerRef={getPaneScrollerRefCallback(normalizedPaneKey)}
             rangeChanged={(range) => {
