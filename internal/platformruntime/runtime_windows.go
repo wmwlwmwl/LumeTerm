@@ -39,6 +39,7 @@ var (
 	procSendMessageTimeoutW      = user32.NewProc("SendMessageTimeoutW")
 	procGetWindowLongW           = user32.NewProc("GetWindowLongW")
 	procGetCurrentThreadId       = kernel32.NewProc("GetCurrentThreadId")
+	procOpenMutexW               = kernel32.NewProc("OpenMutexW")
 	procGetWindowThreadProcessId = user32.NewProc("GetWindowThreadProcessId")
 	procIsZoomed                 = user32.NewProc("IsZoomed")
 )
@@ -63,6 +64,8 @@ const (
 	lsfwUnlock = 2
 	// AllowSetForegroundWindow(-1) = ASFW_ANY
 	asfwAny = ^uint32(0)
+	// OpenMutexW
+	synchronize = 0x00100000
 	// GetWindowLongW（GWL_STYLE = -16，按 uintptr 传参用补码表示）
 	gwlStyle = ^uintptr(15)
 	// 主窗口带 WS_CAPTION 且不带 WS_DISABLED；托盘/消息窗不带，用于从 WndProcInterceptor 中识别主窗口。
@@ -400,11 +403,11 @@ func parseWebView2Version(s string) ([4]int, bool) {
 		return v, false
 	}
 	for i, part := range parts {
-		n, err := strconv.Atoi(part)
-		if err != nil || n < 0 {
+		n, err := strconv.ParseInt(part, 10, 32)
+		if err != nil {
 			return v, false
 		}
-		v[i] = n
+		v[i] = int(n)
 	}
 	return v, true
 }
@@ -474,10 +477,26 @@ func PromptWebView2Install() {
 	})
 }
 
+// anotherInstanceRunning 检查 Wails 单实例互斥体是否已存在。
+// 互斥体命名跟随 Wails v3.2.0（wails-app-<UniqueID>-sim）；已有实例时跳过预检，
+// 让 Wails 自己走单实例通知并退出，避免预检拦住对已有窗口的唤醒。
+func anotherInstanceRunning(uniqueID string) bool {
+	name, err := syscall.UTF16PtrFromString("wails-app-" + uniqueID + "-sim")
+	if err != nil {
+		return false
+	}
+	handle, _, _ := procOpenMutexW.Call(synchronize, 0, uintptr(unsafe.Pointer(name)))
+	if handle == 0 {
+		return false
+	}
+	_ = syscall.CloseHandle(syscall.Handle(handle))
+	return true
+}
+
 // EnsureWebView2Runtime 检查 WebView2 运行时；缺失时弹窗提示并可打开下载页。
 // 返回 false 表示运行时缺失，调用方应退出（便携版没有安装器兜底）。
-func EnsureWebView2Runtime() bool {
-	if webview2RuntimeInstalled() {
+func EnsureWebView2Runtime(uniqueID string) bool {
+	if anotherInstanceRunning(uniqueID) || webview2RuntimeInstalled() {
 		return true
 	}
 	PromptWebView2Install()

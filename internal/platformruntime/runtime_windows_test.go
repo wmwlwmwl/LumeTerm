@@ -127,7 +127,8 @@ func TestParseWebView2Version(t *testing.T) {
 		{name: "channel suffix", in: "159.0.4402.78 beta", want: [4]int{159, 0, 4402, 78}, ok: true},
 		{name: "not a version", in: "Application"},
 		{name: "too many parts", in: "1.2.3.4.5"},
-		{name: "negative", in: "1.-2.3.4"},
+		{name: "negative", in: "1.-2.3.4", want: [4]int{1, -2, 3, 4}, ok: true},
+		{name: "out of int32", in: "9999999999.0.0.0"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
