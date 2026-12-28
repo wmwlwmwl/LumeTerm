@@ -5,21 +5,12 @@
 *.so
 *.dylib
 /bin/
+/dist/
 /.task/
-/build/bin/
-/build/*.deb
-/build/*.rpm
-/build/*.sha256
-/build/deb/usr/bin/
-/build/deb/usr/share/doc/lumeterm/*.gz
-/build/x86_64/
-/build/windows/installer/Output/
-/build/windows/installer/wails_tools.nsh
 *.syso
 
 # ── Wails 自动生成 ──
-# v3 迁移：wailsjs/ 现在是手写的 v3 兼容 shim（指向 frontend/bindings 生成代码），
-# 必须入库；v3 生成绑定在 frontend/bindings/，随仓库提交以便 CI 直接构建。
+# v3 生成绑定在 frontend/bindings/，随仓库提交以便 CI 直接构建。
 /frontend/package.json.md5
 
 # ── 前端 ──
@@ -29,6 +20,7 @@
 
 # ── WorkBuddy 本地数据 ──
 .workbuddy/
+.workbuddy-ai/
 
 # ── 编辑器 / IDE ──
 .trae/

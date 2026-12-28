@@ -1,10 +1,11 @@
 import { Check, SquarePen, X } from 'lucide-react';
 import type React from 'react';
-import type { config } from '../../../wailsjs/go/models.ts';
+import type * as config from '../../../bindings/lumeterm/internal/config/models';
 import type { ServerPingResult } from '../../hooks/useServerPing.ts';
 import { useTranslation } from '../../i18n.ts';
 import { cn } from '../../utils/cn.ts';
 import Tiptop from '../Tiptop.tsx';
+import type { ServerDragProps } from './serverListTypes.ts';
 import { getOSInfo, LATENCY_CLASS } from './serverIcons.tsx';
 
 export interface ServerCardItemProps {
@@ -27,6 +28,7 @@ export interface ServerCardItemProps {
   hideSensitive: boolean;
   mask: (text: string) => string;
   triggerEdit: (server: config.Connection, root: HTMLElement | null) => void;
+  dragProps?: ServerDragProps;
 }
 
 export function ServerCardItem({
@@ -49,6 +51,7 @@ export function ServerCardItem({
   hideSensitive,
   mask,
   triggerEdit,
+  dragProps,
 }: ServerCardItemProps) {
   const { t } = useTranslation();
   const ping = pingEnabled ? pings[server.id] : undefined;
@@ -59,6 +62,7 @@ export function ServerCardItem({
   const osInfo = getOSInfo(server.name, server.os, (sessionForServer?.osInfo as Record<string, unknown> | null | undefined) || null);
   const { rowToken, nameToken, hostToken } = getSaveFlowTokens(server);
   const isChecked = selectedSet.has(server.id);
+  const { className: dragClassName, ...dragHandlers } = dragProps || {};
 
   const handleCardClick = (e: React.MouseEvent) => {
     if (selectionMode) {
@@ -77,8 +81,9 @@ export function ServerCardItem({
     <Tiptop key={`${server.id}-${rowToken || 'stable'}`} text={`${server.username}@${server.host}:${server.port || 22}`}>
       <div
         data-server-update-id={server.id}
-        className={cn('server-card group m-0', active && 'active', Boolean(rowToken) && 'save-flow-hit', selectionMode && isChecked && 'selected')}
+        className={cn('server-card group m-0', active && 'active', Boolean(rowToken) && 'save-flow-hit', selectionMode && isChecked && 'selected', dragClassName)}
         {...pointerSelectHandlers}
+        {...dragHandlers}
         onClick={handleCardClick}
         onContextMenu={(e) => handleContextMenu(e, server)}
       >
@@ -153,7 +158,7 @@ export function ServerCardItem({
                 triggerEdit(server, e.currentTarget.closest('.server-card'));
               }}
               aria-label={t('编辑服务器')}
-              className="flex items-center bg-transparent border-none cursor-pointer py-[3px] px-1 rounded-sm text-base text-muted opacity-0 group-hover:opacity-100 group-hover:text-primary transition-[opacity,color] duration-[120ms]"
+              className="flex items-center bg-transparent border-none cursor-pointer py-[3px] px-1 rounded-sm text-base text-muted opacity-0 group-hover:opacity-100 group-hover:text-primary group-focus-within:opacity-100 group-focus-within:text-primary transition-[opacity,color] duration-[120ms]"
             >
               <SquarePen size={13} />
             </button>

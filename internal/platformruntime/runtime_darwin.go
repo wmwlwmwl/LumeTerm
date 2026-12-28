@@ -3,7 +3,7 @@
 package platformruntime
 
 // AdjustWindowSize macOS 上不做屏幕自适应收缩。
-func AdjustWindowSize(width, height int) (int, int) {
+func AdjustWindowSize(_, _, width, height int) (int, int) {
 	return width, height
 }
 

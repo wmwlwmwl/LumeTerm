@@ -1,5 +1,7 @@
 import { X } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import * as AppGo from '../../../bindings/lumeterm/internal/wailsapp/app';
+import * as AIBindings from '../../../bindings/lumeterm/internal/wailsapp/aibindings';
 import { Z } from '../../constants/zIndex.ts';
 import { useTranslation } from '../../i18n.ts';
 import MCPAccessView from './MCPAccessView.tsx';
@@ -130,8 +132,8 @@ export default function AIPanelSettingsOverlay({
   const refreshTasksDir = useCallback(async () => {
     try {
       const [dir, isCustom] = await Promise.all([
-        window?.go?.wailsapp?.App?.GetTasksDir?.(),
-        window?.go?.wailsapp?.App?.IsCustomTasksDir?.(),
+        AppGo.GetTasksDir(),
+        AppGo.IsCustomTasksDir(),
       ]);
       if (typeof dir === 'string') setTasksDir(dir);
       if (typeof isCustom === 'boolean') setIsCustomTasksDir(isCustom);
@@ -145,10 +147,10 @@ export default function AIPanelSettingsOverlay({
   const handleChangeTasksDir = async () => {
     if (tasksDirMigrating) return;
     try {
-      const selected = await window?.go?.wailsapp?.App?.SelectTasksDirectory?.();
+      const selected = await AppGo.SelectTasksDirectory();
       if (!selected) return;
       setTasksDirMigrating(true);
-      await window?.go?.wailsapp?.App?.MigrateAITasksDir?.(selected);
+      await AppGo.MigrateAITasksDir(selected);
       await refreshTasksDir();
       window.lumeDialog?.alert?.(t('AI 对话数据已迁移到新目录。'), t('提示'), { priority: 'settings' });
     } catch (e) {
@@ -163,13 +165,7 @@ export default function AIPanelSettingsOverlay({
   // AI 对话完整日志(ai.log)在文件管理器中定位,便于用户直接把文件提供出来排查。
   const handleRevealAIDebugLog = async () => {
     try {
-      // v3 生成绑定中 AI 方法仅在 AIBindings 上（App 无此方法，避免 union 类型收窄失败）
-      const bridge = window?.go?.wailsapp?.AIBindings;
-      if (!bridge?.RevealAIDebugLog) {
-        window.lumeDialog?.alert?.(t('定位 AI 日志能力未就绪'), t('错误'), { priority: 'settings' });
-        return;
-      }
-      await bridge.RevealAIDebugLog();
+      await AIBindings.RevealAIDebugLog();
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e || '');
       if (msg.trim()) window.lumeDialog?.alert?.(msg, t('错误'), { priority: 'settings' });
@@ -184,7 +180,7 @@ export default function AIPanelSettingsOverlay({
       );
       if (!ok) return;
       setTasksDirMigrating(true);
-      await window?.go?.wailsapp?.App?.ResetTasksDir?.();
+      await AppGo.ResetTasksDir();
       await refreshTasksDir();
       window.lumeDialog?.alert?.(t('AI 对话数据已迁移到默认目录。'), t('提示'), { priority: 'settings' });
     } catch (e) {
@@ -295,7 +291,7 @@ export default function AIPanelSettingsOverlay({
               onClick={onClose}
               disabled={tasksDirMigrating}
               aria-label={t('关闭设置面板')}
-              className={`w-[30px] h-[30px] inline-flex items-center justify-center rounded-lg text-secondary bg-transparent border border-transparent transition-colors duration-[80ms] ${tasksDirMigrating ? 'opacity-40 cursor-not-allowed' : 'cursor-pointer'}`}
+              className={`w-[30px] h-[30px] inline-flex items-center justify-center rounded-[var(--radius-sm)] text-secondary bg-transparent border border-transparent transition-colors duration-[80ms] ${tasksDirMigrating ? 'opacity-40 cursor-not-allowed' : 'cursor-pointer'}`}
             >
               <X size={16} />
             </button>

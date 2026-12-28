@@ -1,9 +1,9 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import * as AppGo from '../../wailsjs/go/wailsapp/App.js';
+import * as AppGo from '../../bindings/lumeterm/internal/wailsapp/app';
 import { APP_GITHUB_RELEASE_API, APP_VERSION } from '../config.ts';
-import { EventsOn } from '../../wailsjs/runtime/runtime.js';
+import { Events, System } from '@wailsio/runtime';
 import { t, type I18nKey } from '../i18n.ts';
-import { BrowserOpenURL } from '../../wailsjs/runtime/runtime.js';
+import { openExternalUrl } from '../utils/openExternal.ts';
 
 const RELEASE_API = APP_GITHUB_RELEASE_API;
 
@@ -13,6 +13,14 @@ const downloadProgressListeners = new Set<(progress: number) => void>();
 function setSharedDownloadProgress(progress: number): void {
   sharedDownloadProgress = progress;
   downloadProgressListeners.forEach((listener) => listener(progress));
+}
+
+let sharedPendingRestart = false;
+const pendingRestartListeners = new Set<(pending: boolean) => void>();
+
+function setSharedPendingRestart(pending: boolean): void {
+  sharedPendingRestart = pending;
+  pendingRestartListeners.forEach((listener) => listener(pending));
 }
 
 // 语义化版本比较：latest > current 返回 true
@@ -31,22 +39,20 @@ function compareVersions(latestVer: string, currentVer: string): boolean {
 
 // 判断当前是否 Linux 平台
 function isLinux(): boolean {
-  return navigator.userAgent.includes('Linux') || navigator.platform.includes('Linux');
+  return System.IsLinux();
 }
 
 // 判断当前是否 macOS 平台
 function isMacOS(): boolean {
-  return /Mac|iPhone|iPad|iPod/.test(navigator.platform) || navigator.userAgent.includes('Mac OS');
+  return System.IsMac();
 }
 
 // 判断当前 macOS 的 CPU 架构，用于选择对应的 dmg 下载
 async function getMacArch(): Promise<string> {
   try {
-    if (window?.go?.wailsapp?.App?.GetArch) {
-      const arch = await window.go.wailsapp.App.GetArch();
-      if (arch === 'arm64') return 'arm64';
-      if (arch === 'amd64') return 'amd64';
-    }
+    const env = await System.Environment();
+    if (env?.Arch === 'arm64') return 'arm64';
+    if (env?.Arch === 'amd64') return 'amd64';
   } catch {}
   const ua = navigator.userAgent.toLowerCase();
   if (ua.includes('arm') || ua.includes('aarch64')) return 'arm64';
@@ -112,23 +118,26 @@ async function resolveDownloadAsset(data: unknown): Promise<ResolvedDownloadAsse
     return { url: targetAsset.browser_download_url as string, filename: targetAsset.name as string };
   }
 
-  // Linux: 优先选取 .deb 包，其次 .rpm（不拿无扩展名二进制当热更包）
+  // Linux: 只选后端确认的包格式和架构，不回退到其他格式或裸二进制。
   if (isLinux()) {
-    const targetAsset =
-      pickAsset(assets, (name) => name.toLowerCase().endsWith('.deb')) ||
-      pickAsset(assets, (name) => name.toLowerCase().endsWith('.rpm'));
+    let suffix: string | undefined;
+    try {
+      suffix = await AppGo.GetLinuxUpdatePackageSuffix();
+    } catch {
+      return null;
+    }
+    if (!suffix) return null;
+    const targetAsset = pickAsset(assets, (name) => name.toLowerCase().endsWith(suffix));
     if (!targetAsset) return null;
     return { url: targetAsset.browser_download_url as string, filename: targetAsset.name as string };
   }
 
   // Windows: 便携版 / 安装版
   let isPortable = false;
-  if (window?.go?.wailsapp?.App?.IsPortableVersion) {
-    try {
-      isPortable = await window.go.wailsapp.App.IsPortableVersion();
-    } catch {
-      isPortable = false;
-    }
+  try {
+    isPortable = await AppGo.IsPortableVersion();
+  } catch {
+    isPortable = false;
   }
 
   let targetAsset: GithubAsset | null = null;
@@ -165,6 +174,7 @@ export interface UseUpdateCheckerOptions {
 export interface UseUpdateCheckerResult {
   checking: boolean;
   downloadProgress: number;
+  pendingRestart: boolean;
   checkUpdate: () => Promise<UpdateCheckResult | null>;
   applyUpdate: (updateInfo: UpdateCheckResult | null | undefined) => Promise<void>;
 }
@@ -178,17 +188,21 @@ export interface UseUpdateCheckerResult {
 export function useUpdateChecker({ onResult, onError }: UseUpdateCheckerOptions = {}): UseUpdateCheckerResult {
   const [checking, setChecking] = useState(false);
   const [downloadProgress, setDownloadProgress] = useState(sharedDownloadProgress);
+  const [pendingRestart, setPendingRestart] = useState(sharedPendingRestart);
 
   const cbRef = useRef({ onResult, onError });
   cbRef.current = { onResult, onError };
 
   useEffect(() => {
     downloadProgressListeners.add(setDownloadProgress);
-    const off = EventsOn('app-update-progress', (progress: unknown) => {
+    pendingRestartListeners.add(setPendingRestart);
+    const off = Events.On('app-update-progress', (event) => {
+      const progress = event.data;
       if (typeof progress === 'number') setSharedDownloadProgress(progress);
     });
     return () => {
       downloadProgressListeners.delete(setDownloadProgress);
+      pendingRestartListeners.delete(setPendingRestart);
       off?.();
     };
   }, []);
@@ -206,6 +220,7 @@ export function useUpdateChecker({ onResult, onError }: UseUpdateCheckerOptions 
       const latest = String(data.tag_name).replace(/^v+/i, '');
       const versionNewer = compareVersions(latest, APP_VERSION);
       if (!versionNewer) {
+        setSharedPendingRestart(false);
         const result: UpdateCheckResult = {
           hasUpdate: false,
           latestVersion: latest,
@@ -220,7 +235,7 @@ export function useUpdateChecker({ onResult, onError }: UseUpdateCheckerOptions 
 
       const asset = await resolveDownloadAsset(data);
       if (!asset?.url || !asset?.filename) {
-        // 版本更新了，但当前平台安装包尚未上传（例如 Windows 构建较慢）
+        // 版本更新了，但未找到适合当前平台的安装包。
         const result: UpdateCheckResult = {
           hasUpdate: false,
           latestVersion: latest,
@@ -253,6 +268,15 @@ export function useUpdateChecker({ onResult, onError }: UseUpdateCheckerOptions 
   }, []);
 
   const applyUpdate = useCallback(async (updateInfo: UpdateCheckResult | null | undefined) => {
+    if (sharedPendingRestart) {
+      try {
+        await AppGo.ApplyUpdate();
+      } catch (err) {
+        setSharedPendingRestart(false);
+        throw err;
+      }
+      return;
+    }
     if (!updateInfo || !updateInfo.url) {
       throw new Error('当前平台安装包尚未就绪，请稍后再试');
     }
@@ -263,7 +287,7 @@ export function useUpdateChecker({ onResult, onError }: UseUpdateCheckerOptions 
     if (!isGithubAssetDownloadUrl(updateInfo.url) || !/\.(exe|deb|rpm|dmg)$/.test(packageName)) {
       // 非可安装资产：最多打开浏览器，绝不进入热替换
       if (updateInfo.url) {
-        BrowserOpenURL(updateInfo.url);
+        void openExternalUrl(updateInfo.url);
       }
       throw new Error('未找到可安装的更新包，已取消自动替换');
     }
@@ -272,13 +296,37 @@ export function useUpdateChecker({ onResult, onError }: UseUpdateCheckerOptions 
     try {
       const proxyFirst = localStorage.getItem('updateUseProxy') === 'true';
       await AppGo.UpdateApp(updateInfo.url, updateInfo.filename, proxyFirst);
+      setSharedPendingRestart(true);
+      setSharedDownloadProgress(-1);
+      const choice = window.lumeDialog?.choice
+        ? await window.lumeDialog.choice(
+            t('更新已下载，是否立即重启？'),
+            t('更新已就绪'),
+            [
+              { label: t('重启'), value: 'restart', primary: true },
+              { label: t('稍后'), value: 'later' },
+            ],
+            '',
+            { priority: 'system' },
+          )
+        : 'restart';
+      if (choice === 'restart') {
+        try {
+          await AppGo.ApplyUpdate();
+        } catch (err) {
+          setSharedPendingRestart(false);
+          throw err;
+        }
+        return;
+      }
+      await AppGo.DeferUpdate();
     } catch (err) {
       setSharedDownloadProgress(-1);
       throw err;
     }
   }, [downloadProgress]);
 
-  return { checking, downloadProgress, checkUpdate, applyUpdate };
+  return { checking, downloadProgress, pendingRestart, checkUpdate, applyUpdate };
 }
 
 /** 将后端/前端更新错误翻成当前语言（中文 key 稳定匹配）。 */

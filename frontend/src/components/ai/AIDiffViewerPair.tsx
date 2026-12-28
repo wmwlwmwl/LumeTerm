@@ -186,7 +186,7 @@ export function DiffEditorPair({ block, index = 0, path = '', reviewId = '', sho
 
   return (
     <div
-      className={`grid ${showMetaBar ? 'grid-rows-[34px_minmax(0,1fr)]' : 'grid-rows-[minmax(0,1fr)]'} min-h-0 border border-line rounded-lg overflow-hidden bg-canvas`}>
+      className={`grid ${showMetaBar ? 'grid-rows-[34px_minmax(0,1fr)]' : 'grid-rows-[minmax(0,1fr)]'} min-h-0 border border-line rounded-[var(--radius-md)] overflow-hidden bg-canvas`}>
       {showMetaBar ? (
         <div className="min-w-0 flex items-center justify-between gap-3 px-2.5 border-b border-line-subtle bg-raised">
           <div className="min-w-0 text-secondary text-sm font-semibold truncate">

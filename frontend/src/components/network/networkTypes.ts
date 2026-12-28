@@ -1,7 +1,7 @@
 export const HISTORY_SIZE = 60;
 
 /** 文件内复用卡片基底（surface-raised + border + r8），等价于原先重复手写的卡片内联样式 */
-export const CARD_SHELL = 'bg-raised border border-line rounded-lg';
+export const CARD_SHELL = 'bg-raised border border-line rounded-[var(--radius-md)]';
 
 /** 网卡统计（AppGo.NetworkInfo 返回的宽松结构） */
 export interface NetworkInterfaceInfo {

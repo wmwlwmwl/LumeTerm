@@ -9,6 +9,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"lumeterm/internal/atomicfile"
 )
 
 const aiConversationBackupDirName = "backup"
@@ -197,7 +199,7 @@ func (c *configBridge) writeAIConversationBackupSummaryLocked(conversationID str
 	if err != nil {
 		return summary, err
 	}
-	if err := atomicWriteFile(c.aiConversationBackupSummaryPath(conversationID, backupID), data, 0600); err != nil {
+	if err := atomicfile.Write(c.aiConversationBackupSummaryPath(conversationID, backupID), data, 0600); err != nil {
 		return summary, err
 	}
 	return summary, nil

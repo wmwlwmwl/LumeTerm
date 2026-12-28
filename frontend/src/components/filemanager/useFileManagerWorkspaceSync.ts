@@ -21,7 +21,7 @@ export function useFileManagerWorkspaceSync(deps: ReturnType<typeof useFileManag
     sessionId, sessionGroupId, isActive,
     setFileManagerWorkspaceState, fileManagerWorkspaceRef,
     cwdSystemTabHighlightTimerRef, setCwdSystemTabHighlight,
-    sortField, sortDir, draggingFileManagerTabIdRef, draggingFileManagerTabId,
+    sortField, sortDir,
     currentPathHydratedRef, preserveWorkspacePathRef,
     activePaneKey, fileManagerLayoutMode, fileListRef, mountedRef,
     getPaneSelectionRestore, setPaneSelectionRestore,
@@ -103,7 +103,6 @@ export function useFileManagerWorkspaceSync(deps: ReturnType<typeof useFileManag
   useEffect(() => { sortFieldRef.current = sortField; }, [sortField]);
   useEffect(() => { sortDirRef.current = sortDir; }, [sortDir]);
   useEffect(() => { selectedPathsRef.current = selectedPaths; }, [selectedPaths]);
-  useEffect(() => { draggingFileManagerTabIdRef.current = draggingFileManagerTabId; }, [draggingFileManagerTabId]);
   useEffect(() => {
     const pendingRestore = getPaneSelectionRestore(activePaneKey);
     if (pendingRestore) {
@@ -212,11 +211,11 @@ export function useFileManagerWorkspaceSync(deps: ReturnType<typeof useFileManag
     });
   }, [currentPath, isActive, syncCurrentTabToWorkspace]);
   useEffect(() => {
-    if (!isActive || !activeFileManagerTabIdRef.current) return;
+    if (!isActive || !activeFileManagerTabIdRef.current || !currentPathHydratedRef.current) return;
     syncCurrentTabToWorkspace({ sortField, sortDir, reason: 'sort-effect' });
   }, [isActive, sortField, sortDir, syncCurrentTabToWorkspace]);
   useEffect(() => {
-    if (!isActive || !activeFileManagerTabIdRef.current) return;
+    if (!isActive || !activeFileManagerTabIdRef.current || !currentPathHydratedRef.current) return;
     syncCurrentTabToWorkspace({ selectedPaths, reason: 'selectedPaths-effect' });
   }, [isActive, selectedPaths, syncCurrentTabToWorkspace]);
   return {

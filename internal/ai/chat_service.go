@@ -78,7 +78,6 @@ type PendingToolBatch struct {
 	SuppressNextCommandActionSound bool
 	DuplicateToolCount             int
 	AutoApprovalSettings           AIConversationTaskSettings
-	AutoApprovalSettingsRefreshed  bool
 	ForceCollaboration             bool
 	ForceCollaborationReason       string
 	SkippedStandaloneToolNames     []string
@@ -102,6 +101,7 @@ const (
 
 var aiSupportedToolNames = []string{
 	"list_connected_sessions",
+	"list_terminals",
 	"get_work_path",
 	"list_files",
 	"read_file",
@@ -121,6 +121,7 @@ var aiSupportedToolNames = []string{
 
 var aiAlwaysAutoApprovedToolNames = map[string]struct{}{
 	"list_connected_sessions": {},
+	"list_terminals":          {},
 	"get_work_path":           {},
 	"live_search":             {},
 	"theme_tool":              {},
@@ -128,6 +129,7 @@ var aiAlwaysAutoApprovedToolNames = map[string]struct{}{
 
 var aiSupportedToolParamNames = []string{
 	"session_id",
+	"terminal_id",
 	"path",
 	"content",
 	"remaining_file_edits",
@@ -463,7 +465,7 @@ func (a *Service) persistAIUserNodeCompensation(requestID string, conversationID
 
 func getAIAutoApprovalCategoryForTool(toolName string) string {
 	switch strings.TrimSpace(toolName) {
-	case "list_connected_sessions", "list_files", "read_file", "transfer_list", "live_search":
+	case "list_connected_sessions", "list_terminals", "list_files", "read_file", "transfer_list", "live_search":
 		return "read"
 	case "write_to_file", "transfer_batch", "search_replace", "apply_diff", "apply_patch":
 		return "write"
@@ -1438,15 +1440,21 @@ func parseAINextToolUseFromXML(xmlContent string, startIndex int) (aiParsedToolU
 
 			matchedParam := false
 			for _, paramCandidate := range paramCandidates {
-				if !strings.HasPrefix(xmlContent[cursor:], paramCandidate.OpeningTag) {
-					continue
+				if strings.HasPrefix(xmlContent[cursor:], paramCandidate.OpeningTag) {
+					currentParamName = paramCandidate.ParamName
+					cursor += len(paramCandidate.OpeningTag)
+					currentParamValueStart = cursor
+					currentParamClosingTag = paramCandidate.ClosingTag
+					matchedParam = true
+					break
 				}
-				currentParamName = paramCandidate.ParamName
-				cursor += len(paramCandidate.OpeningTag)
-				currentParamValueStart = cursor
-				currentParamClosingTag = paramCandidate.ClosingTag
-				matchedParam = true
-				break
+				if selfClosingLength, ok := matchAISelfClosingToolParam(xmlContent[cursor:], paramCandidate.ParamName); ok {
+					// 显式空参数(<terminal_id/>)必须记录下来,否则会被当作未知标签静默忽略。
+					tool.Params[paramCandidate.ParamName] = ""
+					cursor += selfClosingLength
+					matchedParam = true
+					break
+				}
 			}
 			if matchedParam {
 				continue
@@ -1462,6 +1470,17 @@ func parseAINextToolUseFromXML(xmlContent string, startIndex int) (aiParsedToolU
 	}
 
 	return aiParsedToolUse{}, 0, false
+}
+
+// matchAISelfClosingToolParam 识别 <name/> 与 <name /> 形式的显式空参数。
+func matchAISelfClosingToolParam(content string, paramName string) (int, bool) {
+	for _, suffix := range []string{"/>", " />"} {
+		tag := "<" + paramName + suffix
+		if strings.HasPrefix(content, tag) {
+			return len(tag), true
+		}
+	}
+	return 0, false
 }
 
 func parseToolUsesFromXML(xmlContent string) []aiParsedToolUse {
@@ -1575,6 +1594,7 @@ func parseAssistantToolUsesWithDuplicateCount(content string) ([]aiParsedToolUse
 		return nil, 0, fmt.Errorf("assistant response did not contain any recognized tool calls")
 	}
 	remainingText := stripParsedToolUsesFromText(trimmedContent, allParsedTools)
+	remainingText = stripDuplicateParsedToolClosingTags(remainingText, parsedTools)
 	if remainingText != "" && !isAIAssistantToolProtocolIgnorableRemainder(remainingText) {
 		return nil, duplicateToolCount, fmt.Errorf("assistant response must contain only direct tool calls with no extra text or XML container")
 	}
@@ -1582,6 +1602,23 @@ func parseAssistantToolUsesWithDuplicateCount(content string) ([]aiParsedToolUse
 		return nil, duplicateToolCount, err
 	}
 	return parsedTools, duplicateToolCount, nil
+}
+
+// stripDuplicateParsedToolClosingTags 忽略已成功解析工具后多出来的同工具闭合标签，
+// 例如模型在 </apply_diff> 后又重复输出一个 </apply_diff>；其他工具的孤立闭合标签仍交给协议重试。
+func stripDuplicateParsedToolClosingTags(remaining string, tools []aiParsedToolUse) string {
+	if remaining == "" || len(tools) == 0 {
+		return remaining
+	}
+	cleaned := remaining
+	for _, tool := range tools {
+		name := strings.TrimSpace(tool.Name)
+		if name == "" {
+			continue
+		}
+		cleaned = strings.ReplaceAll(cleaned, fmt.Sprintf("</%s>", name), "")
+	}
+	return strings.TrimSpace(cleaned)
 }
 
 func isAIStandaloneOnlyBatchTool(name string) bool {
@@ -2088,23 +2125,21 @@ func isAIChatDeltaEventKind(kind string) bool {
 }
 
 // emitAIChatEventSink 是唯一的实际投递点，抽成变量仅为单测可替换（默认走 Wails 事件总线）。
-// v3 迁移：保留 (ctx, payload) 签名以兼容单测替换，实际投递走 wailsevents（无 ctx）。
-var emitAIChatEventSink = func(ctx context.Context, payload map[string]interface{}) {
-	_ = ctx
+var emitAIChatEventSink = func(payload map[string]interface{}) {
 	wailsevents.Emit("ai-chat-stream", payload)
 }
 
 // emitAIChatEventRaw 是唯一真正发事件的地方；emitAIChatEvent 之外不要直接调用它，
 // 否则会绕过 delta 合并的冲刷保证。
 func (a *Service) emitAIChatEventRaw(payload map[string]interface{}) {
-	if a == nil || a.ctx == nil {
+	if a == nil {
 		return
 	}
-	emitAIChatEventSink(a.ctx, payload)
+	emitAIChatEventSink(payload)
 }
 
 func (a *Service) emitAIChatEvent(payload map[string]interface{}) {
-	if a == nil || a.ctx == nil {
+	if a == nil {
 		return
 	}
 	kind, _ := payload["kind"].(string)
@@ -2559,7 +2594,7 @@ func convertToolArguments(tool aiParsedToolUse, sessionID string) map[string]any
 			arguments[key] = value
 		}
 	}
-	if _, ok := arguments["session_id"]; !ok && strings.TrimSpace(sessionID) != "" && tool.Name != "list_connected_sessions" {
+	if _, ok := arguments["session_id"]; !ok && strings.TrimSpace(sessionID) != "" && tool.Name != "list_connected_sessions" && tool.Name != "list_terminals" {
 		arguments["session_id"] = strings.TrimSpace(sessionID)
 	}
 	return arguments
@@ -2610,6 +2645,8 @@ func titleForParsedToolUse(tool aiParsedToolUse) string {
 		return "列出文件"
 	case "list_connected_sessions":
 		return "列出已连接会话"
+	case "list_terminals":
+		return "列出终端"
 	case "live_search":
 		return "联网搜索"
 	default:

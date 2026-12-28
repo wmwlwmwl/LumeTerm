@@ -1,4 +1,4 @@
-import type { config } from '../../../wailsjs/go/models.ts';
+import type * as config from '../../../bindings/lumeterm/internal/config/models';
 import FileManager from '../FileManager.tsx';
 import type { SessionLike } from '../../utils/sessionWorkspace.ts';
 

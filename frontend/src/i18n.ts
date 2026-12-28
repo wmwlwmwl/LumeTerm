@@ -7,8 +7,40 @@ const DEFAULT_LANG: LanguageCode = 'zh-CN';
 
 /** 语言模块加载器：{ lang: () => Promise<{ default: 翻译表 }> } */
 const languageModuleLoaders = import.meta.glob<{ default?: I18nDict }>('./i18n/*/basic.ts');
-/** 语言标签（LANGUAGE_LABEL 具名导出，eager 加载）：{ lang: string } */
-const languageLabelModules = import.meta.glob('./i18n/*/basic.ts', { import: 'LANGUAGE_LABEL', eager: true });
+/**
+ * 语言标签（设置页同步展示用，与各 basic.ts 的 LANGUAGE_LABEL 保持一致）。
+ * 不能对 basic.ts 做 eager 导入：那会让所有语言字典被打进主 chunk，令懒加载失效。
+ */
+const languageLabels: Record<string, string> = {
+  'zh-CN': '简体中文',
+  'zh-TW': '繁體中文(中國台灣)',
+  'zh-HK': '繁體中文(中國香港)',
+  'zh-MO': '繁體中文(中國澳門)',
+  'zh-Hant': '繁體中文',
+  'en-US': 'English',
+  'ja-JP': '日本語',
+  'ko-KR': '한국어',
+  ar: 'العربية',
+  bn: 'বাংলা',
+  cs: 'Čeština',
+  de: 'Deutsch',
+  el: 'Ελληνικά',
+  es: 'Español',
+  'fa-IR': 'فارسی',
+  fr: 'Français',
+  hi: 'हिन्दी',
+  id: 'Bahasa Indonesia',
+  it: 'Italiano',
+  nl: 'Nederlands',
+  pl: 'Polski',
+  'pt-BR': 'Português (Brasil)',
+  ro: 'Română',
+  ru: 'Русский',
+  th: 'ไทย',
+  tr: 'Türkçe',
+  uk: 'Українська',
+  vi: 'Tiếng Việt',
+};
 
 function buildLanguageMap<T>(modules: Record<string, T>): Record<string, T> {
   return Object.fromEntries(
@@ -22,7 +54,6 @@ function buildLanguageMap<T>(modules: Record<string, T>): Record<string, T> {
 }
 
 const languageLoaders = buildLanguageMap(languageModuleLoaders);
-const languageLabels = buildLanguageMap(languageLabelModules);
 
 const loadedDict: Record<string, I18nDict> = Object.create(null);
 const loadingPromises: Record<string, Promise<I18nDict>> = Object.create(null);

@@ -12,6 +12,7 @@ import {
   hasSubsequentAssistantTurn,
   type GroupedConversationEntry,
 } from './conversation/conversationTypes.ts';
+import { collectNewEntryKeys } from './conversation/conversationEntryKeys.ts';
 import { renderGroupedEntry } from './conversation/AIChatGroupedEntryRenderer.tsx';
 import AIChatMessageDotNav, { type UserMessageNavEntry } from './conversation/AIChatMessageDotNav.tsx';
 import { useConversationScroll } from './conversation/useConversationScroll.ts';
@@ -89,6 +90,30 @@ export default function AIChatConversation({
   // ponytail: rangeChanged 含 overscan（increaseViewportBy 1200/800px），点位最多偏差约一屏，
   // 如需精确可改用 scrollTop + 条目高度换算
   const [activeNavIndex, setActiveNavIndex] = useState(-1);
+  const seenEntryKeysRef = useRef<{ conversationId: string; keys: Set<string> }>({ conversationId: '', keys: new Set() });
+  const [animatingEntryKeys, setAnimatingEntryKeys] = useState<Set<string>>(() => new Set());
+
+  // 只给本次新增的条目播放入场动画：Virtuoso 滚动时会重新挂载条目，不能按挂载重播
+  useEffect(() => {
+    const currentKeys = groupedMessages.map((entry, index) => getEntryKey(entry, index));
+    const previous = seenEntryKeysRef.current;
+    const isNewConversation = previous.conversationId !== conversationId;
+    const seenKeys = isNewConversation ? new Set<string>() : previous.keys;
+    const freshKeys = collectNewEntryKeys(groupedMessages, seenKeys);
+    seenEntryKeysRef.current = { conversationId, keys: new Set(currentKeys) };
+    if (isNewConversation) {
+      setAnimatingEntryKeys(new Set(freshKeys));
+      return;
+    }
+    if (freshKeys.length === 0) {
+      return;
+    }
+    setAnimatingEntryKeys((current) => {
+      const next = new Set(current);
+      freshKeys.forEach((key) => next.add(key));
+      return next;
+    });
+  }, [groupedMessages, conversationId]);
   const handleRangeChanged = useCallback(({ startIndex, endIndex }: { startIndex: number; endIndex: number }) => {
     let next = -1;
     for (let i = Math.min(endIndex, groupedMessages.length - 1); i >= startIndex; i -= 1) {
@@ -255,13 +280,27 @@ export default function AIChatConversation({
         itemContent={(index, entry) => {
           const entryKey = getEntryKey(entry, index);
           const isHighlighted = highlightedEntryKey === entryKey;
-          const entryAnimClass = getAIChatMessageEntryAnimationClass(entry);
+          const entryAnimClass = getAIChatMessageEntryAnimationClass(entry, animatingEntryKeys.has(entryKey));
           const isEditingTargetEntry = entry?.type === 'user' && typeof entry?.message?.id === 'string' && entry.message.id.trim() && entry.message.id.trim() === editingTargetMessageId;
           return (
             <div
+              onAnimationEnd={(event) => {
+                if (event.target !== event.currentTarget) {
+                  return;
+                }
+                setAnimatingEntryKeys((current) => {
+                  if (!current.has(entryKey)) {
+                    return current;
+                  }
+                  const next = new Set(current);
+                  next.delete(entryKey);
+                  return next;
+                });
+              }}
               className={cn(
                 '[direction:ltr] rounded-[14px] px-3.5',
-                index === groupedMessages.length - 1 ? 'pb-[18px]' : 'pb-3.5',
+                index === 0 ? 'pt-3.5' : '',
+                index === groupedMessages.length - 1 ? 'pb-[18px]' : 'pb-3',
                 isHighlighted
                   ? 'animate-[ai-chat-message-flash_0.72s_ease-in-out_4] bg-[rgba(var(--accent-rgb),0.08)]'
                   : cn(entryAnimClass, 'bg-transparent'),
@@ -303,8 +342,10 @@ export default function AIChatConversation({
           className="pointer-events-none absolute bottom-2.5 right-3.5">
           <button
             type="button"
+            aria-label={t('底部')}
+            title={t('底部')}
             onClick={handleScrollToBottom}
-            className="pointer-events-auto inline-flex h-8 min-w-[40px] cursor-pointer items-center justify-center gap-1.5 rounded-full border border-line bg-overlay px-2.5 text-primary shadow-lg [transition:var(--transition)]">
+            className="pointer-events-auto inline-flex h-8 min-w-[40px] cursor-pointer items-center justify-center gap-1.5 rounded-full border border-line bg-overlay px-2.5 text-primary shadow-lg [transition:var(--transition)] hover:border-accent-border hover:text-accent">
             <ChevronDown size={14} />
           </button>
         </div>

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { config } from '../../wailsjs/go/models.ts';
+import type * as config from '../../bindings/lumeterm/internal/config/models';
 import type { DashboardHostPageMode, ServerListViewMode } from '../hooks/useDashboardPreferences.ts';
 import type { ServerFormData } from '../hooks/useServerCatalog.ts';
 import type { PingCounts, ServerPingResult } from '../hooks/useServerPing.ts';
@@ -13,7 +13,7 @@ import { DashboardStatusOverview } from './dashboard/DashboardStatusOverview.tsx
 import { type DashboardSessionLike } from './dashboard/dashboardTypes.ts';
 import ServerList from './ServerList.tsx';
 import type { MenuItem } from './ui';
-import { GetLocalShells } from '../../wailsjs/go/wailsapp/App.js';
+import { GetLocalShells } from '../../bindings/lumeterm/internal/wailsapp/app';
 
 export interface DashboardProps {
   editorServer: (config.Connection & { authType?: string }) | null;
@@ -52,6 +52,9 @@ export interface DashboardProps {
   onClone: (server: config.Connection, payload: unknown) => void;
   onDelete: (id: string) => void;
   onMoveGroup: (id: string, group: string) => void;
+  onReorderServer?: (serverId: string, targetServerId: string, position: 'before' | 'after') => void;
+  onReorderGroup?: (groupName: string, targetGroupName: string, position: 'before' | 'after') => void;
+  onMoveServerToGroup?: (serverId: string, groupName: string) => void;
   addToast: (message: string | Error, type?: string, duration?: number, actions?: unknown[]) => number;
   onOpenImportExport: () => void;
   selectionMode?: boolean;
@@ -107,6 +110,9 @@ export default function Dashboard({
   onClone,
   onDelete,
   onMoveGroup,
+  onReorderServer,
+  onReorderGroup,
+  onMoveServerToGroup,
   addToast,
   onOpenImportExport,
   selectionMode = false,
@@ -304,6 +310,7 @@ export default function Dashboard({
             <div className={`hosts-scroll-area ${selectionMode ? 'batch-mode-active' : ''}`}>
               <ServerList
                 servers={filteredServers}
+                credentials={credentials}
                 pingEnabled={pingEnabled}
                 pings={pings}
                 sessions={sessions}
@@ -316,6 +323,9 @@ export default function Dashboard({
                 onClone={onClone}
                 onDelete={onDelete}
                 onMoveGroup={onMoveGroup}
+                onReorderServer={onReorderServer}
+                onReorderGroup={onReorderGroup}
+                onMoveServerToGroup={onMoveServerToGroup}
                 addToast={addToast}
                 selectionMode={selectionMode}
                 selectedIds={selectedIds}

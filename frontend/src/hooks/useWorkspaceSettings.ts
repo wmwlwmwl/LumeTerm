@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import * as AppGo from '../../bindings/lumeterm/internal/wailsapp/app';
 
 type WorkspacePersistenceLevel = 'program' | 'session';
 
@@ -18,7 +19,7 @@ export default function useWorkspaceSettings(): UseWorkspaceSettingsResult {
 
   useEffect(() => {
     let cancelled = false;
-    Promise.resolve(window?.go?.wailsapp?.App?.GetRememberWorkspace?.())
+    AppGo.GetRememberWorkspace()
       .then((enabled) => {
         if (!cancelled) {
           setRememberWorkspace(!!enabled);
@@ -31,7 +32,7 @@ export default function useWorkspaceSettings(): UseWorkspaceSettingsResult {
           setRememberWorkspaceLoaded(true);
         }
       });
-    Promise.resolve(window?.go?.wailsapp?.App?.GetWorkspacePersistenceLevel?.())
+    AppGo.GetWorkspacePersistenceLevel()
       .then((level) => {
         if (!cancelled) setWorkspacePersistenceLevel(level === 'session' ? 'session' : 'program');
       })

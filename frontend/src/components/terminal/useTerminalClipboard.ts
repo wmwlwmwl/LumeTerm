@@ -3,7 +3,7 @@ import type * as React from 'react';
 import type { Terminal as XTerm } from '@xterm/xterm';
 import type { IBufferRange } from '@xterm/xterm';
 import type { I18nKey } from '../../i18n.ts';
-import { normalizeTerminalPasteText, readClipboardText, shouldAutoExecutePaste } from '../../utils/terminalHelpers.ts';
+import { normalizeTerminalPasteText, readClipboardText, writeClipboardText } from '../../utils/terminalHelpers.ts';
 import { warnDev } from '../../utils/devLog';
 
 type LooseT = (key: I18nKey, vars?: Record<string, unknown>) => string;
@@ -13,19 +13,33 @@ type LooseT = (key: I18nKey, vars?: Record<string, unknown>) => string;
 export function useTerminalClipboard(deps: {
   termRef: React.RefObject<XTerm | null>;
   containerRef: React.RefObject<HTMLDivElement | null>;
-  wsRef: React.RefObject<WebSocket | null>;
-  pendingCmdRef: React.RefObject<string>;
+  /** 由 useTerminalSession 注入的粘贴执行器（多行确认/末行保留统一入口） */
+  pasteTextToTerminalRef: React.MutableRefObject<((text: string, options?: { insertOnly?: boolean }) => void | Promise<void>) | null>;
   terminalRightClickPasteOnEmptyRef: React.RefObject<boolean>;
   terminalRightClickPasteModeRef: React.RefObject<string>;
   terminalLeftClickCopyOnSelectionRef: React.RefObject<boolean>;
   terminalLeftClickCopyOnSelectionModeRef: React.RefObject<string>;
+  /** 最近一次非空选区快照（issue #422）：TUI 会反复清空选区，右键菜单复制改用它兜底 */
+  lastSelectionRef: React.MutableRefObject<{ text: string; at: number } | null>;
   t: LooseT;
 }) {
   const {
-    termRef, containerRef, wsRef, pendingCmdRef,
+    termRef, containerRef, pasteTextToTerminalRef,
     terminalLeftClickCopyOnSelectionRef, terminalLeftClickCopyOnSelectionModeRef,
+    lastSelectionRef,
     t,
   } = deps;
+
+  // 会话主链路 effect 尚未就绪时（极端时序）退回只插入，避免粘贴内容直接丢失
+  const pasteTextToTerminal = useCallback((text: string, options?: { insertOnly?: boolean }) => {
+    const paste = pasteTextToTerminalRef.current;
+    if (paste) {
+      void paste(text, options);
+      return;
+    }
+    const term = termRef.current;
+    if (term && text) term.paste(normalizeTerminalPasteText(text));
+  }, [pasteTextToTerminalRef, termRef]);
   const terminalMouseDownSelectionRef = useRef<{ mode: 'mouseup' | 'click'; startClientX: number; startClientY: number; text?: string } | null>(null);
   const isTerminalPointerDownRef = useRef(false);
   // macOS WKWebView / 系统手势可能吞掉 mouseup，导致 xterm 拖选状态机卡死（此后划动指针 = 持续划选）。
@@ -91,7 +105,7 @@ export function useTerminalClipboard(deps: {
     if (!text) {
       return;
     }
-    navigator.clipboard.writeText(text).then(() => {
+    writeClipboardText(text).then(() => {
       termRef.current?.focus();
     }).catch((err) => {
       warnDev('Failed to write clipboard:', err);
@@ -103,24 +117,19 @@ export function useTerminalClipboard(deps: {
     // 走 Wails 运行时读取剪贴板：右键/菜单粘贴没有 keydown 可放行成原生 paste 事件，
     // macOS 下 navigator.clipboard.readText() 会弹 "Paste" 提示气泡（issue #263）
     readClipboardText().then((text) => {
-      const payload = normalizeTerminalPasteText(text);
-      if (payload && wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-        pendingCmdRef.current += payload.replace(/[\x00-\x1F\x7F]/g, '');
-        // term.paste：远端开启 bracketed paste(2004) 时自动包裹整块插入不执行（issue #379）
-        termRef.current?.paste(payload);
-        // 单行+尾换行：粘贴后自动执行（input 模拟键入走 onData，命令记录/命令块闭合全复用）
-        if (shouldAutoExecutePaste(payload, text)) termRef.current?.input('\r');
-      }
+      // 多行确认、末行保留、单行按需插入等策略统一由会话主链路的
+      // pasteTextToTerminal 决策（见 useTerminalSession），三处粘贴入口共用同一实现。
+      pasteTextToTerminal(text);
       termRef.current?.focus();
     }).catch((err) => {
       warnDev('Failed to read clipboard:', err);
       termRef.current?.focus();
     });
-  }, []);
+  }, [pasteTextToTerminal, termRef]);
 
-  const pasteTerminalSelectionToTerminal = useCallback(async () => {
+  const pasteTerminalSelectionToTerminal = useCallback(async (fallbackText?: string) => {
     const term = termRef.current;
-    const selectedText = term?.getSelection?.() || '';
+    const selectedText = term?.getSelection?.() || fallbackText || '';
     if (!selectedText || !term) {
       term?.focus();
       return;
@@ -143,23 +152,40 @@ export function useTerminalClipboard(deps: {
       }
     }
 
-    const payload = normalizeTerminalPasteText(selectedText);
-    if (payload && wsRef.current?.readyState === WebSocket.OPEN) {
-      pendingCmdRef.current += payload.replace(/[\x00-\x1F\x7F]/g, '');
-      // 同 pasteClipboardToTerminal：bracketed paste 整块插入；单行+尾换行自动执行（issue #379）
-      termRef.current?.paste(payload);
-      if (shouldAutoExecutePaste(payload, selectedText)) termRef.current?.input('\r');
-      term.clearSelection();
-    }
+    // 选区粘贴保持「只插入不执行」：选区多来自滚屏输出（日志/配置片段），
+    // 直接执行风险高；单行沿用旧语义（带尾换行才执行）。
+    pasteTextToTerminal(selectedText, { insertOnly: true });
+    term.clearSelection();
+    lastSelectionRef.current = null;
     term.focus();
-  }, [t]);
+  }, [t, pasteTextToTerminal, termRef]);
 
   const handleTerminalMouseDownCapture = useCallback((event: React.MouseEvent) => {
+    const term = termRef.current;
     if (event.button === 0) {
       isTerminalPointerDownRef.current = true;
+      // 新的左键交互作废上一次选区快照，避免之后右键复制到过期的内容
+      lastSelectionRef.current = null;
     }
+    // 鼠标上报模式下（codex/opencode 等 TUI 开启 mouse tracking），xterm 会把右键也作为输入
+    // 上报给远端，onUserInput 随即清空选区，导致右键菜单「复制/粘贴所选项」变灰（issue #422）。
+    // 已有选区时拦截右键，不转发给远端，让外层 contextmenu 正常读取选区。
+    if (event.button === 2 && term?.modes.mouseTrackingMode !== 'none' && term?.getSelection()) {
+      event.stopPropagation();
+      return;
+    }
+    // 鼠标上报模式下 xterm 的 SelectionService 处于 disabled，点击本身不会清空选区，
+    // 只有上报输入触发 onUserInput 才清。TUI 没有输出时（全选后切走再回来、TUI 静止）
+    // 点左键高亮会一直留着。点击语义即取消选中，这里主动清空；Shift+点击用于扩展选区，保留。
+    // 必须在下面记录左键复制快照之后再清，否则快照读到空文本。
+    const clearSelectionOnClick = () => {
+      if (!event.shiftKey && term && term.modes.mouseTrackingMode !== 'none' && term.getSelection()) {
+        term.clearSelection();
+      }
+    };
     if (event.button !== 0 || !terminalLeftClickCopyOnSelectionRef.current) {
       terminalMouseDownSelectionRef.current = null;
+      clearSelectionOnClick();
       return;
     }
     const mode = terminalLeftClickCopyOnSelectionModeRef.current === 'mouseup' ? 'mouseup' : 'click';
@@ -169,23 +195,38 @@ export function useTerminalClipboard(deps: {
         startClientX: event.clientX,
         startClientY: event.clientY,
       };
+      clearSelectionOnClick();
       return;
     }
-    const term = termRef.current;
     const text = term?.getSelection?.() || '';
     const range = term?.getSelectionPosition?.();
     const position = getTerminalBufferCellPositionFromMouseEvent(event, true);
     if (!text || !range || !position || !isTerminalBufferCellWithinRange(position, range)) {
       terminalMouseDownSelectionRef.current = null;
+    } else {
+      terminalMouseDownSelectionRef.current = {
+        mode,
+        text,
+        startClientX: event.clientX,
+        startClientY: event.clientY,
+      };
+    }
+    clearSelectionOnClick();
+  }, [getTerminalBufferCellPositionFromMouseEvent, isTerminalBufferCellWithinRange]);
+
+  // issue #422 根因：TUI 开启「无按键移动也上报」(?1003h) 后，xterm 会把每一次鼠标移动都当作用户输入
+  // （triggerDataEvent → onUserInput → clearSelection），导致 Shift 拖选/全选刚出现就被清空，
+  // 用户必须「松开后立刻右键」才抢得到选区。已有选区且没按住鼠标键时，拦下移动事件不再上报给 TUI；
+  // 点击、滚轮仍是正常交互，会照常清空选区。
+  const handleTerminalMouseMoveCapture = useCallback((event: React.MouseEvent) => {
+    if (isTerminalPointerDownRef.current) {
       return;
     }
-    terminalMouseDownSelectionRef.current = {
-      mode,
-      text,
-      startClientX: event.clientX,
-      startClientY: event.clientY,
-    };
-  }, [getTerminalBufferCellPositionFromMouseEvent, isTerminalBufferCellWithinRange]);
+    const term = termRef.current;
+    if (term?.modes.mouseTrackingMode === 'any' && term.getSelection()) {
+      event.stopPropagation();
+    }
+  }, []);
 
   const handleTerminalMouseUpCapture = useCallback((event: React.MouseEvent) => {
     if (event.button === 0) {
@@ -292,6 +333,7 @@ export function useTerminalClipboard(deps: {
     pasteClipboardToTerminal,
     pasteTerminalSelectionToTerminal,
     handleTerminalMouseDownCapture,
+    handleTerminalMouseMoveCapture,
     handleTerminalMouseUpCapture,
   };
 }

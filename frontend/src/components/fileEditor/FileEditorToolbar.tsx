@@ -1,11 +1,11 @@
-import { AppWindow, ExternalLink, Save, SquarePen, X } from 'lucide-react';
+import { AppWindow, CornerDownRight, ExternalLink, Minus, Plus, Replace, Save, Search, SquarePen, X } from 'lucide-react';
 import type React from 'react';
 import { Z } from '../../constants/zIndex.ts';
 import { useTranslation } from '../../i18n.ts';
 import { cn } from '../../utils/cn.ts';
 import Tiptop from '../Tiptop.tsx';
 import { Button, Select } from '../ui';
-import { preferredExternalAppLabel, type FileEditorFile } from './fileEditorTypes.ts';
+import { preferredExternalAppLabel, type FileEditorFile, EDITOR_FONT_SIZE_MAX, EDITOR_FONT_SIZE_MIN } from './fileEditorTypes.ts';
 
 export interface FileEditorToolbarProps {
   mode: 'modal' | 'popup' | 'split';
@@ -27,6 +27,11 @@ export interface FileEditorToolbarProps {
   setMinimized: (min: boolean) => void;
   handleCloseAllEditors: () => Promise<void>;
   filesCount: number;
+  fontSize: number;
+  onAdjustFontSize: (delta: number) => void;
+  onFind: () => void;
+  onReplace: () => void;
+  onGotoLine: () => void;
 }
 
 export function FileEditorToolbar({
@@ -49,6 +54,11 @@ export function FileEditorToolbar({
   setMinimized,
   handleCloseAllEditors,
   filesCount,
+  fontSize,
+  onAdjustFontSize,
+  onFind,
+  onReplace,
+  onGotoLine,
 }: FileEditorToolbarProps) {
   const { t } = useTranslation();
 
@@ -177,6 +187,72 @@ export function FileEditorToolbar({
             </Button>
           </Tiptop>
         )}
+
+        <Tiptop text={t('搜索')} placement="bottom">
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={onFind}
+            aria-label={t('搜索')}
+            className="px-2 py-1"
+          >
+            <Search size={13} className="shrink-0" />
+          </Button>
+        </Tiptop>
+
+        <Tiptop text={t('替换')} placement="bottom">
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={onReplace}
+            aria-label={t('替换')}
+            className="px-2 py-1"
+          >
+            <Replace size={13} className="shrink-0" />
+          </Button>
+        </Tiptop>
+
+        <Tiptop text={t('跳转到行')} placement="bottom">
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={onGotoLine}
+            aria-label={t('跳转到行')}
+            className="px-2 py-1"
+          >
+            <CornerDownRight size={13} className="shrink-0" />
+          </Button>
+        </Tiptop>
+
+        <div className="flex items-center rounded-[var(--radius-sm)] border border-line">
+          <Tiptop text={t('减小字号')} placement="bottom">
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={() => onAdjustFontSize(-1)}
+              aria-label={t('减小字号')}
+              className="w-7 h-7 rounded-none"
+              disabled={fontSize <= EDITOR_FONT_SIZE_MIN}
+            >
+              <Minus size={12} />
+            </Button>
+          </Tiptop>
+          <span className="min-w-6 text-center text-xs text-tertiary font-mono tabular-nums select-none">
+            {fontSize}
+          </span>
+          <Tiptop text={t('增大字号')} placement="bottom">
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={() => onAdjustFontSize(1)}
+              aria-label={t('增大字号')}
+              className="w-7 h-7 rounded-none"
+              disabled={fontSize >= EDITOR_FONT_SIZE_MAX}
+            >
+              <Plus size={12} />
+            </Button>
+          </Tiptop>
+        </div>
 
         <Tiptop text={saving ? t('保存中...') : t('保存')} placement="bottom">
           <Button

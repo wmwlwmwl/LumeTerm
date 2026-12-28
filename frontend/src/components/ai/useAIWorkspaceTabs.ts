@@ -15,6 +15,7 @@ import {
   type AIWorkspaceTabGroup,
 } from '../../utils/aiWorkspaceTabs.ts'
 import { type I18nKey } from '../../i18n.ts'
+import { reorderByKey, type TabDropSide } from '../../utils/tabReorder.ts'
 
 type LooseT = (key: I18nKey, vars?: Record<string, unknown>) => string
 
@@ -330,6 +331,12 @@ export function useAIWorkspaceTabs({ t, terminalId, sessionId, sessionLabel = ''
         : current
     ))
   }, [updateTabGroup])
+  const reorderWorkspaceTabs = useCallback((draggedTabId: string, targetTabId: string, side: TabDropSide) => {
+    updateTabGroup((current) => {
+      const tabs = reorderByKey(current.tabs, (tab) => tab.id, draggedTabId, targetTabId, side)
+      return tabs === current.tabs ? current : { ...current, tabs }
+    })
+  }, [updateTabGroup])
   const closeWorkspaceTab = useCallback((tabId: string) => {
     const current = tabGroupRef.current
     const tabIndex = current.tabs.findIndex((tab) => tab.id === tabId)
@@ -590,6 +597,7 @@ export function useAIWorkspaceTabs({ t, terminalId, sessionId, sessionLabel = ''
     createWorkspaceTab,
     returnWorkspaceTabHome,
     activateWorkspaceTab,
+    reorderWorkspaceTabs,
     closeWorkspaceTab,
     forkWorkspaceTabConversation,
     openConversationInWorkspaceTab,

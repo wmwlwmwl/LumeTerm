@@ -3,6 +3,7 @@ package terminalstream
 import (
 	"bytes"
 	"encoding/base64"
+	"regexp"
 	"strings"
 )
 
@@ -162,11 +163,21 @@ func (p *CommandHistoryParser) decodeCWD(payload []byte) string {
 	return cwd
 }
 
+// 行首或空白后的 `--x`：CLI 长选项。交互提问里几乎不会出现。
+var longOptionPattern = regexp.MustCompile(`(?:^|\s)--[A-Za-z]`)
+
 func isInteractivePrompt(command string) bool {
 	text := strings.TrimSpace(command)
 	lower := strings.ToLower(text)
 	if text == "" {
 		return true
+	}
+	// 0) 带 --长选项 的一律是命令行调用，不是交互提问：
+	//    `bash x.sh --hostname a --password b --mirror https://.../` 既含 URL 冒号
+	//    （命中提问结构）又含 password/username 关键词，会被整条误判成「等待输入」，
+	//    OSC 133 权威命令行被丢弃；交互提问里几乎不会出现 --word。
+	if longOptionPattern.MatchString(text) {
+		return false
 	}
 	// 1) 英文前缀
 	for _, prefix := range []string{"choose ", "select ", "enter ", "input ", "please enter ", "press enter ", "would you like ", "do you have ", "port to use "} {

@@ -75,7 +75,7 @@ export default function QuickEditModelSection({
         onChange={(event) => setModelQuery(event.target.value)}
         onMouseLeave={handleInputDragSelectAll}
         placeholder={t('筛选模型或输入以指定模型')}
-        className="h-[34px] w-full rounded-[var(--radius-sm)] border border-line bg-sunken text-primary px-2.5 box-border outline-none"
+        className="h-control w-full rounded-[var(--radius-sm)] border border-line bg-sunken text-primary px-2.5 box-border outline-none"
       />
 
       <div className="min-h-[200px] rounded-[var(--radius-sm)] border border-line bg-canvas flex flex-col overflow-hidden">

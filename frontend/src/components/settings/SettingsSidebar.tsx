@@ -1,18 +1,17 @@
 import { X, type LucideIcon } from 'lucide-react';
 import { t as $t, type I18nKey } from '../../i18n.ts';
 import { cn } from '../../utils/cn.ts';
-import { SlidersHorizontal, Globe, Folder, Database, Palette, Keyboard, Cloud, Info } from 'lucide-react';
+import { SlidersHorizontal, Globe, Folder, Palette, Keyboard, Cloud, Info } from 'lucide-react';
 import type { SettingsSearchResultItem } from './useSettingsSearch';
 
-const TAB_ICON: Record<string, LucideIcon> = { general: SlidersHorizontal, network: Globe, fileManager: Folder, runtimeEnvironment: Database, appearance: Palette, shortcuts: Keyboard, sync: Cloud, app: Info };
+const TAB_ICON: Record<string, LucideIcon> = { general: SlidersHorizontal, network: Globe, fileManager: Folder, appearance: Palette, shortcuts: Keyboard, sync: Cloud, app: Info };
 
-const TAB_LABELS: Record<string, I18nKey> = { general: '通用', network: '网络', fileManager: '文件管理器', runtimeEnvironment: '运行环境', appearance: '外观', shortcuts: '快捷键', sync: '同步与云', app: '关于' };
+const TAB_LABELS: Record<string, I18nKey> = { general: '通用', network: '网络', fileManager: '文件管理器', appearance: '外观', shortcuts: '快捷键', sync: '同步与云', app: '关于' };
 
 const TABS = [
   { id: 'general' },
   { id: 'network' },
   { id: 'fileManager' },
-  { id: 'runtimeEnvironment' },
   { id: 'appearance' },
   { id: 'shortcuts' },
   { id: 'sync' },

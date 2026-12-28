@@ -3,6 +3,7 @@ import type React from 'react';
 import { useTranslation } from '../../i18n.ts';
 import { cn } from '../../utils/cn.ts';
 import Tiptop from '../Tiptop.tsx';
+import type { ServerDragProps } from './serverListTypes.ts';
 
 export interface ServerGroupHeaderProps {
   groupName: string;
@@ -18,6 +19,7 @@ export interface ServerGroupHeaderProps {
   allGroupServerIds: Record<string, string[]>;
   moveGroup: (g: string, dir: number) => void;
   isTableView?: boolean;
+  dragProps?: ServerDragProps;
 }
 
 export function ServerGroupHeader({
@@ -34,8 +36,10 @@ export function ServerGroupHeader({
   allGroupServerIds,
   moveGroup,
   isTableView = false,
+  dragProps,
 }: ServerGroupHeaderProps) {
   const { t } = useTranslation();
+  const { className: dragClassName, ...dragHandlers } = dragProps || {};
 
   const content = (
     <>
@@ -76,26 +80,24 @@ export function ServerGroupHeader({
           </button>
         </Tiptop>
       )}
-      {groupName && (
-        <span className={cn('gap-0.5', isTableView ? 'inline-flex' : 'flex')}>
-          <Tiptop text={t('上移')}>
-            <button onClick={(e) => { e.stopPropagation(); moveGroup(groupName, -1); }} className={cn('bg-transparent border-none cursor-pointer p-0.5 text-tertiary rounded-[var(--radius-sm)]', isTableView ? 'inline-flex' : 'flex')} aria-label={t('上移')}>
-              <ChevronUp size={13} />
-            </button>
-          </Tiptop>
-          <Tiptop text={t('下移')}>
-            <button onClick={(e) => { e.stopPropagation(); moveGroup(groupName, 1); }} className={cn('bg-transparent border-none cursor-pointer p-0.5 text-tertiary rounded-[var(--radius-sm)]', isTableView ? 'inline-flex' : 'flex')} aria-label={t('下移')}>
-              <ChevronDown size={13} />
-            </button>
-          </Tiptop>
-        </span>
-      )}
+      <span className={cn('gap-0.5', isTableView ? 'inline-flex' : 'flex')}>
+        <Tiptop text={t('上移')}>
+          <button onClick={(e) => { e.stopPropagation(); moveGroup(groupName, -1); }} className={cn('bg-transparent border-none cursor-pointer p-0.5 text-tertiary rounded-[var(--radius-sm)]', isTableView ? 'inline-flex' : 'flex')} aria-label={t('上移')}>
+            <ChevronUp size={13} />
+          </button>
+        </Tiptop>
+        <Tiptop text={t('下移')}>
+          <button onClick={(e) => { e.stopPropagation(); moveGroup(groupName, 1); }} className={cn('bg-transparent border-none cursor-pointer p-0.5 text-tertiary rounded-[var(--radius-sm)]', isTableView ? 'inline-flex' : 'flex')} aria-label={t('下移')}>
+            <ChevronDown size={13} />
+          </button>
+        </Tiptop>
+      </span>
     </>
   );
 
   if (isTableView) {
     return (
-      <tr key={`__group_${groupName || 'ungrouped'}`}>
+      <tr key={`__group_${groupName || 'ungrouped'}`} data-group-header={groupName} className={cn('server-group-header', dragClassName)} {...dragHandlers}>
         <td
           colSpan={6 + (selectionMode ? 1 : 0)}
           onContextMenu={(e) => openGroupHeaderMenu(e, groupName)}
@@ -112,10 +114,13 @@ export function ServerGroupHeader({
   return (
     <div
       key={`__group_${groupName || 'ungrouped'}`}
+      data-group-header={groupName}
+      {...dragHandlers}
       onContextMenu={(e) => openGroupHeaderMenu(e, groupName)}
       className={cn(
-        'col-span-full flex items-center gap-1.5 py-1 pt-2 mt-1 border-t border-line-subtle text-sm text-secondary font-medium select-none',
+        'server-group-header col-span-full flex items-center gap-1.5 px-1.5 py-1 pt-2 mt-1 border-t border-line-subtle text-sm text-secondary font-medium select-none',
         collapsed ? 'mb-0' : 'mb-1',
+        dragClassName,
       )}
     >
       {content}

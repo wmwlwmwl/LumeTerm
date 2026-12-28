@@ -1,6 +1,7 @@
-import { ChevronDown, Cpu, Folder, Globe, Monitor, Plus, RefreshCw, ScrollText, Search, X } from 'lucide-react';
+import { ChevronDown, Cpu, Folder, Globe, Monitor, Plus, RefreshCw, Search, X } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Tiptop from '../Tiptop.tsx';
+import DockerLogo from '../probe/docker/DockerLogo.tsx';
 import { getTerminalTabDoubleClickAction, isUnsupportedMonitorSession, type SessionLike } from '../../utils/sessionWorkspace.ts';
 import { clampMenuPosition } from '../../utils/menuPosition.ts';
 import type { SubTabSessionLike, SubTabTerminalLike } from '../../hooks/useTerminalSubTabs.ts';
@@ -157,7 +158,7 @@ export default function WorkspaceSubTabBar({
     }
   }, [closeTerminalList, terminalSubTabOverflow]);
 
-  const shouldShowSubTabBar = activeSession && isActiveSessionConnected && (contentTab === 'terminal' || contentTab === 'process' || contentTab === 'network' || contentTab === 'history' || (fileManagerPosition === 'tab' && contentTab === 'files')) && isSessionWorkspaceVisible(activeSession) && activeSession.terminals && activeSession.terminals.length >= 1;
+  const shouldShowSubTabBar = activeSession && isActiveSessionConnected && (contentTab === 'terminal' || contentTab === 'process' || contentTab === 'network' || contentTab === 'docker' || (fileManagerPosition === 'tab' && contentTab === 'files')) && isSessionWorkspaceVisible(activeSession) && activeSession.terminals && activeSession.terminals.length >= 1;
 
   if (!shouldShowSubTabBar) {
     return null;
@@ -183,6 +184,9 @@ export default function WorkspaceSubTabBar({
                 <div
                   className={`terminal-sub-tab ${activeTerminalId === term.id ? 'active' : ''}`}
                   data-terminal-id={term.id}
+                  role="tab"
+                  aria-selected={activeTerminalId === term.id}
+                  tabIndex={0}
                   onMouseDown={canPreviewDock ? (e) => handleTerminalSubTabDockMouseDown(e, activeSession as SubTabSessionLike, term as unknown as SubTabTerminalLike) : undefined}
                   onContextMenu={(e) => {
                     e.preventDefault();
@@ -218,12 +222,23 @@ export default function WorkspaceSubTabBar({
                       cloneCwd: true,
                     });
                   }}
+                  onKeyDown={(e) => {
+                    if (e.target !== e.currentTarget) return;
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      e.currentTarget.click();
+                    }
+                  }}
                 >
                   <Monitor size={11} />
                   <span>{term.label}</span>
                   {activeSessionRootTerminals.length > 1 && (
                     <span
                       className="terminal-sub-tab-close"
+                      role="button"
+                      tabIndex={0}
+                      aria-label={t('关闭')}
+                      title={t('关闭')}
                       onClick={(e) => {
                         if (term.type === 'group') {
                           closeTerminalGroup(activeSession.id || '', term.id, term.terminalIds || [], e);
@@ -233,6 +248,13 @@ export default function WorkspaceSubTabBar({
                       }}
                       onDoubleClick={(e) => {
                         e.stopPropagation();
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          e.currentTarget.click();
+                        }
                       }}
                     ><X size={10} /></span>
                   )}
@@ -300,15 +322,18 @@ export default function WorkspaceSubTabBar({
               </button>
             </Tiptop>
           )}
-          <Tiptop text={terminalToolbarIconOnly ? t('历史指令') : null} placement="bottom">
-            <button
-              className={`${TERMINAL_TAB_TOOL_BTN} terminal-tool-btn ${contentTab === 'history' ? 'active' : ''}`}
-              onClick={() => setContentTab(contentTab === 'history' ? 'terminal' : 'history')}
-            >
-              <ScrollText size={14} />
-              {!terminalToolbarIconOnly && t('历史指令')}
-            </button>
-          </Tiptop>
+          {activeSession?.isSerial || activeSession?.isLocal || isUnsupportedMonitorSession(activeSession) ? null : (
+            <Tiptop text={terminalToolbarIconOnly ? t('Docker') : null} placement="bottom">
+              <button
+                className={`${TERMINAL_TAB_TOOL_BTN} terminal-tool-btn ${contentTab === 'docker' ? 'active' : ''}`}
+                aria-label={t('Docker')}
+                onClick={() => setContentTab(contentTab === 'docker' ? 'terminal' : 'docker')}
+              >
+                <DockerLogo size={15} />
+                {!terminalToolbarIconOnly && t('Docker')}
+              </button>
+            </Tiptop>
+          )}
           {/* ── 新建终端按钮 ── */}
           {!activeSession?.isSerial && (
             <Tiptop text={terminalToolbarIconOnly ? t('新建终端') : null} placement="bottom">

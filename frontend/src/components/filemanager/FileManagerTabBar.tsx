@@ -1,5 +1,5 @@
 import React from 'react';
-import { ChevronLeft, ChevronRight, Folder, Pin, X, Plus } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Folder, Pin, Plus } from 'lucide-react';
 import {
   FILE_MANAGER_SYSTEM_TAB_KIND_CWD,
   buildDirectoryItemFromPath,
@@ -7,29 +7,30 @@ import {
   renderFileManagerTabTitle,
 } from '../../utils/fileManagerHelpers.tsx';
 import Tiptop from '../Tiptop.tsx';
-
+import TabItem from '../TabItem.tsx';
+import type { TabDragProps } from '../../hooks/useTabDragReorder.ts';
 import type { FileManagerController } from './fileManagerController.ts';
-import type { FileManagerTabDropIndicator } from './fileManagerTypes.ts';
 
-// 经典布局标签栏：溢出滚动、标签拖拽重排与放置指示、固定/关闭、
-// 标签右键菜单与新建标签
-export function renderFileManagerTabBar(fm: FileManagerController) {
+export interface FileManagerTabBarDrag {
+  draggingTabId: string;
+  getTabDragProps: (tabId: string) => TabDragProps;
+}
+
+// 经典布局标签栏：溢出滚动、标签拖拽重排（与顶栏/AI/编辑器标签共用同一套指针拖拽）、
+// 固定/关闭、标签右键菜单与新建标签
+export function renderFileManagerTabBar(fm: FileManagerController, drag: FileManagerTabBarDrag) {
   const {
     t, isDualPaneLayout,
     fileManagerTabOverflow, fileManagerTabCanScrollLeft, fileManagerTabCanScrollRight,
     scrollFileManagerTabs, fileManagerTabScrollRef,
     handleFileManagerTabWheel, handleFileManagerTabScroll,
-    draggingFileManagerTabIdRef, draggingFileManagerTabId, setDraggingFileManagerTabId,
-    fileManagerTabDropIndicator,
-    resolveFileManagerTabAppendTarget, setFileManagerTabDropIndicator,
-    clearFileManagerTabDragState, reorderFileManagerTabs,
     fileManagerWorkspace, activeFileManagerTab, cwdSystemTabHighlight,
-    getFileManagerTabDropPreviewText, resolveFileManagerTabDropSide,
     activateFileManagerTab, handleCloseFileManagerTab,
     normalizePath, setContextMenu,
     showFileManagerTabIcons, hideFileManagerTabCloseButton,
     handleCreateFileManagerTab,
   } = fm;
+  const { draggingTabId, getTabDragProps } = drag;
   if (isDualPaneLayout) return null;
   return (
     <div className="terminal-sub-tab-bar">
@@ -50,53 +51,6 @@ export function renderFileManagerTabBar(fm: FileManagerController) {
           className="terminal-sub-tab-scroll"
           onWheel={handleFileManagerTabWheel}
           onScroll={handleFileManagerTabScroll}
-          onDragOver={(event) => {
-            const draggedTabId = draggingFileManagerTabIdRef.current || draggingFileManagerTabId;
-            if (!draggedTabId) {
-              return;
-            }
-            if ((event.target as HTMLElement | null)?.closest?.('.terminal-sub-tab')) {
-              return;
-            }
-            const appendTarget = resolveFileManagerTabAppendTarget();
-            if (!appendTarget || appendTarget.id === draggedTabId) {
-              return;
-            }
-            event.preventDefault();
-            event.stopPropagation();
-            setFileManagerTabDropIndicator((current: FileManagerTabDropIndicator | null) => (
-              current?.tabId === appendTarget.id && current?.side === 'after'
-                ? current
-                : { tabId: appendTarget.id, side: 'after' }
-            ));
-          }}
-          onDragLeave={(event) => {
-            if (event.currentTarget.contains(event.relatedTarget as Node)) {
-              return;
-            }
-            setFileManagerTabDropIndicator((current: FileManagerTabDropIndicator | null) => (
-              current?.side === 'after' ? null : current
-            ));
-          }}
-          onDrop={(event) => {
-            const draggedTabId = event.dataTransfer.getData('text/plain') || draggingFileManagerTabIdRef.current || draggingFileManagerTabId;
-            if (!draggedTabId) {
-              clearFileManagerTabDragState();
-              return;
-            }
-            if ((event.target as HTMLElement | null)?.closest?.('.terminal-sub-tab')) {
-              return;
-            }
-            const appendTarget = resolveFileManagerTabAppendTarget();
-            if (!appendTarget || appendTarget.id === draggedTabId) {
-              clearFileManagerTabDragState();
-              return;
-            }
-            event.preventDefault();
-            event.stopPropagation();
-            reorderFileManagerTabs(draggedTabId, appendTarget.id, 'after');
-            clearFileManagerTabDragState();
-          }}
         >
           {fileManagerWorkspace.tabs.map((tab) => {
             const isActiveTab = activeFileManagerTab?.id === tab.id;
@@ -104,13 +58,8 @@ export function renderFileManagerTabBar(fm: FileManagerController) {
             const isSystemPinnedTab = tab.systemPinned === true;
             const isCwdSystemPinnedTab = String(tab.systemPinnedType || '').trim() === FILE_MANAGER_SYSTEM_TAB_KIND_CWD;
             const isCwdSystemTabHighlightVisible = isCwdSystemPinnedTab && cwdSystemTabHighlight.tabId === tab.id;
-            const isDraggingTab = draggingFileManagerTabId === tab.id;
-            const showDropIndicator = fileManagerTabDropIndicator?.tabId === tab.id;
-            const dropIndicatorSide = typeof fileManagerTabDropIndicator?.side === 'string' ? fileManagerTabDropIndicator.side : 'after';
-            const tabDropPreviewText = showDropIndicator
-              ? getFileManagerTabDropPreviewText(draggingFileManagerTabIdRef.current || draggingFileManagerTabId, tab, dropIndicatorSide)
-              : '';
-            const tabDefaultTiptopText = draggingFileManagerTabId
+            const isDraggingTab = draggingTabId === tab.id;
+            const tabDefaultTiptopText = draggingTabId
               ? null
               : (
                 <>
@@ -119,54 +68,12 @@ export function renderFileManagerTabBar(fm: FileManagerController) {
                 </>
               );
             return (
-              <div
+              <TabItem
                 key={tab.id}
-                className={`terminal-sub-tab ${isActiveTab ? 'active' : ''}${isCwdSystemPinnedTab ? ' terminal-sub-tab-cwd' : ''}`}
-                draggable={!isSystemPinnedTab}
-                onDragStart={(event) => {
-                  if (isSystemPinnedTab) {
-                    return;
-                  }
-                  event.stopPropagation();
-                  event.dataTransfer.effectAllowed = 'move';
-                  event.dataTransfer.setData('text/plain', tab.id);
-                  draggingFileManagerTabIdRef.current = tab.id;
-                  setDraggingFileManagerTabId(tab.id);
-                  setFileManagerTabDropIndicator(null);
-                }}
-                onDragOver={(event) => {
-                  const draggedTabId = draggingFileManagerTabIdRef.current || draggingFileManagerTabId;
-                  if (!draggedTabId || draggedTabId === tab.id) {
-                    return;
-                  }
-                  event.preventDefault();
-                  event.stopPropagation();
-                  const side = resolveFileManagerTabDropSide(event, tab);
-                  setFileManagerTabDropIndicator((current: FileManagerTabDropIndicator | null) => (
-                    current?.tabId === tab.id && current?.side === side
-                      ? current
-                      : { tabId: tab.id, side }
-                  ));
-                }}
-                onDragLeave={(event) => {
-                  event.stopPropagation();
-                  setFileManagerTabDropIndicator((current: FileManagerTabDropIndicator | null) => (current?.tabId === tab.id ? null : current));
-                }}
-                onDrop={(event) => {
-                  const draggedTabId = event.dataTransfer.getData('text/plain') || draggingFileManagerTabIdRef.current || draggingFileManagerTabId;
-                  if (!draggedTabId || draggedTabId === tab.id) {
-                    clearFileManagerTabDragState();
-                    return;
-                  }
-                  event.preventDefault();
-                  event.stopPropagation();
-                  const side = resolveFileManagerTabDropSide(event, tab);
-                  reorderFileManagerTabs(draggedTabId, tab.id, side);
-                  clearFileManagerTabDragState();
-                }}
-                onDragEnd={() => {
-                  clearFileManagerTabDragState();
-                }}
+                active={isActiveTab}
+                dragging={isDraggingTab}
+                dragProps={isSystemPinnedTab ? undefined : getTabDragProps(tab.id)}
+                className={isCwdSystemPinnedTab ? 'terminal-sub-tab-cwd' : ''}
                 onClick={() => { void activateFileManagerTab(tab.id); }}
                 onDoubleClick={(event) => { void handleCloseFileManagerTab(tab.id, event); }}
                 onContextMenu={(event) => {
@@ -187,12 +94,15 @@ export function renderFileManagerTabBar(fm: FileManagerController) {
                   });
                 }}
                 style={{
-                  position: 'relative',
-                  opacity: isDraggingTab ? 0.45 : 1,
                   gap: isPinnedTab ? 4 : undefined,
                   paddingLeft: isPinnedTab ? 9 : undefined,
                   paddingRight: isPinnedTab ? 10 : undefined,
                 }}
+                close={!hideFileManagerTabCloseButton && fileManagerWorkspace.tabs.length > 1 && !isPinnedTab ? {
+                  label: t('关闭'),
+                  iconSize: 10,
+                  onClose: (event) => { void handleCloseFileManagerTab(tab.id, event); },
+                } : null}
               >
                 {isCwdSystemTabHighlightVisible && (
                   <span
@@ -201,71 +111,17 @@ export function renderFileManagerTabBar(fm: FileManagerController) {
                     aria-hidden="true"
                   />
                 )}
-                {showDropIndicator && (
-                  <div
-                    style={{
-                      position: 'absolute',
-                      top: 4,
-                      bottom: 4,
-                      [dropIndicatorSide === 'before' ? 'left' : 'right']: -1,
-                      width: 2,
-                      borderRadius: 999,
-                      background: 'var(--accent)',
-                      pointerEvents: 'none',
-                    }}
-                  />
-                )}
                 {showFileManagerTabIcons && !isSystemPinnedTab && <Folder size={11} />}
                 {isPinnedTab && !isSystemPinnedTab && <Pin size={9} className="opacity-[0.78] -ml-px -mr-0.5" />}
                 <Tiptop
-                  text={tabDropPreviewText || tabDefaultTiptopText}
+                  text={tabDefaultTiptopText}
                   placement="bottom"
-                  forceVisible={showDropIndicator && Boolean(tabDropPreviewText)}
                 >
                   {renderFileManagerTabTitle(tab, t)}
                 </Tiptop>
-                {!hideFileManagerTabCloseButton && fileManagerWorkspace.tabs.length > 1 && !isPinnedTab && (
-                  <span
-                    className="terminal-sub-tab-close"
-                    onClick={(event) => { void handleCloseFileManagerTab(tab.id, event); }}
-                  >
-                    <X size={10} />
-                  </span>
-                )}
-              </div>
+              </TabItem>
             );
           })}
-          {draggingFileManagerTabId && (
-            <div
-              onDragOver={(event) => {
-                const draggedTabId = draggingFileManagerTabIdRef.current || draggingFileManagerTabId;
-                const appendTarget = resolveFileManagerTabAppendTarget();
-                if (!draggedTabId || !appendTarget || appendTarget.id === draggedTabId) {
-                  return;
-                }
-                event.preventDefault();
-                event.stopPropagation();
-                setFileManagerTabDropIndicator((current: FileManagerTabDropIndicator | null) => (
-                  current?.tabId === appendTarget.id && current?.side === 'after'
-                    ? current
-                    : { tabId: appendTarget.id, side: 'after' }
-                ));
-              }}
-              onDrop={(event) => {
-                const draggedTabId = event.dataTransfer.getData('text/plain') || draggingFileManagerTabIdRef.current || draggingFileManagerTabId;
-                const appendTarget = resolveFileManagerTabAppendTarget();
-                if (!draggedTabId || !appendTarget || appendTarget.id === draggedTabId) {
-                  clearFileManagerTabDragState();
-                  return;
-                }
-                event.preventDefault();
-                event.stopPropagation();
-                reorderFileManagerTabs(draggedTabId, appendTarget.id, 'after');
-                clearFileManagerTabDragState();
-              }}
-              className="flex-[1_0_24px] min-w-6 self-stretch"
-            />
-          )}
           <button
             type="button"
             className="tab-create-btn ml-[10px]"

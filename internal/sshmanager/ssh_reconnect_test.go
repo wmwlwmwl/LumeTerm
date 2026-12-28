@@ -177,7 +177,7 @@ func TestEvictionClearsFailureCounts(t *testing.T) {
 // 只执行一次完整恢复(单次拨号/重开子终端),其余调用幂等命中 AlreadyConnected,
 // 不重复创建子终端(回归:per-connKey 序列锁覆盖整个恢复序列)。
 func TestConcurrentReconnectSingleRecovery(t *testing.T) {
-	host, port, hostKeyLine, cleanup := newCycleTestServer(t)
+	host, port, hostKeyLine, cleanup := newCycleTestServer(t, nil)
 	defer cleanup()
 	manager := setupCycleTestManager(t, host, port, hostKeyLine)
 	// 隔离配置目录,避免测试写入真实用户配置
@@ -227,5 +227,90 @@ func TestConcurrentReconnectSingleRecovery(t *testing.T) {
 	}
 	if fails != 0 {
 		t.Fatalf("成功重连后失败计数应为 0, 实际: %d", fails)
+	}
+}
+
+// mcpReconnectTestManager 准备可通过 MCP 重连的测试管理器，保存的连接 id 为 srv-1。
+func newMCPReconnectTestManager(t *testing.T, rejectExtraShells bool) *SSHManager {
+	t.Helper()
+	host, port, hostKeyLine, cleanup := newCycleTestServerWithPolicy(t, nil, rejectExtraShells)
+	t.Cleanup(cleanup)
+	manager := setupCycleTestManager(t, host, port, hostKeyLine)
+	t.Cleanup(manager.DisconnectAll)
+	// 隔离配置目录，避免测试写入真实用户配置
+	tmp := t.TempDir()
+	t.Setenv("APPDATA", tmp)
+	t.Setenv("XDG_CONFIG_HOME", tmp)
+	cm := config.NewConfigManager()
+	cm.SaveConnection(Connection{ID: "srv-1", Username: "test", Host: host, Port: port}, true)
+	manager.SetConfigManager(cm)
+	return manager
+}
+
+// MCP 重连会给子终端生成新的 id：用户明确选择的引擎偏好转到新 id，旧 id 不留下记录；
+// 根终端沿用原 id，偏好不变。
+func TestMCPReconnectCarriesEnginePreferenceToNewTerminalIDs(t *testing.T) {
+	manager := newMCPReconnectTestManager(t, false)
+
+	// 整机断开现场：根终端与 term_a 明确选择过 Podman，term_b 一直是自动检测。
+	// 断线时各终端的可重连断开已经清掉探测缓存、只留偏好，这里按同样的状态播种。
+	manager.recordDisconnectedConn("srv-1", []string{"root", "term_a", "term_b"}, "root", "transport")
+	manager.containerEngines.setPreference("root", containerEnginePodman)
+	manager.containerEngines.setPreference("term_a", containerEnginePodman)
+
+	outcome, err := manager.ReconnectDisconnectedSession("root")
+	if err != nil {
+		t.Fatal(err)
+	}
+	newA, newB := outcome.OldToNew["term_a"], outcome.OldToNew["term_b"]
+	if outcome.OldToNew["root"] != "root" || newA == "" || newA == "term_a" || newB == "" || newB == "term_b" || len(outcome.FailedTerminals) != 0 {
+		t.Fatalf("重连映射不符合预期: %+v", outcome)
+	}
+	want := map[string]string{"root": containerEnginePodman, newA: containerEnginePodman, newB: containerEngineAuto}
+	for id, preference := range want {
+		// 转移的只有偏好：重连后要重新探测，不带回旧连接的缓存。
+		if got, cached, ok := manager.containerEngines.state(id); ok || got != preference {
+			t.Fatalf("重连后 %q 的引擎偏好 = %q (cached=%v), want %q", id, got, cached, preference)
+		}
+	}
+	for _, retired := range []string{"term_a", "term_b"} {
+		if got, _, ok := manager.containerEngines.state(retired); ok || got != containerEngineAuto {
+			t.Fatalf("已退役的终端 id %q 不能留下引擎状态: pref=%q cached=%v", retired, got, ok)
+		}
+	}
+	if prefs, cache, epochs := engineRegistrySizes(&manager.containerEngines); prefs != 2 || cache != 0 || epochs != 0 {
+		t.Fatalf("只有明确选择过引擎的在用终端保留偏好: prefs=%d cache=%d epochs=%d", prefs, cache, epochs)
+	}
+}
+
+// MCP 重连时未能重开的子终端不会再使用（前端移除对应标签页）：它的旧 id 上留下的
+// 引擎状态必须回收。若用户自己的重连抢先按旧 id 重建了某个终端，它仍在登记，不能动。
+func TestMCPReconnectForgetsTerminalsThatFailedToReopen(t *testing.T) {
+	manager := newMCPReconnectTestManager(t, true)
+	manager.recordDisconnectedConn("srv-1", []string{"root", "term_a", "term_b"}, "root", "transport")
+	manager.containerEngines.setPreference("root", containerEnginePodman)
+	manager.containerEngines.setPreference("term_a", containerEnginePodman)
+	manager.containerEngines.setPreference("term_b", containerEnginePodman)
+	// term_b 已被前端的重连按旧 id 重建（仍登记在根会话下），MCP 这边的重开对它是多余的。
+	manager.sessions["term_b"] = &SessionData{ConnKey: "srv-1", GroupSessionId: "root"}
+
+	outcome, err := manager.ReconnectDisconnectedSession("root")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if outcome.TerminalCount != 1 || len(outcome.FailedTerminals) != 2 {
+		t.Fatalf("测试服务应拒绝重开全部子终端: %+v", outcome)
+	}
+	if preference, _, ok := manager.containerEngines.state("term_a"); ok || preference != containerEngineAuto {
+		t.Fatalf("未能重开的终端 id 不能留下引擎状态: pref=%q cached=%v", preference, ok)
+	}
+	if preference, _, _ := manager.containerEngines.state("term_b"); preference != containerEnginePodman {
+		t.Fatalf("仍登记着的终端不能被回收引擎偏好: pref=%q", preference)
+	}
+	if preference, _, _ := manager.containerEngines.state("root"); preference != containerEnginePodman {
+		t.Fatalf("根终端的偏好不受影响: pref=%q", preference)
+	}
+	if prefs, cache, epochs := engineRegistrySizes(&manager.containerEngines); prefs != 2 || cache != 0 || epochs != 0 {
+		t.Fatalf("只有根终端与仍登记着的终端保留偏好: prefs=%d cache=%d epochs=%d", prefs, cache, epochs)
 	}
 }

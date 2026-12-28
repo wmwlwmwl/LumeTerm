@@ -5,6 +5,8 @@ package platformruntime
 import (
 	"syscall"
 	"testing"
+
+	"github.com/wailsapp/wails/v3/pkg/w32"
 )
 
 func TestPickBestCandidate(t *testing.T) {
@@ -55,5 +57,59 @@ func TestPickBestCandidate(t *testing.T) {
 				t.Fatalf("候选窗口 = %v，期望 %v", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestWndProcInterceptorCapturesMainWindow(t *testing.T) {
+	capturedWindowsMu.Lock()
+	capturedWindows = nil
+	capturedWindowsMu.Unlock()
+	t.Cleanup(func() {
+		capturedWindowsMu.Lock()
+		capturedWindows = nil
+		capturedWindowsMu.Unlock()
+	})
+
+	className := w32.MustStringToUTF16Ptr("STATIC")
+	module := w32.GetModuleHandle("")
+	mainWin := w32.CreateWindowEx(
+		0, className, w32.MustStringToUTF16Ptr("LumeTerm"),
+		w32.WS_OVERLAPPEDWINDOW,
+		w32.CW_USEDEFAULT, w32.CW_USEDEFAULT, 200, 200,
+		0, 0, module, nil)
+	if mainWin == 0 {
+		t.Fatalf("创建主窗失败: %v", syscall.GetLastError())
+	}
+	defer w32.DestroyWindow(mainWin)
+
+	helperWin := w32.CreateWindowEx(
+		0, className, w32.MustStringToUTF16Ptr("__wails_hidden_mainthread"),
+		w32.WS_DISABLED,
+		w32.CW_USEDEFAULT, w32.CW_USEDEFAULT, 0, 0,
+		0, 0, module, nil)
+	if helperWin == 0 {
+		t.Fatalf("创建辅助窗失败: %v", syscall.GetLastError())
+	}
+	defer w32.DestroyWindow(helperWin)
+
+	interceptor := WndProcInterceptor()
+	interceptor(uintptr(mainWin), wmNCCreate, 0, 0)
+	interceptor(uintptr(helperWin), wmNCCreate, 0, 0)
+
+	cands := snapshotCapturedWindows()
+	var gotMain, gotHelper bool
+	for _, h := range cands {
+		if h == syscall.Handle(mainWin) {
+			gotMain = true
+		}
+		if h == syscall.Handle(helperWin) {
+			gotHelper = true
+		}
+	}
+	if !gotMain {
+		t.Fatalf("主窗应被 WndProcInterceptor 捕获: cands=%v main=%v", cands, mainWin)
+	}
+	if gotHelper {
+		t.Fatalf("WS_DISABLED 辅助窗不应被捕获: cands=%v helper=%v", cands, helperWin)
 	}
 }

@@ -6,7 +6,7 @@ import { type TransferChunk, type TransferQueueItem } from '../../utils/fileWork
 
 export const MAX_RENDER_UPLOAD_CARDS = 1000;
 
-export const ACTION_BTN_BASE = 'rounded-lg px-2 py-1 text-xs font-semibold cursor-pointer whitespace-nowrap';
+export const ACTION_BTN_BASE = 'rounded-[var(--radius-sm)] px-2 py-1 text-xs font-semibold cursor-pointer whitespace-nowrap';
 export const ACTION_BTN_NORMAL = `${ACTION_BTN_BASE} border border-line bg-canvas text-secondary`;
 export const ACTION_BTN_DANGER = `${ACTION_BTN_BASE} border border-[color-mix(in_srgb,var(--danger)_40%,var(--border))] bg-[color-mix(in_srgb,var(--danger-dim)_72%,var(--surface-base))] text-danger`;
 

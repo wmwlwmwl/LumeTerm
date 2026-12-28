@@ -43,29 +43,6 @@ export function permsFromChmodMode(modeStr: unknown): ChmodPerms {
   };
 }
 
-export const CHMOD_OWNER_PRESET_OPTIONS = [
-  { id: '0', name: 'root' },
-  { id: '26', name: 'postgres' },
-  { id: '27', name: 'mysql' },
-  { id: '33', name: 'www-data' },
-  { id: '101', name: 'nginx' },
-  { id: '999', name: 'redis' },
-  { id: '1000', name: 'ubuntu' },
-  { id: '65534', name: 'nobody' },
-];
-
-export const CHMOD_GROUP_PRESET_OPTIONS = [
-  { id: '0', name: 'root' },
-  { id: '4', name: 'adm' },
-  { id: '10', name: 'wheel' },
-  { id: '27', name: 'sudo' },
-  { id: '33', name: 'www-data' },
-  { id: '101', name: 'nginx' },
-  { id: '999', name: 'redis' },
-  { id: '1000', name: 'users' },
-  { id: '65534', name: 'nogroup' },
-];
-
 export function normalizeIdentityId(value: unknown) {
   const trimmed = String(value ?? '').trim();
   return trimmed && trimmed !== '-' ? trimmed : '';

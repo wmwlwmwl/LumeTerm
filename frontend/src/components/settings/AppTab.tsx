@@ -8,7 +8,6 @@ import {
   APP_GITHUB_RELEASES_URL,
   APP_GITHUB_REPO_URL,
 } from '../../config.ts';
-import logoImg from '../../assets/logo.webp';
 import logoLightImg from '../../assets/logo_q.webp';
 import logoDarkImg from '../../assets/logo_s.webp';
 import { Z } from '../../constants/zIndex';
@@ -25,7 +24,7 @@ function GithubIcon({ size = 24 }: { size?: number }) {
 import { AboutLink } from './SharedComponents';
 import { settings } from './settingDefinitions';
 import { getFreshContributorsCache, getResolvedThemeMode, loadContributors, type Contributor } from './appTabContributors';
-import { BrowserOpenURL } from '../../../wailsjs/runtime/runtime.js';
+import { openExternalUrl } from '../../utils/openExternal.ts';
 
 export interface AppTabProps {
   CURRENT_VERSION: string;
@@ -33,28 +32,19 @@ export interface AppTabProps {
   updateInfo: { hasUpdate?: boolean; latestVersion?: string } | null;
   checkingUpdate: boolean;
   downloadProgress: number;
+  pendingRestart: boolean;
   onCheckUpdate: () => void;
   onApplyUpdate: () => void;
 }
 
-export default function AppTab({ CURRENT_VERSION, BUILD_TIME, updateInfo, checkingUpdate, downloadProgress, onCheckUpdate, onApplyUpdate }: AppTabProps) {
+export default function AppTab({ CURRENT_VERSION, BUILD_TIME, updateInfo, checkingUpdate, downloadProgress, pendingRestart, onCheckUpdate, onApplyUpdate }: AppTabProps) {
   const [contributors, setContributors] = useState<Contributor[]>(() => getFreshContributorsCache() || []);
   const [contributorsLoading, setContributorsLoading] = useState(() => !getFreshContributorsCache());
-  const [showRefreshedLogo, setShowRefreshedLogo] = useState(false);
   const [resolvedThemeMode, setResolvedThemeMode] = useState<'light' | 'dark'>(() => getResolvedThemeMode());
-  const logoTransitionImg = resolvedThemeMode === 'light' ? logoLightImg : logoDarkImg;
+  const logoSrc = resolvedThemeMode === 'light' ? logoLightImg : logoDarkImg;
   // settingDefinitions.ts 已类型化，直接使用 settings 注册表
   const settingsData = settings;
   const appSettings = settingsData.app;
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      setShowRefreshedLogo(true);
-    }, 260);
-    return () => {
-      window.clearTimeout(timer);
-    };
-  }, []);
 
   useEffect(() => {
     const refreshThemeMode = () => {
@@ -108,34 +98,15 @@ export default function AppTab({ CURRENT_VERSION, BUILD_TIME, updateInfo, checki
     };
   }, []);
 
-  const LOGO_IMG_TRANSITION = 'opacity 0.6s ease, transform 0.7s cubic-bezier(0.22, 1, 0.36, 1), filter 0.6s ease';
-
   return (
     <div className="flex flex-col w-full max-w-none px-6 py-4 gap-8">
       {/* 顶部布局：图标与标题 */}
       <div className="flex items-center gap-6">
         <div className="relative w-24 h-24 rounded-3xl overflow-hidden shadow-sm border border-line-light bg-overlay shrink-0">
           <img
-            src={logoImg}
+            src={logoSrc}
             alt="LumeTerm"
             className="absolute inset-0 w-full h-full object-contain"
-            style={{
-              opacity: showRefreshedLogo ? 0 : 1,
-              transform: showRefreshedLogo ? 'scale(0.9) rotate(-8deg)' : 'scale(1) rotate(0deg)',
-              filter: showRefreshedLogo ? 'blur(8px)' : 'blur(0px)',
-              transition: LOGO_IMG_TRANSITION,
-            }}
-          />
-          <img
-            src={logoTransitionImg}
-            alt="LumeTerm Refresh"
-            className="absolute inset-0 w-full h-full object-contain"
-            style={{
-              opacity: showRefreshedLogo ? 1 : 0,
-              transform: showRefreshedLogo ? 'scale(1) rotate(0deg)' : 'scale(1.12) rotate(8deg)',
-              filter: showRefreshedLogo ? 'blur(0px)' : 'blur(10px)',
-              transition: LOGO_IMG_TRANSITION,
-            }}
           />
         </div>
         <div className="flex flex-col gap-1.5">
@@ -157,7 +128,7 @@ export default function AppTab({ CURRENT_VERSION, BUILD_TIME, updateInfo, checki
               onClick={onCheckUpdate}
               disabled={checkingUpdate}
               className={cn(
-                'ml-1 inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-sm font-medium shrink-0 border border-line bg-overlay text-secondary transition-all duration-[200ms]',
+                'ml-1 inline-flex items-center gap-1.5 rounded-[var(--radius-sm)] px-3.5 py-1.5 text-sm font-medium shrink-0 border border-line bg-overlay text-secondary transition-all duration-[200ms]',
                 checkingUpdate ? 'opacity-70 cursor-not-allowed' : 'cursor-pointer hover:bg-sunken',
               )}
             >
@@ -166,7 +137,7 @@ export default function AppTab({ CURRENT_VERSION, BUILD_TIME, updateInfo, checki
                  ? $t('检查中...')
                  : $t('检查更新')}
             </button>
-            {(updateInfo?.hasUpdate || downloadProgress >= 0) && (
+            {(updateInfo?.hasUpdate || downloadProgress >= 0 || pendingRestart) && (
               <span
                 onClick={onApplyUpdate}
                 className={cn(
@@ -184,6 +155,11 @@ export default function AppTab({ CURRENT_VERSION, BUILD_TIME, updateInfo, checki
                     <>
                       <RefreshCw size={12} strokeWidth={2.5} className="animate-[spin_1s_linear_infinite]" />
                       {Math.round(downloadProgress)}%
+                    </>
+                  ) : pendingRestart ? (
+                    <>
+                      <ArrowUp size={12} />
+                      {(updateInfo?.latestVersion)} {$t('重启')}
                     </>
                   ) : (
                     <>
@@ -240,15 +216,15 @@ export default function AppTab({ CURRENT_VERSION, BUILD_TIME, updateInfo, checki
         <div className="flex gap-2.5 flex-wrap mt-0.5">
           <button
             type="button"
-            onClick={() => BrowserOpenURL(APP_GITHUB_ANDROID_REPO_URL)}
-            className="rounded-lg px-3 py-1.5 text-sm font-semibold cursor-pointer border border-line bg-canvas text-accent"
+            onClick={() => { void openExternalUrl(APP_GITHUB_ANDROID_REPO_URL); }}
+            className="rounded-[var(--radius-sm)] px-3 py-1.5 text-sm font-semibold cursor-pointer border border-line bg-canvas text-accent"
           >
             {$t('打开 Android 仓库')}
           </button>
           <button
             type="button"
-            onClick={() => BrowserOpenURL(APP_GITHUB_ANDROID_RELEASES_URL)}
-            className="rounded-lg px-3 py-1.5 text-sm font-medium cursor-pointer border border-line bg-canvas text-secondary"
+            onClick={() => { void openExternalUrl(APP_GITHUB_ANDROID_RELEASES_URL); }}
+            className="rounded-[var(--radius-sm)] px-3 py-1.5 text-sm font-medium cursor-pointer border border-line bg-canvas text-secondary"
           >
             {$t('Android 发行版')}
           </button>
@@ -259,7 +235,7 @@ export default function AppTab({ CURRENT_VERSION, BUILD_TIME, updateInfo, checki
         <div className="text-[18px] font-bold text-primary">
           {$t('特别鸣谢')}
         </div>
-        <div className="grid grid-cols-[repeat(auto-fit,minmax(260px,1fr))] gap-3.5 p-[18px] rounded-lg border border-line bg-canvas content-start max-h-[min(420px,48vh)] overflow-y-auto overflow-x-hidden">
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(260px,1fr))] gap-3.5 p-[18px] rounded-[var(--radius-md)] border border-line bg-canvas content-start max-h-[min(420px,48vh)] overflow-y-auto overflow-x-hidden">
           {contributorsLoading
             ? Array.from({ length: 4 }).map((_, index) => (
                 <div
@@ -277,7 +253,7 @@ export default function AppTab({ CURRENT_VERSION, BUILD_TIME, updateInfo, checki
             : contributors.map((item) => (
                 <div
                   key={item.login}
-                  onClick={() => BrowserOpenURL(item.profileUrl)}
+                  onClick={() => { void openExternalUrl(item.profileUrl); }}
                   className="flex items-center gap-3.5 px-[18px] py-4 rounded-md cursor-pointer transition-all duration-[200ms] text-left bg-overlay border border-line hover:border-accent-border hover:bg-sunken"
                 >
                   <img

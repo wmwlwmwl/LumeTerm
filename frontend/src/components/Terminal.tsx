@@ -56,7 +56,7 @@ export default function Terminal({
   const inputBarGrowthRef = useRef(0);
 
   // ── 菜单 / 弹层 / 查找等跨 hook 共享状态 ──
-  const [contextMenu, setContextMenu]         = useState<{ x: number; y: number; source: 'terminal' | 'input' } | null>(null);
+  const [contextMenu, setContextMenu]         = useState<{ x: number; y: number; source: 'terminal' | 'input'; selText?: string } | null>(null);
   const [linkMenu, setLinkMenu]               = useState<{ x: number; y: number; url: string } | null>(null); // { x, y, url }
   const [linkToast, setLinkToast]             = useState('');
   const [contextHasSelection, setContextHasSelection] = useState(false);
@@ -68,6 +68,12 @@ export default function Terminal({
   const [termSearchCaseSensitive, setTermSearchCaseSensitive] = useState(false);
   const [termSearchResult, setTermSearchResult] = useState({ resultIndex: -1, resultCount: 0 });
   const pendingCmdRef                         = useRef('');
+  // 统一粘贴入口：由 useTerminalSession 注入（多行确认 + 末行保留），
+  // 右键菜单、选区粘贴、自定义 Ctrl+V 与原生 paste 事件共用（见 useTerminalClipboard）。
+  const pasteTextToTerminalRef               = useRef<((text: string, options?: { insertOnly?: boolean }) => void | Promise<void>) | null>(null);
+  // 最近一次非空选区快照（issue #422）：鼠标上报模式下 TUI 会反复清空选区，
+  // 右键菜单「复制/粘贴所选项」用它兜底，避免刚选中的内容瞬间丢失。
+  const lastSelectionRef                     = useRef<{ text: string; at: number } | null>(null);
   const awaitingPasswordRef                   = useRef(false); // 检测到密码提示后，下一行输入不记入命令历史
   const awaitingCommandFinishRef              = useRef(false); // 按回车提交命令后，等待命令完成（提示符回归）
 
@@ -121,11 +127,12 @@ export default function Terminal({
   const {
     isTerminalPointerDownRef, dispatchSyntheticTerminalMouseUp,
     pasteClipboardToTerminal, pasteTerminalSelectionToTerminal,
-    handleTerminalMouseDownCapture, handleTerminalMouseUpCapture,
+    handleTerminalMouseDownCapture, handleTerminalMouseMoveCapture, handleTerminalMouseUpCapture,
   } = useTerminalClipboard({
-    termRef, containerRef, wsRef, pendingCmdRef, t,
+    termRef, containerRef, pasteTextToTerminalRef, t,
     terminalRightClickPasteOnEmptyRef, terminalRightClickPasteModeRef,
     terminalLeftClickCopyOnSelectionRef, terminalLeftClickCopyOnSelectionModeRef,
+    lastSelectionRef,
   });
 
   // ── xterm/WebSocket 会话主链路 ──
@@ -137,11 +144,11 @@ export default function Terminal({
     shortcutsRef, localEchoRef, timestampsEnabledRef, commandBlocksEnabledRef,
     alternateBufferActiveRef, setAlternateBufferActive,
     screenScrollbackRef, prepareScreenScrollbackRef,
-    awaitingPasswordRef, awaitingCommandFinishRef, pendingCmdRef,
+    awaitingPasswordRef, awaitingCommandFinishRef, pendingCmdRef, pasteTextToTerminalRef,
     isTerminalPointerDownRef, dispatchSyntheticTerminalMouseUp,
     keywordHighlightEnabledRef, hlDecoderRef, hlStateRef, termSearchInputRef,
     setShowTermSearch, setTermSearchQuery, setTermSearchResult, setContextMenu, setLinkMenu,
-    pasteTerminalSelectionToTerminal,
+    pasteTerminalSelectionToTerminal, lastSelectionRef,
   });
 
   const isConnected  = status === 'connected';
@@ -180,13 +187,13 @@ export default function Terminal({
 
   // ── 历史指令弹窗 ──
   const {
-    setHistoryList, historyMode, setHistoryMode, searchQuery, setSearchQuery, historySelectedIndex,
+    historyStatus, canEditHistory, historyMode, setHistoryMode, searchQuery, setSearchQuery, historySelectedIndex,
     historyBtnRef, historySearchInputRef, historyScrollRef, historyPopupRef,
-    filteredHistory, displayHistory, handleHistorySearchKeyDown,
-    toggleHistory, openHistoryAndFocusSearch, toggleCommands, selectHistoryCmd, deleteHistoryItem,
+    displayHistory, handleHistorySearchKeyDown,
+    toggleHistory, openHistoryAndFocusSearch, closeHistory, toggleCommands, selectHistoryCmd, clearHistory, deleteHistoryItem,
   } = useTerminalHistory({
     showHistory, setShowHistory, setHistoryPopupPos, historyServerId, serverId, showCommands,
-    onQuickCommandsOpenChange, quickCmdsRef, setCmdInput, cmdInputRef,
+    onQuickCommandsOpenChange, quickCmdsRef, setCmdInput, cmdInputRef, wrapperRef, t,
   });
 
   // ── 终端缓冲区查找 ──
@@ -205,7 +212,7 @@ export default function Terminal({
     linkMenu, setLinkMenu, setLinkToast, serverIdRef, sessionId,
     pasteClipboardToTerminal, pasteTerminalSelectionToTerminal, openTermSearch,
     syncCommandInputHeight, scheduleCommandAutocompleteSuggestions, closeCommandAutocomplete,
-    commandAutocompleteFocusedRef, terminalRightClickPasteOnEmptyRef, terminalRightClickPasteModeRef, t,
+    commandAutocompleteFocusedRef, terminalRightClickPasteOnEmptyRef, terminalRightClickPasteModeRef, lastSelectionRef, t,
   });
 
   const cmdTrimmed = cmdInput.trim();
@@ -251,7 +258,7 @@ export default function Terminal({
       <TerminalViewport
         timestampsVisible={timestampsVisible} commandBlocksVisible={commandBlocksVisible} alternateBufferActive={alternateBufferActive}
         terminalDefaultMouseCursorEnabled={terminalDefaultMouseCursorEnabled} containerRef={containerRef}
-        handleTerminalMouseDownCapture={handleTerminalMouseDownCapture} handleTerminalMouseUpCapture={handleTerminalMouseUpCapture}
+        handleTerminalMouseDownCapture={handleTerminalMouseDownCapture} handleTerminalMouseMoveCapture={handleTerminalMouseMoveCapture} handleTerminalMouseUpCapture={handleTerminalMouseUpCapture}
         gutterRef={gutterRef} linkUnderlineLayerRef={linkUnderlineLayerRef}
       />
 
@@ -295,18 +302,17 @@ export default function Terminal({
         />
       )}
 
-      {/* ── 历史指令弹窗（fixed 定位，不受 overflow:hidden 裁剪） ── */}
+      {/* ── 历史指令弹窗 ── */}
       {showHistory && historyPopupPos && (
         <TerminalHistoryPopup
           historyPopupPos={historyPopupPos} historyPopupRef={historyPopupRef} historyScrollRef={historyScrollRef}
           historySearchInputRef={historySearchInputRef} altOpenHistoryEnabled={altOpenHistoryEnabled}
           setAltOpenHistoryEnabled={setAltOpenHistoryEnabled} historyMode={historyMode} setHistoryMode={setHistoryMode}
-          setHistoryList={setHistoryList} setShowHistory={setShowHistory} setHistoryPopupPos={setHistoryPopupPos}
-          filteredHistory={filteredHistory} displayHistory={displayHistory} searchQuery={searchQuery}
+          historyStatus={historyStatus} canEditHistory={canEditHistory}
+          closeHistory={closeHistory} displayHistory={displayHistory} searchQuery={searchQuery}
           setSearchQuery={setSearchQuery} historySelectedIndex={historySelectedIndex}
           handleHistorySearchKeyDown={handleHistorySearchKeyDown} selectHistoryCmd={selectHistoryCmd}
-          executeCommand={executeCommand} deleteHistoryItem={deleteHistoryItem}
-          serverId={serverId} historyServerId={historyServerId} t={t}
+          executeCommand={executeCommand} clearHistory={clearHistory} deleteHistoryItem={deleteHistoryItem} t={t}
         />
       )}
 

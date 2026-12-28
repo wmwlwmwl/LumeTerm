@@ -1,6 +1,6 @@
 import { Check } from 'lucide-react';
 import type React from 'react';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { Z } from '../../../constants/zIndex.ts';
 
 export interface SelectMenuOption {
@@ -53,7 +53,7 @@ export function SelectMenu({
           }
           onToggle?.();
         }}
-        className={`h-[34px] w-full box-border flex items-center justify-between px-3 rounded-[var(--radius-sm)] border text-primary transition-[color,background-color,border-color,opacity] duration-[120ms] ${open ? 'border-accent-border bg-[rgba(var(--accent-rgb),0.10)]' : 'border-line bg-canvas'} ${disabled ? 'opacity-70 cursor-not-allowed' : 'cursor-pointer'}`}>
+        className={`h-control w-full box-border flex items-center justify-between px-3 rounded-[var(--radius-sm)] border text-primary transition-[color,background-color,border-color,opacity] duration-[120ms] ${open ? 'border-accent-border bg-[rgba(var(--accent-rgb),0.10)]' : 'border-line bg-canvas'} ${disabled ? 'opacity-70 cursor-not-allowed' : 'cursor-pointer'}`}>
         <span className="min-w-0 truncate text-base font-medium">
           {currentOption?.label || value}
         </span>
@@ -91,11 +91,13 @@ export interface StyledCheckboxProps {
 
 export function StyledCheckbox({ checked, onChange, children }: StyledCheckboxProps) {
   const [focused, setFocused] = useState(false);
+  const inputId = useId();
   return (
     <label className="inline-flex items-center gap-[7px] text-secondary text-sm leading-[1.2] cursor-pointer select-none">
       <span className="relative w-[18px] h-[18px] shrink-0">
         <input
           type="checkbox"
+          id={inputId}
           checked={checked}
           onChange={(event) => onChange(event.target.checked)}
           onFocus={() => setFocused(true)}

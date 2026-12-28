@@ -1,14 +1,15 @@
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp } from 'lucide-react';
 import type React from 'react';
-import CommandHistory from '../CommandHistory.tsx';
 import ConnectingCard from '../ConnectingCard.tsx';
 import NetworkPage from '../NetworkPage.tsx';
 import ProcessPage from '../ProcessPage.tsx';
+import DockerPage from '../probe/DockerPage.tsx';
+import { dockerEngineDisplayName, dockerExecCommand } from '../probe/docker/dockerEngine.ts';
 import QuickCommands, { type QuickCommandsHandle } from '../QuickCommands.tsx';
 import SessionAuthCard from '../SessionAuthCard.tsx';
 import WorkspaceTerminalGrid from './WorkspaceTerminalGrid.tsx';
 import { Z } from '../../constants/zIndex.ts';
-import { isUnsupportedMonitorSession, type SessionLike } from '../../utils/sessionWorkspace.ts';
+import { isUnsupportedMonitorSession, resolveSessionLiveTerminalId, resolveSessionStableId, type SessionLike } from '../../utils/sessionWorkspace.ts';
 import type { ConnectingServer, SessionAuthPrompt } from '../../hooks/useSessionConnections.ts';
 import type { PanelResizeDirection } from '../../hooks/useWorkspacePanelDocking.ts';
 import type { TerminalPaneLayout, TerminalPaneCellId } from '../../utils/terminalPaneLayout.ts';
@@ -34,11 +35,20 @@ export interface WorkspaceSessionContentProps {
   startDrag: (event: React.MouseEvent<HTMLElement> | MouseEvent, direction: PanelResizeDirection) => void;
   shouldIgnoreResizerClick: () => boolean;
   connectingServers: ConnectingServer[];
+  hideSensitive?: boolean;
+  onHideSensitiveToggle?: () => void;
   sessionAuthPrompts: Record<string, SessionAuthPrompt>;
   handleCancelConnection: (sessionId: string) => void;
   resolvePasswordPrompt: (sessionId: string, connId: string, result: { value: string; persist: boolean } | null) => Promise<void>;
   resolveHostKeyChoice: (sessionId: string, chosen: number) => Promise<void>;
   addToast: (message: string | Error, type?: string, duration?: number, actions?: unknown[]) => number;
+  openNewTerminal: (sessionId: string, options?: {
+    sourceTerminalId?: string;
+    cloneFileManagerWorkspace?: boolean;
+    cloneCwd?: boolean;
+    initialCommand?: string;
+    label?: string;
+  }) => Promise<void>;
   t: (key: string, vars?: Record<string, unknown>) => string;
   // Terminal Grid props
   activeTerminalId: string | null;
@@ -72,11 +82,14 @@ export default function WorkspaceSessionContent({
   startDrag,
   shouldIgnoreResizerClick,
   connectingServers,
+  hideSensitive = false,
+  onHideSensitiveToggle,
   sessionAuthPrompts,
   handleCancelConnection,
   resolvePasswordPrompt,
   resolveHostKeyChoice,
   addToast,
+  openNewTerminal,
   t,
   activeTerminalId,
   isSessionWorkspaceVisible,
@@ -96,12 +109,15 @@ export default function WorkspaceSessionContent({
   const showSplitFileManager = shouldMountFileManager
     && contentTab !== 'process'
     && contentTab !== 'network'
+    && contentTab !== 'docker'
     && fileManagerPosition !== 'tab';
   const showTabFileManager = shouldMountFileManager
     && fileManagerPosition === 'tab'
     && contentTab === 'files';
   const sessionConnectingServer = connectingServers.find((item) => item.sessionId === s.id) || null;
   const sessionAuthPrompt = sessionAuthPrompts[s.id || ''] || null;
+  // 根终端被单独关闭后 session.id 不再是后端存活终端，进程/网络接口改用存活终端
+  const liveTerminalId = resolveSessionLiveTerminalId(s) || String(s.id || '');
   const showLeftFileManager = showSplitFileManager && fileManagerPosition === 'left' && !fileManagerCollapsed;
   const showRightFileManager = showSplitFileManager && fileManagerPosition === 'right' && !fileManagerCollapsed;
   const showSideFileManager = showLeftFileManager || showRightFileManager;
@@ -246,10 +262,10 @@ export default function WorkspaceSessionContent({
           )}
           <QuickCommands
             ref={quickCmdsRef}
-            sessionId={(activeTerminalId || s.id) || ''}
+            sessionId={(activeTerminalId || liveTerminalId) || ''}
             historySessionId={s.id || ''}
             addToast={addToast}
-            connectedSessions={connectedSessions as Array<{ id: string }>}
+            connectedSessions={connectedSessions}
             onClose={() => setShowQuickCommands(false)}
           />
         </div>
@@ -342,20 +358,10 @@ export default function WorkspaceSessionContent({
             t={t}
           />
         )}
-        {s.status === 'connected' && mountedSessions.has(s.id || '') && (
-          <div className="h-full flex-1" style={{ display: contentTab === 'history' ? 'block' : 'none' }}>
-            <CommandHistory
-              sessionId={s.id || ''}
-              historyServerId={s.serverId ? String(s.serverId) : ''}
-              terminalId={activeTerminalId || s.id || ''}
-              addToast={addToast}
-            />
-          </div>
-        )}
         {s.status === 'connected' && mountedSessions.has(s.id || '') && !s.isSerial && !isUnsupportedMonitorSession(s) && (
           <div className="h-full flex-1 min-w-0 min-h-0" style={{ display: contentTab === 'process' ? 'flex' : 'none' }}>
             <ProcessPage
-              sessionId={s.id || ''}
+              sessionId={liveTerminalId}
               addToast={addToast}
               active={contentTab === 'process' && activeSessionId === s.id}
             />
@@ -364,14 +370,33 @@ export default function WorkspaceSessionContent({
         {s.status === 'connected' && mountedSessions.has(s.id || '') && !s.isSerial && !isUnsupportedMonitorSession(s) && (
           <div className="h-full flex-1 min-w-0 min-h-0" style={{ display: contentTab === 'network' ? 'flex' : 'none' }}>
             <NetworkPage
-              sessionId={s.id || ''}
+              sessionId={liveTerminalId}
               active={contentTab === 'network' && activeSessionId === s.id}
+            />
+          </div>
+        )}
+        {s.status === 'connected' && mountedSessions.has(s.id || '') && !s.isSerial && !s.isLocal && !isUnsupportedMonitorSession(s) && (
+          <div className="h-full flex-1 min-w-0 min-h-0" style={{ display: contentTab === 'docker' ? 'flex' : 'none' }}>
+            <DockerPage
+              sessionId={liveTerminalId}
+              sessionKey={resolveSessionStableId(s)}
+              isConnected={s.status === 'connected'}
+              active={contentTab === 'docker' && activeSessionId === s.id}
+              onOpenContainerTerminal={(containerId, containerName, shell, engine) => {
+                void openNewTerminal(String(s.id || ''), {
+                  initialCommand: dockerExecCommand(engine, containerId, shell),
+                  label: `${dockerEngineDisplayName(engine)}: ${containerName}`,
+                });
+              }}
+              addToast={addToast}
             />
           </div>
         )}
         {sessionConnectingServer && s.status === 'connecting' && !sessionAuthPrompt && (
           <ConnectingCard
             connectingServer={sessionConnectingServer}
+            hideSensitive={hideSensitive}
+            onHideSensitiveToggle={onHideSensitiveToggle}
             t={t}
             onCancel={() => handleCancelConnection(s.id || '')}
           />

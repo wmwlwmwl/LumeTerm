@@ -1,5 +1,5 @@
 // 桥接模块（自 .js 收编后类型化）：MCP 客户端服务器状态与操作转发
-import * as AppGo from '../../../wailsjs/go/wailsapp/App.js'
+import * as AppGo from '../../../bindings/lumeterm/internal/wailsapp/app'
 
 /** MCP 服务器工具（normalizeServerTool 输出） */
 interface MCPServerTool {

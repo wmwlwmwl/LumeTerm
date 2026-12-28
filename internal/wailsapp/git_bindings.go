@@ -44,4 +44,11 @@ func (a *App) ExecuteGitCommand(sessionID string, repoPath string, args []string
 	return a.sshManager.ExecuteGitCommand(sessionID, repoPath, args, interactive)
 }
 
+func (a *App) GetGitRepositorySnapshot(sessionID string, repoPath string, includeLogs bool) (map[string]interface{}, error) {
+	if a == nil || a.sshManager == nil {
+		return nil, fmt.Errorf("ssh manager unavailable")
+	}
+	return a.sshManager.GetGitRepositorySnapshot(sessionID, repoPath, includeLogs)
+}
+
 var _ = sshmanager.GitTerminalCandidate{}

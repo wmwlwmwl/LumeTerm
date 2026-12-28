@@ -1,4 +1,4 @@
-import { createEmptyHist, type ProbeHist, type ProbeInfo } from '../probe/probeTypes.ts';
+import type { ProbeHist, ProbeInfo } from '../probe/probeTypes.ts';
 
 /** 大屏历史曲线点数（比探针面板更长，适合挂墙展示） */
 export const BIG_SCREEN_HISTORY = 60;
@@ -39,7 +39,8 @@ export interface BigScreenPoint {
 
 export const createEmptyPoint = (): BigScreenPoint => ({
   info: null,
-  hist: createEmptyHist(),
+  // 从空历史开始，曲线只画真实采样，避免开头出现一段假的 0 值
+  hist: { cpu: [], up: [], down: [] },
   loading: true,
   error: '',
   errorCount: 0,

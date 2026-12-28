@@ -28,12 +28,13 @@ function OpacityRow({ label, value, min, max, step, defaultValue, onChange }: {
   defaultValue?: number;
   onChange: (e: React.ChangeEvent<HTMLInputElement>) => void;
 }) {
+  const inputId = React.useId();
   const deviates = defaultValue !== undefined && Math.round(value * 100) !== Math.round(defaultValue * 100);
   return (
     <div className="flex justify-between items-center">
       <div className="text-base text-primary">{label}</div>
       <div className="flex items-center gap-3">
-        <input type="range" min={min} max={max} step={step} value={value} onChange={onChange} />
+        <input id={inputId} type="range" min={min} max={max} step={step} value={value} onChange={onChange} />
         <span className="text-base w-8 text-right text-primary">{Math.round(value * 100)}%</span>
         {deviates ? (
           <ResetDefaultButton
@@ -72,9 +73,9 @@ export default function BackgroundPanel({
         {hasImage && (
           <Button size="sm" onClick={() => onBgReset(target)}>{$t('恢复默认')}</Button>
         )}
-        <label htmlFor={`appearance-bg-upload-${target}`} className="inline-flex items-center justify-center gap-1 min-h-6 py-[3px] px-[7px] rounded-sm text-sm font-medium leading-none whitespace-nowrap border select-none cursor-pointer outline-none transition-colors duration-[80ms] bg-raised text-secondary border-line hover:bg-hover hover:text-primary hover:border-focus active:bg-active">
+        <label htmlFor={`appearance-bg-upload-${target}`} className="inline-flex items-center justify-center gap-1 min-h-6 py-[3px] px-[7px] rounded-sm text-sm font-medium leading-none whitespace-nowrap border select-none cursor-pointer transition-colors duration-[80ms] bg-raised text-secondary border-line hover:bg-hover hover:text-primary hover:border-focus active:bg-active focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-[var(--border-focus)]">
           {$t('上传图片')}
-          <input id={`appearance-bg-upload-${target}`} type="file" accept="image/*" className="hidden" onChange={(e) => onBgUpload(target, e)} />
+          <input id={`appearance-bg-upload-${target}`} type="file" accept="image/*" className="sr-only" onChange={(e) => onBgUpload(target, e)} />
         </label>
       </div>
     </div>

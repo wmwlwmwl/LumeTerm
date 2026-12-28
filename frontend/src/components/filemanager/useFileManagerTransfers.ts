@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import * as AppGo from '../../../wailsjs/go/wailsapp/App.js';
-import { EventsOn } from '../../../wailsjs/runtime/runtime.js';
+import * as AppGo from '../../../bindings/lumeterm/internal/wailsapp/app';
+import { Events } from '@wailsio/runtime';
 import { createFileOperationId } from '../../utils/fileOperations.ts';
 import {
   DEFAULT_FILE_MANAGER_DOWNLOAD_DIR,
@@ -103,12 +103,7 @@ export function useFileManagerTransfers(deps: ReturnType<typeof useFileManagerCo
     return lines.join('\n');
   }, [t]);
   const resolvePromptDownloadConflict = useCallback(async (item: FileManagerFileItem, remotePath: unknown, localPath: string, settings: FileManagerDownloadConflictSettings) => {
-    const previewDownloadConflicts = window?.go?.wailsapp?.App?.PreviewDownloadConflicts;
-    const resolveDownloadLocalPath = window?.go?.wailsapp?.App?.ResolveDownloadLocalPath;
-    if (typeof previewDownloadConflicts !== 'function') {
-      throw new Error(t('当前环境不支持下载冲突处理'));
-    }
-    const conflicts = await previewDownloadConflicts(sessionId, String(remotePath || ''), String(localPath || ''), item.isDirectory);
+    const conflicts = await AppGo.PreviewDownloadConflicts(sessionId, String(remotePath || ''), String(localPath || ''), item.isDirectory);
     if (!Array.isArray(conflicts) || conflicts.length === 0) {
       return {
         localPath,
@@ -142,9 +137,7 @@ export function useFileManagerTransfers(deps: ReturnType<typeof useFileManagerCo
       }
       if (choiceChecked) {
         if (choiceValue === DOWNLOAD_CONFLICT_STRATEGY_AUTO_RENAME) {
-          const renamedPath = typeof resolveDownloadLocalPath === 'function'
-            ? await resolveDownloadLocalPath(localPath, item.isDirectory, autoRenameOptionsJSON)
-            : localPath;
+          const renamedPath = await AppGo.ResolveDownloadLocalPath(localPath, item.isDirectory, autoRenameOptionsJSON);
           return {
             localPath: renamedPath || localPath,
             optionsJSON: autoRenameOptionsJSON,
@@ -160,9 +153,7 @@ export function useFileManagerTransfers(deps: ReturnType<typeof useFileManagerCo
       }
       const conflictKey = String(conflict?.key || '.').trim() || '.';
       if (conflictKey === '.' && choiceValue === DOWNLOAD_CONFLICT_STRATEGY_AUTO_RENAME) {
-        const renamedPath = typeof resolveDownloadLocalPath === 'function'
-          ? await resolveDownloadLocalPath(localPath, item.isDirectory, autoRenameOptionsJSON)
-          : localPath;
+        const renamedPath = await AppGo.ResolveDownloadLocalPath(localPath, item.isDirectory, autoRenameOptionsJSON);
         return {
           localPath: renamedPath || localPath,
           optionsJSON: autoRenameOptionsJSON,
@@ -221,11 +212,11 @@ export function useFileManagerTransfers(deps: ReturnType<typeof useFileManagerCo
     markUploadAborted(item.id, detail);
     try {
       if (item.direction === 'download') {
-        await window?.go?.wailsapp?.App?.AbortDownloadTransfer?.(item.id);
+        await AppGo.AbortDownloadTransfer(item.id);
         return;
       }
       if (item.mode === 'compressed') {
-        await window?.go?.wailsapp?.App?.AbortCompressedUpload?.(item.id);
+        await AppGo.AbortCompressedUpload(item.id);
         return;
       }
       if (item.taskId && item.fileId) {
@@ -473,13 +464,16 @@ export function useFileManagerTransfers(deps: ReturnType<typeof useFileManagerCo
       }
       patchQueueItem({ status: 'uploading', updatedAt: Date.now() });
       try {
-        await window?.go?.wailsapp?.App?.UploadLocalPathsCompressed?.(
+        await AppGo.UploadLocalPathsCompressed(
           sessionId,
           queueId,
           Math.max(1, settings.maxChunksPerFile),
           localPaths,
           uploadTargetPath,
         );
+        if (abortedUploadIdsRef.current.has(queueId)) {
+          throw new Error(UPLOAD_ABORT_SENTINEL);
+        }
         patchQueueItem({
           status: 'completed',
           phase: 'completed',
@@ -670,6 +664,9 @@ export function useFileManagerTransfers(deps: ReturnType<typeof useFileManagerCo
             throw new Error(failedChunks.map(({ result }) => String(result.status === 'rejected' ? result.reason : '')).slice(0, 3).join('；'));
           }
           await AppGo.CompleteChunkedUploadFile(taskId, fileId);
+          if (abortedUploadIdsRef.current.has(queueId)) {
+            throw new Error(UPLOAD_ABORT_SENTINEL);
+          }
           completedFiles++;
           patchQueueItem(queueId, {
             status: 'completed',
@@ -719,7 +716,8 @@ export function useFileManagerTransfers(deps: ReturnType<typeof useFileManagerCo
   }, [sessionId, sessionGroupId, currentPath, getTransferTaskRunner, getUploadChunkRunner, getUploadSettings, addToast, t, markUploadAborted, openTransferQueueIfNeeded, normalizePath, refreshDirectoryAfterTransfer]);
 
   useEffect(() => {
-    const off = EventsOn('ssh-disconnected', (payload) => {
+    const off = Events.On('ssh-disconnected', (event) => {
+      const payload = event.data;
       const data = (payload && typeof payload === 'object')
         ? payload
         : { sessionId: payload, terminalIds: payload ? [payload] : [] };
@@ -739,7 +737,8 @@ export function useFileManagerTransfers(deps: ReturnType<typeof useFileManagerCo
 
   useEffect(() => {
     if (!sessionId) return undefined;
-    const offSynced = EventsOn('external-edit-synced', (payload = {}) => {
+    const offSynced = Events.On('external-edit-synced', (event) => {
+      const payload = (event.data ?? {}) as { sessionId?: string; remotePath?: string };
       if (payload.sessionId !== sessionId) return;
       const remotePath = payload.remotePath || '';
       addToast?.(`${t('外部编辑已同步到远程')}${remotePath ? `: ${remotePath}` : ''}`, 'success');
@@ -752,7 +751,8 @@ export function useFileManagerTransfers(deps: ReturnType<typeof useFileManagerCo
           .catch(() => {});
       }
     });
-    const offError = EventsOn('external-edit-error', (payload = {}) => {
+    const offError = Events.On('external-edit-error', (event) => {
+      const payload = (event.data ?? {}) as { sessionId?: string; error?: string };
       if (payload.sessionId !== sessionId) return;
       addToast?.(`${t('外部编辑同步失败')}: ${payload.error || ''}`, 'error');
     });
@@ -976,13 +976,6 @@ export function useFileManagerTransfers(deps: ReturnType<typeof useFileManagerCo
     const remotePath = joinPath(basePath, item.name);
     const defaultDownloadDir = getDefaultDownloadDir();
     const askDownloadEveryTime = localStorage.getItem('fileManagerAskDownloadEveryTime') === 'true';
-    const resolveDownloadPath = window?.go?.wailsapp?.App?.ResolveDownloadPath;
-    const resolveDownloadLocalPath = window?.go?.wailsapp?.App?.ResolveDownloadLocalPath;
-    const selectDownloadFilePath = window?.go?.wailsapp?.App?.SelectDownloadFilePath;
-    const selectDownloadDirectory = window?.go?.wailsapp?.App?.SelectDownloadDirectory;
-    const downloadFileToLocal = window?.go?.wailsapp?.App?.DownloadFileToLocal;
-    const downloadDirectoryToLocal = window?.go?.wailsapp?.App?.DownloadDirectoryToLocal;
-    const downloadDirectoryCompressed = window?.go?.wailsapp?.App?.DownloadDirectoryCompressed;
     const createdAt = Date.now();
     let queueId = '';
 
@@ -1007,25 +1000,18 @@ export function useFileManagerTransfers(deps: ReturnType<typeof useFileManagerCo
 
       if (askDownloadEveryTime) {
         if (item.isDirectory) {
-          const selectedDir = await selectDownloadDirectory?.(defaultDownloadDir);
+          const selectedDir = await AppGo.SelectDownloadDirectory(defaultDownloadDir);
           if (!selectedDir) return;
           const separator = selectedDir.includes('\\') ? '\\' : '/';
           const rawLocalPath = `${selectedDir}${selectedDir.endsWith('\\') || selectedDir.endsWith('/') ? '' : separator}${item.name}`;
-          localPath = typeof resolveDownloadLocalPath === 'function'
-            ? await resolveDownloadLocalPath(rawLocalPath, true, initialPathOptionsJSON)
-            : rawLocalPath;
+          localPath = await AppGo.ResolveDownloadLocalPath(rawLocalPath, true, initialPathOptionsJSON);
         } else {
-          const selectedFilePath = await selectDownloadFilePath?.(remotePath, defaultDownloadDir);
+          const selectedFilePath = await AppGo.SelectDownloadFilePath(remotePath, defaultDownloadDir);
           if (!selectedFilePath) return;
-          localPath = typeof resolveDownloadLocalPath === 'function'
-            ? await resolveDownloadLocalPath(selectedFilePath, false, initialPathOptionsJSON)
-            : selectedFilePath;
+          localPath = await AppGo.ResolveDownloadLocalPath(selectedFilePath, false, initialPathOptionsJSON);
         }
       } else {
-        if (typeof resolveDownloadPath !== 'function') {
-          throw new Error(item.isDirectory ? t('当前环境不支持下载文件夹') : t('下载失败'));
-        }
-        localPath = await resolveDownloadPath(remotePath, defaultDownloadDir, item.isDirectory, initialPathOptionsJSON);
+        localPath = await AppGo.ResolveDownloadPath(remotePath, defaultDownloadDir, item.isDirectory, initialPathOptionsJSON);
       }
 
       if (!localPath) return;
@@ -1075,10 +1061,10 @@ export function useFileManagerTransfers(deps: ReturnType<typeof useFileManagerCo
         try {
           patchQueueItem(queueId, { status: 'uploading', updatedAt: Date.now() });
           if (!item.isDirectory) {
-            if (typeof downloadFileToLocal !== 'function') {
-              throw new Error(t('下载失败'));
+            await AppGo.DownloadFileToLocal(sessionId, queueId, remotePath, localPath, optionsJSON);
+            if (abortedUploadIdsRef.current.has(queueId)) {
+              throw new Error(UPLOAD_ABORT_SENTINEL);
             }
-            await downloadFileToLocal(sessionId, queueId, remotePath, localPath, optionsJSON);
             patchQueueItem(queueId, {
               status: 'completed',
               progress: 100,
@@ -1092,15 +1078,12 @@ export function useFileManagerTransfers(deps: ReturnType<typeof useFileManagerCo
           }
 
           if (compressedEnabled) {
-            if (typeof downloadDirectoryCompressed !== 'function') {
-              throw new Error(t('当前环境不支持下载文件夹'));
-            }
-            await downloadDirectoryCompressed(sessionId, queueId, remotePath, localPath, optionsJSON);
+            await AppGo.DownloadDirectoryCompressed(sessionId, queueId, remotePath, localPath, optionsJSON);
           } else {
-            if (typeof downloadDirectoryToLocal !== 'function') {
-              throw new Error(t('当前环境不支持下载文件夹'));
-            }
-            await downloadDirectoryToLocal(sessionId, queueId, remotePath, localPath, optionsJSON);
+            await AppGo.DownloadDirectoryToLocal(sessionId, queueId, remotePath, localPath, optionsJSON);
+          }
+          if (abortedUploadIdsRef.current.has(queueId)) {
+            throw new Error(UPLOAD_ABORT_SENTINEL);
           }
           patchQueueItem(queueId, {
             status: 'completed',
@@ -1111,7 +1094,9 @@ export function useFileManagerTransfers(deps: ReturnType<typeof useFileManagerCo
           });
           addToast?.(`${t('下载成功')}: ${item.name}`, 'success');
         } catch (err) {
-          const isAborted = abortedUploadIdsRef.current.has(queueId) || String(err).toLowerCase().includes('context canceled');
+          const isAborted = abortedUploadIdsRef.current.has(queueId)
+            || String(err).includes(UPLOAD_ABORT_SENTINEL)
+            || String(err).toLowerCase().includes('context canceled');
           patchQueueItem(queueId, {
             status: 'failed',
             phase: 'failed',
@@ -1123,7 +1108,9 @@ export function useFileManagerTransfers(deps: ReturnType<typeof useFileManagerCo
         }
       });
     } catch (err) {
-      const isAborted = abortedUploadIdsRef.current.has(queueId) || String(err).toLowerCase().includes('context canceled');
+      const isAborted = abortedUploadIdsRef.current.has(queueId)
+        || String(err).includes(UPLOAD_ABORT_SENTINEL)
+        || String(err).toLowerCase().includes('context canceled');
       patchQueueItem(queueId, {
         status: 'failed',
         phase: 'failed',

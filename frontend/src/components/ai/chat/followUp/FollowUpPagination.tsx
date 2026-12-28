@@ -32,7 +32,7 @@ export default function FollowUpPagination({
         disabled={prevDisabled}
         onClick={handleGoPrevious}
         className={cn(
-          'h-[34px] rounded-lg border border-line bg-transparent',
+          'h-control rounded-[var(--radius-sm)] border border-line bg-transparent',
           prevDisabled ? 'cursor-not-allowed opacity-50 text-muted' : 'cursor-pointer text-primary',
         )}
       >
@@ -48,7 +48,7 @@ export default function FollowUpPagination({
         disabled={!canGoNext || submitting || isFrozen}
         onClick={handleGoNext}
         className={cn(
-          'h-[34px] rounded-lg border border-line bg-transparent',
+          'h-control rounded-[var(--radius-sm)] border border-line bg-transparent',
           nextActive ? 'cursor-pointer text-primary' : 'cursor-not-allowed opacity-50 text-muted',
         )}
       >

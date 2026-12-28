@@ -4,6 +4,7 @@ import { useAIWorkspaceTabs } from './ai/useAIWorkspaceTabs.ts'
 import { renderAIWorkspaceTabBar } from './ai/AIWorkspaceTabBar.tsx'
 import { AIConversationTabPanel } from './ai/AIConversationTabPanel.tsx'
 import { useTabStripWheelScrollInContainer } from '../hooks/useTabStripWheelScroll.ts'
+import { useTabDragReorder } from '../hooks/useTabDragReorder.ts'
 import type { AIPanelProps } from './ai/aiChatLogic.ts'
 import { getCachedAIGlobalSettings } from './ai/aiGlobalSettingsBridge.ts'
 
@@ -20,11 +21,12 @@ export default function AIPanel({ width, side, sessionId, terminalId, sessionTer
     aiWorkspaceTabCloseLockRef, aiWorkspaceTabOverflow, aiWorkspaceTabCanScrollLeft, aiWorkspaceTabCanScrollRight,
     clearAIWorkspaceTabCloseUnlockTimer, suppressAIWorkspaceTabCloseInteraction, scrollAIWorkspaceTabs,
     handleAIWorkspaceTabScroll, createWorkspaceTab, returnWorkspaceTabHome, activateWorkspaceTab,
-    closeWorkspaceTab, forkWorkspaceTabConversation, openConversationInWorkspaceTab, handleWorkspaceTabStateChange,
+    reorderWorkspaceTabs, closeWorkspaceTab, forkWorkspaceTabConversation, openConversationInWorkspaceTab, handleWorkspaceTabStateChange,
   } = useAIWorkspaceTabs({ t, terminalId, sessionId, sessionLabel, terminalLabel, onActiveTabChange, onActivateWorkspaceTab })
   // 工作区标签条会被每个会话标签面板各渲染一份：滚轮统一挂到容器内全部副本
   // （隐藏副本收不到 wheel 事件），标签数变化时重挂。
   useTabStripWheelScrollInContainer(panelRef, tabGroup.tabs.length)
+  const { draggingId: draggingWorkspaceTabId, getTabDragProps: getWorkspaceTabDragProps } = useTabDragReorder(reorderWorkspaceTabs)
   const workspaceTabBar = workspaceTabNumbersOnly === null ? null : renderAIWorkspaceTabBar({
     t,
     sessionId,
@@ -44,6 +46,8 @@ export default function AIPanel({ width, side, sessionId, terminalId, sessionTer
     handleAIWorkspaceTabScroll,
     clearAIWorkspaceTabCloseUnlockTimer,
     activateWorkspaceTab,
+    draggingTabId: draggingWorkspaceTabId,
+    getTabDragProps: getWorkspaceTabDragProps,
     closeWorkspaceTab,
     forkWorkspaceTabConversation,
     createWorkspaceTab,
@@ -64,6 +68,7 @@ export default function AIPanel({ width, side, sessionId, terminalId, sessionTer
             workspaceTabId={tab.id}
             isHomeView={tab.conversationId === ''}
             isWorkspaceTabActive={isPanelVisible && activeTabId === tab.id}
+            isActiveTab={activeTabId === tab.id}
             initialConversationId={tab.conversationId}
             tabBar={workspaceTabBar}
             onGoHomeRequested={() => returnWorkspaceTabHome(tab.id)}

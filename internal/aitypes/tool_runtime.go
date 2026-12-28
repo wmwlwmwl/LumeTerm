@@ -3,9 +3,10 @@ package aitypes
 type ToolExecutionAction string
 
 const (
-	ToolExecutionActionNone      ToolExecutionAction = ""
-	ToolExecutionActionContinue  ToolExecutionAction = "continue"
-	ToolExecutionActionTerminate ToolExecutionAction = "terminate"
+	ToolExecutionActionNone                 ToolExecutionAction = ""
+	ToolExecutionActionContinue             ToolExecutionAction = "continue"
+	ToolExecutionActionTerminate            ToolExecutionAction = "terminate"
+	ToolExecutionActionTerminateUnconfirmed ToolExecutionAction = "terminate_unconfirmed"
 )
 
 type AIChatCommandTerminalCandidate struct {

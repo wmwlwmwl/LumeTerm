@@ -119,17 +119,6 @@ func (r *fileOperationRegistry) abortSession(sessionID string) int {
 	return len(ops)
 }
 
-// activeIDs 返回某 session 在途操作的 id 列表（测试/诊断用）。
-func (r *fileOperationRegistry) activeIDs(sessionID string) []string {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	ids := make([]string, 0, len(r.bySession[sessionID]))
-	for id := range r.bySession[sessionID] {
-		ids = append(ids, id)
-	}
-	return ids
-}
-
 func (r *fileOperationRegistry) activeCount() int {
 	r.mu.Lock()
 	defer r.mu.Unlock()

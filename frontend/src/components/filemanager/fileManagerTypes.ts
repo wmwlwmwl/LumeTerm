@@ -24,14 +24,6 @@ export interface FileManagerWorkspace {
   tabs?: FileManagerWorkspaceTab[]
 }
 
-/** 虚拟滚动行条目（paneState.rows 元素） */
-export interface FileManagerVirtualRowEntry {
-  logicalPath?: unknown
-  rowType?: unknown
-  item?: unknown
-  [key: string]: unknown
-}
-
 /** 文件管理面板状态（paneState：虚拟滚动面板形状，见 renderFileManagerVirtualViewport 字面量） */
 export interface FileManagerPaneStateLike {
   rows: FileManagerVirtualRow[]
@@ -80,12 +72,6 @@ export interface FileManagerDualPaneDragPayload {
   [key: string]: unknown
 }
 
-/** 标签拖放指示器（setFileManagerTabDropIndicator 状态） */
-export interface FileManagerTabDropIndicator {
-  tabId?: unknown
-  [key: string]: unknown
-}
-
 /** chmod 目标（setChmodTarget 状态，{ item, path, mode, includeSubdirectories, showIncludeSubdirectories }） */
 export interface FileManagerChmodTarget {
   item: FileManagerFileItem | null
@@ -93,6 +79,8 @@ export interface FileManagerChmodTarget {
   mode: string
   includeSubdirectories?: boolean
   showIncludeSubdirectories?: boolean
+  /** 属主/属组元数据仍在后台补全（列表项缺 uid/gid 时） */
+  metadataLoading?: boolean
   rememberedMode?: string
   autoApplyLastSettings?: boolean
   ownerCandidates?: IdentityPresetOption[]
@@ -178,6 +166,8 @@ export interface ChmodDialogProps {
   autoApplyLastSettings?: boolean
   uid: string
   gid: string
+  /** 属主/属组仍在加载，输入框显示「加载中...」占位 */
+  metadataLoading?: boolean
   ownerCandidates?: IdentityPresetOption[]
   groupCandidates?: IdentityPresetOption[]
   includeSubdirectories?: boolean

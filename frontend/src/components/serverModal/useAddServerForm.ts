@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent, type MouseEvent as ReactMouseEvent } from 'react';
-import * as AppGo from '../../../wailsjs/go/wailsapp/App.js';
-import type { config } from '../../../wailsjs/go/models.ts';
+import * as AppGo from '../../../bindings/lumeterm/internal/wailsapp/app';
+import type * as config from '../../../bindings/lumeterm/internal/config/models';
 import { useTranslation } from '../../i18n.ts';
 import { getAIGlobalSettings } from '../ai/aiGlobalSettingsBridge.ts';
 import type { ServerFormData } from '../../hooks/useServerCatalog.ts';
@@ -70,12 +70,31 @@ export function useAddServerForm({
         proxyPort: server.proxyPort ? String(server.proxyPort) : '1080',
         proxyUsername: server.proxyUsername || '',
         proxyPassword: '',
+        proxyAllowInsecureTLS: server.proxyAllowInsecureTls ?? false,
         terminalEncoding: server.terminalEncoding || 'utf-8',
       });
       setShowProxyPassword(false);
     } else {
       resetInlineForm();
     }
+  }, [server]);
+
+  // 编辑时回填当前密码，点击眼睛即可查看
+  useEffect(() => {
+    if (!server?.id || server.credentialId) return;
+    const authType = server.authMethod ? (server.authMethod === 'privateKey' ? 'key' : 'password') : (server.authType || 'password');
+    if (authType !== 'password') return;
+    let cancelled = false;
+    AppGo.GetConnectionByID(server.id)
+      .then((conn) => {
+        const password = conn.password || '';
+        if (cancelled || !password) return;
+        setForm((f) => (f.password ? f : { ...f, password }));
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
   }, [server]);
 
   useEffect(() => {
@@ -128,6 +147,7 @@ export function useAddServerForm({
       data.proxyHost = String(data.proxyHost || '').trim();
       data.proxyPort = parseInt(String(data.proxyPort || '').trim(), 10) || 1080;
       data.proxyUsername = String(data.proxyUsername || '').trim();
+      data.proxyAllowInsecureTls = form.proxyMode === 'custom' && form.proxyType === 'https' && !!form.proxyAllowInsecureTLS;
 
       if (authMode === 'credential') {
         data.credentialId = selectedCredId;

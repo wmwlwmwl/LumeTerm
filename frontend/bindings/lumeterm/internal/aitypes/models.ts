@@ -408,6 +408,11 @@ export class AIProxyNode {
     "port": number;
     "username"?: string;
     "password"?: string;
+
+    /**
+     * AllowInsecureTLS 允许 HTTPS 代理使用自签/不受信任证书（仅跳过代理 TLS 校验）。
+     */
+    "allowInsecureTls"?: boolean;
     "updatedAt"?: number;
 
     /** Creates a new AIProxyNode instance. */

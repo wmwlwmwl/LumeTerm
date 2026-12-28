@@ -15,7 +15,7 @@ export default function IconActionButton({ title, active = false, onClick, child
         type="button"
         aria-label={title}
         onClick={onClick}
-        className={`inline-flex items-center justify-center w-[30px] h-[30px] rounded-lg border cursor-pointer transition-colors duration-[80ms] ${
+        className={`inline-flex items-center justify-center w-[30px] h-[30px] rounded-[var(--radius-sm)] border cursor-pointer transition-colors duration-[80ms] ${
           active
             ? 'text-accent bg-accent-dim border-accent-border'
             : 'text-secondary bg-transparent border-transparent'

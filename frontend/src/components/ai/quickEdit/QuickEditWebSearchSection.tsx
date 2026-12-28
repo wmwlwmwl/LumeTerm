@@ -150,7 +150,7 @@ export default function QuickEditWebSearchSection({
                       onChange={(event) => setDedicatedProviderSearch(event.target.value)}
                       onMouseLeave={handleInputDragSelectAll}
                       placeholder={t('搜索全局配置')}
-                      className="w-full h-[34px] border-none outline-none bg-canvas text-primary pt-0 pb-0 pl-8 pr-2.5 box-border text-base"
+                      className="w-full h-control border-none outline-none bg-canvas text-primary pt-0 pb-0 pl-8 pr-2.5 box-border text-base"
                     />
                   </div>
                   <div className="max-h-[285px] overflow-y-auto">
@@ -162,7 +162,7 @@ export default function QuickEditWebSearchSection({
                             key={option.value}
                             type="button"
                             onClick={() => handleWebSearchProviderSelect(option.value)}
-                            className={`w-full min-h-[34px] flex items-center justify-between gap-3 px-2.5 border-solid border-x-0 border-t-0 border-b border-line-subtle text-sm text-left cursor-pointer ${active ? 'bg-[rgba(var(--accent-rgb),0.16)] text-primary' : 'bg-transparent text-secondary'}`}>
+                            className={`w-full min-h-control flex items-center justify-between gap-3 px-2.5 border-solid border-x-0 border-t-0 border-b border-line-subtle text-sm text-left cursor-pointer ${active ? 'bg-[rgba(var(--accent-rgb),0.16)] text-primary' : 'bg-transparent text-secondary'}`}>
                             <span className="min-w-0 truncate">{option.label}</span>
                             {active ? <Check size={12} color="var(--text-primary)" /> : null}
                           </button>
@@ -217,7 +217,7 @@ export default function QuickEditWebSearchSection({
                             }));
                             setProxyMenuOpen(false);
                           }}
-                          className={`w-full min-h-[34px] flex items-center justify-between gap-3 px-2.5 border-solid border-x-0 border-t-0 border-b border-line-subtle text-sm text-left cursor-pointer ${active ? 'bg-[rgba(var(--accent-rgb),0.16)] text-primary' : 'bg-transparent text-secondary'}`}>
+                          className={`w-full min-h-control flex items-center justify-between gap-3 px-2.5 border-solid border-x-0 border-t-0 border-b border-line-subtle text-sm text-left cursor-pointer ${active ? 'bg-[rgba(var(--accent-rgb),0.16)] text-primary' : 'bg-transparent text-secondary'}`}>
                           <span className="min-w-0 truncate">{option.label}</span>
                           {active ? <Check size={12} color="var(--text-primary)" /> : null}
                         </button>

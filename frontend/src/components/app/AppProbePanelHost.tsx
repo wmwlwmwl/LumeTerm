@@ -1,32 +1,109 @@
-import { useMemo, type Dispatch, type SetStateAction } from 'react';
+import { memo, useCallback, useMemo, useSyncExternalStore, type Dispatch, type SetStateAction } from 'react';
 import ProbePanel, { type ProbeSnapshot } from '../ProbePanel.tsx';
-import { isUnsupportedMonitorSession, type SessionLike, type WorkspaceContentTab } from '../../utils/sessionWorkspace.ts';
+import { isUnsupportedMonitorSession, resolveSessionLiveTerminalId, type SessionLike, type WorkspaceContentTab } from '../../utils/sessionWorkspace.ts';
+import type { SshChannelUsage } from '../../hooks/useSessionConnections.ts';
+
+// 快照存于模块级：监控面板换边会卸载宿主组件，放组件 state 会丢历史；
+// 放在这里既不随宿主卸载丢失，又只驱动订阅本组件的重渲染，不触发整个工作区。
+let probeSnapshots: Record<string, ProbeSnapshot> = {};
+const probeSnapshotListeners = new Set<() => void>();
+
+function subscribeProbeSnapshots(listener: () => void) {
+  probeSnapshotListeners.add(listener);
+  return () => {
+    probeSnapshotListeners.delete(listener);
+  };
+}
+
+function getProbeSnapshots() {
+  return probeSnapshots;
+}
+
+function setProbeSnapshot(sessionId: string, snapshot: ProbeSnapshot) {
+  probeSnapshots = { ...probeSnapshots, [sessionId]: snapshot };
+  probeSnapshotListeners.forEach((listener) => listener());
+}
 
 export interface AppProbePanelHostProps {
   sessions: SessionLike[];
   activeSessionId: string | null;
   monitoringEnabled: Record<string, boolean>;
-  probeSnapshots: Record<string, ProbeSnapshot>;
   probePanelCollapsed: boolean;
-  setProbeSnapshots: Dispatch<SetStateAction<Record<string, ProbeSnapshot>>>;
+  sshChannelUsage: Record<string, SshChannelUsage>;
   setMonitoringEnabled: Dispatch<SetStateAction<Record<string, boolean>>>;
   setContentTab: Dispatch<SetStateAction<WorkspaceContentTab>>;
   openPortForwardDialog: (sessionId: string, initialMapping?: unknown, initialTab?: string) => void;
-  addToast: (message: string | Error, type?: string, duration?: number) => number;
 }
 
-export default function AppProbePanelHost({
-  sessions,
-  activeSessionId,
-  monitoringEnabled,
-  probeSnapshots,
-  probePanelCollapsed,
-  setProbeSnapshots,
+interface ProbePanelItemProps {
+  session: SessionLike;
+  isPanelActive: boolean;
+  enabled: boolean;
+  snapshot?: ProbeSnapshot;
+  channelUsage?: SshChannelUsage;
+  setMonitoringEnabled: Dispatch<SetStateAction<Record<string, boolean>>>;
+  setContentTab: Dispatch<SetStateAction<WorkspaceContentTab>>;
+  openPortForwardDialog: (sessionId: string, initialMapping?: unknown, initialTab?: string) => void;
+}
+
+const ProbePanelItem = memo(function ProbePanelItem({
+  session,
+  isPanelActive,
+  enabled,
+  snapshot,
+  channelUsage,
   setMonitoringEnabled,
   setContentTab,
   openPortForwardDialog,
-  addToast,
+}: ProbePanelItemProps) {
+  const sessionId = String(session.id || '');
+  const liveTerminalId = resolveSessionLiveTerminalId(session) || sessionId;
+
+  const handleSnapshot = useCallback((next: ProbeSnapshot) => {
+    setProbeSnapshot(sessionId, next);
+  }, [sessionId]);
+  const handleEnable = useCallback(() => {
+    setMonitoringEnabled((prev) => ({ ...prev, [sessionId]: true }));
+  }, [sessionId, setMonitoringEnabled]);
+  const handleShowProcesses = useCallback(() => setContentTab('process'), [setContentTab]);
+  const handleShowNetwork = useCallback(() => setContentTab('network'), [setContentTab]);
+  const handleOpenPortForward = useCallback(() => {
+    openPortForwardDialog(liveTerminalId, null, 'new');
+  }, [liveTerminalId, openPortForwardDialog]);
+
+  return (
+    <ProbePanel
+      sessionId={liveTerminalId}
+      serverId={String(session.serverId || session.id || '')}
+      host={String(session.host || '')}
+      isConnected={session.status === 'connected'}
+      enabled={enabled}
+      active={isPanelActive && session.status === 'connected'}
+      snapshot={snapshot}
+      channelUsage={channelUsage}
+      terminals={session.terminals}
+      onSnapshot={handleSnapshot}
+      onEnable={handleEnable}
+      onShowAllProcesses={handleShowProcesses}
+      onShowNetworkDetails={handleShowNetwork}
+      onOpenPortForward={handleOpenPortForward}
+    />
+  );
+});
+
+function AppProbePanelHost({
+  sessions,
+  activeSessionId,
+  monitoringEnabled,
+  probePanelCollapsed,
+  sshChannelUsage,
+  setMonitoringEnabled,
+  setContentTab,
+  openPortForwardDialog,
 }: AppProbePanelHostProps) {
+  // 快照高频更新只驱动探针面板自身，不再触发整个工作区重渲染。
+  const probeSnapshots = useSyncExternalStore(subscribeProbeSnapshots, getProbeSnapshots);
+
   const probeSessions = useMemo(() => sessions.filter((s) => !s.isSerial && !isUnsupportedMonitorSession(s) && (
     s.status === 'connected' || (s.status === 'closed' && monitoringEnabled[s.id || ''])
   )), [monitoringEnabled, sessions]);
@@ -54,20 +131,15 @@ export default function AppProbePanelHost({
               display: isPanelActive ? 'block' : 'none',
             }}
           >
-            <ProbePanel
-              sessionId={s.id || ''}
-              serverId={String(s.serverId || s.id || '')}
-              host={String(s.host || '')}
-              addToast={addToast}
-              isConnected={s.status === 'connected'}
+            <ProbePanelItem
+              session={s}
+              isPanelActive={isPanelActive}
               enabled={!!monitoringEnabled[s.id || '']}
-              active={isPanelActive && s.status === 'connected'}
               snapshot={probeSnapshots[s.id || '']}
-              onSnapshot={(snapshot: ProbeSnapshot) => setProbeSnapshots(prev => ({ ...prev, [s.id || '']: snapshot }))}
-              onEnable={() => setMonitoringEnabled(prev => ({ ...prev, [s.id || '']: true }))}
-              onShowAllProcesses={() => setContentTab('process')}
-              onShowNetworkDetails={() => setContentTab('network')}
-              onOpenPortForward={() => openPortForwardDialog(s.id || '', null, 'new')}
+              channelUsage={sshChannelUsage[s.id || '']}
+              setMonitoringEnabled={setMonitoringEnabled}
+              setContentTab={setContentTab}
+              openPortForwardDialog={openPortForwardDialog}
             />
           </div>
         );
@@ -75,3 +147,5 @@ export default function AppProbePanelHost({
     </div>
   );
 }
+
+export default memo(AppProbePanelHost);

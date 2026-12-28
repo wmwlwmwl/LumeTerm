@@ -92,15 +92,18 @@ export function normalizeAutoApprovalSettings(settings: unknown): AutoApprovalSe
   return normalized;
 }
 
+export function buildTriggerCount(settings: AutoApprovalSettings, enabledCount: number) {
+  if (!settings.autoApprovalEnabled) {
+    return 0;
+  }
+  return enabledCount + (settings.alwaysAllowExecute && settings.executeApprovalMode === 'all' ? 1 : 0);
+}
+
 export function buildTriggerLabel(t: (key: I18nKey, vars?: Record<string, unknown>) => string, settings: AutoApprovalSettings, enabledCount: number) {
   if (!settings.autoApprovalEnabled) {
     return t('自动批准');
   }
-  if (enabledCount === 0) {
-    return `${t('自动批准')} 0`;
-  }
-  const approvalCount = enabledCount + (settings.alwaysAllowExecute && settings.executeApprovalMode === 'all' ? 1 : 0);
-  return `${t('自动批准')} ${approvalCount}`;
+  return `${t('自动批准')} ${buildTriggerCount(settings, enabledCount)}`;
 }
 
 export const PANEL_SHELL_CLASS = 'border border-line rounded-[var(--radius-md)] bg-overlay shadow-xl overflow-hidden overflow-x-hidden box-border';

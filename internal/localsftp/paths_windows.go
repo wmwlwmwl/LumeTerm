@@ -50,8 +50,6 @@ func WindowsPathMapper() func(string) string {
 	}
 }
 
-func UnixPathMapper(root string) func(string) string { return WSLPathMapper(root) }
-
 func ListRoot() ([]os.FileInfo, error) {
 	infos := make([]os.FileInfo, 0)
 	for _, letter := range "abcdefghijklmnopqrstuvwxyz" {

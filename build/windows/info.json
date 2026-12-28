@@ -1,10 +1,10 @@
 {
 	"fixed": {
-		"file_version": "1.3.7"
+		"file_version": "1.4.1"
 	},
 	"info": {
 		"0000": {
-			"ProductVersion": "1.3.7",
+			"ProductVersion": "1.4.1",
 			"CompanyName": "LumeTerm",
 			"FileDescription": "LumeTerm",
 			"LegalCopyright": "Copyright 2026 LumeTerm",

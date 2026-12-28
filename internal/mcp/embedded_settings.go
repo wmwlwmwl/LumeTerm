@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"lumeterm/internal/atomicfile"
 )
 
 // defaultFirecrawlAPIKey 内置 Firecrawl 远端 MCP 的出厂默认 Key, 用户可在 MCP 服务器设置里覆盖。
@@ -50,5 +52,5 @@ func SaveEmbeddedServerConfigSettings(configDir string, settings EmbeddedServerS
 	if err != nil {
 		return err
 	}
-	return atomicWriteFile(EmbeddedServerSettingsPath(configDir), data, 0600)
+	return atomicfile.Write(EmbeddedServerSettingsPath(configDir), data, 0600)
 }

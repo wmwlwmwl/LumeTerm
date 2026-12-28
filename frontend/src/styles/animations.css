@@ -34,17 +34,31 @@
   50% { opacity: 1; transform: scaleY(1) translateY(0); }
 }
 
+/* 流式 Markdown 光标：挂在最后一个块级元素尾部，随增量文本移动 */
+.ai-chat-streaming > :is(p, li, h1, h2, h3, h4, h5, h6, td, th, blockquote):last-child::after {
+  content: '';
+  display: inline-block;
+  width: 2px;
+  height: 1.05em;
+  margin-left: 2px;
+  vertical-align: -0.16em;
+  border-radius: 1px;
+  background: rgba(var(--accent-rgb), 0.92);
+  box-shadow: 0 0 10px rgba(var(--accent-rgb), 0.28);
+  animation: ai-chat-stream-cursor-beam 0.9s ease-in-out infinite;
+}
+
 
 @keyframes ai-chat-message-flash {
   0%, 100% { background: rgba(var(--accent-rgb), 0.06); box-shadow: 0 0 0 1px rgba(var(--accent-rgb), 0.12); }
   50% { background: rgba(var(--accent-rgb), 0.22); box-shadow: 0 0 0 1px rgba(var(--accent-rgb), 0.42), 0 0 24px rgba(var(--accent-rgb), 0.24); }
 }
 @keyframes ai-chat-msg-enter-left {
-  from { opacity: 0; transform: translateX(-88px); }
+  from { opacity: 0; transform: translateX(-12px); }
   to { opacity: 1; transform: translateX(0); }
 }
 @keyframes ai-chat-msg-enter-right {
-  from { opacity: 0; transform: translateX(88px); }
+  from { opacity: 0; transform: translateX(12px); }
   to { opacity: 1; transform: translateX(0); }
 }
 @keyframes ai-chat-message-breathe-border {
@@ -80,12 +94,12 @@
 }
 @media (prefers-reduced-motion: reduce) {
   @keyframes ai-chat-msg-enter-left {
-    from { opacity: 0; transform: translateX(-6px); }
-    to { opacity: 1; transform: translateX(0); }
+    from { opacity: 0; }
+    to { opacity: 1; }
   }
   @keyframes ai-chat-msg-enter-right {
-    from { opacity: 0; transform: translateX(6px); }
-    to { opacity: 1; transform: translateX(0); }
+    from { opacity: 0; }
+    to { opacity: 1; }
   }
   @keyframes ai-cache-status-hit-pop {
     0% { transform: scale(1); }

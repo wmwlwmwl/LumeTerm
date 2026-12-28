@@ -1,9 +1,9 @@
+import { Timer, Users } from 'lucide-react';
 import type React from 'react';
 import { Z } from '../../../constants/zIndex.ts';
 import { useTranslation } from '../../../i18n.ts';
 import { cn } from '../../../utils/cn.ts';
 import Tiptop from '../../Tiptop.tsx';
-import { Switch } from '../../ui';
 import AIAutoApproveDropdown from '../AIAutoApproveDropdown.tsx';
 import AICollaborationPromptDropdown from '../AICollaborationPromptDropdown.tsx';
 import AIProviderSelector from '../AIProviderSelector.tsx';
@@ -56,7 +56,7 @@ export function AIComposerBottomBar({
   const { t } = useTranslation();
 
   return (
-    <div className="h-10 border-t border-line flex items-center gap-2.5 pl-3 pr-2.5 relative w-full min-w-0 max-w-full" style={{ zIndex: Z.PANEL_BUTTON }}>
+    <div className="h-9 flex items-center gap-2.5 px-0.5 relative w-full min-w-0 max-w-full" style={{ zIndex: Z.PANEL_BUTTON }}>
       <div className="flex items-center gap-2 flex-1 w-0 min-w-0 overflow-x-auto [scrollbar-width:none] py-1">
         <AIProviderSelector
           currentProviderId={currentProviderId}
@@ -82,7 +82,7 @@ export function AIComposerBottomBar({
           scopeIsTask={collaborationPromptScopeIsTask}
           dismissSignal={dismissSignal}
         />
-        <Tiptop text={t('建议长程任务开启')}>
+        <Tiptop text={`${t('助理协同')} · ${t('建议长程任务开启')}`}>
           <button
             ref={collaborationToggleRef}
             type="button"
@@ -97,18 +97,17 @@ export function AIComposerBottomBar({
               }
             }}
             className={cn(
-              'h-7 inline-flex items-center gap-2 px-2.5 rounded-[var(--radius-sm)] border text-sm font-medium',
-              'transition-colors duration-[80ms] whitespace-nowrap',
+              'h-7 w-7 inline-flex items-center justify-center rounded-[var(--radius-sm)] border',
+              'transition-colors duration-[80ms]',
               'disabled:opacity-45 disabled:cursor-not-allowed disabled:pointer-events-none',
               alwaysAllowAssistantCollaboration
-                ? 'border-accent-border bg-accent-dim text-primary cursor-pointer'
+                ? 'border-accent-border bg-accent-dim text-accent cursor-pointer'
                 : 'border-line bg-transparent text-secondary cursor-pointer',
             )}>
-            <span>{t('助理协同')}</span>
-            <Switch indicator checked={alwaysAllowAssistantCollaboration} size="sm" />
+            <Users size={14} />
           </button>
         </Tiptop>
-        <Tiptop text={t('开启后对话仅在本次软件运行期间保留')}>
+        <Tiptop text={`${t('临时会话')} · ${t('开启后对话仅在本次软件运行期间保留')}`}>
           <button
             type="button"
             aria-label={t('临时会话')}
@@ -116,15 +115,14 @@ export function AIComposerBottomBar({
             disabled={typeof onTemporarySessionEnabledChange !== 'function'}
             onClick={() => onTemporarySessionEnabledChange?.(!temporarySessionEnabled)}
             className={cn(
-              'h-7 inline-flex items-center gap-2 px-2.5 rounded-[var(--radius-sm)] border text-sm font-medium',
-              'transition-colors duration-[80ms] whitespace-nowrap',
+              'h-7 w-7 inline-flex items-center justify-center rounded-[var(--radius-sm)] border',
+              'transition-colors duration-[80ms]',
               'disabled:opacity-45 disabled:cursor-not-allowed disabled:pointer-events-none',
               temporarySessionEnabled
-                ? 'border-accent-border bg-accent-dim text-primary cursor-pointer'
+                ? 'border-accent-border bg-accent-dim text-accent cursor-pointer'
                 : 'border-line bg-transparent text-secondary cursor-pointer',
             )}>
-            <span>{t('临时会话')}</span>
-            <Switch indicator checked={temporarySessionEnabled} size="sm" />
+            <Timer size={14} />
           </button>
         </Tiptop>
       </div>

@@ -1,4 +1,5 @@
 import type React from 'react';
+import { System } from '@wailsio/runtime';
 import useIsWindowMaximized from '../../hooks/useIsWindowMaximized.ts';
 import { Z } from '../../constants/zIndex.ts';
 
@@ -68,21 +69,12 @@ export default function WindowResizeBorders() {
 
   if (isMax) return null;
 
-  // 兜底：触屏/笔输入没有前置 mousemove、flags.resizeEdge 为空时，由热区自身发起缩放
+  // 兜底：触屏/笔输入没有前置 mousemove 时，由热区自身发起缩放
   const startResize = (e: React.MouseEvent, edge: string) => {
     if (e.button !== 0) return; // 仅主键进入缩放，右键/中键不得触发原生缩放循环
     e.preventDefault();
     e.stopPropagation();
-    const w = window as unknown as {
-      wails?: { flags?: { resizeEdge?: string } };
-      WailsInvoke?: (cmd: string) => void;
-    };
-    if (w.wails?.flags) {
-      w.wails.flags.resizeEdge = edge;
-    }
-    if (w.WailsInvoke) {
-      w.WailsInvoke('resize:' + edge);
-    }
+    System.invoke('wails:resize:' + edge);
   };
 
   return (

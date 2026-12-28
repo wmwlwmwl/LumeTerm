@@ -1,4 +1,5 @@
 import { useCallback, useEffect } from 'react';
+import * as AppGo from '../../bindings/lumeterm/internal/wailsapp/app';
 import { getAllSessionFileManagerWorkspaces } from '../utils/fileWorkbench.ts';
 import { getPersistableAIWorkspaceTabGroups, subscribeAIWorkspaceTabGroups } from '../utils/aiWorkspaceTabs.ts';
 import { normalizeWorkspaceContentTab, type SessionLike, type WorkspaceContentTab } from '../utils/sessionWorkspace.ts';
@@ -128,12 +129,12 @@ export function useWorkspaceSessionPersistence({
     }
     const snapshot = buildSessionWorkspaceSnapshot(session, overrides);
     if (snapshot) {
-      window?.go?.wailsapp?.App?.SaveWorkspaceSessionState?.(String(session.serverId), JSON.stringify(snapshot)).catch(() => { });
+      AppGo.SaveWorkspaceSessionState(String(session.serverId), JSON.stringify(snapshot)).catch(() => { });
     }
   }, [buildSessionWorkspaceSnapshot, rememberWorkspace, workspacePersistenceLevel]);
 
   const loadServerWorkspaceSessionSnapshot = useCallback(async (serverId: string): Promise<WorkspaceSessionSnapshot | null> => {
-    const raw = await window?.go?.wailsapp?.App?.GetWorkspaceSessionState?.(serverId);
+    const raw = await AppGo.GetWorkspaceSessionState(serverId);
     if (typeof raw !== 'string' || !raw.trim()) {
       return null;
     }
@@ -241,8 +242,8 @@ export default function useWorkspacePersistence({
 }: UseWorkspacePersistenceOptions): void {
   const persistWorkspaceSnapshot = useCallback((overrides: Record<string, unknown> = {}) => {
     if (!rememberWorkspaceLoaded || !workspaceRestoreReady || restoringWorkspaceRef.current) return;
-    const clearSnapshot = () => window?.go?.wailsapp?.App?.ClearWorkspaceState?.().catch(() => { });
-    const setLiveSnapshot = (payload: string) => window?.go?.wailsapp?.App?.SetLiveWorkspaceState?.(payload).catch(() => { });
+    const clearSnapshot = () => AppGo.ClearWorkspaceState().catch(() => { });
+    const setLiveSnapshot = (payload: string) => AppGo.SetLiveWorkspaceState(payload).catch(() => { });
     const nextSessions = (overrides.sessions as SessionLike[] | undefined) || sessionsRef.current;
     const nextActiveSessionId = (overrides.activeSessionId as string | null | undefined) ?? activeSessionIdRef.current;
     const nextActiveTerminalId = (overrides.activeTerminalId as string | null | undefined) ?? activeTerminalIdRef.current;
@@ -323,7 +324,7 @@ export default function useWorkspacePersistence({
       clearSnapshot();
       return;
     }
-    window?.go?.wailsapp?.App?.SaveWorkspaceState?.(workspaceStatePayload).catch(() => { });
+    AppGo.SaveWorkspaceState(workspaceStatePayload).catch(() => { });
     if (workspacePersistenceLevel === 'session') {
       openSessions.forEach((session) => persistServerWorkspaceSessionSnapshot(session, {
         session,

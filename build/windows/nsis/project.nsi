@@ -1,4 +1,5 @@
-Unicode true
+﻿Unicode true
+SetCompressor /SOLID lzma
 
 ####
 ## Please note: Template replacements don't work in this file. They are provided with default defines like
@@ -7,8 +8,8 @@ Unicode true
 ## If they are defined here, "wails_tools.nsh" will not touch them. This allows you to use this project.nsi manually
 ## from outside of Wails for debugging and development of the installer.
 ## 
-## For development first make a wails nsis build to populate the "wails_tools.nsh":
-## > wails build --target windows/amd64 --nsis
+## For development first run the Wails v3 package task to populate the "wails_tools.nsh":
+## > wails3 task windows:package
 ## Then you can call makensis on this file with specifying the path to your binary:
 ## For a AMD64 only installer:
 ## > makensis -DARG_WAILS_AMD64_BINARY=..\..\bin\app.exe
@@ -19,7 +20,7 @@ Unicode true
 ####
 ## The following information is taken from the wails_tools.nsh file, but they can be overwritten here.
 ####
-## !define INFO_PROJECTNAME    "my-project" # Default "wails3ref"
+## !define INFO_PROJECTNAME    "my-project" # Default "LumeTerm"
 ## !define INFO_COMPANYNAME    "My Company" # Default "My Company"
 ## !define INFO_PRODUCTNAME    "My Product Name" # Default "My Product"
 ## !define INFO_PRODUCTVERSION "1.0.0"     # Default "0.1.0"
@@ -33,6 +34,8 @@ Unicode true
 ####
 ## Include the wails tools
 ####
+!define WAILS_WIN10_REQUIRED "$(WailsWin10Required)"
+!define WAILS_ARCHITECTURE_NOT_SUPPORTED "$(WailsArchitectureNotSupported)"
 !include "wails_tools.nsh"
 
 # The version information for this two must consist of 4 parts
@@ -55,6 +58,7 @@ ManifestDPIAware true
 !define MUI_UNICON "..\icon.ico"
 # !define MUI_WELCOMEFINISHPAGE_BITMAP "resources\leftimage.bmp" #Include this to add a bitmap on the left side of the Welcome Page. Must be a size of 164x314
 !define MUI_FINISHPAGE_NOAUTOCLOSE # Wait on the INSTFILES page so the user can take a look into the details of the installation steps
+!define MUI_FINISHPAGE_RUN "$INSTDIR\${PRODUCT_EXECUTABLE}"
 !define MUI_ABORTWARNING # This will warn the user if they exit from the installer.
 
 !insertmacro MUI_PAGE_WELCOME # Welcome to the installer page.
@@ -65,7 +69,13 @@ ManifestDPIAware true
 
 !insertmacro MUI_UNPAGE_INSTFILES # Uninstalling page
 
-!insertmacro MUI_LANGUAGE "English" # Set the Language of the installer
+!insertmacro MUI_LANGUAGE "SimpChinese" # Set the Language of the installer
+!insertmacro MUI_LANGUAGE "English"
+
+LangString WailsWin10Required 2052 "本产品仅支持 Windows 10 (Server 2016) 及以上版本。"
+LangString WailsWin10Required 1033 "This product is only supported on Windows 10 (Server 2016) and later."
+LangString WailsArchitectureNotSupported 2052 "当前 Windows 架构不受支持，请使用 64 位 Windows。"
+LangString WailsArchitectureNotSupported 1033 "This product can't be installed on the current Windows architecture. Supports: 64-bit Windows."
 
 ## The following two statements can be used to sign the installer and the uninstaller. The path to the binaries are provided in %1
 #!uninstfinalize 'signtool --file "%1"'
@@ -76,11 +86,14 @@ OutFile "..\..\..\bin\${INFO_PROJECTNAME}-${ARCH}-installer.exe" # Name of the i
 !if "${WAILS_INSTALL_SCOPE}" == "user"
     InstallDir "$LOCALAPPDATA\Programs\${INFO_PRODUCTNAME}"
 !else
-    InstallDir "$PROGRAMFILES64\${INFO_COMPANYNAME}\${INFO_PRODUCTNAME}"
+    InstallDir "$PROGRAMFILES64\${INFO_PRODUCTNAME}"
 !endif
 ShowInstDetails show # This will always show the installation details.
 
+!define MUI_LANGDLL_ALLLANGUAGES
+
 Function .onInit
+   !insertmacro MUI_LANGDLL_DISPLAY
    !insertmacro wails.checkArchitecture
 FunctionEnd
 

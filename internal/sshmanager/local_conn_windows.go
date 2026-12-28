@@ -190,6 +190,9 @@ func (m *SSHManager) ConnectLocal(sessionId string, name string, shellPath strin
 	m.mu.Lock()
 	m.nextGen++
 	sd.Gen = m.nextGen
+	if stale := m.sessions[sessionId]; stale != nil {
+		stale.closeOutputTapsLocked()
+	}
 	m.sessions[sessionId] = sd
 	m.mu.Unlock()
 
@@ -232,7 +235,7 @@ func (m *SSHManager) ConnectLocal(sessionId string, name string, shellPath strin
 	// Pipe output from local pty to WebSocket. For WSL sessions the stream is
 	// run through the terminalstream command parser (same as remote SSH) so LUMETERM_CWD markers
 	// are parsed into CWD changes that drive the file manager follow.
-	m.pipeLocalOutput(sessionId, cptyHandle, stdoutPipe)
+	m.pipeLocalOutput(sessionId, sd, cptyHandle, stdoutPipe)
 
 	return nil
 }
@@ -290,8 +293,8 @@ func powershellPromptHookScript() string {
 	return strings.Join([]string{
 		// Capture the user's prompt (set by their $PROFILE, which runs because we
 		// don't pass -NoProfile). Get-Command returns the default prompt too, so
-		// $__LuminPrevPrompt is normally non-null.
-		`try { $__LuminPrevPrompt = (Get-Command prompt -ErrorAction Stop).ScriptBlock } catch { $__LuminPrevPrompt = $null }`,
+		// $__LumeTermPrevPrompt is normally non-null.
+		`try { $__LumeTermPrevPrompt = (Get-Command prompt -ErrorAction Stop).ScriptBlock } catch { $__LumeTermPrevPrompt = $null }`,
 		``,
 		`function prompt {`,
 		`  try {`,
@@ -305,7 +308,7 @@ func powershellPromptHookScript() string {
 		// Write-Output would add. ConPTY passes OSC sequences through intact.
 		`    [Console]::Write([char]27 + "]733;" + $b64 + [char]7)`,
 		`  } catch {}`,
-		`  if ($__LuminPrevPrompt) { & $__LuminPrevPrompt } else { "PS $(Get-Location)> " }`,
+		`  if ($__LumeTermPrevPrompt) { & $__LumeTermPrevPrompt } else { "PS $(Get-Location)> " }`,
 		`}`,
 	}, "\r\n")
 }

@@ -1,5 +1,29 @@
-import { useCallback, useLayoutEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { useTranslation } from '../../../i18n.ts'
 import AIChatMarkdown from './AIChatMarkdown.tsx'
+import { isRawAIToolProtocolText } from './aiToolProtocolText.ts'
+
+const STREAM_RENDER_INTERVAL_MS = 100
+
+// 流式节流：原始增量每 token 到达，Markdown 最多每 100ms 重解析一次
+function useStreamingText(text: string, isStreaming: boolean) {
+  const [rendered, setRendered] = useState(text)
+  const lastRenderAtRef = useRef(0)
+  useEffect(() => {
+    if (!isStreaming) {
+      lastRenderAtRef.current = 0
+      setRendered(text)
+      return undefined
+    }
+    const delay = Math.max(0, STREAM_RENDER_INTERVAL_MS - (performance.now() - lastRenderAtRef.current))
+    const timer = window.setTimeout(() => {
+      lastRenderAtRef.current = performance.now()
+      setRendered(text)
+    }, delay)
+    return () => window.clearTimeout(timer)
+  }, [text, isStreaming])
+  return rendered
+}
 
 function StreamingCursor() {
   return (
@@ -19,127 +43,39 @@ interface AIChatAssistantBodyPaneProps {
   isStreaming?: boolean
 }
 
+const bodyCardClass = 'min-w-0 rounded-[var(--radius-md)] border border-line bg-overlay px-3 py-2.5 text-base leading-[1.7] text-primary'
+
 export default function AIChatAssistantBodyPane({ text, isStreaming = false }: AIChatAssistantBodyPaneProps) {
+  const { t } = useTranslation()
   const content = typeof text === 'string' ? text.trim() : ''
   const displayContent = isStreaming && content.endsWith('▍') ? content.slice(0, -1) : content
-  const scrollRef = useRef<HTMLDivElement | null>(null)
-  const contentRef = useRef<HTMLDivElement | null>(null)
-  const followRef = useRef(true)
-  const lastTouchClientYRef = useRef<number | null>(null)
+  const throttledContent = useStreamingText(displayContent, isStreaming)
+  const renderText = isStreaming ? throttledContent : displayContent
 
-  const scrollToBottom = useCallback(() => {
-    const container = scrollRef.current
-    if (!container || !followRef.current) {
-      return
-    }
-    container.scrollTop = container.scrollHeight
-  }, [])
-
-  const suspendFollow = useCallback(() => {
-    followRef.current = false
-  }, [])
-
-  useLayoutEffect(() => {
-    scrollToBottom()
-  }, [displayContent, isStreaming, scrollToBottom])
-
-  useLayoutEffect(() => {
-    const element = contentRef.current
-    if (!element || typeof ResizeObserver !== 'function') {
-      return undefined
-    }
-    const observer = new ResizeObserver(scrollToBottom)
-    observer.observe(element)
-    return () => observer.disconnect()
-  }, [scrollToBottom])
-
-  if (!displayContent && !isStreaming) {
-    return null
+  if (!renderText) {
+    return isStreaming ? (
+      <div className={`${bodyCardClass} min-h-[1.6em]`}>
+        <StreamingCursor />
+      </div>
+    ) : null
   }
 
-  const handleScroll = () => {
-    const container = scrollRef.current
-    if (!container) {
-      return
-    }
-    const distanceToBottom = container.scrollHeight - container.scrollTop - container.clientHeight
-    if (distanceToBottom <= 2) {
-      followRef.current = true
-    }
-  }
-
-  const handleWheelCapture = (event: React.WheelEvent<HTMLDivElement>) => {
-    if ((Number(event?.deltaY) || 0) < -1) {
-      suspendFollow()
-    }
-  }
-
-  const handleTouchStartCapture = (event: React.TouchEvent<HTMLDivElement>) => {
-    const nextClientY = Number(event?.touches?.[0]?.clientY)
-    lastTouchClientYRef.current = Number.isFinite(nextClientY) ? nextClientY : null
-  }
-
-  const handleTouchMoveCapture = (event: React.TouchEvent<HTMLDivElement>) => {
-    const nextClientY = Number(event?.touches?.[0]?.clientY)
-    const previousClientY = lastTouchClientYRef.current
-    lastTouchClientYRef.current = Number.isFinite(nextClientY) ? nextClientY : null
-    if (Number.isFinite(nextClientY) && previousClientY !== null && previousClientY - nextClientY < -1) {
-      suspendFollow()
-    }
-  }
-
-  const handlePointerDownCapture = (event: React.PointerEvent<HTMLDivElement>) => {
-    const container = scrollRef.current
-    if (!container || event?.target !== container) {
-      return
-    }
-    const rect = container.getBoundingClientRect()
-    const scrollbarWidth = Math.max(container.offsetWidth - container.clientWidth, 12)
-    if (Number(event?.clientX) >= rect.right - scrollbarWidth) {
-      suspendFollow()
-    }
-  }
-
-  const handleKeyDownCapture = (event: React.KeyboardEvent<HTMLDivElement>) => {
-    if (['ArrowUp', 'PageUp', 'Home'].includes(event?.key)) {
-      suspendFollow()
-    }
+  if (isRawAIToolProtocolText(renderText)) {
+    return (
+      <div className={bodyCardClass}>
+        <div className="mb-1.5 text-xs font-semibold text-tertiary">{t('原始输出')}</div>
+        <pre className="m-0 max-h-[420px] overflow-auto whitespace-pre rounded-[var(--radius-sm)] border border-line-subtle bg-canvas p-3 font-mono text-sm leading-[1.65] text-secondary">{renderText}</pre>
+      </div>
+    )
   }
 
   return (
-    <div className="min-w-0 text-base leading-[1.7] text-primary">
-      <div
-        ref={scrollRef}
-        onScroll={handleScroll}
-        onWheelCapture={handleWheelCapture}
-        onTouchStartCapture={handleTouchStartCapture}
-        onTouchMoveCapture={handleTouchMoveCapture}
-        onTouchEndCapture={() => {
-          lastTouchClientYRef.current = null
-        }}
-        onTouchCancelCapture={() => {
-          lastTouchClientYRef.current = null
-        }}
-        onPointerDownCapture={handlePointerDownCapture}
-        onKeyDownCapture={handleKeyDownCapture}
-        className="min-w-0 max-h-[420px] overflow-y-auto overscroll-contain pr-1 [overflow-anchor:none] [scrollbar-gutter:stable_both-edges]"
-      >
-        <div
-          ref={contentRef}
-          className={isStreaming
-            ? 'min-h-[1.6em] min-w-0 whitespace-pre-wrap [word-break:break-word]'
-            : 'min-w-0'}
-        >
-          {isStreaming ? (
-            <>
-              {displayContent}
-              <StreamingCursor />
-            </>
-          ) : (
-            <AIChatMarkdown text={displayContent} enableQuoteContextMenu={true} />
-          )}
-        </div>
-      </div>
+    <div className={bodyCardClass}>
+      <AIChatMarkdown
+        text={renderText}
+        enableQuoteContextMenu={!isStreaming}
+        className={isStreaming ? 'ai-chat-streaming' : undefined}
+      />
     </div>
   )
 }

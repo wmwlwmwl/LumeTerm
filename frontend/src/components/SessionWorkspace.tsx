@@ -1,7 +1,9 @@
-import { useCallback } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import type React from 'react';
 import { Monitor } from 'lucide-react';
 import { Z } from '../constants/zIndex.ts';
+import * as AppGo from '../../bindings/lumeterm/internal/wailsapp/app';
+import { warnDev } from '../utils/devLog';
 import WorkspaceDashboardSection from './workspace/WorkspaceDashboardSection.tsx';
 import WorkspaceSubTabBar from './workspace/WorkspaceSubTabBar.tsx';
 import WorkspaceSessionContent from './workspace/WorkspaceSessionContent.tsx';
@@ -13,6 +15,28 @@ import type {
 } from './workspace/workspaceTypes.ts';
 
 export type { SessionWorkspaceProps };
+
+// 命令历史写盘：读-改-写，按 key 串行，避免同服务器并发执行的两条命令互相覆盖。
+const commandHistoryWriteQueues = new Map<string, Promise<unknown>>();
+function persistCommandHistory(scope: string | null, command: string, time: string) {
+  const key = scope ?? '__global__';
+  const previous = commandHistoryWriteQueues.get(key) ?? Promise.resolve();
+  const next = previous.then(async () => {
+    const raw = scope === null ? await AppGo.GetGlobalCommandHistory() : await AppGo.GetCommandHistory(scope);
+    let list: Array<{ command?: string }> = [];
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) list = parsed;
+    } catch {
+      // 历史文件损坏：按空历史重写，不阻断记录
+    }
+    const entry = { id: Date.now() + Math.random(), command, time, source: 'input' };
+    const merged = [entry, ...list.filter((item) => item?.command !== command)].slice(0, 100);
+    if (scope === null) await AppGo.SaveGlobalCommandHistory(JSON.stringify(merged));
+    else await AppGo.SaveCommandHistory(scope, JSON.stringify(merged));
+  }).catch((error) => warnDev('[History] 保存命令历史失败:', error));
+  commandHistoryWriteQueues.set(key, next);
+}
 
 // 分栏拖拽条通用逻辑：参数化目标 host，供编辑器分栏与上传队列 dock 复用
 function startHostResizeDrag(e: React.MouseEvent<HTMLDivElement>, hostId: string) {
@@ -145,6 +169,26 @@ export default function SessionWorkspace({
     t = (k: string) => k,
   } = shared;
 
+  // 命令历史落库：历史指令页面移除后没有消费方写盘，弹窗与自动补全只能读到旧数据。
+  // 事件里的 sessionId 是会话（归组）id，落库要用服务器 id，所以在这里统一解析一次。
+  const sessionsRef = useRef(sessions);
+  sessionsRef.current = sessions;
+  useEffect(() => {
+    const handler = (e: Event) => {
+      const d = (e as CustomEvent<{ sessionId?: string; command?: string; time?: string }>).detail;
+      const command = String(d?.command ?? '').trim();
+      if (!command) return;
+      const target = sessionsRef.current.find((item) => item.id === d?.sessionId);
+      if (!target) return;
+      const time = d?.time || new Date().toISOString();
+      const historyServerId = String(target.serverId ?? '');
+      if (historyServerId) void persistCommandHistory(historyServerId, command, time);
+      void persistCommandHistory(null, command, time);
+    };
+    window.addEventListener('ssh-command-history', handler);
+    return () => window.removeEventListener('ssh-command-history', handler);
+  }, []);
+
   const selectTerminalTab = useCallback((term: WorkspaceTerminalTab) => {
     if (!activeSession) return;
     markWorkspaceRestoreNavigationOverride();
@@ -247,11 +291,16 @@ export default function SessionWorkspace({
                     startDrag={startDrag}
                     shouldIgnoreResizerClick={shouldIgnoreResizerClick}
                     connectingServers={connectingServers}
+                    hideSensitive={dashboard.hideSensitive || false}
+                    onHideSensitiveToggle={dashboard.setHideSensitive
+                      ? () => dashboard.setHideSensitive?.(!dashboard.hideSensitive)
+                      : undefined}
                     sessionAuthPrompts={sessionAuthPrompts}
                     handleCancelConnection={handleCancelConnection}
                     resolvePasswordPrompt={resolvePasswordPrompt}
                     resolveHostKeyChoice={resolveHostKeyChoice}
                     addToast={addToast}
+                    openNewTerminal={openNewTerminal}
                     t={t}
                     activeTerminalId={activeTerminalId}
                     isSessionWorkspaceVisible={isSessionWorkspaceVisible}
@@ -316,7 +365,7 @@ export default function SessionWorkspace({
                 }}
               />
               <div id="editor-split-host" className="flex flex-col overflow-hidden order-2 w-0 [transition:width_0.2s_ease,height_0.2s_ease]" />
-              <WorkspaceDiffModals ai={ai} sessions={sessions} />
+              <WorkspaceDiffModals ai={ai} sessions={sessions} activeSessionId={activeSessionId} />
             </div>
           </div>
         </div>

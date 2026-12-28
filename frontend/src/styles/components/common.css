@@ -26,7 +26,6 @@ input::-ms-clear {
   display: none;
 }
 
-
 .select {
   cursor: pointer;
   appearance: none;
@@ -127,7 +126,6 @@ select option {
 
 .modal-sm { max-width: 420px; }
 .modal-md { max-width: 560px; }
-.modal-lg { max-width: 800px; }
 
 .modal-header {
   padding: var(--space-4) var(--space-5) 0;
@@ -182,7 +180,6 @@ select option {
 }
 .chmod-octal-input:focus { border-color: var(--accent); }
 
-
 /* ── 空状态 ─────────────────────────────────────────────────── */
 .empty-state {
   display: flex;
@@ -230,47 +227,11 @@ select option {
   gap: var(--space-2);
   border-left: 3px solid transparent;
 }
-.alert-info { background: var(--accent-dim); border: 1px solid var(--accent-dim); border-left-color: var(--accent); color: var(--accent); }
-.alert-warning { background: var(--warning-dim); border: 1px solid var(--warning-dim); border-left-color: var(--warning); color: var(--warning); }
 
 /* ── Toggle 开关 ────────────────────────────────────────────── */
 .toggle { display: flex; align-items: center; gap: var(--space-2); cursor: pointer; }
-.toggle-track {
-  width: 38px;
-  height: 22px;
-  background: var(--surface-sunken);
-  border-radius: var(--radius-full);
-  position: relative;
-  transition: var(--transition);
-  border: 1px solid var(--border);
-}
-.toggle-track.on { background: var(--accent); border-color: var(--accent); }
-.toggle-thumb {
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 16px;
-  height: 16px;
-  background: #fff;
-  border-radius: var(--radius-full);
-  transition: var(--transition);
-  box-shadow: 0 1px 3px rgba(0,0,0,0.3);
-}
-.toggle-track.on .toggle-thumb { left: 18px; }
-
 
 @layer components {
-  .section-title-container {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px 10px;
-    flex-wrap: wrap;
-    margin-bottom: 0;
-    padding-top: 0;
-    padding-bottom: 0;
-    min-height: 30px;
-  }
   /* 已迁移至 Button，保留空壳避免回退 */
 }
 
@@ -284,9 +245,6 @@ select option {
   box-shadow: 0 0 0 2px var(--accent-dim) !important;
   outline: none;
 }
-.section-title-icon { font-size: var(--text-sm); display: flex; align-items: center; color: var(--text-tertiary); }
-.section-title { font-size: var(--text-sm); font-weight: 600; color: var(--text-primary); }
-
 
 /* ── 分屏分割线 ─────────────────────────────────────────────── */
 .split-resizer-v {
@@ -351,10 +309,7 @@ select option {
   background: transparent;
   transition: background-color 0.15s;
 }
-.split-resizer-h.hotzone-top::after {
-  top: -6px;
-  height: 6px;
-}
+
 .split-resizer-h.hotzone-bottom::after {
   top: 0;
   height: 6px;
@@ -364,12 +319,6 @@ select option {
 .split-resizer-h.armed::after {
   background: linear-gradient(180deg, var(--accent) 0, var(--accent) 1px, transparent 1px);
 }
-.split-resizer-h.hotzone-top:hover::after,
-.split-resizer-h.hotzone-top.dragging::after,
-.split-resizer-h.hotzone-top.armed::after {
-  background: linear-gradient(180deg, transparent 5px, var(--accent) 5px, var(--accent) 6px, transparent 6px);
-}
-
 
 /* ── 设置弹窗响应式样式 ── */
 .settings-sidebar {
@@ -389,20 +338,6 @@ select option {
   padding: 20px 24px;
   overflow-y: auto;
   background: var(--surface-raised);
-}
-
-.settings-font-manager-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
-  gap: 16px;
-  align-items: stretch;
-}
-
-.settings-theme-palette-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: 16px;
-  align-items: start;
 }
 
 /* ── 响应式适配 ─────────────────────────────────────────────── */
@@ -472,7 +407,6 @@ select option {
   white-space: nowrap;
 }
 
-
 @media (prefers-reduced-motion: reduce) {
   .context-menu,
   .status-dot.just-connected,
@@ -534,4 +468,24 @@ select option {
   background: var(--surface-hover);
   color: var(--text-primary);
   border-color: var(--border);
+}
+
+/* ── AI 对话状态条 ───────────────────────────────────────────── */
+/* 面板变窄时按剩余空间逐级隐藏最旧的缓存命中油桶，避免挤压右侧搜索/变更按钮 */
+.ai-chat-status-strip {
+  container-type: inline-size;
+}
+@container (max-width: 380px) {
+  .ai-chat-status-strip .ai-chat-cache-dots {
+    column-gap: 4px;
+  }
+}
+@container (max-width: 360px) {
+  .ai-chat-status-strip .ai-chat-cache-dots {
+    column-gap: 3px;
+  }
+  .ai-chat-status-strip .ai-chat-cache-dots svg {
+    width: 13px;
+    height: 13px;
+  }
 }

@@ -1,4 +1,5 @@
 // 桥接模块（自 .js 收编后类型化）：AI 全局设置归一化与持久化
+import * as AIBindings from '../../../bindings/lumeterm/internal/wailsapp/aibindings'
 import { normalizeAISlashCommands, type AISlashCommand } from './aiSlashCommands.ts'
 import { getProxyNodes, type ProxyNode } from '../settings/proxyNodesBridge.ts'
 
@@ -119,13 +120,10 @@ const DEFAULT_AI_GLOBAL_SETTINGS: AIGlobalSettings = {
 const VALID_APPROVAL_BUTTON_ORDERS = new Set(['reject-approve', 'approve-reject'])
 const VALID_COMMAND_ACTION_BUTTON_ORDERS = new Set(['terminate-continue', 'continue-terminate'])
 let cachedAIGlobalSettings: AIGlobalSettings | null = null
+let saveAIGlobalSettingsQueue: Promise<void> = Promise.resolve()
 
 export function getCachedAIGlobalSettings(): AIGlobalSettings | null {
   return cachedAIGlobalSettings
-}
-
-function getAppBridge() {
-  return window?.go?.wailsapp?.AIBindings || window?.go?.wailsapp?.App
 }
 
 function normalizeStringList(values: unknown): string[] {
@@ -197,8 +195,9 @@ function normalizeConversationAutoBackupRetentionCount(value: unknown): number {
   return Math.min(MAX_CONVERSATION_AUTO_BACKUP_RETENTION_COUNT, Math.max(1, Math.trunc(parsed)))
 }
 
-function normalizeProxyType(value: unknown): 'http' | 'socks5' {
-  return String(value || '').trim().toLowerCase() === 'http' ? 'http' : 'socks5'
+function normalizeProxyType(value: unknown): 'http' | 'https' | 'socks5' {
+  const type = String(value || '').trim().toLowerCase()
+  return type === 'http' || type === 'https' ? type : 'socks5'
 }
 
 function normalizeProxyNode(node: unknown, index = 0): ProxyNode | null {
@@ -220,6 +219,7 @@ function normalizeProxyNode(node: unknown, index = 0): ProxyNode | null {
     port,
     username: typeof n.username === 'string' ? n.username.trim() : '',
     password: typeof n.password === 'string' ? n.password : '',
+    allowInsecureTls: n.allowInsecureTls === true,
     updatedAt: Number.isFinite(Number(n.updatedAt)) && Number(n.updatedAt) > 0 ? Number(n.updatedAt) : Date.now(),
   }
 }
@@ -376,13 +376,8 @@ export function normalizeAIGlobalSettings(settings: unknown): AIGlobalSettings {
 }
 
 export async function getAIGlobalSettings(): Promise<AIGlobalSettings> {
-  const bridge = getAppBridge()
-  if (!bridge?.GetAIGlobalSettings) {
-    cachedAIGlobalSettings = DEFAULT_AI_GLOBAL_SETTINGS
-    return cachedAIGlobalSettings
-  }
   try {
-    const [settings, proxyNodes] = await Promise.all([bridge.GetAIGlobalSettings(), getProxyNodes()])
+    const [settings, proxyNodes] = await Promise.all([AIBindings.GetAIGlobalSettings(), getProxyNodes()])
     cachedAIGlobalSettings = normalizeAIGlobalSettings({ ...settings, proxyNodes })
     return cachedAIGlobalSettings
   } catch {
@@ -398,11 +393,14 @@ export async function saveAIGlobalSettings(settings: unknown): Promise<AIGlobalS
   }
   const settingsToSave = { ...normalizedSettings } as Omit<AIGlobalSettings, 'proxyNodes'> & { proxyNodes?: ProxyNode[] }
   delete settingsToSave.proxyNodes
-  const bridge = getAppBridge()
-  cachedAIGlobalSettings = normalizedSettings
-  if (!bridge?.SaveAIGlobalSettings) {
+  const save = saveAIGlobalSettingsQueue.then(async () => {
+    await AIBindings.SaveAIGlobalSettings(JSON.stringify(settingsToSave))
+    // Do not let a failed write poison the process cache with settings that
+    // were never persisted. The queue also makes last invocation win even
+    // when the bridge resolves concurrent writes out of order.
+    cachedAIGlobalSettings = normalizedSettings
     return normalizedSettings
-  }
-  await bridge.SaveAIGlobalSettings(JSON.stringify(settingsToSave))
-  return normalizedSettings
+  })
+  saveAIGlobalSettingsQueue = save.then(() => undefined, () => undefined)
+  return save
 }

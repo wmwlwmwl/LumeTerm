@@ -1,5 +1,8 @@
 {
   "hexColor": 18,
   "numericFontSize": 12,
-  "magicZIndex": 0
+  "magicZIndex": 0,
+  "roundedLg": 0,
+  "magicSize34": 0,
+  "radius10": 0
 }

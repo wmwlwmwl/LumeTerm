@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -11,10 +12,12 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	goruntime "runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -35,8 +38,6 @@ import (
 	"lumeterm/internal/wailsevents"
 	"lumeterm/internal/wsbuffer"
 	"lumeterm/internal/wslocal"
-	runtimeenv "lumeterm/module/runtimeenv"
-	runtimeinstaller "lumeterm/module/runtimeinstaller"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
@@ -109,15 +110,31 @@ type App struct {
 	mainLivenessLockPath    string
 	mainLivenessLockRelease func()
 	quitting                atomic.Bool
-	closeAck                atomic.Bool
+	windowRestored          atomic.Bool
 	shutdownOnce            sync.Once
 	quitOnce                sync.Once
-	onBeforeQuit            func()
+	onBeforeQuit            func() // 退出清理前钩子（仅测试注入，用于验证 shutdown 幂等；生产路径不再需要托盘清理）
 	liveWorkspaceStateMu    sync.RWMutex
 	liveWorkspaceState      string
 	externalEdit            *externaledit.Manager
 	icon                    []byte
+	mainWindow              *application.WebviewWindow
 	mcpReporter             *mcpActivityReporter
+	pendingUpdateMu         sync.Mutex
+	pendingUpdate           *pendingUpdateState
+	applyPendingOnExit      bool
+}
+
+type pendingUpdateState struct {
+	targetPath       string
+	exePath          string
+	filename         string
+	isDeb            bool
+	isRpm            bool
+	isDmg            bool
+	isSetup          bool
+	needsElevated    bool
+	portableReplaced bool
 }
 
 type GitHubContributorAuthor struct {
@@ -149,6 +166,122 @@ const githubContributorsRequestTimeout = 10 * time.Second
 
 const githubContributorsMaxRetries = 5
 
+const oldExecutableSuffix = ".old"
+
+func cleanupOldExecutable(exePath string) {
+	backupPath := exePath + oldExecutableSuffix
+	if info, err := os.Lstat(backupPath); err == nil && info.Mode().IsRegular() {
+		_ = os.Remove(backupPath)
+	}
+}
+
+func replacePortableExecutable(targetPath, exePath string) error {
+	oldPath := exePath + oldExecutableSuffix
+	cleanupOldExecutable(exePath)
+	if err := os.Rename(exePath, oldPath); err != nil {
+		return fmt.Errorf("failed to rename current executable: %w", err)
+	}
+	if err := os.Rename(targetPath, exePath); err != nil {
+		_ = os.Rename(oldPath, exePath)
+		return fmt.Errorf("failed to apply update file: %w", err)
+	}
+	return nil
+}
+
+func (a *App) setPendingUpdate(state *pendingUpdateState) {
+	a.pendingUpdateMu.Lock()
+	a.pendingUpdate = state
+	a.applyPendingOnExit = false
+	a.pendingUpdateMu.Unlock()
+}
+
+func (a *App) takePendingUpdate() *pendingUpdateState {
+	a.pendingUpdateMu.Lock()
+	defer a.pendingUpdateMu.Unlock()
+	state := a.pendingUpdate
+	a.pendingUpdate = nil
+	a.applyPendingOnExit = false
+	return state
+}
+
+func (a *App) clearPendingUpdate() {
+	a.pendingUpdateMu.Lock()
+	a.pendingUpdate = nil
+	a.applyPendingOnExit = false
+	a.pendingUpdateMu.Unlock()
+}
+
+func parseExpectedSHA256(body []byte) (string, error) {
+	fields := strings.Fields(strings.TrimSpace(string(body)))
+	if len(fields) == 0 {
+		return "", fmt.Errorf("empty .sha256 file")
+	}
+	expected := fields[0]
+	if len(expected) != sha256.Size*2 {
+		return "", fmt.Errorf("invalid SHA256 length: %d", len(expected))
+	}
+	if _, err := hex.DecodeString(expected); err != nil {
+		return "", fmt.Errorf("invalid SHA256 hex: %w", err)
+	}
+	return strings.ToLower(expected), nil
+}
+
+func fileSHA256(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+func fileMatchesSHA256(path, expected string) bool {
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	actual, err := fileSHA256(path)
+	if err != nil {
+		return false
+	}
+	return strings.EqualFold(actual, expected)
+}
+
+func fetchExpectedSHA256(client *http.Client, tryUrls []string) (string, error) {
+	var lastErr error
+	for _, u := range tryUrls {
+		resp, err := client.Get(u + ".sha256")
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		body, readErr := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			lastErr = fmt.Errorf(".sha256 file returned %d", resp.StatusCode)
+			continue
+		}
+		if readErr != nil {
+			lastErr = fmt.Errorf("failed to read .sha256 file: %w", readErr)
+			continue
+		}
+		expected, parseErr := parseExpectedSHA256(body)
+		if parseErr != nil {
+			lastErr = parseErr
+			continue
+		}
+		return expected, nil
+	}
+	if lastErr == nil {
+		lastErr = fmt.Errorf("no download source available")
+	}
+	return "", lastErr
+}
+
 // NewApp creates a new App application struct
 func NewApp() *App {
 	app := &App{
@@ -167,38 +300,24 @@ func NewApp() *App {
 	return app
 }
 
-// ServiceStartup 实现 wails v3 的服务生命周期接口，等价 v2 的 OnStartup 回调。
-// v3 中该方法先于窗口创建执行，时序与 v2 OnStartup 一致。
+// ServiceStartup 实现 Wails v3 的服务生命周期接口，先于窗口创建执行。
 func (a *App) ServiceStartup(ctx context.Context, _ application.ServiceOptions) error {
 	// 先挂托盘：startup 里 MCP 等可能阻塞，托盘若排后面会出现「窗口已能关到托盘但图标很久才出」。
 	a.ctx = ctx
 	a.startup(ctx)
-	platformruntime.AttachFramelessWindowFix()
-	go func() {
-		time.Sleep(200 * time.Millisecond)
-		platformruntime.AttachFramelessWindowFix()
-		time.Sleep(1 * time.Second)
-		platformruntime.AttachFramelessWindowFix()
-	}()
-	// macOS: 窗口隐藏到托盘后，点 Dock 图标恢复窗口。
-	// Wails 的 AppDelegate 未实现 applicationShouldHandleReopen:hasVisibleWindows:。
-	platformruntime.SetupDockReopenHandler(func() { forceShowWindow() })
-	platformruntime.StartSystray(func() { setupSystray(a) })
-	// 启动单实例 socket：二次启动会发 show 指令，经 forceShowWindow 走托盘同一路径唤起主窗口。
-	platformruntime.StartSingletonServer(func() { forceShowWindow() })
 	return nil
 }
 
-// ServiceShutdown 实现 wails v3 的服务生命周期接口（等价 v2 OnShutdown 的服务侧清理）。
+// ServiceShutdown 实现 Wails v3 的服务生命周期接口。
 func (a *App) ServiceShutdown() error {
 	a.shutdown()
 	return nil
 }
+
 // startup 初始化各管理器与后台服务（由 ServiceStartup 调用）。
 func (a *App) startup(ctx context.Context) {
-	a.sshManager.SetCtx(ctx) // Give SSH manager access to Wails events
-	a.sshManager.SetApp(a)   // Give SSH manager access to WebSocket registry
-	a.configManager.SetWailsCtx(ctx)
+	a.sshManager.SetLifecycleContext(ctx)
+	a.sshManager.SetApp(a) // Give SSH manager access to WebSocket registry
 	a.sshManager.ApplyTransferTuning(a.configManager.GetTransferTuningSettings())
 	if err := a.ensureMainLivenessLock(); err != nil {
 		log.Printf("failed to acquire main liveness lock: %v", err)
@@ -213,18 +332,8 @@ func (a *App) startup(ctx context.Context) {
 		a.wsServer = wsServer
 	}
 
-	// Clean up old executable from a previous auto-update
-	exePath, err := os.Executable()
-	if err == nil {
-		dir := filepath.Dir(exePath)
-		files, err := os.ReadDir(dir)
-		if err == nil {
-			for _, file := range files {
-				if !file.IsDir() && strings.HasSuffix(file.Name(), ".old") {
-					os.Remove(filepath.Join(dir, file.Name()))
-				}
-			}
-		}
+	if exePath, err := os.Executable(); err == nil {
+		cleanupOldExecutable(exePath)
 	}
 
 	a.configManager.CleanupOrphanedHistory()
@@ -234,15 +343,9 @@ func (a *App) startup(ctx context.Context) {
 	go mcpbridge.StartServer(a.configManager.GetConfigDir(), newMCPHost(a))
 }
 
-// AckClose 前端响应了关闭弹窗（tray/cancel），取消 5s 兜底强制退出
-func (a *App) AckClose() {
-	a.closeAck.Store(true)
-}
-
 // shutdown 清理应用持有的资源，可由主动退出和 Wails OnShutdown 重复调用。
 func (a *App) shutdown() {
 	a.shutdownOnce.Do(func() {
-		// 在 runtime.Quit 之前清理托盘，确保 Windows 消息循环仍在运行。
 		if a.onBeforeQuit != nil {
 			a.onBeforeQuit()
 		}
@@ -258,17 +361,78 @@ func (a *App) shutdown() {
 			a.wsServer.Stop()
 			a.wsServer = nil
 		}
+		a.applyPendingUpdateOnExit()
 		a.releaseMainLivenessLock()
 	})
 }
 
+// applyPendingUpdateOnExit 在用户选择“稍后”并正常退出时应用已下载的更新。
+func (a *App) applyPendingUpdateOnExit() {
+	a.pendingUpdateMu.Lock()
+	if !a.applyPendingOnExit || a.pendingUpdate == nil {
+		a.pendingUpdateMu.Unlock()
+		return
+	}
+	pending := a.pendingUpdate
+	a.pendingUpdate = nil
+	a.applyPendingOnExit = false
+	a.pendingUpdateMu.Unlock()
+
+	if pending.portableReplaced {
+		return
+	}
+	if _, err := os.Stat(pending.targetPath); err != nil {
+		log.Printf("[Update] 退出时应用更新失败，更新包不存在: %v", err)
+		return
+	}
+
+	switch {
+	case pending.isDeb:
+		if err := platformupdate.InstallDeb(pending.targetPath); err != nil {
+			log.Printf("[Update] 退出时安装 deb 失败: %v", err)
+		}
+	case pending.isRpm:
+		if err := platformupdate.InstallRPM(pending.targetPath); err != nil {
+			log.Printf("[Update] 退出时安装 rpm 失败: %v", err)
+		}
+	case pending.isDmg:
+		if err := platformupdate.InstallDMG(pending.targetPath, pending.exePath); err != nil {
+			log.Printf("[Update] 退出时启动 macOS 更新失败: %v", err)
+		}
+	case pending.isSetup:
+		if err := platformupdate.LaunchInstaller(pending.targetPath); err != nil {
+			log.Printf("[Update] 退出时启动安装程序失败: %v", err)
+		}
+	case pending.needsElevated:
+		if err := platformupdate.ApplyElevated(pending.targetPath, pending.exePath); err != nil {
+			log.Printf("[Update] 退出时替换便携版失败: %v", err)
+		}
+	default:
+		oldPath := pending.exePath + oldExecutableSuffix
+		cleanupOldExecutable(pending.exePath)
+		if err := os.Rename(pending.exePath, oldPath); err != nil {
+			log.Printf("[Update] 退出时重命名当前程序失败: %v", err)
+			return
+		}
+		if err := os.Rename(pending.targetPath, pending.exePath); err != nil {
+			_ = os.Rename(oldPath, pending.exePath)
+			log.Printf("[Update] 退出时替换便携版失败: %v", err)
+		}
+	}
+}
+
 // DoQuit 用户确认退出，设标记让 WindowClosing 钩子放行并清理应用资源。
 func (a *App) DoQuit() {
+	log.Println("[Quit] DoQuit invoked")
 	a.quitting.Store(true)
 	a.shutdown()
 	a.quitOnce.Do(func() {
 		if app := application.Get(); app != nil {
+			log.Println("[Quit] calling application.Quit()")
 			app.Quit()
+			// Quit 内部 InvokeSync 等待拆除完成；若此行未打印而进程存活，
+			// 即卡在 wails 拆除阶段（窗口/WebView2 destroy）。
+			log.Println("[Quit] application.Quit() returned")
 		}
 	})
 }
@@ -319,22 +483,71 @@ func (a *App) IsPortableVersion() bool {
 	return !strings.Contains(strings.ToLower(filepath.Dir(exePath)), "program files")
 }
 
-// GetArch returns the current executable's CPU architecture (amd64, arm64, etc.)
-func (a *App) GetArch() string {
-	return goruntime.GOARCH
+// GetLinuxUpdatePackageSuffix 返回和发行资产命名一致的后缀；无法确认包格式时返回空串。
+func (a *App) GetLinuxUpdatePackageSuffix() string {
+	if goruntime.GOOS != "linux" {
+		return ""
+	}
+	data, err := os.ReadFile("/etc/os-release")
+	if errors.Is(err, os.ErrNotExist) {
+		data, err = os.ReadFile("/usr/lib/os-release")
+	}
+	if err != nil {
+		return ""
+	}
+	return linuxUpdatePackageSuffix(string(data), goruntime.GOARCH, exec.LookPath)
 }
 
-// ClipboardGetText 读取系统剪贴板文本。前端在 WKWebView（macOS）下通过它绕开
-// navigator.clipboard.readText 触发的 WebKit "Paste" 提示气泡（issue #263）。
-func (a *App) ClipboardGetText() (string, error) {
-	if app := application.Get(); app != nil {
-		text, ok := app.Clipboard.Text()
-		if !ok {
-			return "", fmt.Errorf("clipboard does not contain text")
+func linuxUpdatePackageSuffix(osRelease, arch string, lookPath func(string) (string, error)) string {
+	var id, idLike string
+	for line := range strings.SplitSeq(osRelease, "\n") {
+		key, value, _ := strings.Cut(strings.TrimSpace(line), "=")
+		switch key {
+		case "ID":
+			id = strings.Trim(value, `"'`)
+		case "ID_LIKE":
+			idLike = strings.Trim(value, `"'`)
 		}
-		return text, nil
 	}
-	return "", fmt.Errorf("application not running")
+
+	family := func(id string) string {
+		switch id {
+		case "debian", "ubuntu":
+			return "deb"
+		case "fedora", "rhel", "centos", "suse", "opensuse", "opensuse-leap", "opensuse-tumbleweed":
+			return "rpm"
+		}
+		return ""
+	}
+	format := family(id)
+	if format == "" {
+		for _, id := range strings.Fields(idLike) {
+			if like := family(id); like != "" {
+				if format != "" && format != like {
+					return ""
+				}
+				format = like
+			}
+		}
+	}
+	var tool string
+	switch format {
+	case "deb":
+		tool = "dpkg"
+	case "rpm":
+		tool = "rpm"
+	default:
+		return ""
+	}
+	if _, err := lookPath(tool); err != nil {
+		return ""
+	}
+	if _, err := lookPath("pkexec"); err != nil {
+		if _, err := lookPath("sudo"); err != nil {
+			return ""
+		}
+	}
+	return "-linux-" + arch + "." + format
 }
 
 // GetConnections returns all saved SSH connections
@@ -374,9 +587,30 @@ func (a *App) GetConnectionPassword(id string) (string, error) {
 	return resolvedConn.Password, nil
 }
 
-// SaveConnection saves a new or existing connection
-func (a *App) SaveConnection(conn config.Connection, noSync bool) config.Connection {
-	return a.configManager.SaveConnection(conn, noSync)
+// SaveConnection saves a new or existing connection.
+// Wails bindings are a trust boundary: callers can bypass the React form, so
+// reject malformed endpoints before they are persisted and later retried.
+func (a *App) SaveConnection(conn config.Connection, noSync bool) (config.Connection, error) {
+	if a == nil || a.configManager == nil {
+		return config.Connection{}, fmt.Errorf("config manager unavailable")
+	}
+	if err := validateConnectionForSave(conn); err != nil {
+		return config.Connection{}, err
+	}
+	return a.configManager.SaveConnectionWithError(conn, noSync)
+}
+
+func validateConnectionForSave(conn config.Connection) error {
+	if strings.TrimSpace(conn.Host) == "" {
+		return fmt.Errorf("host is required")
+	}
+	if conn.Port < 1 || conn.Port > 65535 {
+		return fmt.Errorf("port must be between 1 and 65535")
+	}
+	if strings.TrimSpace(conn.CredentialID) == "" && strings.TrimSpace(conn.Username) == "" {
+		return fmt.Errorf("username is required when no credential is selected")
+	}
+	return nil
 }
 
 // DeleteConnection removes a connection by ID
@@ -618,6 +852,22 @@ func (a *App) RenameConnectionGroup(oldName, newName string) error {
 	return a.configManager.RenameConnectionGroup(oldName, newName)
 }
 
+// ReorderConnections 按给定 ID 顺序重排服务器列表（顺序即 connections.json 数组顺序）
+func (a *App) ReorderConnections(orderedIDs []string) error {
+	return a.configManager.ReorderConnections(orderedIDs)
+}
+
+// MigrateLegacyGroupOrder 旧分组顺序一次性迁移：先拉取判断云端是否更新，
+// 返回 "skipped"/"applied"/"pending" 表示放弃、已推送、待下次重试
+func (a *App) MigrateLegacyGroupOrder(orderedIDs []string) (string, error) {
+	return a.configManager.MigrateLegacyGroupOrder(orderedIDs)
+}
+
+// MoveConnectionToGroup 把服务器移动到目标分组并按给定 ID 顺序重排列表
+func (a *App) MoveConnectionToGroup(id string, group string, orderedIDs []string) error {
+	return a.configManager.MoveConnectionToGroup(id, group, orderedIDs)
+}
+
 // SetConnectionOS 仅更新服务器操作系统
 func (a *App) SetConnectionOS(id string, os string) error {
 	return a.configManager.SetConnectionOS(id, os)
@@ -625,6 +875,12 @@ func (a *App) SetConnectionOS(id string, os string) error {
 
 // ConnectSSH establishes an SSH connection
 func (a *App) ConnectSSH(sessionId string, connId string) error {
+	if strings.TrimSpace(sessionId) == "" || strings.TrimSpace(connId) == "" {
+		return fmt.Errorf("sessionId and connId are required")
+	}
+	if a == nil || a.configManager == nil || a.sshManager == nil {
+		return fmt.Errorf("SSH service unavailable")
+	}
 	conn, ok := a.configManager.GetConnectionByID(connId)
 	if !ok {
 		return fmt.Errorf("connection not found")
@@ -742,8 +998,19 @@ func (a *App) DisconnectSSHConnection(sessionId string, terminalIds []string) {
 	a.sshManager.DisconnectConnection(sessionId, terminalIds)
 }
 
+// DisconnectSSH 断开终端但保留可重连的状态。前端的重连流程（手动重连、断线自动重连、
+// 工作区恢复）会先拆掉旧连接，再用同一个 sessionId 重新拨号，用户明确选择的容器引擎
+// 偏好必须跨重连保留，因此这里不能回收引擎状态。永久关闭终端请使用 DisconnectAndForgetSSH。
 func (a *App) DisconnectSSH(sessionId string) {
 	a.sshManager.Disconnect(sessionId)
+}
+
+// DisconnectAndForgetSSH 永久关闭终端：除断开外，同时回收该 sessionId 的容器引擎
+// 偏好与探测缓存，并使在途探测的令牌失效。仅用于 id 不会再被复用的路径（关闭标签页/
+// 面板、清理未提交的终端）；关闭整条连接走 DisconnectSSHConnection，已经自行结束的终端
+// 走 DockerOperation 的 engine.forget（只回收引擎状态）。
+func (a *App) DisconnectAndForgetSSH(sessionId string) {
+	a.sshManager.DisconnectAndForget(sessionId)
 }
 
 // OpenRemoteFileInSystemEditor downloads a remote file to a local temp path and opens it
@@ -834,7 +1101,28 @@ func (a *App) OpenTerminal(sessionId string) (string, error) {
 		return newId, nil
 	}
 
-	return a.sshManager.OpenTerminal(sessionId)
+	newTermId, err := a.sshManager.OpenTerminal(sessionId)
+	if err != nil {
+		log.Printf("[OpenTerminal] 打开新终端失败 sessionId=%s err=%v", sessionId, err)
+	}
+	return newTermId, err
+}
+
+// OpenTerminalWithID 在当前服务器连接上以指定 id 打开终端。
+// 断线重连沿用旧 id，前端终端实例不重建，滚动历史与分屏布局得以保留。
+func (a *App) OpenTerminalWithID(sessionId, terminalId string) (string, error) {
+	existing, ok := a.sshManager.GetSession(sessionId)
+	if !ok {
+		return "", fmt.Errorf("session not found")
+	}
+	if existing.IsLocal {
+		return a.OpenTerminal(sessionId)
+	}
+	newTermId, err := a.sshManager.OpenTerminalWithID(sessionId, terminalId)
+	if err != nil {
+		log.Printf("[OpenTerminal] 复用 id 打开终端失败 sessionId=%s terminalId=%s err=%v", sessionId, terminalId, err)
+	}
+	return newTermId, err
 }
 
 // WriteTerminal sends input to the SSH PTY (fallback, primary path is WebSocket)
@@ -859,12 +1147,45 @@ func (a *App) ListSerialPorts() ([]string, error) {
 
 // ConnectLocal spawns a local command process and pipes it to the WebSocket path.
 func (a *App) ConnectLocal(sessionId string, name string, shellPath string, cwd string) error {
+	if strings.TrimSpace(sessionId) == "" || strings.TrimSpace(shellPath) == "" {
+		return fmt.Errorf("sessionId and shellPath are required")
+	}
+	if a == nil || a.sshManager == nil {
+		return fmt.Errorf("SSH service unavailable")
+	}
 	return a.sshManager.ConnectLocal(sessionId, name, shellPath, cwd)
 }
 
 // ConnectSerial connects to a local serial port and pipes it to the WebSocket path.
 func (a *App) ConnectSerial(sessionId string, name string, portName string, baudRate int, dataBits int, stopBits float64, parity string) error {
+	if err := validateSerialConfig(sessionId, portName, baudRate, dataBits, stopBits, parity); err != nil {
+		return err
+	}
+	if a == nil || a.sshManager == nil {
+		return fmt.Errorf("SSH service unavailable")
+	}
 	return a.sshManager.ConnectSerial(sessionId, name, portName, baudRate, dataBits, stopBits, parity)
+}
+
+func validateSerialConfig(sessionID, portName string, baudRate, dataBits int, stopBits float64, parity string) error {
+	if strings.TrimSpace(sessionID) == "" || strings.TrimSpace(portName) == "" {
+		return fmt.Errorf("sessionId and portName are required")
+	}
+	if baudRate <= 0 {
+		return fmt.Errorf("baudRate must be positive")
+	}
+	if dataBits < 5 || dataBits > 8 {
+		return fmt.Errorf("dataBits must be between 5 and 8")
+	}
+	if stopBits != 1 && stopBits != 1.5 && stopBits != 2 {
+		return fmt.Errorf("stopBits must be 1, 1.5, or 2")
+	}
+	switch strings.ToLower(strings.TrimSpace(parity)) {
+	case "none", "odd", "even", "mark", "space":
+		return nil
+	default:
+		return fmt.Errorf("unsupported parity %q", parity)
+	}
 }
 
 // SystemInfo retrieves basic system probe info
@@ -1175,6 +1496,26 @@ func (a *App) UploadFile(sessionId string, remotePath string) error {
 
 func (a *App) SelectUploadFiles() ([]string, error) {
 	return openMultipleFilesDialog("Select Files to Upload", "", nil)
+}
+
+// SelectAIComposerImages 通过系统对话框选择本地图片并返回 data URL。
+// 不走 WebView2 内置文件选择器：其关闭时的焦点恢复会让 Wails 直接退出进程。
+func (a *App) SelectAIComposerImages() ([]string, error) {
+	paths, err := openMultipleFilesDialog("Select Images", "", []application.FileFilter{
+		{DisplayName: "Images", Pattern: "*.png;*.jpg;*.jpeg;*.gif;*.webp;*.bmp"},
+	})
+	if err != nil {
+		return nil, err
+	}
+	images := make([]string, 0, len(paths))
+	for _, path := range paths {
+		content, readErr := os.ReadFile(path)
+		if readErr != nil {
+			continue
+		}
+		images = append(images, "data:"+http.DetectContentType(content)+";base64,"+base64.StdEncoding.EncodeToString(content))
+	}
+	return images, nil
 }
 
 func (a *App) SelectUploadDirectory() (string, error) {
@@ -1551,7 +1892,7 @@ func (a *App) GetR2Config() map[string]interface{} {
 		"endpoint":        conf.Endpoint,
 		"region":          conf.Region,
 		"prefix":          conf.Prefix,
-		"maxBackups":      conf.MaxBackups,
+		"maxBackups":      strconv.Itoa(conf.MaxBackups),
 	}
 }
 
@@ -1905,36 +2246,6 @@ func (a *App) ResetTasksDir() error {
 	return a.configManager.SetTasksDir("")
 }
 
-func (a *App) GetRuntimeEnvironmentSettings() runtimeenv.Settings {
-	if a == nil || a.configManager == nil {
-		return runtimeenv.DefaultSettings()
-	}
-	return a.configManager.GetRuntimeEnvironmentSettings()
-}
-
-func (a *App) SaveRuntimeEnvironmentSettings(jsonStr string) error {
-	if a == nil || a.configManager == nil {
-		return nil
-	}
-	settings := runtimeenv.DefaultSettings()
-	if strings.TrimSpace(jsonStr) != "" {
-		if err := json.Unmarshal([]byte(jsonStr), &settings); err != nil {
-			return err
-		}
-	}
-	return a.configManager.SaveRuntimeEnvironmentSettings(settings)
-}
-
-func (a *App) GetRuntimeEnvironmentStatus() runtimeenv.Status {
-	settings := a.GetRuntimeEnvironmentSettings()
-	return runtimeenv.DetectStatus(getProgramDirectory(), settings)
-}
-
-func (a *App) InstallRuntimeEnvironment(language string) (runtimeenv.Status, error) {
-	settings := a.GetRuntimeEnvironmentSettings()
-	return runtimeinstaller.InstallRuntimeEnvironment(getProgramDirectory(), settings, language)
-}
-
 func (a *App) GetLiveWorkspaceState() string {
 	if a == nil {
 		return ""
@@ -2036,9 +2347,11 @@ func (a *App) PingServer(connId string, mode string) map[string]interface{} {
 	return ping.PingServer(resolvedConn, mode)
 }
 
-// UpdateApp downloads a platform update package, verifies it, and starts the
-// platform-specific installation or executable replacement flow.
+// UpdateApp downloads a platform update package, verifies it, and stores it as
+// pending. Windows portable builds replace the executable immediately; other
+// platforms apply the update in ApplyUpdate or on normal exit after DeferUpdate.
 func (a *App) UpdateApp(downloadUrl string, filename string, proxyFirst bool) error {
+	a.clearPendingUpdate()
 	// 1. 强制 HTTPS + 仅允许 GitHub Release 资产下载地址
 	if !strings.HasPrefix(downloadUrl, "https://") {
 		return fmt.Errorf("更新地址必须使用 HTTPS")
@@ -2050,6 +2363,13 @@ func (a *App) UpdateApp(downloadUrl string, filename string, proxyFirst bool) er
 	filename = filepath.Base(strings.TrimSpace(filename))
 	if !platformupdate.IsAllowedFilename(filename) {
 		return fmt.Errorf("更新文件名无效或不受支持: %s", filename)
+	}
+	if goruntime.GOOS == "linux" {
+		suffix := a.GetLinuxUpdatePackageSuffix()
+		assetURL, err := url.Parse(downloadUrl)
+		if suffix == "" || !strings.HasSuffix(strings.ToLower(filename), suffix) || err != nil || filepath.Base(assetURL.Path) != filename {
+			return fmt.Errorf("未找到可安装的更新包，已取消自动替换")
+		}
 	}
 	// 2. 下载新文件（带超时，防止慢网络永久阻塞）
 	// ponytail: 对每个 URL 尝试完整的 下载→写入磁盘 流程，失败再试下一个。
@@ -2113,97 +2433,110 @@ func (a *App) UpdateApp(downloadUrl string, filename string, proxyFirst bool) er
 			wailsevents.Emit("app-update-progress", progress)
 		},
 	}
-	var lastErr error
-	var failedSources []string
-	for i, u := range tryUrls {
-		src := updatedownload.SourceLabel(u)
-		err := downloader.Download(a.ctx, u, targetPath)
-		if err != nil {
-			_ = os.Remove(targetPath)
-			failedSources = append(failedSources, src)
-			lastErr = err
-			if i+1 < len(tryUrls) {
-				next := updatedownload.SourceLabel(tryUrls[i+1])
-				fmt.Printf("[UpdateApp] %s 整源失败，换源 → %s: %v\n", src, next, err)
-				// 换源时进度归零，避免接在上一源半成品后面
-				downloader.Progress(0)
-			} else {
-				fmt.Printf("[UpdateApp] %s 整源失败，无更多源: %v\n", src, err)
-			}
-			continue
-		}
 
-		downloadUrl = u
-		lastErr = nil
-		break
-	}
-	if lastErr != nil {
-		if len(failedSources) == 0 {
-			return fmt.Errorf("更新下载失败: %w", lastErr)
-		}
-		return fmt.Errorf("所有下载源均失败（%s）: %w", strings.Join(failedSources, " → "), lastErr)
-	}
-
-	// 2.5 强制校验下载文件的 SHA256，校验失败不得继续安装/替换。
-	shaResp, shaErr := client.Get(downloadUrl + ".sha256")
+	// 2.5 先取远端 SHA256：既用于校验新下载的包，也用于判断上次已下载的包能否直接复用。
+	expectedHash, shaErr := fetchExpectedSHA256(client, tryUrls)
 	if shaErr != nil {
-		os.Remove(targetPath)
 		return fmt.Errorf("failed to fetch .sha256 file: %w", shaErr)
 	}
-	defer shaResp.Body.Close()
-	if shaResp.StatusCode != http.StatusOK {
-		os.Remove(targetPath)
-		return fmt.Errorf(".sha256 file returned %d", shaResp.StatusCode)
+
+	if fileMatchesSHA256(targetPath, expectedHash) {
+		downloader.Progress(100)
+		fmt.Printf("[UpdateApp] 复用已下载更新包: %s\n", targetPath)
+	} else {
+		_ = os.Remove(targetPath)
+		var lastErr error
+		var failedSources []string
+		for i, u := range tryUrls {
+			src := updatedownload.SourceLabel(u)
+			err := downloader.Download(a.ctx, u, targetPath)
+			if err != nil {
+				_ = os.Remove(targetPath)
+				failedSources = append(failedSources, src)
+				lastErr = err
+				if i+1 < len(tryUrls) {
+					next := updatedownload.SourceLabel(tryUrls[i+1])
+					fmt.Printf("[UpdateApp] %s 整源失败，换源 → %s: %v\n", src, next, err)
+					// 换源时进度归零，避免接在上一源半成品后面
+					downloader.Progress(0)
+				} else {
+					fmt.Printf("[UpdateApp] %s 整源失败，无更多源: %v\n", src, err)
+				}
+				continue
+			}
+
+			lastErr = nil
+			break
+		}
+		if lastErr != nil {
+			if len(failedSources) == 0 {
+				return fmt.Errorf("更新下载失败: %w", lastErr)
+			}
+			return fmt.Errorf("所有下载源均失败（%s）: %w", strings.Join(failedSources, " → "), lastErr)
+		}
+
+		actualHashHex, hashErr := fileSHA256(targetPath)
+		if hashErr != nil {
+			_ = os.Remove(targetPath)
+			return fmt.Errorf("failed to hash downloaded file: %w", hashErr)
+		}
+		if !strings.EqualFold(actualHashHex, expectedHash) {
+			_ = os.Remove(targetPath)
+			return fmt.Errorf("SHA256 mismatch: expected %s, got %s", expectedHash, actualHashHex)
+		}
 	}
 
-	shaBody, shaReadErr := io.ReadAll(shaResp.Body)
-	if shaReadErr != nil {
-		os.Remove(targetPath)
-		return fmt.Errorf("failed to read .sha256 file: %w", shaReadErr)
+	portableReplaced := false
+	if goruntime.GOOS == "windows" && !isSetup && !isDeb && !isRpm && !isDmg {
+		if needsElevated {
+			if err := platformupdate.ApplyElevated(targetPath, exePath); err != nil {
+				return err
+			}
+		} else if err := replacePortableExecutable(targetPath, exePath); err != nil {
+			return err
+		}
+		portableReplaced = true
 	}
 
-	// .sha256 文件内容通常是 "<hash>  <filename>" 格式，取第一个字段。
-	expectedHashFields := strings.Fields(strings.TrimSpace(string(shaBody)))
-	if len(expectedHashFields) == 0 {
-		os.Remove(targetPath)
-		return fmt.Errorf("empty .sha256 file")
-	}
-	expectedHash := expectedHashFields[0]
-	if len(expectedHash) != sha256.Size*2 {
-		os.Remove(targetPath)
-		return fmt.Errorf("invalid SHA256 length: %d", len(expectedHash))
-	}
-	if _, decodeErr := hex.DecodeString(expectedHash); decodeErr != nil {
-		os.Remove(targetPath)
-		return fmt.Errorf("invalid SHA256 hex: %w", decodeErr)
-	}
+	a.setPendingUpdate(&pendingUpdateState{
+		targetPath:       targetPath,
+		exePath:          exePath,
+		filename:         filename,
+		isDeb:            isDeb,
+		isRpm:            isRpm,
+		isDmg:            isDmg,
+		isSetup:          isSetup,
+		needsElevated:    needsElevated,
+		portableReplaced: portableReplaced,
+	})
+	return nil
+}
 
-	// 计算下载文件的 SHA256（流式读取，避免将整个安装包读入内存）
-	f, openErr := os.Open(targetPath)
-	if openErr != nil {
-		os.Remove(targetPath)
-		return fmt.Errorf("failed to open downloaded file for verification: %w", openErr)
+// ApplyUpdate applies the update package downloaded by UpdateApp and restarts
+// the application. It is called only after the user confirms the restart.
+func (a *App) ApplyUpdate() error {
+	pending := a.takePendingUpdate()
+	if pending == nil {
+		return fmt.Errorf("没有待应用的更新")
 	}
-	h := sha256.New()
-	if _, copyErr := io.Copy(h, f); copyErr != nil {
-		f.Close()
-		os.Remove(targetPath)
-		return fmt.Errorf("failed to hash downloaded file: %w", copyErr)
+	if pending.portableReplaced {
+		if err := platformupdate.Restart(pending.exePath); err != nil {
+			return err
+		}
+		os.Exit(0)
+		return nil
 	}
-	f.Close()
-	actualHashHex := hex.EncodeToString(h.Sum(nil))
-	if !strings.EqualFold(actualHashHex, expectedHash) {
-		os.Remove(targetPath)
-		return fmt.Errorf("SHA256 mismatch: expected %s, got %s", expectedHash, actualHashHex)
+	if _, err := os.Stat(pending.targetPath); err != nil {
+		return fmt.Errorf("更新包不存在，请重新下载: %w", err)
 	}
 
 	// 3. 处理 .deb 包安装（Linux）
-	if isDeb {
-		if err := platformupdate.InstallDeb(targetPath); err != nil {
+	if pending.isDeb {
+		if err := platformupdate.InstallDeb(pending.targetPath); err != nil {
 			return err
 		}
 		// dpkg -i 已替换 /usr/bin/lumeterm，重启为新版本
-		if err := platformupdate.Restart(exePath); err != nil {
+		if err := platformupdate.Restart(pending.exePath); err != nil {
 			return err
 		}
 		os.Exit(0)
@@ -2211,11 +2544,11 @@ func (a *App) UpdateApp(downloadUrl string, filename string, proxyFirst bool) er
 	}
 
 	// 3.5 处理 .rpm 包安装（Linux）
-	if isRpm {
-		if err := platformupdate.InstallRPM(targetPath); err != nil {
+	if pending.isRpm {
+		if err := platformupdate.InstallRPM(pending.targetPath); err != nil {
 			return err
 		}
-		if err := platformupdate.Restart(exePath); err != nil {
+		if err := platformupdate.Restart(pending.exePath); err != nil {
 			return err
 		}
 		os.Exit(0)
@@ -2223,8 +2556,8 @@ func (a *App) UpdateApp(downloadUrl string, filename string, proxyFirst bool) er
 	}
 
 	// 4. macOS DMG 由独立更新进程替换 .app，并在旧进程退出后重启。
-	if isDmg {
-		if err := platformupdate.InstallDMG(targetPath, exePath); err != nil {
+	if pending.isDmg {
+		if err := platformupdate.InstallDMG(pending.targetPath, pending.exePath); err != nil {
 			return err
 		}
 		os.Exit(0)
@@ -2232,8 +2565,8 @@ func (a *App) UpdateApp(downloadUrl string, filename string, proxyFirst bool) er
 	}
 
 	// Windows 安装包交给系统安装器处理；其他文件走 Portable 替换。
-	if isSetup {
-		if err := platformupdate.LaunchInstaller(targetPath); err != nil {
+	if pending.isSetup {
+		if err := platformupdate.LaunchInstaller(pending.targetPath); err != nil {
 			return err
 		}
 		// 退出当前应用以解除目录锁定
@@ -2242,32 +2575,30 @@ func (a *App) UpdateApp(downloadUrl string, filename string, proxyFirst bool) er
 	}
 
 	// Portable 热更替换逻辑
-	if needsElevated {
-		if err := platformupdate.ApplyElevated(targetPath, exePath); err != nil {
+	if pending.needsElevated {
+		if err := platformupdate.ApplyElevated(pending.targetPath, pending.exePath); err != nil {
 			return err
 		}
-		os.Exit(0)
-		return nil
+	} else if err := replacePortableExecutable(pending.targetPath, pending.exePath); err != nil {
+		return err
 	}
 
-	oldPath := exePath + ".old"
-	// 清理上次更新残留的 .old 文件
-	os.Remove(oldPath)
-	if err := os.Rename(exePath, oldPath); err != nil {
-		os.Remove(targetPath)
-		return fmt.Errorf("failed to rename current executable: %w", err)
-	}
-
-	if err := os.Rename(targetPath, exePath); err != nil {
-		os.Rename(oldPath, exePath)
-		return fmt.Errorf("failed to apply update file: %w", err)
-	}
-
-	if err := platformupdate.Restart(exePath); err != nil {
+	if err := platformupdate.Restart(pending.exePath); err != nil {
 		return err
 	}
 
 	os.Exit(0)
+	return nil
+}
+
+// DeferUpdate marks the downloaded update to be applied when the app exits normally.
+func (a *App) DeferUpdate() error {
+	a.pendingUpdateMu.Lock()
+	defer a.pendingUpdateMu.Unlock()
+	if a.pendingUpdate == nil {
+		return nil
+	}
+	a.applyPendingOnExit = true
 	return nil
 }
 

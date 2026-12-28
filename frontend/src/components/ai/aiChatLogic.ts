@@ -71,6 +71,8 @@ export interface AIPanelProps {
   isHomeView?: boolean
   isPanelVisible?: boolean
   isWorkspaceTabActive?: boolean
+  /** 面板内当前选中的工作区标签（忽略面板是否展开），外部内容追加以它为目标 */
+  isActiveTab?: boolean
   showComposer?: boolean
   initialConversationId?: string
   tabBar?: React.ReactNode
@@ -243,9 +245,6 @@ export interface McpInfoState {
 }
 
 
-export function getAIBridge() {
-  return window?.go?.wailsapp?.AIBindings || window?.go?.wailsapp?.App || null
-}
 export const AI_COLLABORATION_CONTINUE_PREFIX = '[Continue]'
 export const AI_COLLABORATION_DONE_PREFIX = '[Done]'
 export const AI_COLLABORATION_COMPRESSION_PREFIX = '[Compression]'
@@ -694,16 +693,6 @@ export function buildMetrics(payload: AIMetricsPayload) {
   }
 
   return metrics
-}
-
-export function buildReasoningDuration(payload: AIMetricsPayload) {
-  if (typeof payload.firstTokenMs === 'number' && payload.firstTokenMs > 0) {
-    return `${(payload.firstTokenMs / 1000).toFixed(1)}s`
-  }
-  if (typeof payload.elapsedMs === 'number' && payload.elapsedMs > 0) {
-    return `${(payload.elapsedMs / 1000).toFixed(1)}s`
-  }
-  return ''
 }
 
 export function buildAIRequestModelMeta(provider: AIProviderLike | null | undefined) {

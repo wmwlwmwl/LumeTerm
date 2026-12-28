@@ -6,7 +6,7 @@
 
 [![Release](https://img.shields.io/github/v/release/wmwlwmwl/LumeTerm?style=flat-square&color=0078D6&label=RELEASE)](https://github.com/wmwlwmwl/LumeTerm/releases)
 [![Platform](https://img.shields.io/badge/PLATFORM-WINDOWS%20%7C%20macOS%20%7C%20Linux-0078D6.svg?style=flat-square)](https://github.com/wmwlwmwl/LumeTerm/releases)
-[![License](https://img.shields.io/badge/LICENSE-Source%20License%201.1-8CBA00.svg?style=flat-square)](LICENSE)
+[![License](https://img.shields.io/badge/LICENSE-Source%20License%201.2-8CBA00.svg?style=flat-square)](LICENSE)
 
 [English](./README_EN.md) · [简体中文](./README.md)
 
@@ -18,7 +18,7 @@
 
 > **Android client** (separate repository, independently released): [LumeTerm-Android](https://github.com/wmwlwmwl/LumeTerm-Android) · [Releases](https://github.com/wmwlwmwl/LumeTerm-Android/releases)
 
-LumeTerm is a desktop terminal client for developers and operations teams. Built on **native Go concurrency + local WebSocket + xterm.js**, it provides a low-latency terminal experience inside a Wails desktop shell. It includes a system resource probe, remote file manager (with built-in/external editors), command history and intelligent completion, per-connection proxies, optional encrypted cloud sync, AI chat, and MCP integration — **with no Agent required on the server**.
+LumeTerm is a desktop terminal client for developers and operations teams. Built on **native Go concurrency + local WebSocket + xterm.js**, it provides a low-latency terminal experience inside a Wails desktop shell. It includes a system resource probe, Git repository panel, Docker / Podman container management, remote file manager (with built-in/external editors), command history and intelligent completion, per-connection proxies, optional encrypted cloud sync, AI chat and MCP integration, a data big screen, and more — **with no Agent required on the server**.
 
 <div align="center">
   <img src="assets/pc_empty_main.png" alt="LumeTerm main dashboard" width="800" />
@@ -45,7 +45,7 @@ LumeTerm is a desktop terminal client for developers and operations teams. Built
 - **Alt history commands** — press Alt to bring up quick history command switching (can be disabled); the command input shortcut hints can be toggled with F1
 - **Sensitive information masking** — hide or show passwords, keys, and other sensitive information with one click
 - **Session-level shell hook (bash)** — when connecting to bash, injects a session-level `PROMPT_COMMAND` to collect command history and CWD (without writing to `.bashrc`); used by the history panel, AI, and completion. Also supports OSC 733 for CWD tracking in zsh/fish and other non-bash shells
-- **Port forwarding** — SSH local/remote port forwarding with create, edit, delete, and query operations; persisted per session and automatically reclaimed on disconnect
+- **Port mapping** — SSH local/remote port forwarding with create, edit, delete, and query operations; persisted per session and automatically reclaimed on disconnect; the entry lives in the probe header (a count badge and card appear only when mappings exist), and local mappings can be opened in the browser with one click
 
 ### Dashboard
 - **Inline server editing** — the add/edit form stays in the left sidebar, with **Save** and **Save and connect** options
@@ -53,6 +53,7 @@ LumeTerm is a desktop terminal client for developers and operations teams. Built
 - **Search and filtering** — filter servers in real time by name, host, tags, and more
 - **Smart latency detection** — **SSH Banner RTT** (can pass through some TUN/proxy scenarios) and **TCP Dial**; configurable interval or disabled; Banner mode uses a more conservative minimum refresh interval to reduce false alerts from security devices
 - **Tag overflow dropdown** — excessive tags collapse into a searchable dropdown
+- **Drag to sort** — hold the left mouse button on a server card / row / group header to drag and reorder (interactive controls such as buttons are excluded); the order persists with the configuration and syncs
 
 ### Server management
 - **Save and connect** — connect immediately after adding a server
@@ -64,19 +65,41 @@ LumeTerm is a desktop terminal client for developers and operations teams. Built
 - **Credential management** — reuse usernames, passwords, private keys, and other credentials; changes take effect automatically wherever they are referenced
 - **Per-connection proxy** — direct connection, a referenced proxy node, or a custom SOCKS5 / HTTP proxy
 - **Initial paths** — configure separate initial directories for the terminal and file manager
+- **Right-click copy** — copy host address / password / port / SSH link (`ssh://user:password@host:port`, IPv6 automatically bracketed); the two password items are shown only for password-authenticated servers (including password credential references)
 
 ### System resource probe
 - **Zero Agent** — deploys monitoring scripts such as `~/.lumeterm/probe.sh` on demand after connection; no resident service is required
 - **Real-time metrics** — per-core CPU, memory, network throughput, disk partitions, and more
+- **Overview / detail views** — the memory detail view shows the top 6 processes (from the same sample as the overview); the view mode is remembered globally
+- **Card ordering** — drag probe cards to reorder them
 - **GPU / RAID** — additional information when supported by the environment
 - **Process management** — view, search, sort, and signal processes; termination confirmation can be enabled; low-overhead top-N sampling (compatible with OpenWrt and other minimal environments, excluding the sampler's own overhead)
 - **Network details** — active connections and traffic-related views
 - **Refresh interval and panel position** — configurable; the probe can be placed on the left or right
 
+### Git repositories
+- **Probe sidebar switch** — the probe panel dropdown switches to “Git repositories”; add multiple remote repository paths (switched as sidebar sub-tabs)
+- **Status and branch** — branch name, upstream status (in sync / out of sync / no upstream / no remote)
+- **Files and commits** — staged / unstaged / commit-log drawers with diff preview and copyable full Git diff (or the equivalent command)
+- **Actions** — stage / unstage, commit, commit and push, discard changes, add to ignore list, untrack, force push (dangerous actions can be confirmed individually)
+- **Quick-command integration** — the quick-command library ships Git and Docker command sets
+
+### Docker / Podman container management
+- **Zero dependencies** — runs the server's `docker` / `podman` CLI over SSH, so no local Docker is needed; the container engine can be Auto / Docker / Podman
+- **Containers** — list, create, edit, start / stop / restart / pause / unpause / force-stop, details, logs, in-container terminal, rename, copy run command, and clean up stopped containers; editing and recreating an update keeps port bindings, networks, volumes, and other config (editing and update-by-recreate are Docker-engine only)
+- **Compose** — project list, create / edit, up / down, pull and recreate, project details and associated containers
+- **Local images** — list, pull, Docker Hub search, import / export (exported file names include a stable hash to avoid overwrites), delete, prune dangling and unused images, check for newer versions
+- **Registry** — search images; registry mirrors and proxy are written to `/etc/docker/daemon.json` and take effect after restarting Docker (configure `registries.conf` / `containers.conf` directly on the server for Podman)
+- **Networks / volumes** — list, create, delete; deletion is blocked with a hint while containers are still using them
+
+### Data big screen
+- Top-bar entry (can be toggled in Settings → Appearance → Top-bar buttons); pick which servers to show
+- Aggregated view of per-core CPU heat grid, memory composition, disk usage, network throughput, and uptime for each server, with fullscreen support
+
 ### Remote file manager
 - **Complete file operations** — browse, upload, download, delete, rename, create, copy, and move files
 - **Clipboard** — right-click to copy / cut / paste remote paths within a session
-- **Built-in editor** — edit remote files with syntax highlighting (approximately 5 MB size limit)
+- **Built-in editor** — edit remote files with the Monaco editor (syntax highlighting, find/replace, font size 12–28px and word wrap configurable; approximately 5 MB size limit)
 - **External editor** — use the system default or a specified local editor; automatically uploads changes after local saves (fsnotify + debounce, approximately 5 MB limit); remembers the editor path
 - **Compress / extract** — tar.gz and other formats; double-click extraction can be enabled or disabled in Settings; symlink targets are validated during extraction to prevent path traversal
 - **Compressed transfer** — package multiple local files into a tar.gz archive, upload it, then extract it remotely
@@ -111,6 +134,7 @@ LumeTerm is a desktop terminal client for developers and operations teams. Built
 - **Built-in AI panel** — multi-turn conversations, streaming output, reasoning display, message editing/retry/copy
 - **Multiple provider protocols** — Compatible / Messages / Responses
 - **Slash commands and @ mentions** — custom `/` commands; reference terminal output or remote paths with `@`
+- **Image input** — paste / drag local images, or right-click the image button to paste a remote image's absolute path
 - **Tool approval** — read/write auto-approval can be toggled independently; execution approval uses three mutually exclusive modes: **Basic rules** (command allowlist) / **Read-only approval** / **Approve all**, with allowed and denied command prefixes (longest-prefix match wins on conflict); supports continue/terminate and terminal reassignment
 - **Change review** — remote editing tools provide diff / patch / restore workbenches
 - **Context compression and conversation backups** — token compression; automatic/manual backup and restore; editable task titles
@@ -127,7 +151,7 @@ LumeTerm is a desktop terminal client for developers and operations teams. Built
 - **Terminal output controls** — limit the number of lines and characters of terminal output exposed to MCP/AI
 
 #### Built-in MCP tools (selection)
-`list_connected_sessions` · `get_work_path` · `list_files` · `read_file` · `write_to_file` · `transfer_batch` · `transfer_list` · `execute_command` · `ask_followup_question` · `attempt_completion` · `search_replace` · `apply_diff` · `apply_patch` · `edit_file`
+`list_connected_sessions` · `list_terminals` · `create_terminal` · `get_work_path` · `list_files` · `read_file` · `write_to_file` · `transfer_batch` · `transfer_list` · `execute_command` · `ask_followup_question` · `attempt_completion` · `search_replace` · `apply_diff` · `apply_patch` · `edit_file`
 
 ### Cloud sync
 - **Backend** — WebDAV, Cloudflare R2 (S3-compatible), FTP, and SFTP (all **user-hosted/owned** endpoints)
@@ -159,7 +183,7 @@ LumeTerm is a desktop terminal client for developers and operations teams. Built
 - **Theme packages** — multiple built-in terminal/UI themes (with light/dark variants); copy themes between light/dark modes; AI-assisted color adjustment is available (color-mode conversations are not saved by default)
 - **Font management** — import ttf/otf/ttc/woff/woff2, separately for the UI, terminal, and AI panel
 - **Backgrounds** — global background and terminal background set independently; the global background can optionally cover the terminal; both support opacity adjustment
-- **Title-bar theme shortcut** — can be enabled or disabled
+- **Top-bar shortcuts** — the data big screen / theme toggle / AI assistant buttons can each be toggled in Settings → Appearance → Top-bar buttons
 - **Splits** — adjust the width/position of the probe, file manager, and AI panels; layout preferences persist
 - **Toast** — unobtrusive notifications
 
@@ -167,9 +191,6 @@ LumeTerm is a desktop terminal client for developers and operations teams. Built
 - **Custom shortcuts** — copy/paste/clear screen/new tab/signals/clear input line, and more
 - **Internationalization** — built-in **28** language/locale packs, with instant switching
 - **Workspace memory** — window size and maximized state; optionally restore sessions and splits; persistence can be program-wide or per session
-
-### Runtime environment
-- Settings → Runtime environment: install/detect **uv**
 
 ---
 
@@ -182,8 +203,8 @@ LumeTerm is a desktop terminal client for developers and operations teams. Built
 4. Configure proxy nodes, cloud sync, recovery password, AI providers, and other options in Settings as needed
 
 ### Daily use
-- Double-click a card or right-click to connect; click `+` in a session to open another terminal
-- Open the probe / file manager / AI panel from the sidebar
+- Double-click a card or right-click to connect; click `+` in a session to open another terminal; the sub-tab bar switches between the file / process / network / Docker panels
+- Open the probe (including Git repositories) / file manager / AI panel from the sidebar
 - Access quick commands, credentials, cloning, and import/export from the host list and its related entry points
 
 ---
@@ -216,7 +237,7 @@ LumeTerm is a desktop terminal client for developers and operations teams. Built
 | `tasks/` | AI conversations and backups (storage directory can be customized in AI settings; the path is recorded in `app_settings.json`) |
 | `port_forwards.json` | Port-forwarding records |
 | `file_manager_settings.json` | File-manager preferences (double-click extraction, transfer tuning, and more) |
-| `app_settings.json` | Application preferences (GPU acceleration, runtime environment, theme packages, AI conversation storage path) |
+| `app_settings.json` | Application preferences (GPU acceleration, theme packages, AI conversation storage path) |
 | `workspace_*.json` | Workspace state, preferences, and session recovery |
 
 > On Windows, the WebView2 user-data directory is fixed at `%APPDATA%\LumeTerm\`, alongside `config\`; renaming the portable executable does not create multiple browser-data directories.
@@ -229,7 +250,7 @@ LumeTerm is a desktop terminal client for developers and operations teams. Built
 2. Match an installer or portable package for the platform
 3. Download over HTTPS (optionally through a mirror) → **`.sha256` verification** → platform installation or hot replacement
 
-Version numbers are based on `wails.json`, `frontend/src/config.ts`, `frontend/package.json`, and `frontend/package-lock.json`; the current version is **1.3.1**.
+Version numbers are based on `build/config.yml` (the Wails v3 build version source; `build_release.ps1` syncs it into the generated `Info.plist`, `build/windows/info.json`, and `nfpm.yaml`), `frontend/src/config.ts`, `frontend/package.json`, and `frontend/package-lock.json`; the current version is **1.4.1**.
 
 ---
 
@@ -237,11 +258,10 @@ Version numbers are based on `wails.json`, `frontend/src/config.ts`, `frontend/p
 
 | Tab | Contents |
 |------|------|
-| **General** | Language, operation confirmations, close-window behavior, workspace memory, update mirror, WebView GPU, and more |
-| **Network** | Latency protocol and interval, probe refresh, proxy nodes |
-| **File manager** | Follow terminal directory, compressed transfer, queue, double-click extraction, layout/tabs, download conflicts, chunked-upload tuning, and more |
-| **Runtime environment** | uv installation and detection |
-| **Appearance** | Fonts, terminal themes and backgrounds, UI theme packages, probe position, command-block borders, and more |
+| **General** | Language, operation confirmations (general / Git / terminal & window), interaction preferences, workspace, update download, rendering (WebView GPU) |
+| **Network** | Latency detection method and interval, probe refresh interval, proxy node management |
+| **File manager** | Follow terminal directory, compressed transfer, transfer concurrency, double-click extraction, layout/tabs, download conflicts and save location, and more |
+| **Appearance** | Terminal display, theme packages, top-bar buttons, fonts, backgrounds, window size, and more |
 | **Shortcuts** | Terminal shortcuts |
 | **Sync and cloud** | WebDAV / R2 / FTP / SFTP, recovery password, retention count, auto-sync |
 | **About** | Version, update check, repository, and community links |
@@ -260,7 +280,7 @@ Version numbers are based on `wails.json`, `frontend/src/config.ts`, `frontend/p
 ### Commands
 
 ```bash
-go install github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0-beta.24
+go install github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0
 git clone https://github.com/wmwlwmwl/LumeTerm.git
 cd LumeTerm
 
@@ -269,9 +289,9 @@ wails3 task build    # Production build, output at bin/LumeTerm(.exe)
 wails3 task package  # Platform installers (Windows NSIS requires local makensis)
 ```
 
-Common output: `bin/LumeTerm` / `LumeTerm.exe`; installers and deb/rpm/dmg packages are generated by CI or platform-specific local scripts.
+Common output: `bin/LumeTerm` / `LumeTerm.exe` (Wails intermediate build output); final versioned distributables (deb/rpm/dmg/exe and `.sha256`) go to `dist/`.
 
-Windows one-click local build (automatically syncs the version and outputs `LumeTerm-V{version}-portable.exe` and `LumeTerm-V{version}-amd64-installer.exe`):
+Windows one-click local build (automatically syncs the version and outputs `dist\LumeTerm-{version}-windows-amd64-portable.exe` and `dist\LumeTerm-{version}-windows-amd64-installer.exe`):
 
 ```powershell
 .\build_release.ps1    # Requires local Go and NSIS
@@ -294,7 +314,6 @@ For official releases (tagging, changelog, and multi-platform packages), see [.g
 ### Usage habits
 - Single instance; tray and close behavior are configured under General
 - For external editing, use the built-in editor first, then the external editor; changes are uploaded through file-change monitoring, not when the editor process exits
-- Local runtime-related features require the **uv** runtime to be installed first
 
 ---
 
@@ -357,16 +376,15 @@ If you find LumeTerm useful, sponsorship is welcome:
 
 ## License
 
-See [LICENSE](LICENSE) (**LumeTerm Source License 1.1**, part of the same family as the Android license):
+See [LICENSE](LICENSE) (**LumeTerm Source License 1.2**):
 
 | | |
 |--|--|
-| **Allowed** | Non-commercial use, study, research, and public derivative works (retain the license and attribution; public distribution must make the source available) |
-| **Not allowed** | Commercial use (sale, paid distribution, commercial embedding, for-profit services, and similar activities; see LICENSE for the definition) |
+| **Allowed** | **Internal use** by an individual or an organization (including company-internal deployment and internal modification) |
+| **Allowed** | Study, research, and non-commercial **public derivative works** (retain the license and attribution; public distribution must make the source available and describe the changes) |
+| **Not allowed** | **External commercial use** (sale, paid distribution, paid hosting/SaaS, outsourcing/delivery to clients, ad/subscription monetization, releasing as an independent competing product, etc.; see LICENSE 0.4) |
 | **Not allowed** | Public distribution only in encrypted, packed, or heavily obfuscated form without providing the corresponding readable source |
 
 **Scope:** This license applies to **original code in this repository**. Third-party dependencies remain subject to their original licenses (this license must not be used to weaken rights granted by those licenses).
 
-This is a custom license, **not formal legal advice**. Consult a lawyer about commercial boundaries.
-
-> The desktop and Android clients are distributed from **separate repositories**; this repository's Releases are **Desktop only**. For Android, see [LumeTerm-Android](https://github.com/wmwlwmwl/LumeTerm-Android).
+This license is a custom license drafted by the copyright holder and **does not constitute legal advice**. For commercial use or legal disputes, please consult a qualified lawyer.

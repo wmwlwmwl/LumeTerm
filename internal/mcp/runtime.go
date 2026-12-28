@@ -98,6 +98,9 @@ func StartServer(host Host, settings ServiceSettings) {
 		catalog.SetDisconnectTracker(carrier.MCPDisconnectTracker())
 		catalog.SetReconnectProvider(carrier.MCPReconnectProvider())
 	}
+	if carrier, ok := host.(TerminalCreationCarrier); ok {
+		catalog.SetTerminalProvider(carrier.MCPTerminalProvider())
+	}
 	allowedOrigins := []string{mcpserver.BrowserCallsDisabledOriginSentinel}
 	if settings.AllowBrowserCalls {
 		allowedOrigins = nil
@@ -108,12 +111,12 @@ func StartServer(host Host, settings ServiceSettings) {
 			Endpoint:       "/mcp",
 			AllowedOrigins: allowedOrigins,
 			ServerInfo: mcpserver.Implementation{
-			Name:        "lumeterm",
-			Title:       "LumeTerm MCP Server",
-			Version:     "0.1.0",
-			Description: "MCP server for connected LumeTerm terminal sessions",
-		},
-		Instructions: buildServerInstructions(settings.FollowLatestTerminal),
+				Name:        "lumeterm",
+				Title:       "LumeTerm MCP Server",
+				Version:     "0.1.0",
+				Description: "MCP server for connected LumeTerm terminal sessions",
+			},
+			Instructions: buildServerInstructions(settings.FollowLatestTerminal),
 			Logger:       appendMCPLog,
 		},
 		catalog,
@@ -216,6 +219,10 @@ func buildMCPToolDefinitions(host Host) []map[string]interface{} {
 	if carrier, ok := host.(ReconnectCarrier); ok {
 		catalog.SetReconnectProvider(carrier.MCPReconnectProvider())
 	}
+	// 同样注入新建终端能力。
+	if carrier, ok := host.(TerminalCreationCarrier); ok {
+		catalog.SetTerminalProvider(carrier.MCPTerminalProvider())
+	}
 	definitions := catalog.List()
 	result := make([]map[string]interface{}, 0, len(definitions))
 	for _, definition := range definitions {
@@ -234,6 +241,7 @@ func buildServerInstructions(followLatestTerminal bool) string {
 	if followLatestTerminal {
 		instructions += " When a server has several terminal tabs, prefer the session marked is_latest_terminal: requests targeting an older terminal of the same server automatically run in its latest terminal."
 	}
+	instructions += " Use list_terminals for per-terminal titles and runtime status. When several AI clients share a server, call create_terminal to open a dedicated visible terminal, then pass the returned terminal_id to execute_command: commands on different terminal_id values run in parallel, while commands on the same terminal are queued, and terminal_id is never redirected by the follow-latest-terminal setting."
 	instructions += " If a tool reports that the session's server is disconnected, call reconnect_server with that session_id to restore the connection, then retry."
 	return instructions
 }

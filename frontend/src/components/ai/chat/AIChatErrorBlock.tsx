@@ -14,7 +14,7 @@ export default function AIChatErrorBlock({ text = '' }: AIChatErrorBlockProps) {
   }
 
   return (
-    <div className="-mt-2.5 -mx-3 grid gap-2 box-border w-[calc(100%+24px)] rounded-t-xl border border-[color-mix(in_srgb,var(--danger)_26%,var(--border))] bg-[linear-gradient(180deg,color-mix(in_srgb,var(--danger)_12%,var(--surface-overlay)),color-mix(in_srgb,var(--danger)_5%,var(--surface-overlay)))] px-3 py-2.5">
+    <div className="grid w-full gap-2 box-border rounded-[var(--radius-md)] border border-[color-mix(in_srgb,var(--danger)_26%,var(--border))] bg-[linear-gradient(180deg,color-mix(in_srgb,var(--danger)_12%,var(--surface-overlay)),color-mix(in_srgb,var(--danger)_5%,var(--surface-overlay)))] px-3 py-2.5">
       <div className="inline-flex items-center gap-2 text-sm font-bold text-danger">
         <AlertTriangle size={14} />
         <span>{t('错误')}</span>

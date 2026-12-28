@@ -1,10 +1,11 @@
 import { Check, X } from 'lucide-react';
 import type React from 'react';
-import type { config } from '../../../wailsjs/go/models.ts';
+import type * as config from '../../../bindings/lumeterm/internal/config/models';
 import type { ServerPingResult } from '../../hooks/useServerPing.ts';
 import { useTranslation } from '../../i18n.ts';
 import { cn } from '../../utils/cn.ts';
 import { Button } from '../ui';
+import type { ServerDragProps } from './serverListTypes.ts';
 import { getOSInfo, LATENCY_CLASS } from './serverIcons.tsx';
 
 export interface ServerTableItemProps {
@@ -27,6 +28,7 @@ export interface ServerTableItemProps {
   hideSensitive: boolean;
   mask: (text: string) => string;
   triggerEdit: (server: config.Connection, root: HTMLElement | null) => void;
+  dragProps?: ServerDragProps;
 }
 
 export function ServerTableItem({
@@ -49,6 +51,7 @@ export function ServerTableItem({
   hideSensitive,
   mask,
   triggerEdit,
+  dragProps,
 }: ServerTableItemProps) {
   const { t } = useTranslation();
   const ping = pingEnabled ? pings[server.id] : undefined;
@@ -59,6 +62,7 @@ export function ServerTableItem({
   const osInfo = getOSInfo(server.name, server.os, (sessionForServer?.osInfo as Record<string, unknown> | null | undefined) || null);
   const { rowToken, nameToken, hostToken, usernameToken } = getSaveFlowTokens(server);
   const isChecked = selectedSet.has(server.id);
+  const { className: dragClassName, ...dragHandlers } = dragProps || {};
 
   const handleTableRowClick = (e: React.MouseEvent) => {
     if (selectionMode) {
@@ -77,8 +81,9 @@ export function ServerTableItem({
     <tr
       key={`${server.id}-${rowToken || 'stable'}`}
       data-server-update-id={server.id}
-      className={cn('server-table-row', active && 'active', Boolean(rowToken) && 'save-flow-hit', selectionMode && isChecked && 'selected')}
+      className={cn('server-table-row', active && 'active', Boolean(rowToken) && 'save-flow-hit', selectionMode && isChecked && 'selected', dragClassName)}
       {...pointerSelectHandlers}
+      {...dragHandlers}
       onClick={handleTableRowClick}
       onContextMenu={(e) => handleContextMenu(e, server)}
     >
@@ -98,8 +103,8 @@ export function ServerTableItem({
         </td>
       )}
       <td>
-        <div className="flex items-center gap-2">
-          <div className="w-5 h-5" style={{ color: osInfo.accent }}>{osInfo.icon}</div>
+        <div className="flex items-center gap-2.5">
+          <div className="w-6 h-6 flex items-center justify-center shrink-0" style={{ color: osInfo.accent }}>{osInfo.icon}</div>
           <span className="text-sm text-tertiary">{osInfo.label}</span>
         </div>
       </td>

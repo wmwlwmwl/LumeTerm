@@ -180,7 +180,7 @@ If the context is too noisy or too long, output [Compression].
 `)
 }
 
-func resolveAISystemPromptForPayload(appCtx context.Context, payload AIChatRequestPayload, profile AIProviderProfile) string {
+func resolveAISystemPromptForPayload(payload AIChatRequestPayload, profile AIProviderProfile) string {
 	if payload.SkipSystemPrompt {
 		return ""
 	}
@@ -188,7 +188,7 @@ func resolveAISystemPromptForPayload(appCtx context.Context, payload AIChatReque
 	if override != "" {
 		return override
 	}
-	basePrompt := BuildChatSystemPromptWithProfile(appCtx, payload.ConversationID, payload.SessionID, true, profile)
+	basePrompt := BuildChatSystemPromptWithProfile(payload.ConversationID, payload.SessionID, true, profile)
 	appendPrompt := strings.TrimSpace(profile.SystemPromptAppend)
 	if appendPrompt == "" {
 		return basePrompt

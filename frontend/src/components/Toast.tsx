@@ -33,7 +33,7 @@ export default function Toast({ toasts, onClose, onAction, closeLabel }: ToastPr
   if (toasts.length === 0) return null;
   return (
     <div
-      className="fixed top-[calc(var(--topbar-h)+var(--space-3))] right-5 flex flex-col pointer-events-none"
+      className="app-toast-stack fixed top-[calc(var(--topbar-h)+var(--space-3))] right-5 flex flex-col pointer-events-none"
       style={{ zIndex: Z.TOAST }}
     >
       {toasts.map((item) => (

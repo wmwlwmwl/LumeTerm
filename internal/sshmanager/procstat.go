@@ -120,13 +120,13 @@ func parseProcSection(lines []string) (procSection, bool) {
 
 // parseProbeProcSections 将探针 PROC1/PROC2 两个采样配成进程列表:
 // cpu% = (Δutime+Δstime) / Δ秒(CLK_TCK=100,即每秒 100 tick,满核=100%)。
-// 只出现在单侧采样的进程(采样窗口内创建/退出)直接丢弃;按 CPU 降序取前 6,
-// 与旧版 `ps ... | head -6` 行为一致。
-func parseProbeProcSections(proc1Lines, proc2Lines []string) ([]map[string]interface{}, error) {
+// 只出现在单侧采样的进程(采样窗口内创建/退出)直接丢弃;远端已按
+// CPU Top6 + RSS Top6 并集预选,这里分别按 CPU / 内存降序取前 6 返回。
+func parseProbeProcSections(proc1Lines, proc2Lines []string) ([]map[string]interface{}, []map[string]interface{}, error) {
 	sec1, ok1 := parseProcSection(proc1Lines)
 	sec2, ok2 := parseProcSection(proc2Lines)
 	if !ok1 || !ok2 {
-		return nil, fmt.Errorf("invalid PROC sections")
+		return nil, nil, fmt.Errorf("invalid PROC sections")
 	}
 	elapsed := sec2.ts - sec1.ts
 	if elapsed <= 0 {
@@ -154,13 +154,21 @@ func parseProbeProcSections(proc1Lines, proc2Lines []string) ([]map[string]inter
 			"cmd": p2.Comm,
 		})
 	}
-	sort.Slice(procs, func(i, j int) bool {
-		return procs[i]["cpu"].(float64) > procs[j]["cpu"].(float64)
+	cpuProcs := append([]map[string]interface{}(nil), procs...)
+	sort.Slice(cpuProcs, func(i, j int) bool {
+		return cpuProcs[i]["cpu"].(float64) > cpuProcs[j]["cpu"].(float64)
 	})
-	if len(procs) > 6 {
-		procs = procs[:6]
+	if len(cpuProcs) > 6 {
+		cpuProcs = cpuProcs[:6]
 	}
-	return procs, nil
+	memProcs := append([]map[string]interface{}(nil), procs...)
+	sort.Slice(memProcs, func(i, j int) bool {
+		return memProcs[i]["mem"].(float64) > memProcs[j]["mem"].(float64)
+	})
+	if len(memProcs) > 6 {
+		memProcs = memProcs[:6]
+	}
+	return cpuProcs, memProcs, nil
 }
 
 // ─── 远端能力探测(BusyBox / OpenWrt) ─────────────────────────────

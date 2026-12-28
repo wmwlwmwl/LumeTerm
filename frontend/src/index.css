@@ -5,6 +5,7 @@
 @layer theme, base, components, utilities;
 @import "tailwindcss/theme.css" layer(theme);
 @import "tailwindcss/utilities.css" layer(utilities);
+@source not "./scripts";
 
 /* Design System & Tokens */
 @import "./styles/tokens.css";
@@ -12,7 +13,7 @@
 @import "./styles/animations.css";
 
 /* Third-party library overrides */
-@import "./styles/vendor/codemirror.css";
+@import "./styles/vendor/monaco.css";
 @import "./styles/vendor/xterm.css";
 
 /* Shared & Base Components */

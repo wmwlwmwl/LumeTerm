@@ -24,6 +24,9 @@ func (p CommandProvider) ExecuteCommandContext(ctx context.Context, sessionID st
 	if p.host == nil {
 		return mcpserver.CommandExecutionResult{}, fmt.Errorf("ssh manager unavailable")
 	}
+	if err := ctx.Err(); err != nil {
+		return mcpserver.CommandExecutionResult{}, err
+	}
 
 	reporter, clientName := mcpserver.ActivityFromContext(ctx)
 	requestID := mcpserver.NewRequestID()
@@ -57,7 +60,15 @@ func (p CommandProvider) ExecuteCommandContext(ctx context.Context, sessionID st
 		approvalEvent := base
 		approvalEvent.Status = mcpserver.ActivityStatusApprovalRequired
 		approvalEvent.Timestamp = mcpserver.Now()
+		if err := ctx.Err(); err != nil {
+			emit(mcpserver.ActivityStatusError, "请求已取消或超时", nil)
+			return mcpserver.CommandExecutionResult{}, err
+		}
 		approved, err := reporter.RequestApproval(approvalEvent)
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			emit(mcpserver.ActivityStatusError, "请求已取消或超时", nil)
+			return mcpserver.CommandExecutionResult{}, ctxErr
+		}
 		if err != nil {
 			emit(mcpserver.ActivityStatusError, "approval error: "+err.Error(), nil)
 			return mcpserver.CommandExecutionResult{SessionID: sessionID, Command: command, Purpose: purpose, IsMutating: isMutating, CWD: cwd, ShellType: shellType}, err
@@ -71,7 +82,7 @@ func (p CommandProvider) ExecuteCommandContext(ctx context.Context, sessionID st
 
 	if cbHost, ok := p.host.(CommandCallbackExecutor); ok {
 		result, err := cbHost.ExecuteCommandInTerminalControlledCallbacks(
-			sessionID, command, purpose, isMutating, cwd, shellType, timeout,
+			ctx, sessionID, command, purpose, isMutating, cwd, shellType, timeout,
 			func() { emit(mcpserver.ActivityStatusQueued, "", nil) },
 			func() { emit(mcpserver.ActivityStatusRunning, "", nil) },
 			func(snapshot string) { emit(mcpserver.ActivityStatusOutput, snapshot, nil) },
@@ -84,7 +95,7 @@ func (p CommandProvider) ExecuteCommandContext(ctx context.Context, sessionID st
 		return result, nil
 	}
 
-	result, err := p.host.ExecuteCommandInTerminalControlled(sessionID, command, purpose, isMutating, cwd, shellType, timeout)
+	result, err := p.host.ExecuteCommandInTerminalControlled(ctx, sessionID, command, purpose, isMutating, cwd, shellType, timeout)
 	if err != nil {
 		emit(mcpserver.ActivityStatusError, err.Error(), nil)
 		return result, err

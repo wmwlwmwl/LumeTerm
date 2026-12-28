@@ -13,6 +13,8 @@ import (
 	"sync"
 	"time"
 
+	"lumeterm/internal/atomicfile"
+
 	"github.com/pkg/sftp"
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
@@ -135,7 +137,7 @@ func (c *ConfigManager) SaveSFTPConfig(config map[string]string) error {
 	if err != nil {
 		return fmt.Errorf("marshal sftp config: %w", err)
 	}
-	return atomicWriteFile(sftpFile, data, 0600)
+	return atomicfile.Write(sftpFile, data, 0600)
 }
 
 type SFTPHostKeyMismatch struct {
@@ -384,7 +386,7 @@ func replaceSFTPKnownHostKey(knownHostsPath string, observation *sftpHostKeyObse
 		}
 	}
 	updated = append(updated, knownhosts.Line([]string{normalizedHostname}, observation.key))
-	if err := atomicWriteFile(knownHostsPath, []byte(strings.Join(updated, "\n")+"\n"), 0600); err != nil {
+	if err := atomicfile.Write(knownHostsPath, []byte(strings.Join(updated, "\n")+"\n"), 0600); err != nil {
 		return fmt.Errorf("无法写入 known_hosts: %w", err)
 	}
 	return nil

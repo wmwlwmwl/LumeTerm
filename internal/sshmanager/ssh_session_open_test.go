@@ -13,10 +13,8 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-// newUnresponsiveChannelSSHClient 启动一个只完成 SSH 握手、对 session channel open
-// 既不 Accept 也不 Reject 的假服务端：client.NewSession() 会一直阻塞。
-// 用于回归「NewSession 不受 ctx/超时约束」的问题。
-func newUnresponsiveChannelSSHClient(t *testing.T) *ssh.Client {
+// newPendingChannelSSHClient 将待确认的 SSH 通道交给测试，未接收时保持无响应。
+func newPendingChannelSSHClient(t *testing.T, opened chan<- ssh.NewChannel) *ssh.Client {
 	t.Helper()
 
 	_, privateKey, err := ed25519.GenerateKey(rand.Reader)
@@ -50,8 +48,10 @@ func newUnresponsiveChannelSSHClient(t *testing.T) *ssh.Client {
 				}
 				defer server.Close()
 				go ssh.DiscardRequests(requests)
-				// 关键：读取 channel open 但不 Accept/Reject，客户端会一直等确认。
-				for range channels {
+				for channel := range channels {
+					if opened != nil {
+						opened <- channel
+					}
 				}
 			}(conn)
 		}
@@ -87,7 +87,7 @@ func newUnresponsiveChannelSSHClient(t *testing.T) *ssh.Client {
 }
 
 func TestExecuteCommandTimeoutAppliesToSessionOpen(t *testing.T) {
-	client := newUnresponsiveChannelSSHClient(t)
+	client := newPendingChannelSSHClient(t, nil)
 	manager := NewSSHManager()
 
 	started := time.Now()
@@ -105,7 +105,7 @@ func TestExecuteCommandTimeoutAppliesToSessionOpen(t *testing.T) {
 }
 
 func TestLongCommandContextCancelAppliesToSessionOpen(t *testing.T) {
-	client := newUnresponsiveChannelSSHClient(t)
+	client := newPendingChannelSSHClient(t, nil)
 	manager := NewSSHManager()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)

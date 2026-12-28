@@ -52,6 +52,7 @@ export default function AppOverlays({ dialogs, importExport, notifications, menu
     isUpdateModalVisible,
     loadServers,
     moveTerminalToDockTarget,
+    pendingRestart,
     portForwardDialogSessionId,
     portForwardInitialMapping,
     portForwardInitialTab,
@@ -154,6 +155,7 @@ export default function AppOverlays({ dialogs, importExport, notifications, menu
             onRestored={loadServers}
             probePanelPosition={probePanelPosition}
             onProbePanelPositionChange={setProbePanelPosition}
+            startupUpdateInfo={startupUpdateInfo}
           />
         </Suspense>
       )}
@@ -190,6 +192,7 @@ export default function AppOverlays({ dialogs, importExport, notifications, menu
             visible={isUpdateModalVisible}
             updateInfo={startupUpdateInfo}
             downloadProgress={downloadProgress}
+            pendingRestart={pendingRestart}
             t={t}
             onClose={() => setIsUpdateModalVisible(false)}
             onUpdate={handleApplyStartupUpdate}
@@ -229,7 +232,9 @@ export default function AppOverlays({ dialogs, importExport, notifications, menu
         <TabContextMenuOverlay
           tabContextMenu={tabContextMenu}
           sessions={sessions}
+          servers={servers}
           t={t}
+          addToast={addToast}
           canCopySessionPassword={canCopySessionPassword}
           setTabContextMenu={setTabContextMenu}
           handleCopySessionPassword={handleCopySessionPassword}

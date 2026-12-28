@@ -14,7 +14,7 @@ export interface PreviewPillProps {
 export function PreviewPill({ label, primary = false }: PreviewPillProps) {
   return (
     <div
-      className={`min-h-[34px] w-full px-3 rounded-[var(--radius-sm)] border text-base font-semibold inline-flex items-center justify-center box-border ${
+      className={`min-h-control w-full px-3 rounded-[var(--radius-sm)] border text-base font-semibold inline-flex items-center justify-center box-border ${
         primary
           ? 'border-accent-border bg-accent-dim text-accent'
           : 'border-line bg-transparent text-secondary'
@@ -50,7 +50,7 @@ export function PositionSelectorCard({ title, description, items, onToggle, togg
               type="button"
               onClick={onToggle}
               aria-label={toggleLabel}
-              className="w-[34px] h-[34px] rounded-[var(--radius-sm)] border border-line bg-transparent hover:bg-hover text-secondary hover:text-primary inline-flex items-center justify-center transition-colors duration-[80ms] shrink-0 cursor-pointer"
+              className="w-control h-control rounded-[var(--radius-sm)] border border-line bg-transparent hover:bg-hover text-secondary hover:text-primary inline-flex items-center justify-center transition-colors duration-[80ms] shrink-0 cursor-pointer"
             >
               <ArrowRightLeft size={14} />
             </button>

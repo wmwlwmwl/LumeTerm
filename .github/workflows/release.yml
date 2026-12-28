@@ -51,6 +51,29 @@ jobs:
           fetch-depth: 0
           fetch-tags: true
 
+      - name: Verify version consistency
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          fail=0
+          check() {
+            if ! grep -qF "$2" "$1"; then
+              echo "::error file=$1::版本不一致，期望包含: $2"
+              fail=1
+            fi
+          }
+          check build/config.yml "version: \"${VERSION}\""
+          check build/linux/nfpm/nfpm.yaml "version: \"${VERSION}\""
+          check build/windows/nsis/wails_tools.nsh "INFO_PRODUCTVERSION \"${VERSION}\""
+          check build/windows/wails.exe.manifest "version=\"${VERSION}\""
+          check build/windows/info.json "\"ProductVersion\": \"${VERSION}\""
+          check build/darwin/Info.plist "<string>${VERSION}</string>"
+          check build/darwin/Info.dev.plist "<string>${VERSION}</string>"
+          check frontend/src/config.ts "APP_VERSION = '${VERSION}'"
+          node -e "const p=require('./frontend/package.json'); if (p.version !== process.env.VERSION) { console.error('frontend/package.json version mismatch'); process.exit(1); }"
+          exit $fail
+
       - name: Create draft release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -149,23 +172,24 @@ jobs:
           VERSION: ${{ needs.create-draft.outputs.version }}
         run: |
           export PATH=$HOME/go/bin:$PATH
+          mkdir -p dist
           wails3 task build
-          # v3 CLI 无 -upx；压缩失败不阻断发布（v2 行为同）
+          # v3 CLI 无 -upx；压缩失败不阻断发布
           upx -q --best --lzma bin/LumeTerm || echo "UPX failed, keeping uncompressed binary"
-          cp bin/LumeTerm "build/LumeTerm-${VERSION}-linux-amd64"
-          shasum -a 256 "build/LumeTerm-${VERSION}-linux-amd64" | sed 's|build/||' > "build/LumeTerm-${VERSION}-linux-amd64.sha256"
-          echo "binary=${{ github.workspace }}/build/LumeTerm-${VERSION}-linux-amd64" >> $GITHUB_ENV
-          echo "binary_sha=${{ github.workspace }}/build/LumeTerm-${VERSION}-linux-amd64.sha256" >> $GITHUB_ENV
+          cp bin/LumeTerm "dist/LumeTerm-${VERSION}-linux-amd64"
+          shasum -a 256 "dist/LumeTerm-${VERSION}-linux-amd64" | sed 's|dist/||' > "dist/LumeTerm-${VERSION}-linux-amd64.sha256"
+          echo "binary=${{ github.workspace }}/dist/LumeTerm-${VERSION}-linux-amd64" >> $GITHUB_ENV
+          echo "binary_sha=${{ github.workspace }}/dist/LumeTerm-${VERSION}-linux-amd64.sha256" >> $GITHUB_ENV
 
       - name: Package .deb & .rpm
         env:
           VERSION: ${{ needs.create-draft.outputs.version }}
         run: |
           # ===== .deb =====
-          mkdir -p build/deb/DEBIAN
-          mkdir -p build/deb/usr/bin
-          mkdir -p build/deb/usr/share/applications
-          mkdir -p build/deb/usr/share/icons/hicolor/256x256/apps
+          mkdir -p dist/deb/DEBIAN
+          mkdir -p dist/deb/usr/bin
+          mkdir -p dist/deb/usr/share/applications
+          mkdir -p dist/deb/usr/share/icons/hicolor/256x256/apps
           {
             echo "Package: lumeterm"
             echo "Version: ${VERSION}"
@@ -177,21 +201,21 @@ jobs:
             echo "Description: Lightweight Terminal Client"
             echo " A modern, lightweight terminal client built with Wails."
             echo " Quickly manage and connect to your SSH servers."
-          } > build/deb/DEBIAN/control
-          cp bin/LumeTerm build/deb/usr/bin/lumeterm
-          sudo chown root:root build/deb/usr/bin/lumeterm
-          cp build/appicon.png build/deb/usr/share/icons/hicolor/256x256/apps/lumeterm.png
-          cp build/linux/lumeterm.desktop build/deb/usr/share/applications/lumeterm.desktop
+          } > dist/deb/DEBIAN/control
+          cp bin/LumeTerm dist/deb/usr/bin/lumeterm
+          sudo chown root:root dist/deb/usr/bin/lumeterm
+          cp build/appicon.png dist/deb/usr/share/icons/hicolor/256x256/apps/lumeterm.png
+          cp build/linux/lumeterm.desktop dist/deb/usr/share/applications/lumeterm.desktop
           # postinst/postrm 用独立脚本文件安装（不用 heredoc）：
           # heredoc 顶格会破坏 YAML 结构，带缩进又会破坏 shebang，两者无法兼得。
-          cp build/linux/postinst build/deb/DEBIAN/postinst
-          cp build/linux/postrm build/deb/DEBIAN/postrm
-          sudo chmod 755 build/deb/DEBIAN/postinst build/deb/DEBIAN/postrm
-          sudo chown root:root build/deb/DEBIAN/postinst build/deb/DEBIAN/postrm
-          sudo dpkg-deb --root-owner-group --build build/deb "build/LumeTerm-${VERSION}-linux-amd64.deb"
-          shasum -a 256 "build/LumeTerm-${VERSION}-linux-amd64.deb" | sed 's|build/||' > "build/LumeTerm-${VERSION}-linux-amd64.deb.sha256"
-          echo "deb=${{ github.workspace }}/build/LumeTerm-${VERSION}-linux-amd64.deb" >> $GITHUB_ENV
-          echo "deb_sha=${{ github.workspace }}/build/LumeTerm-${VERSION}-linux-amd64.deb.sha256" >> $GITHUB_ENV
+          cp build/linux/postinst dist/deb/DEBIAN/postinst
+          cp build/linux/postrm dist/deb/DEBIAN/postrm
+          sudo chmod 755 dist/deb/DEBIAN/postinst dist/deb/DEBIAN/postrm
+          sudo chown root:root dist/deb/DEBIAN/postinst dist/deb/DEBIAN/postrm
+          sudo dpkg-deb --root-owner-group --build dist/deb "dist/LumeTerm-${VERSION}-linux-amd64.deb"
+          shasum -a 256 "dist/LumeTerm-${VERSION}-linux-amd64.deb" | sed 's|dist/||' > "dist/LumeTerm-${VERSION}-linux-amd64.deb.sha256"
+          echo "deb=${{ github.workspace }}/dist/LumeTerm-${VERSION}-linux-amd64.deb" >> $GITHUB_ENV
+          echo "deb_sha=${{ github.workspace }}/dist/LumeTerm-${VERSION}-linux-amd64.deb.sha256" >> $GITHUB_ENV
 
           # ===== .rpm（rpmbuild 原生构建，不再依赖 alien 转换）=====
           RPM_TOPDIR="$HOME/rpmbuild"
@@ -216,10 +240,10 @@ jobs:
             --define "_topdir ${RPM_TOPDIR}" \
             --target x86_64
           BUILT_RPM=$(find "${RPM_TOPDIR}/RPMS" -name "lumeterm-*.x86_64.rpm" | head -1)
-          cp "${BUILT_RPM}" "build/LumeTerm-${VERSION}-linux-amd64.rpm"
-          shasum -a 256 "build/LumeTerm-${VERSION}-linux-amd64.rpm" | sed 's|build/||' > "build/LumeTerm-${VERSION}-linux-amd64.rpm.sha256"
-          echo "rpm=${{ github.workspace }}/build/LumeTerm-${VERSION}-linux-amd64.rpm" >> $GITHUB_ENV
-          echo "rpm_sha=${{ github.workspace }}/build/LumeTerm-${VERSION}-linux-amd64.rpm.sha256" >> $GITHUB_ENV
+          cp "${BUILT_RPM}" "dist/LumeTerm-${VERSION}-linux-amd64.rpm"
+          shasum -a 256 "dist/LumeTerm-${VERSION}-linux-amd64.rpm" | sed 's|dist/||' > "dist/LumeTerm-${VERSION}-linux-amd64.rpm.sha256"
+          echo "rpm=${{ github.workspace }}/dist/LumeTerm-${VERSION}-linux-amd64.rpm" >> $GITHUB_ENV
+          echo "rpm_sha=${{ github.workspace }}/dist/LumeTerm-${VERSION}-linux-amd64.rpm.sha256" >> $GITHUB_ENV
 
       - name: Upload to Draft Release
         env:
@@ -279,7 +303,7 @@ jobs:
         run: |
           export PATH=$HOME/go/bin:$PATH
           # beta.19 起 macOS 私有 API 需显式 build tag 启用（默认 no-op），
-          # 打开以保持与 v2 相同的窗口行为；不走 App Store 分发，无审核风险。
+          # 打开以保持原有窗口行为；不走 App Store 分发，无审核风险。
           wails3 task build EXTRA_TAGS=private_mac_apis
           # darwin:package 依赖 build 并生成 bin/LumeTerm.app（含 ad-hoc 签名）
           wails3 task package EXTRA_TAGS=private_mac_apis
@@ -292,11 +316,12 @@ jobs:
           VERSION: ${{ needs.create-draft.outputs.version }}
           ARCH: ${{ matrix.arch }}
         run: |
-          cp -r bin/LumeTerm.app build/LumeTerm.app
-          hdiutil create -volname "LumeTerm" -srcfolder build/LumeTerm.app -ov -format UDZO "build/LumeTerm-${VERSION}-macos-${ARCH}.dmg"
-          shasum -a 256 "build/LumeTerm-${VERSION}-macos-${ARCH}.dmg" | sed 's|build/||' > "build/LumeTerm-${VERSION}-macos-${ARCH}.dmg.sha256"
-          echo "app_dmg=${{ github.workspace }}/build/LumeTerm-${VERSION}-macos-${ARCH}.dmg" >> $GITHUB_ENV
-          echo "app_sha=${{ github.workspace }}/build/LumeTerm-${VERSION}-macos-${ARCH}.dmg.sha256" >> $GITHUB_ENV
+          mkdir -p dist
+          cp -r bin/LumeTerm.app dist/LumeTerm.app
+          hdiutil create -volname "LumeTerm" -srcfolder dist/LumeTerm.app -ov -format UDZO "dist/LumeTerm-${VERSION}-macos-${ARCH}.dmg"
+          shasum -a 256 "dist/LumeTerm-${VERSION}-macos-${ARCH}.dmg" | sed 's|dist/||' > "dist/LumeTerm-${VERSION}-macos-${ARCH}.dmg.sha256"
+          echo "app_dmg=${{ github.workspace }}/dist/LumeTerm-${VERSION}-macos-${ARCH}.dmg" >> $GITHUB_ENV
+          echo "app_sha=${{ github.workspace }}/dist/LumeTerm-${VERSION}-macos-${ARCH}.dmg.sha256" >> $GITHUB_ENV
 
       - name: Upload to Draft Release
         env:
@@ -367,12 +392,13 @@ jobs:
         run: |
           set -euo pipefail
           # Windows runner 上 sha256sum / shasum 不一定都有
+          mkdir -p dist
           sha256_file() {
             local f="$1"
             if command -v sha256sum >/dev/null 2>&1; then
-              sha256sum "$f" | sed 's|build/||'
+              sha256sum "$f" | sed "s|  .*|  $(basename "$f")|"
             elif command -v shasum >/dev/null 2>&1; then
-              shasum -a 256 "$f" | sed 's|build/||'
+              shasum -a 256 "$f" | sed "s|  .*|  $(basename "$f")|"
             else
               # Git Bash 常见：certutil
               local h
@@ -380,19 +406,19 @@ jobs:
               echo "${h}  $(basename "$f")"
             fi
           }
-          cp bin/LumeTerm.exe "build/LumeTerm-${VERSION}-windows-amd64-portable.exe"
+          cp bin/LumeTerm.exe "dist/LumeTerm-${VERSION}-windows-amd64-portable.exe"
           # 便携版单独 UPX（--best 对齐本地 build_release.ps1），压缩后再算哈希
-          upx --best "build/LumeTerm-${VERSION}-windows-amd64-portable.exe" >/dev/null
-          sha256_file "build/LumeTerm-${VERSION}-windows-amd64-portable.exe" > "build/LumeTerm-${VERSION}-windows-amd64-portable.exe.sha256"
+          upx --best "dist/LumeTerm-${VERSION}-windows-amd64-portable.exe" >/dev/null
+          sha256_file "dist/LumeTerm-${VERSION}-windows-amd64-portable.exe" > "dist/LumeTerm-${VERSION}-windows-amd64-portable.exe.sha256"
           installer=$(ls bin/LumeTerm-amd64-installer.exe | head -1)
-          cp "${installer}" "build/LumeTerm-${VERSION}-windows-amd64-installer.exe"
-          sha256_file "build/LumeTerm-${VERSION}-windows-amd64-installer.exe" > "build/LumeTerm-${VERSION}-windows-amd64-installer.exe.sha256"
+          cp "${installer}" "dist/LumeTerm-${VERSION}-windows-amd64-installer.exe"
+          sha256_file "dist/LumeTerm-${VERSION}-windows-amd64-installer.exe" > "dist/LumeTerm-${VERSION}-windows-amd64-installer.exe.sha256"
           # GITHUB_ENV 在 Windows 上用正斜杠更稳
           WS="${GITHUB_WORKSPACE//\\//}"
-          echo "portable=${WS}/build/LumeTerm-${VERSION}-windows-amd64-portable.exe" >> "$GITHUB_ENV"
-          echo "portable_sha=${WS}/build/LumeTerm-${VERSION}-windows-amd64-portable.exe.sha256" >> "$GITHUB_ENV"
-          echo "installer=${WS}/build/LumeTerm-${VERSION}-windows-amd64-installer.exe" >> "$GITHUB_ENV"
-          echo "installer_sha=${WS}/build/LumeTerm-${VERSION}-windows-amd64-installer.exe.sha256" >> "$GITHUB_ENV"
+          echo "portable=${WS}/dist/LumeTerm-${VERSION}-windows-amd64-portable.exe" >> "$GITHUB_ENV"
+          echo "portable_sha=${WS}/dist/LumeTerm-${VERSION}-windows-amd64-portable.exe.sha256" >> "$GITHUB_ENV"
+          echo "installer=${WS}/dist/LumeTerm-${VERSION}-windows-amd64-installer.exe" >> "$GITHUB_ENV"
+          echo "installer_sha=${WS}/dist/LumeTerm-${VERSION}-windows-amd64-installer.exe.sha256" >> "$GITHUB_ENV"
 
       - name: Upload to Draft Release
         shell: bash

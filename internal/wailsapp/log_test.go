@@ -79,7 +79,7 @@ func (failingSink) Write(p []byte) (int, error) { return 0, io.ErrClosedPipe }
 // 这正是改用 teeLogWriter 取代 io.MultiWriter 的原因——io.MultiWriter 任一 sink
 // 返回 error 即放弃后续 sink，会导致 GUI 无控制台时 os.Stderr 失败 → 文件完全不落盘。
 func TestTeeLogWriterToleratesFailingSink(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "lumin.log")
+	path := filepath.Join(t.TempDir(), "lumeterm.log")
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY, 0600)
 	if err != nil {
 		t.Fatalf("打开临时日志失败: %v", err)

@@ -42,6 +42,72 @@
   background: color-mix(in srgb, var(--accent) 22%, var(--surface-hover));
 }
 
+/* ── 拖动排序 ─────────────────────────────────────────────── */
+.server-card.dragging,
+.server-table-row.dragging > td,
+.server-group-header.dragging,
+.server-group-header.dragging > td {
+  opacity: 0.45;
+}
+.server-card.dragging,
+.server-table-row.dragging,
+.server-group-header.dragging {
+  cursor: grabbing;
+  user-select: none;
+}
+.server-card.drag-over-before { box-shadow: inset 0 2px 0 var(--accent), var(--shadow-sm); }
+.server-card.drag-over-after { box-shadow: inset 0 -2px 0 var(--accent), var(--shadow-sm); }
+.server-table-row.drag-over-before > td { box-shadow: inset 0 2px 0 var(--accent); }
+.server-table-row.drag-over-after > td { box-shadow: inset 0 -2px 0 var(--accent); }
+.server-group-header.drag-over-before { box-shadow: inset 0 2px 0 var(--accent); }
+.server-group-header.drag-over-after { box-shadow: inset 0 -2px 0 var(--accent); }
+.server-group-header.drag-over-before > td { box-shadow: inset 0 2px 0 var(--accent); }
+.server-group-header.drag-over-after > td { box-shadow: inset 0 -2px 0 var(--accent); }
+
+/* 服务器拖到分组头：整行高亮表示将移入该分组 */
+.server-group-header.drag-over-group {
+  border-color: var(--accent);
+  background: var(--accent-dim);
+  border-radius: var(--radius-sm);
+  /* 用内描边：外扩阴影会被滚动容器左右边缘裁掉，看起来像卡片左边和列表右边缺了一块 */
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+.server-group-header.drag-over-group > td {
+  background: var(--accent-dim);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+/* 表格视图里 tr 的圆角/内描边渲染不完整，改由唯一单元格的内描边（outline）画完整一圈 */
+tr.server-group-header.drag-over-group {
+  border-color: transparent;
+  background: transparent;
+  border-radius: 0;
+  box-shadow: none;
+}
+tr.server-group-header.drag-over-group > td {
+  background: var(--accent-dim);
+  border-radius: var(--radius-sm);
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.server-group-header.drag-over-group > span,
+.server-group-header.drag-over-group > span > span,
+.server-group-header.drag-over-group td > span,
+.server-group-header.drag-over-group td > span > span {
+  cursor: grabbing;
+}
+
+/* 分组整组拖动落点线：横跨整组宽度，不落在服务器卡片上 */
+.group-drop-indicator {
+  position: fixed;
+  height: 3px;
+  margin-top: -1px;
+  background: var(--accent);
+  border-radius: 2px;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 30%, transparent);
+  pointer-events: none;
+  z-index: 9999;
+}
+
 /* ── 批量操作悬浮条 ── */
 .batch-operation-bar {
   position: absolute;
@@ -186,19 +252,6 @@ body.theme-light .batch-operation-bar {
   box-shadow: none;
 }
 
-.server-avatar {
-  width: 30px;
-  height: 30px;
-  border-radius: var(--radius-sm);
-  background: var(--surface-sunken);
-  border: 1px solid var(--border-subtle);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: var(--text-sm);
-  flex-shrink: 0;
-}
-
 .server-info { flex: 1; min-width: 0; }
 .server-name {
   font-size: var(--text-sm);
@@ -216,20 +269,6 @@ body.theme-light .batch-operation-bar {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-
-.server-latency {
-  font-size: 11px;
-  font-family: var(--font-mono);
-  font-weight: 600;
-  flex-shrink: 0;
-}
-.server-latency.good { color: var(--success); }
-.server-latency.ok { color: var(--warning); }
-.server-latency.bad { color: var(--danger); }
-.server-latency.offline { color: var(--text-muted); }
-
-.server-actions { display: none; gap: 2px; flex-shrink: 0; }
-.server-card:hover .server-actions { display: flex; }
 
 /* ── 服务器表格（轻表风：圆角悬浮行 + 无底色表头 + 状态胶囊）── */
 .server-table-container {
@@ -256,7 +295,7 @@ body.theme-light .batch-operation-bar {
   border-bottom: none;
   white-space: nowrap;
 }
-.server-table-row { cursor: pointer; transition: var(--transition-fast); }
+.server-table-row { cursor: pointer; transition: var(--transition-fast); border-radius: var(--radius-md); }
 .server-table-row > td {
   background: var(--surface-raised);
   transition: background var(--transition-fast);
@@ -273,6 +312,15 @@ body.theme-light .batch-operation-bar {
 .server-table-row.save-flow-hit > td { animation: saveFlowRowPulse 920ms cubic-bezier(0.2, 0.82, 0.22, 1) both; }
 .server-table-row.selected:hover > td {
   background: color-mix(in srgb, var(--accent) 22%, var(--surface-hover));
+}
+
+/* 焦点环内嵌：卡片/表格行/工具栏按钮位于滚动或裁切容器内，
+   外扩焦点环会被容器裁掉或压到相邻分组头，改为内嵌描边保持完整 */
+.server-card:focus-visible,
+.server-table-row:focus-visible,
+.hosts-section-container button:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: -2px;
 }
 
 .save-flow-target {
@@ -317,7 +365,6 @@ body.theme-light .batch-operation-bar {
   gap: 6px;
   align-items: stretch;
 }
-
 
 /* ============================================================
    仪表盘
@@ -555,86 +602,6 @@ body.theme-light .dashboard-server-editor {
   align-items: center;
 }
 
-.server-editor-segment {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 4px;
-  padding: 3px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--surface-sunken);
-}
-
-/* 内容自适应变体：不做等宽拉伸（如 dashboard 图标切换） */
-.server-editor-segment.inline {
-  display: inline-flex;
-}
-
-.server-editor-segment.inline button:first-child,
-.server-editor-segment.inline button:last-child {
-  grid-column: auto;
-}
-
-.server-editor-segment::before {
-  content: none;
-}
-
-.server-editor-segment button {
-  min-height: 28px;
-  min-width: 30px;
-  padding: 2px 9px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: var(--radius-xs);
-  color: var(--text-secondary);
-  font-size: 12px;
-  font-weight: 500;
-  border: 1px solid transparent;
-  background: transparent;
-}
-
-.server-editor-segment button:first-child {
-  grid-column: 1;
-}
-
-.server-editor-segment button:last-child {
-  grid-column: 2;
-}
-
-.server-editor-segment button:hover {
-  background: var(--surface-hover);
-  color: var(--text-primary);
-}
-
-.server-editor-segment button.active {
-  background: var(--accent-dim);
-  color: var(--accent);
-  border-color: var(--accent-border);
-  font-weight: 600;
-}
-
-.server-editor-credential-button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  min-height: 32px;
-  padding: 0 10px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--surface-sunken);
-  color: var(--text-secondary);
-  font-size: 12px;
-  font-weight: 500;
-}
-
-.server-editor-credential-button:hover {
-  background: var(--surface-hover);
-  color: var(--text-primary);
-  border-color: var(--border);
-}
-
 .server-editor-empty,
 .server-editor-credential-summary {
   padding: 8px 0;
@@ -663,11 +630,18 @@ body.theme-light .dashboard-server-editor {
   background: var(--editor-head);
   flex-shrink: 0;
 }
+/* 底部按钮的焦点环：Button 默认的 accent/50 环在主题色按钮上对比不足，改为外扩实线描边 */
+.server-editor-footer-btn:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 2px;
+  box-shadow: none;
+}
 .server-editor-clear-check {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   margin-right: auto;
+  border-radius: var(--radius-xs);
   font-size: var(--text-sm);
   color: var(--text-secondary);
   cursor: pointer;
@@ -695,17 +669,6 @@ body.theme-light .dashboard-server-editor {
 .stat-lbl { font-size: 11px; color: var(--probe-label); font-weight: 500; margin-top: 3px; }
 
 @layer components {
-  .section-title-container {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px 10px;
-    flex-wrap: wrap;
-    margin-bottom: 0;
-    padding-top: 0;
-    padding-bottom: 0;
-    min-height: 30px;
-  }
   /* 已迁移至 Button，保留空壳避免回退 */
 }
 
@@ -718,73 +681,6 @@ body.theme-light .dashboard-server-editor {
   border-color: var(--border-focus) !important;
   box-shadow: 0 0 0 2px var(--accent-dim) !important;
   outline: none;
-}
-.section-title-icon { font-size: var(--text-sm); display: flex; align-items: center; color: var(--text-tertiary); }
-.section-title { font-size: var(--text-sm); font-weight: 600; color: var(--text-primary); }
-
-/* 主页主机区：主机 / 最近连接 切换 */
-.dashboard-page-switch {
-  flex-shrink: 0;
-}
-.dashboard-page-switch.server-editor-segment {
-  display: inline-flex;
-  gap: 2px;
-}
-.dashboard-page-switch.server-editor-segment button:first-child,
-.dashboard-page-switch.server-editor-segment button:last-child {
-  grid-column: auto;
-}
-.dashboard-page-switch button {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 0 10px;
-  height: 28px;
-  font-size: 12px;
-  font-weight: 500;
-  white-space: nowrap;
-}
-.dashboard-page-switch-count {
-  min-width: 18px;
-  height: 18px;
-  padding: 0 6px;
-  margin-left: 1px;
-  border-radius: 999px;
-  background: var(--accent);
-  color: #fff;
-  font-size: 11px;
-  font-weight: 700;
-  font-family: var(--font-mono);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  line-height: 1;
-  box-shadow: 0 0 0 1px rgba(var(--accent-rgb), 0.2);
-}
-.dashboard-page-switch button:not(.active) .dashboard-page-switch-count {
-  background: rgba(var(--accent-rgb), 0.14);
-  color: var(--accent);
-  box-shadow: inset 0 0 0 1px rgba(var(--accent-rgb), 0.28);
-}
-.dashboard-page-switch button.active .dashboard-page-switch-count {
-  background: var(--accent);
-  color: #fff;
-}
-.recent-remove-btn {
-  height: 26px;
-  padding: 0 8px;
-  gap: 4px;
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--text-secondary);
-  background: var(--surface-raised);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-}
-.recent-remove-btn:hover {
-  color: var(--danger);
-  background: var(--danger-dim);
-  border-color: rgba(var(--danger-rgb), 0.35);
 }
 
 .hosts-section-container { flex: 1; display: flex; flex-direction: column; gap: 6px; overflow: hidden; position: relative; }

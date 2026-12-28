@@ -1,6 +1,5 @@
 import { useState, useEffect, useCallback, useRef, useMemo, type RefObject } from 'react';
-import type { config } from '../../wailsjs/go/models.ts';
-import type { ProbeSnapshot } from '../components/ProbePanel.tsx';
+import type * as config from '../../bindings/lumeterm/internal/config/models';
 import type { TopbarSession } from '../components/AppTopbar.tsx';
 import { clearAIWorkspaceTabGroup } from '../utils/aiWorkspaceTabs.ts';
 import type { QuickCommandsHandle } from '../components/QuickCommands.tsx';
@@ -55,7 +54,6 @@ export default function useAppOrchestrator() {
   const { toasts, addToast, removeToast, handleToastAction } = useToasts();
   const looseAddToast = addToast as (message: string | Error, type?: string, duration?: number, actions?: unknown[]) => number;
   const looseT = t as (key: string, vars?: Record<string, unknown>) => string;
-  const [probeSnapshots, setProbeSnapshots] = useState<Record<string, ProbeSnapshot>>({});
   const [showQuickCommands, setShowQuickCommands] = useState(false);
   const quickCmdsRef = useRef<QuickCommandsHandle>(null);
   const showQuickCommandsRef = useRef(false);
@@ -119,7 +117,6 @@ export default function useAppOrchestrator() {
     handleApplyConversationDiffRestore,
     handleSelectConversationDiffItem,
   } = useAIReview({ sessionsRef, addToast: looseAddToast, t: looseT });
-  const { gitReview } = useGitReview();
 
   const sessionState = useAppSessionHub({
     servers,
@@ -136,8 +133,6 @@ export default function useAppOrchestrator() {
       removeChangeReviewsBySessionId(tId);
     },
     recordRecentConnection,
-    setSettingsInitialTab,
-    setShowSettings,
     showQuickCommandsRef,
     bottomSplitHeight,
     bottomSplitHeightRef,
@@ -158,6 +153,12 @@ export default function useAppOrchestrator() {
 
   // sessionsRef 已由编排层统一持有并传入 useAppSessionHub，此处无需再从其返回值解构
   const { sessions } = sessionState;
+  // 差异审阅窗口按会话保存，切换服务器时隐藏/恢复，窗口右上角开关可改为切走即关闭
+  const {
+    gitReviews,
+    keepOnSessionSwitch: gitReviewKeepOnSessionSwitch,
+    setKeepOnSessionSwitch: setGitReviewKeepOnSessionSwitch,
+  } = useGitReview(sessionState.activeSessionId);
 
   const { pings, pingEnabled, isRefreshingPing, pingCounts, handleRefreshPing } = useServerPing({
     serversRef: serversRef as unknown as RefObject<PingServerLike[] | null>,
@@ -210,6 +211,7 @@ export default function useAppOrchestrator() {
     showUpdateBubble,
     setShowUpdateBubble,
     downloadProgress,
+    pendingRestart,
     handleApplyStartupUpdate,
   } = useAppUpdateNotice({ addToast: looseAddToast, t: looseT });
 
@@ -282,6 +284,7 @@ export default function useAppOrchestrator() {
     tabListRef: topbarState.tabListRef,
     activeSessionId: sessionState.activeSessionId,
     handleTabClick: sessionState.handleTabClick,
+    reorderSessions: sessionState.reorderSessions,
     closeSession: sessionState.closeSession,
     setTabContextMenu: sessionState.setTabContextMenu,
     sessionAuthPrompts: sessionState.sessionAuthPrompts,
@@ -303,6 +306,7 @@ export default function useAppOrchestrator() {
     startupUpdateInfo,
     showUpdateBubble,
     isUpdateModalVisible,
+    pendingRestart,
     setShowUpdateBubble,
     setIsUpdateModalVisible,
     setSettingsInitialTab,
@@ -312,7 +316,9 @@ export default function useAppOrchestrator() {
     onOpenBigScreen: handleOpenBigScreen,
   };
 
-  const sharedProps = { addToast: looseAddToast, removeToast, t: looseT };
+  const sharedProps = useMemo(() => (
+    { addToast: looseAddToast, removeToast, t: looseT }
+  ), [looseAddToast, removeToast, looseT]);
 
   const dialogsProps = {
     closePortForwardDialog, connectSerial: sessionState.connectSerial, loadServers: sessionState.loadServers, portForwardDialogSessionId, portForwardInitialMapping, portForwardInitialTab, probePanelPosition, setProbePanelPosition, setSettingsInitialTab, setShowCredentials, setShowSerialModal, setShowSettings, settingsInitialTab, showCredentials, showPortForwardDialog, showSerialModal, showSettings,
@@ -323,7 +329,7 @@ export default function useAppOrchestrator() {
   };
 
   const notificationsProps = {
-    downloadProgress, handleApplyStartupUpdate, handleToastAction, isUpdateModalVisible, removeToast, setIsUpdateModalVisible, setSyncFailed: sessionState.setSyncFailed, startupUpdateInfo, syncFailed: sessionState.syncFailed, toasts,
+    downloadProgress, pendingRestart, handleApplyStartupUpdate, handleToastAction, isUpdateModalVisible, removeToast, setIsUpdateModalVisible, setSyncFailed: sessionState.setSyncFailed, startupUpdateInfo, syncFailed: sessionState.syncFailed, toasts,
   };
 
   const menusProps = {
@@ -376,8 +382,6 @@ export default function useAppOrchestrator() {
       aiPanelWidth,
       showAIPanel,
       monitoringEnabled: sessionState.monitoringEnabled,
-      probeSnapshots,
-      setProbeSnapshots,
       setMonitoringEnabled: sessionState.setMonitoringEnabled,
       setAIPanelVisibility,
       setProbePanelCollapsedPersistent,
@@ -395,7 +399,9 @@ export default function useAppOrchestrator() {
       clearRecentConnections,
       removeRecentConnection,
     },
-    gitReview,
+    gitReviews,
+    gitReviewKeepOnSessionSwitch,
+    setGitReviewKeepOnSessionSwitch,
     aiReview: {
       activeChangeReview,
       activeChangeReviewQueue,

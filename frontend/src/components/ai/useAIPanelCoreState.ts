@@ -11,12 +11,13 @@ import type * as React from 'react'
 // AI 面板状态基座：终端面板状态机（terminalPanels/setPanelState）、composer 草稿、
 // token 账本（全量重建/增量刷新）、会话快照保存、滚动信号与生命周期 ref。
 // 从 AIConversationTabPanel 原样搬移，闭包依赖经参数同名注入，代码零改动。
-export function useAIPanelCoreState({ terminalId, sessionId, workspaceTabId, initialConversationId, isWorkspaceTabActive, onWorkspaceTabStateChange, setConversationList }: {
+export function useAIPanelCoreState({ terminalId, sessionId, workspaceTabId, initialConversationId, isActiveTab, onWorkspaceTabStateChange, setConversationList }: {
   terminalId: string
   sessionId: string
   workspaceTabId: string
   initialConversationId: string
-  isWorkspaceTabActive: boolean
+  /** 是否是面板内当前选中的标签：外部追加内容以它为落点，不受面板展开/收起影响 */
+  isActiveTab: boolean
   onWorkspaceTabStateChange?: AIPanelProps['onWorkspaceTabStateChange']
   setConversationList: React.Dispatch<React.SetStateAction<ConversationSummary[]>>
 }) {
@@ -71,7 +72,7 @@ export function useAIPanelCoreState({ terminalId, sessionId, workspaceTabId, ini
         return
       }
       if (
-        !isWorkspaceTabActive
+        !isActiveTab
         || (targetTabId && targetTabId !== workspaceTabId)
         || targetSessionId !== (sessionId || '').trim()
         || targetTerminalId !== (terminalId || '').trim()
@@ -88,7 +89,7 @@ export function useAIPanelCoreState({ terminalId, sessionId, workspaceTabId, ini
     }
     window.addEventListener('ai-composer-append', handleAppendComposerText)
     return () => window.removeEventListener('ai-composer-append', handleAppendComposerText)
-  }, [isWorkspaceTabActive, sessionId, terminalId, workspaceTabId])
+  }, [isActiveTab, sessionId, terminalId, workspaceTabId])
   const panelState = terminalPanels[panelInstanceKey] || createEmptyPanelState()
   const activeConversation = panelState.conversation
   useLayoutEffect(() => {

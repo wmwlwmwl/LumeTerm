@@ -43,7 +43,6 @@ type SSHDelegate interface {
 }
 
 type Service struct {
-	ctx                       context.Context
 	sshManager                *sshBridge
 	configManager             *configBridge
 	sessionProvider           SessionProviderDelegate
@@ -91,11 +90,10 @@ type sshBridge struct {
 	delegate SSHDelegate
 }
 
-func NewService(ctx context.Context, configDir string, sessionProvider SessionProviderDelegate, sshDelegate SSHDelegate) *Service {
+func NewService(configDir string, sessionProvider SessionProviderDelegate, sshDelegate SSHDelegate) *Service {
 	// AI 对话完整日志:落盘 <configDir>/ai.log;是否写入由设置 aiDebugLogEnabled 控制(默认开启)。
 	initAIDebugLog(configDir)
 	service := &Service{
-		ctx:                       ctx,
 		sshManager:                &sshBridge{delegate: sshDelegate},
 		configManager:             &configBridge{configDir: configDir},
 		sessionProvider:           sessionProvider,
@@ -112,41 +110,11 @@ func NewService(ctx context.Context, configDir string, sessionProvider SessionPr
 	return service
 }
 
-func (a *Service) SetContext(ctx context.Context) {
-	if a == nil {
-		return
-	}
-	a.ctx = ctx
-}
-
 func (a *Service) SetThemeToolDelegate(delegate ThemeToolDelegate) {
 	if a == nil {
 		return
 	}
 	a.themeToolDelegate = delegate
-}
-
-func atomicWriteFile(path string, data []byte, perm os.FileMode) error {
-	tmpFile := path + ".tmp"
-	file, err := os.OpenFile(tmpFile, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, perm)
-	if err != nil {
-		return fmt.Errorf("open temp file: %w", err)
-	}
-	if _, err := file.Write(data); err != nil {
-		file.Close()
-		return fmt.Errorf("write temp file: %w", err)
-	}
-	if err := file.Sync(); err != nil {
-		file.Close()
-		return fmt.Errorf("sync temp file: %w", err)
-	}
-	if err := file.Close(); err != nil {
-		return fmt.Errorf("close temp file: %w", err)
-	}
-	if err := os.Rename(tmpFile, path); err != nil {
-		return fmt.Errorf("rename temp file: %w", err)
-	}
-	return nil
 }
 
 func ensureContextActive(ctx context.Context) error {

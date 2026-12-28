@@ -5,9 +5,10 @@
 /* ── 终端子标签栏 ───────────────────────────────────────────── */
 .terminal-sub-tab-bar {
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   gap: 0;
   padding: 0 4px;
+  min-height: var(--tab-h);
   background: var(--surface-raised);
   border-bottom: 1px solid var(--border-subtle);
   flex-shrink: 0;
@@ -16,13 +17,13 @@
 
 .terminal-sub-tab-scroll {
   display: flex;
-  align-items: stretch;
-  gap: 0;
+  align-items: center;
+  gap: 4px;
   flex: 1;
   min-width: 0;
   overflow-x: auto;
   overflow-y: hidden;
-  padding-bottom: 0;
+  padding: 0 6px;
   scrollbar-width: none;
   -ms-overflow-style: none;
   overscroll-behavior-x: contain;
@@ -34,8 +35,7 @@
   display: none;
 }
 
-/* 滚动区内的定高圆钮（新建标签等）：容器 align-items:stretch 会让定高子项顶部
-   对齐，hover 圆环会贴住/越过标签栏顶边——统一改为垂直居中 */
+/* 滚动区内的定高圆钮（新建标签等）垂直居中 */
 .terminal-sub-tab-scroll .tab-create-btn {
   align-self: center;
 }
@@ -106,9 +106,8 @@
   gap: 2px;
   flex-shrink: 0;
   margin-left: auto;
-  padding-left: 6px;
-  border-left: 1px solid var(--border-subtle);
-  height: 28px;
+  padding-left: 2px;
+  height: var(--tab-h);
   align-self: center;
 }
 
@@ -244,6 +243,13 @@
   font-weight: 600;
 }
 
+/* 工具栏按钮位于 29px 高的标签栏内，外扩焦点环会被下方内容裁掉，改为内嵌描边 */
+.terminal-create-btn:focus-visible,
+.terminal-tab-list-btn:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: -2px;
+}
+
 .terminal-tool-btn {
   flex-shrink: 0;
 }
@@ -264,16 +270,16 @@
   color: var(--text-primary);
 }
 
-/* 子标签：与主标签栏同构的紧连几何——零间距、非激活透明，靠分隔线区隔 */
+/* 子标签：胶囊样式，与主标签栏同构 */
 .terminal-sub-tab {
   display: flex;
   align-items: center;
   gap: 6px;
-  height: 28px;
-  min-height: 28px;
-  padding: 0 12px;
+  height: 24px;
+  min-height: 24px;
+  padding: 0 10px;
   font-size: var(--text-sm);
-  border-radius: 10px 10px 0 0;
+  border-radius: var(--radius-sm);
   margin: 0;
   cursor: pointer;
   user-select: none;
@@ -281,42 +287,18 @@
   white-space: nowrap;
   position: relative;
   background: transparent;
-  color: color-mix(in srgb, var(--accent) 32%, var(--text-secondary));
+  color: var(--text-secondary);
   border: 1px solid transparent;
-  border-bottom: none;
   transition: background var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast);
 }
-.terminal-sub-tab.ai-workspace-tab-numbers-only {
+.app-tab.ai-workspace-tab-numbers-only {
   padding-left: 7px;
   padding-right: 7px;
   gap: 2px;
 }
 .terminal-sub-tab:hover {
-  background: color-mix(in srgb, var(--accent) 15%, var(--surface-hover));
+  background: var(--surface-hover);
   color: var(--text-primary);
-}
-/* 非激活相邻分隔线（紧邻激活/悬停项或末尾时隐去） */
-.terminal-sub-tab:not(.active)::after {
-  content: '';
-  position: absolute;
-  right: 0;
-  top: 50%;
-  transform: translateY(-50%);
-  width: 1px;
-  height: 14px;
-  background: var(--border);
-  opacity: 0.75;
-  transition: opacity var(--transition-fast);
-}
-.terminal-sub-tab:not(.active):hover::after,
-.terminal-sub-tab-scroll > .terminal-sub-tab:last-child::after,
-.terminal-sub-tab-scroll > .terminal-sub-tab:has(+ .terminal-sub-tab.active)::after,
-.terminal-sub-tab-scroll > .terminal-sub-tab:has(+ .terminal-sub-tab:hover)::after,
-.terminal-sub-tab-scroll > .tiptop:has(.terminal-sub-tab:hover) .terminal-sub-tab::after,
-.terminal-sub-tab-scroll > .tiptop:has(+ .tiptop .terminal-sub-tab.active) .terminal-sub-tab::after,
-.terminal-sub-tab-scroll > .tiptop:has(+ .tiptop .terminal-sub-tab:hover) .terminal-sub-tab::after,
-.terminal-sub-tab-scroll > .tiptop:last-child .terminal-sub-tab::after {
-  opacity: 0;
 }
 .file-editor-tab-bar {
   border-top: 1px solid var(--border-subtle);
@@ -324,105 +306,28 @@
   padding: 0 8px;
 }
 .terminal-sub-tab.active {
-  background: var(--surface-canvas);
-  color: var(--text-primary);
-  border-color: color-mix(in srgb, var(--accent) 22%, var(--border-subtle));
-  border-bottom-color: var(--surface-canvas);
-  margin-bottom: -1px;
-  padding-bottom: 1px;
-  box-shadow: none;
+  background: var(--accent-dim);
+  color: var(--accent);
+  border: 1px solid var(--accent-border);
+  box-shadow: var(--shadow-xs);
   font-weight: 600;
-  border-radius: 10px 10px 0 0;
   z-index: 2;
 }
-body.theme-light .terminal-sub-tab.active {
-  background: #faf9f9;
-  border-color: color-mix(in srgb, var(--accent) 18%, var(--border-subtle));
-  border-bottom-color: #faf9f9;
+.terminal-sub-tab:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: -2px;
 }
 
-/* 子标签 Chrome 外凹反弧：与主工作区 .tab-item 同源（含深浅色填充与描边） */
-.terminal-sub-tab.active::before,
-.terminal-sub-tab.active::after {
-  content: '';
-  position: absolute;
-  bottom: 0;
-  width: 10px;
-  height: 10px;
-  pointer-events: none;
-  z-index: 3;
-  background-size: 10px 10px;
-  background-repeat: no-repeat;
-}
-.terminal-sub-tab.active::before {
-  left: -10px;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 10 10'%3E%3Cpath d='M0 10 C6.4 10 10 6.4 10 0 L10 10 Z' fill='%230d1117'/%3E%3Cpath d='M0 10 C6.4 10 10 6.4 10 0' fill='none' stroke='%232a4160' stroke-width='1'/%3E%3C/svg%3E");
-}
-.terminal-sub-tab.active::after {
-  right: -10px;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 10 10'%3E%3Cpath d='M10 10 C3.6 10 0 6.4 0 0 L0 10 Z' fill='%230d1117'/%3E%3Cpath d='M10 10 C3.6 10 0 6.4 0 0' fill='none' stroke='%232a4160' stroke-width='1'/%3E%3C/svg%3E");
-}
-body.theme-light .terminal-sub-tab.active::before {
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 10 10'%3E%3Cpath d='M0 10 C6.4 10 10 6.4 10 0 L10 10 Z' fill='%23faf9f9'/%3E%3Cpath d='M0 10 C6.4 10 10 6.4 10 0' fill='none' stroke='%23c1cce6' stroke-width='1'/%3E%3C/svg%3E");
-}
-body.theme-light .terminal-sub-tab.active::after {
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 10 10'%3E%3Cpath d='M10 10 C3.6 10 0 6.4 0 0 L0 10 Z' fill='%23faf9f9'/%3E%3Cpath d='M10 10 C3.6 10 0 6.4 0 0' fill='none' stroke='%23c1cce6' stroke-width='1'/%3E%3C/svg%3E");
-}
-
-/* 无融合对象时的退档变体：下方不是 canvas 内容区（如编辑器 oneDark、
-   抽屉内的明细面板），加 no-arc 保持 accent 下划线小胶囊语言。
-   与全局静默语言一致：非激活透明，悬停浮起，激活 accent 下划线 */
-.terminal-sub-tab.no-arc {
-  height: 26px;
-  min-height: 26px;
-  padding: 0 10px;
-  font-size: var(--text-xs);
-  border-radius: var(--radius-sm);
-  background: transparent;
-  border: 1px solid transparent;
-  color: var(--text-secondary);
-  cursor: pointer;
-  user-select: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  transition: var(--transition-fast);
-}
-.terminal-sub-tab.no-arc:hover {
-  background: var(--surface-hover);
-  color: var(--text-primary);
-}
-.terminal-sub-tab.no-arc::after { display: none; }
-.terminal-sub-tab.no-arc.active {
-  background: var(--surface-raised);
-  border: 1px solid var(--border);
-  color: var(--text-primary);
-  font-weight: 600;
-  box-shadow: var(--shadow-xs);
-  border-radius: var(--radius-sm);
-  margin: 0;
-  padding: 0 10px;
-}
-body.theme-light .terminal-sub-tab.no-arc.active {
-  background: #ffffff;
-  border-color: var(--border);
-  box-shadow: var(--shadow-xs);
-}
-.terminal-sub-tab.no-arc.active::before,
-.terminal-sub-tab.no-arc.active::after {
-  display: none;
-}
-
-/* ── 进程/网络明细抽屉标签（浏览器风格无缝贴合） ────────── */
+/* ── 进程/网络明细抽屉标签（胶囊样式） ────────── */
 .drawer-detail-tab {
   display: flex;
   align-items: center;
   gap: 6px;
-  height: 28px;
-  min-height: 28px;
+  height: 24px;
+  min-height: 24px;
   padding: 0 8px 0 10px;
   font-size: var(--text-xs);
-  border-radius: 8px 8px 0 0;
+  border-radius: var(--radius-sm);
   cursor: pointer;
   user-select: none;
   flex-shrink: 0;
@@ -430,88 +335,28 @@ body.theme-light .terminal-sub-tab.no-arc.active {
   position: relative;
   max-width: 180px;
   background: transparent;
-  color: color-mix(in srgb, var(--accent) 32%, var(--text-secondary));
+  color: var(--text-secondary);
   border: 1px solid transparent;
-  border-bottom: none;
   transition: background var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast);
 }
 
-.drawer-detail-tab:not(.active)::after {
-  content: '';
-  position: absolute;
-  right: 0;
-  top: 50%;
-  transform: translateY(-50%);
-  width: 1px;
-  height: 12px;
-  background: color-mix(in srgb, var(--accent) 25%, var(--border-subtle));
-  opacity: 0.6;
-  transition: opacity var(--transition-fast);
-}
-
 .drawer-detail-tab:hover {
-  background: color-mix(in srgb, var(--accent) 15%, var(--surface-hover));
+  background: var(--surface-hover);
   color: var(--text-primary);
-  border-radius: 8px 8px 0 0;
-}
-
-.drawer-detail-tab:not(.active):hover::after,
-.drawer-detail-tab:not(.active):has(+ .drawer-detail-tab.active)::after,
-.drawer-detail-tab:not(.active):has(+ .drawer-detail-tab:hover)::after,
-.drawer-detail-tab:not(.active):last-child::after {
-  opacity: 0;
 }
 
 .drawer-detail-tab.active {
-  background: var(--surface-canvas);
-  color: var(--text-primary);
-  border: 1px solid color-mix(in srgb, var(--accent) 22%, var(--border-subtle));
-  border-bottom: 1px solid var(--surface-canvas);
-  margin-bottom: -1px;
-  padding-bottom: 1px;
-  box-shadow: 0 -1px 3px rgba(0, 0, 0, 0.04);
+  background: var(--accent-dim);
+  color: var(--accent);
+  border: 1px solid var(--accent-border);
+  box-shadow: var(--shadow-xs);
   font-weight: 600;
   z-index: 2;
 }
 
-/* 激活标签：8px 外凹圆弧平滑过渡 */
-.drawer-detail-tab.active::before,
-.drawer-detail-tab.active::after {
-  content: '';
-  position: absolute;
-  bottom: 0;
-  width: 8px;
-  height: 8px;
-  pointer-events: none;
-  z-index: 3;
-  background-size: 8px 8px;
-  background-repeat: no-repeat;
-}
-
-/* 深色模式左/右外凹圆弧 */
-.drawer-detail-tab.active::before {
-  left: -8px;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='8' viewBox='0 0 8 8' shape-rendering='geometricPrecision'%3E%3Cpath d='M0 8 A8 8 0 0 0 8 0 L8 8 Z' fill='%230d1117'/%3E%3Cpath d='M0 8 A8 8 0 0 0 8 0' fill='none' stroke='rgba(255,255,255,0.16)' stroke-width='1.1'/%3E%3C/svg%3E");
-}
-
-.drawer-detail-tab.active::after {
-  right: -8px;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='8' viewBox='0 0 8 8' shape-rendering='geometricPrecision'%3E%3Cpath d='M0 0 A8 8 0 0 0 8 8 L0 8 Z' fill='%230d1117'/%3E%3Cpath d='M0 0 A8 8 0 0 0 8 8' fill='none' stroke='rgba(255,255,255,0.16)' stroke-width='1.1'/%3E%3C/svg%3E");
-}
-
-body.theme-light .drawer-detail-tab.active {
-  background: #faf9f9;
-  border: 1px solid color-mix(in srgb, var(--accent) 18%, var(--border-subtle));
-  border-bottom: 1px solid #faf9f9;
-}
-
-/* 浅色模式左/右外凹圆弧 */
-body.theme-light .drawer-detail-tab.active::before {
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='8' viewBox='0 0 8 8' shape-rendering='geometricPrecision'%3E%3Cpath d='M0 8 A8 8 0 0 0 8 0 L8 8 Z' fill='%23faf9f9'/%3E%3Cpath d='M0 8 A8 8 0 0 0 8 0' fill='none' stroke='rgba(28,35,45,0.18)' stroke-width='1.1'/%3E%3C/svg%3E");
-}
-
-body.theme-light .drawer-detail-tab.active::after {
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='8' viewBox='0 0 8 8' shape-rendering='geometricPrecision'%3E%3Cpath d='M0 0 A8 8 0 0 0 8 8 L0 8 Z' fill='%23faf9f9'/%3E%3Cpath d='M0 0 A8 8 0 0 0 8 8' fill='none' stroke='rgba(28,35,45,0.18)' stroke-width='1.1'/%3E%3C/svg%3E");
+.drawer-detail-tab:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: -2px;
 }
 
 .drawer-detail-tab-close {
@@ -533,6 +378,7 @@ body.theme-light .drawer-detail-tab.active::after {
   opacity: 0.7;
 }
 .drawer-detail-tab.active .drawer-detail-tab-close {
+  color: var(--accent);
   opacity: 0.75;
 }
 .drawer-detail-tab-close:hover {
@@ -552,7 +398,8 @@ body.theme-light .drawer-detail-tab.active::after {
   pointer-events: none;
   animation: fileManagerCwdTabPathChanged 1.45s ease-out 1 both;
 }
-.terminal-sub-tab.active .terminal-sub-tab-change-ring {
+.terminal-sub-tab.active .terminal-sub-tab-change-ring,
+.app-tab.active .terminal-sub-tab-change-ring {
   border-color: rgba(var(--accent-rgb), 0.96);
 }
 @keyframes fileManagerCwdTabPathChanged {
@@ -635,6 +482,12 @@ body.theme-light .drawer-detail-tab.active::after {
 .terminal-sub-tab-icon-only.active svg {
   color: currentColor;
   filter: none;
+}
+
+/* 对话历史分组筛选标签在横向滚动容器内，外扩焦点环会被裁掉，改为内嵌描边 */
+.ai-conversation-filter-tabs button:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: -2px;
 }
 
 .ai-conversation-row-action:hover,

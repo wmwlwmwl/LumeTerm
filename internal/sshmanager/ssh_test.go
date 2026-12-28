@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -310,6 +311,48 @@ func TestStaleSessionWaitKeepsReplacement(t *testing.T) {
 	}
 }
 
+func TestTrackedSSHConnMarksDeadOnReadError(t *testing.T) {
+	clientConn, serverConn := net.Pipe()
+	tracked := &trackedSSHConn{Conn: clientConn}
+	if tracked.dead.Load() {
+		t.Fatal("初始状态不应标记 transport 已断开")
+	}
+	_ = serverConn.Close()
+	if _, err := tracked.Read(make([]byte, 1)); err == nil {
+		t.Fatal("对端关闭后 Read 应返回错误")
+	}
+	if !tracked.dead.Load() {
+		t.Fatal("Read 错误后应标记 transport 已断开")
+	}
+	_ = tracked.Close()
+}
+
+// TestDisconnectAndNotifySkipsWhenTransportDead 复现「整机断线重连只恢复根终端」：
+// transport 读失败会让各子终端 session.Wait 先于整机清理返回，若逐终端发
+// session_end，前端会把子终端从会话终端列表删除，重连时就只剩根终端。
+// transport 已死时必须抑制单终端路径，交给 cleanupClientTransport 统一通知。
+func TestDisconnectAndNotifySkipsWhenTransportDead(t *testing.T) {
+	clientConn, serverConn := net.Pipe()
+	defer serverConn.Close()
+	tracked := &trackedSSHConn{Conn: clientConn}
+	tracked.dead.Store(true)
+
+	manager := NewSSHManager()
+	manager.clients["server"] = &sshClientEntry{NetConn: tracked}
+	manager.sessions["root"] = &SessionData{ConnKey: "server"}
+	manager.sessions["term_a"] = &SessionData{ConnKey: "server", GroupSessionId: "root"}
+	manager.connTerminals["server"] = []string{"root", "term_a"}
+
+	manager.disconnectAndNotify("root", nil, "session_end")
+
+	if manager.sessions["root"] == nil || manager.sessions["term_a"] == nil {
+		t.Fatal("transport 已断时不应由单终端路径清理会话")
+	}
+	if len(manager.connTerminals["server"]) != 2 {
+		t.Fatalf("transport 已断时应保留完整终端列表, 实际: %v", manager.connTerminals["server"])
+	}
+}
+
 func TestStaleClientCleanupKeepsReplacement(t *testing.T) {
 	manager := NewSSHManager()
 	oldClient := &ssh.Client{}
@@ -343,11 +386,64 @@ func TestDisconnectConnectionClosesAllTerminals(t *testing.T) {
 	}
 }
 
-// TestDisconnectConnectionCleansOrphanedTerminals 复现「根终端已关闭、子终端成为孤儿」的泄漏：
-// 用户在根终端标签上点 X（或根 shell 自然退出）时后端只删了根 session，
-// connTerminals 里残留子终端；随后会话级关闭只携带根 id，后端因根 session 已不在
-// map 中而整体 no-op，子终端与共享 client 永久泄漏，导致每次重新进入同一服务器
-// 通道占用恒多 1 个。
+type blockingDisconnectStdin struct {
+	io.Writer
+	closing chan<- struct{}
+	resume  <-chan struct{}
+}
+
+func (s blockingDisconnectStdin) Close() error {
+	s.closing <- struct{}{}
+	<-s.resume
+	return nil
+}
+
+func TestDisconnectConnectionRejectsLateTerminalRegistration(t *testing.T) {
+	client, _ := newEnvRecordingSSHClient(t)
+	lateSession, err := client.NewSession()
+	if err != nil {
+		t.Fatalf("准备待登记的 SSH 通道失败: %v", err)
+	}
+	closing := make(chan struct{}, 2)
+	resume := make(chan struct{})
+	stdin := blockingDisconnectStdin{Writer: io.Discard, closing: closing, resume: resume}
+	manager := NewSSHManager()
+	manager.clients["server"] = &sshClientEntry{Client: client}
+	manager.sessions["root"] = &SessionData{ConnKey: "server", Stdin: stdin}
+	manager.sessions["child"] = &SessionData{ConnKey: "server", GroupSessionId: "root", Stdin: stdin}
+	manager.connTerminals["server"] = []string{"root", "child"}
+
+	done := make(chan struct{})
+	go func() {
+		manager.DisconnectConnection("root", nil)
+		close(done)
+	}()
+	defer func() {
+		close(resume)
+		select {
+		case <-done:
+		case <-time.After(3 * time.Second):
+			t.Fatal("整条连接未关闭")
+		}
+		manager.mu.RLock()
+		defer manager.mu.RUnlock()
+		if len(manager.sessions) != 0 || len(manager.clients) != 0 || len(manager.connTerminals) != 0 {
+			t.Fatal("断开后仍有终端或共享连接残留")
+		}
+	}()
+	select {
+	case <-closing:
+	case <-time.After(3 * time.Second):
+		t.Fatal("未进入逐个关闭终端的阶段")
+	}
+
+	opened := terminalChannel{session: lateSession, stdout: strings.NewReader(""), stderr: strings.NewReader("")}
+	err = manager.registerTerminalChannel(context.Background(), client, "server", "late", "root", false, "", "", "utf-8", opened)
+	if err == nil || !strings.Contains(err.Error(), "正在断开") {
+		t.Fatalf("整条连接开始关闭后必须拒绝登记，实际结果: %v", err)
+	}
+}
+
 func TestDisconnectConnectionCleansOrphanedTerminals(t *testing.T) {
 	clientConn, serverConn := net.Pipe()
 	defer serverConn.Close()
@@ -357,8 +453,8 @@ func TestDisconnectConnectionCleansOrphanedTerminals(t *testing.T) {
 	manager.sessions["child"] = &SessionData{ConnKey: "server", GroupSessionId: "root"}
 	manager.connTerminals["server"] = []string{"child"}
 
-	// 前端仍持有该会话，关闭时传入全部终端 id（含已不存在的根 id）
-	manager.DisconnectConnection("root", []string{"root", "child"})
+	// 子终端的创建事件可能还没到前端，断开不能依赖前端提供子终端 id。
+	manager.DisconnectConnection("root", nil)
 
 	if len(manager.sessions) != 0 || len(manager.clients) != 0 || len(manager.connTerminals) != 0 {
 		t.Fatalf("关闭会话后仍有资源: sessions=%d clients=%d connTerminals=%d", len(manager.sessions), len(manager.clients), len(manager.connTerminals))
@@ -418,22 +514,56 @@ func TestDisconnectPreservesSharedClient(t *testing.T) {
 
 func TestOutputTapConcurrentClose(t *testing.T) {
 	manager := NewSSHManager()
-	_, channel, cancel := manager.registerSessionOutputTap("terminal")
+	session := &SessionData{}
+	manager.sessions["terminal"] = session
+	channel, _, cancel := manager.registerSessionOutputTap("terminal", session, "")
 	var wait sync.WaitGroup
 	wait.Add(2)
 	go func() {
 		defer wait.Done()
 		for i := 0; i < 1000; i++ {
-			manager.emitSessionOutput("terminal", []byte("output"))
+			manager.emitSessionOutput("terminal", session, []byte("output"))
 		}
 	}()
 	go func() {
 		defer wait.Done()
-		manager.closeSessionOutputTaps("terminal")
+		manager.Disconnect("terminal")
 		cancel()
 	}()
 	wait.Wait()
 	for range channel {
+	}
+}
+
+func TestOutputTapsStayWithTerminalInstance(t *testing.T) {
+	manager, _ := newExecTestManager("terminal")
+	old := manager.sessions["terminal"]
+	oldOutput, _, cancelOld := manager.registerSessionOutputTap("terminal", old, "")
+	defer cancelOld()
+
+	replacement := &SessionData{}
+	manager.mu.Lock()
+	manager.sessions["terminal"] = replacement
+	manager.mu.Unlock()
+	newOutput, _, cancelNew := manager.registerSessionOutputTap("terminal", replacement, "")
+	defer cancelNew()
+
+	manager.emitSessionOutput("terminal", old, []byte("旧终端残留输出"))
+	manager.mu.Lock()
+	old.closeOutputTapsLocked()
+	manager.mu.Unlock()
+	if _, ok := <-oldOutput; ok {
+		t.Fatal("旧终端监听应关闭")
+	}
+
+	manager.emitSessionOutput("terminal", replacement, []byte("新终端输出"))
+	select {
+	case got := <-newOutput:
+		if string(got) != "新终端输出" {
+			t.Fatalf("新终端监听收到不属于它的输出或关闭信号: %q", got)
+		}
+	default:
+		t.Fatal("旧终端关闭后，新终端应仍能接收输出")
 	}
 }
 
@@ -528,7 +658,15 @@ func TestAuthFailedIsIdentifiableSentinel(t *testing.T) {
 // 每次连接的 session 通道：exec 请求回复 true 后关闭通道（命令立即结束）；
 // shell 请求回复 true 并保持通道打开（模拟 shell 常驻）；sftp 子系统直接拒绝，
 // 让 initSFTPClient 快速失败（测试只关心终端通道计数）。
-func newCycleTestServer(t *testing.T) (host string, port int, hostKeyLine string, cleanup func()) {
+func newCycleTestServer(t *testing.T, onCommandProbe func()) (host string, port int, hostKeyLine string, cleanup func()) {
+	t.Helper()
+	return newCycleTestServerWithPolicy(t, onCommandProbe, false)
+}
+
+// newCycleTestServerWithPolicy 的 rejectExtraShells 为 true 时，每条连接只接受第一个
+// shell 请求（根终端），其后的 shell 请求一律回失败，用来制造“重开子终端失败”；
+// exec 探测不受影响（连接建立后在根终端之后仍会用 exec 探测命令通道）。
+func newCycleTestServerWithPolicy(t *testing.T, onCommandProbe func(), rejectExtraShells bool) (host string, port int, hostKeyLine string, cleanup func()) {
 	t.Helper()
 	_, privateKey, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -563,6 +701,9 @@ func newCycleTestServer(t *testing.T) (host string, port int, hostKeyLine string
 				}
 				defer server.Close()
 				go func() {
+					// 这条连接上已建立常驻 shell 的数量
+					shells := 0
+					var shellsMu sync.Mutex
 					for newChannel := range channels {
 						if newChannel.ChannelType() != "session" {
 							newChannel.Reject(ssh.UnknownChannelType, "测试服务不支持通道")
@@ -577,6 +718,12 @@ func newCycleTestServer(t *testing.T) (host string, port int, hostKeyLine string
 							for request := range channelRequests {
 								switch request.Type {
 								case "exec":
+									if onCommandProbe != nil {
+										var payload struct{ Command string }
+										if ssh.Unmarshal(request.Payload, &payload) == nil && payload.Command == "true" {
+											onCommandProbe()
+										}
+									}
 									// 命令立即结束：回复 true，补发 exit-status 再关闭通道。
 									// 缺 exit-status 时客户端 session.Wait 返回
 									// "remote command exited without exit status or exit signal"，
@@ -585,6 +732,17 @@ func newCycleTestServer(t *testing.T) (host string, port int, hostKeyLine string
 									_, _ = channel.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{0}))
 									return
 								case "shell":
+									shellsMu.Lock()
+									reject := rejectExtraShells && shells > 0
+									if !reject {
+										shells++
+									}
+									shellsMu.Unlock()
+									if reject {
+										// 模拟服务器拒绝再开终端：回失败并关闭通道。
+										_ = request.Reply(false, nil)
+										return
+									}
 									// shell 常驻：回复 true，保持通道打开
 									_ = request.Reply(true, nil)
 								default:
@@ -630,11 +788,67 @@ func setupCycleTestManager(t *testing.T, host string, port int, hostKeyLine stri
 	return NewSSHManager()
 }
 
+func TestConnectDoesNotExposeTerminalBeforeCommandProbe(t *testing.T) {
+	pauseProbe, resumeProbe := make(chan struct{}), make(chan struct{})
+	probeStarted := make(chan struct{}, 1)
+	host, port, hostKeyLine, cleanup := newCycleTestServer(t, func() {
+		select {
+		case <-pauseProbe:
+			probeStarted <- struct{}{}
+			<-resumeProbe
+		default:
+		}
+	})
+	defer cleanup()
+	manager := setupCycleTestManager(t, host, port, hostKeyLine)
+	defer manager.DisconnectAll()
+	defer close(resumeProbe)
+	conn := Connection{ID: "server", Username: "test", Host: host, Port: port}
+	if err := manager.Connect("ready", conn); err != nil {
+		t.Fatal(err)
+	}
+
+	close(pauseProbe)
+	done := make(chan error, 1)
+	go func() { done <- manager.Connect("connecting", conn) }()
+	select {
+	case <-probeStarted:
+	case <-time.After(3 * time.Second):
+		t.Fatal("未到达命令通道探测")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if child, err := manager.CreateTerminalForMCP(ctx, "connecting", ""); err == nil {
+		t.Errorf("探测未完成时不应允许创建子终端: %s", child.TerminalID)
+	}
+	manager.Disconnect("connecting")
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("命令通道探测取消后建连不应成功")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("命令通道探测取消后建连未返回")
+	}
+
+	manager.mu.RLock()
+	terminals := slices.Clone(manager.connTerminals[conn.ID])
+	sessionCount := len(manager.sessions)
+	manager.mu.RUnlock()
+	if sessionCount != 1 || !slices.Equal(terminals, []string{"ready"}) {
+		t.Fatalf("探测失败后应只保留原有终端: 会话数 %d，终端 %v", sessionCount, terminals)
+	}
+	if _, err := manager.CreateTerminalForMCP(ctx, "ready", ""); err != nil {
+		t.Fatalf("探测失败不应影响共享连接上的原有终端: %v", err)
+	}
+}
+
 // TestConnectDisconnectCycleTerminalCount 模拟用户反复「进入 → 退出」同一服务器：
 // 每次进入 Connect 应恰好登记 1 个终端，每次退出（会话级关闭）应清零，
 // 通道占用不能出现 1↔2 循环。
 func TestConnectDisconnectCycleTerminalCount(t *testing.T) {
-	host, port, hostKeyLine, cleanup := newCycleTestServer(t)
+	host, port, hostKeyLine, cleanup := newCycleTestServer(t, nil)
 	defer cleanup()
 	manager := setupCycleTestManager(t, host, port, hostKeyLine)
 	conn := Connection{ID: "server-1", Username: "test", Host: host, Port: port, AuthMethod: ""}
@@ -661,7 +875,7 @@ func TestConnectDisconnectCycleTerminalCount(t *testing.T) {
 // TestConnectDisconnectCycleViaTerminalClose 模拟用户通过「终端标签 X」关闭：
 // 单终端会话走 DisconnectSSH（与 forceCloseSession 不同路径），同样必须清零。
 func TestConnectDisconnectCycleViaTerminalClose(t *testing.T) {
-	host, port, hostKeyLine, cleanup := newCycleTestServer(t)
+	host, port, hostKeyLine, cleanup := newCycleTestServer(t, nil)
 	defer cleanup()
 	manager := setupCycleTestManager(t, host, port, hostKeyLine)
 	conn := Connection{ID: "server-2", Username: "test", Host: host, Port: port, AuthMethod: ""}
@@ -687,7 +901,7 @@ func TestConnectDisconnectCycleViaTerminalClose(t *testing.T) {
 // 并发仅作压力测试——竞争下 Connect 可能瞬时失败（另一个会话关闭正在关闭共享
 // transport），这是可接受的瞬时错误；但结束后不得残留终端/客户端（泄漏）。
 func TestConnectDisconnectCycleConcurrent(t *testing.T) {
-	host, port, hostKeyLine, cleanup := newCycleTestServer(t)
+	host, port, hostKeyLine, cleanup := newCycleTestServer(t, nil)
 	defer cleanup()
 	manager := setupCycleTestManager(t, host, port, hostKeyLine)
 	conn := Connection{ID: "server-3", Username: "test", Host: host, Port: port, AuthMethod: ""}
@@ -721,7 +935,7 @@ func TestConnectDisconnectCycleConcurrent(t *testing.T) {
 // sessionId 可能被 setupSession 重复登记：幂等化后 connTerminals 不得出现
 // 重复 id，旧通道被释放。
 func TestSetupSessionIdempotentRegistration(t *testing.T) {
-	host, port, hostKeyLine, cleanup := newCycleTestServer(t)
+	host, port, hostKeyLine, cleanup := newCycleTestServer(t, nil)
 	defer cleanup()
 	manager := setupCycleTestManager(t, host, port, hostKeyLine)
 	conn := Connection{ID: "server-4", Username: "test", Host: host, Port: port, AuthMethod: ""}
@@ -766,5 +980,46 @@ func TestDisconnectRemovesAllDuplicateIds(t *testing.T) {
 	manager.mu.RUnlock()
 	if terms != 0 {
 		t.Fatalf("断开后 connTerminals 应为空，实际 %d 个残留", terms)
+	}
+}
+
+// TestOpenTerminalWithIDReusesId 重连复用旧终端 id：新会话以旧 id 登记，
+// 且该 id 的断连现场记录要被清掉；非法 id 直接拒绝。
+func TestOpenTerminalWithIDReusesId(t *testing.T) {
+	host, port, hostKeyLine, cleanup := newCycleTestServer(t, nil)
+	defer cleanup()
+	manager := setupCycleTestManager(t, host, port, hostKeyLine)
+	conn := Connection{ID: "server-reuse", Username: "test", Host: host, Port: port, AuthMethod: ""}
+
+	if err := manager.Connect("session-1", conn); err != nil {
+		t.Fatal(err)
+	}
+	defer manager.DisconnectConnection("session-1", []string{"session-1", "term_reuse_1"})
+
+	// 先登记一次断连现场，模拟整机断线后的状态
+	manager.mu.Lock()
+	manager.rememberClosedTerminal("term_reuse_1", conn.ID)
+	manager.mu.Unlock()
+
+	newId, err := manager.OpenTerminalWithID("session-1", "term_reuse_1")
+	if err != nil {
+		t.Fatalf("复用 id 打开终端失败: %v", err)
+	}
+	if newId != "term_reuse_1" {
+		t.Fatalf("应返回传入的 id，实际 %q", newId)
+	}
+	manager.mu.RLock()
+	_, sessionOK := manager.sessions["term_reuse_1"]
+	_, closedRecordLeft := manager.recentClosed["term_reuse_1"]
+	manager.mu.RUnlock()
+	if !sessionOK {
+		t.Fatal("复用 id 后应登记新会话")
+	}
+	if closedRecordLeft {
+		t.Fatal("复用 id 后不应残留断连现场记录")
+	}
+
+	if _, err := manager.OpenTerminalWithID("session-1", "bad id!"); err == nil {
+		t.Fatal("非法终端 id 应被拒绝")
 	}
 }

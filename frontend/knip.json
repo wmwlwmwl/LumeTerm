@@ -1,0 +1,16 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "entry": [
+    "src/main.tsx",
+    "src/i18n/*/basic.ts",
+    "tests/**/*.test.ts",
+    "scripts/**/*.mjs",
+    "bindings/**/*.ts"
+  ],
+  "project": ["src/**/*.{ts,tsx,css}", "tests/**/*.ts", "scripts/**/*.mjs"],
+  "ignoreIssues": {},
+  "ignoreExportsUsedInFile": true,
+  "rules": {
+    "types": "off"
+  }
+}

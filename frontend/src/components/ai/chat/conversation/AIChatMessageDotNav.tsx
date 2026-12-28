@@ -144,7 +144,7 @@ export default function AIChatMessageDotNav({
           onMouseLeave={scheduleClose}
           style={{ top: listTop, zIndex: Z.POPUP }}
           className={cn(
-            'absolute max-h-full w-max min-w-[180px] max-w-[320px] overflow-y-auto rounded-lg bg-[rgba(30,35,42,0.96)] py-1 shadow-lg',
+            'absolute max-h-full w-max min-w-[180px] max-w-[320px] overflow-y-auto rounded-[var(--radius-md)] border border-line bg-overlay py-1 shadow-lg',
             isLeftSide ? 'right-full mr-2.5' : 'left-full ml-2.5',
           )}>
           {userMessageEntries.map(({ entry, index }) => {
@@ -164,8 +164,8 @@ export default function AIChatMessageDotNav({
                 aria-current={isRowActive ? 'true' : undefined}
                 className={cn(
                   'block w-full max-w-full cursor-pointer truncate px-2.5 py-1.5 text-left text-sm leading-[1.6]',
-                  isRowHovered ? 'bg-[rgba(255,255,255,0.1)]' : '',
-                  isRowActive ? 'text-accent' : 'text-white/90',
+                  isRowHovered ? 'bg-hover' : '',
+                  isRowActive ? 'text-accent' : 'text-primary',
                 )}
               >
                 {navText || t('图片消息')}
