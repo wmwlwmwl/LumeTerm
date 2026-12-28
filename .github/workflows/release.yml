@@ -10,6 +10,11 @@ on:
         description: '要发布的已有 tag（如 v1.2.3）'
         required: true
         type: string
+      test:
+        description: '测试模式：跳过版本校验，保留 draft 不发布'
+        required: false
+        default: false
+        type: boolean
 
 env:
   NODE_VERSION: '24'
@@ -24,6 +29,7 @@ jobs:
     outputs:
       tag: ${{ steps.meta.outputs.tag }}
       version: ${{ steps.meta.outputs.version }}
+      ref: ${{ steps.meta.outputs.ref }}
     steps:
       - name: Resolve tag
         id: meta
@@ -41,17 +47,24 @@ jobs:
               exit 1
               ;;
           esac
+          if [ "${{ inputs.test }}" = "true" ]; then
+            REF="${GITHUB_SHA}"
+          else
+            REF="${TAG}"
+          fi
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+          echo "ref=${REF}" >> "$GITHUB_OUTPUT"
 
       - uses: actions/checkout@v7
         with:
-          ref: ${{ steps.meta.outputs.tag }}
+          ref: ${{ steps.meta.outputs.ref }}
           # 需要完整历史 + 全部 v* tags，才能取「上一版本..当前」提交
           fetch-depth: 0
           fetch-tags: true
 
       - name: Verify version consistency
+        if: ${{ !inputs.test }}
         env:
           VERSION: ${{ steps.meta.outputs.version }}
         run: |
@@ -127,7 +140,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ needs.create-draft.outputs.tag }}
+          ref: ${{ needs.create-draft.outputs.ref }}
 
       - name: Install system dependencies
         # wails3 v3 Linux 默认走 GTK4/WebKitGTK6.0 后端（CLI 编译同样需要）；
@@ -168,18 +181,12 @@ jobs:
         working-directory: frontend
 
       - name: Build Wails
-        env:
-          VERSION: ${{ needs.create-draft.outputs.version }}
         run: |
           export PATH=$HOME/go/bin:$PATH
           mkdir -p dist
           wails3 task build
           # v3 CLI 无 -upx；压缩失败不阻断发布
           upx -q --best --lzma bin/LumeTerm || echo "UPX failed, keeping uncompressed binary"
-          cp bin/LumeTerm "dist/LumeTerm-${VERSION}-linux-amd64"
-          shasum -a 256 "dist/LumeTerm-${VERSION}-linux-amd64" | sed 's|dist/||' > "dist/LumeTerm-${VERSION}-linux-amd64.sha256"
-          echo "binary=${{ github.workspace }}/dist/LumeTerm-${VERSION}-linux-amd64" >> $GITHUB_ENV
-          echo "binary_sha=${{ github.workspace }}/dist/LumeTerm-${VERSION}-linux-amd64.sha256" >> $GITHUB_ENV
 
       - name: Package .deb & .rpm
         env:
@@ -196,7 +203,7 @@ jobs:
             echo "Section: net"
             echo "Priority: optional"
             echo "Architecture: amd64"
-            echo "Depends: libgtk-4-1, libwebkitgtk-6.0-0, libglib2.0-0, libc6"
+            echo "Depends: libgtk-4-1, libwebkitgtk-6.0-4, libglib2.0-0t64, libc6"
             echo "Maintainer: LumeTerm <admin@662662.xyz>"
             echo "Description: Lightweight Terminal Client"
             echo " A modern, lightweight terminal client built with Wails."
@@ -254,7 +261,7 @@ jobs:
           gh release upload "${TAG}" \
             --repo "${{ github.repository }}" \
             --clobber \
-            "${binary}" "${binary_sha}" "${deb}" "${deb_sha}" "${rpm}" "${rpm_sha}"
+            "${deb}" "${deb_sha}" "${rpm}" "${rpm_sha}"
 
   build-macos:
     needs: create-draft
@@ -270,7 +277,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ needs.create-draft.outputs.tag }}
+          ref: ${{ needs.create-draft.outputs.ref }}
 
       - uses: actions/setup-go@v7
         with:
@@ -340,7 +347,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ needs.create-draft.outputs.tag }}
+          ref: ${{ needs.create-draft.outputs.ref }}
 
       - uses: actions/setup-go@v7
         with:
@@ -435,6 +442,7 @@ jobs:
   # 全平台产物齐套后再取消 draft；缺资产则失败，避免半套包变 latest
   publish-release:
     needs: [create-draft, build-linux, build-macos, build-windows]
+    if: ${{ !inputs.test }}
     runs-on: ubuntu-latest
     steps:
       - name: Verify assets & publish
@@ -449,8 +457,6 @@ jobs:
             "LumeTerm-${VERSION}-windows-amd64-portable.exe.sha256"
             "LumeTerm-${VERSION}-windows-amd64-installer.exe"
             "LumeTerm-${VERSION}-windows-amd64-installer.exe.sha256"
-            "LumeTerm-${VERSION}-linux-amd64"
-            "LumeTerm-${VERSION}-linux-amd64.sha256"
             "LumeTerm-${VERSION}-linux-amd64.deb"
             "LumeTerm-${VERSION}-linux-amd64.deb.sha256"
             "LumeTerm-${VERSION}-linux-amd64.rpm"
