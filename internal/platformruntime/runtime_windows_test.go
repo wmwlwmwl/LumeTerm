@@ -3,7 +3,7 @@
 package platformruntime
 
 import (
-	"errors"
+	"path/filepath"
 	"syscall"
 	"testing"
 
@@ -115,22 +115,57 @@ func TestWndProcInterceptorCapturesMainWindow(t *testing.T) {
 	}
 }
 
-func TestIsWebView2UnavailableError(t *testing.T) {
+func TestParseWebView2Version(t *testing.T) {
 	tests := []struct {
 		name string
-		err  error
-		want bool
+		in   string
+		want [4]int
+		ok   bool
 	}{
-		{name: "nil"},
-		{name: "missing runtime", err: errors.New("error calling Webview2Loader: no webview2 found"), want: true},
-		{name: "init failed", err: errors.New(`unable to initialise WebView2 for window "LumeTerm"`), want: true},
-		{name: "other error", err: errors.New("some unrelated failure")},
+		{name: "full", in: "159.0.4402.78", want: [4]int{159, 0, 4402, 78}, ok: true},
+		{name: "short", in: "86.0.616", want: [4]int{86, 0, 616, 0}, ok: true},
+		{name: "channel suffix", in: "159.0.4402.78 beta", want: [4]int{159, 0, 4402, 78}, ok: true},
+		{name: "not a version", in: "Application"},
+		{name: "too many parts", in: "1.2.3.4.5"},
+		{name: "negative", in: "1.-2.3.4"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := IsWebView2UnavailableError(tt.err); got != tt.want {
-				t.Fatalf("IsWebView2UnavailableError(%v) = %v，期望 %v", tt.err, got, tt.want)
+			got, ok := parseWebView2Version(tt.in)
+			if ok != tt.ok || (ok && got != tt.want) {
+				t.Fatalf("parseWebView2Version(%q) = %v, %v，期望 %v, %v", tt.in, got, ok, tt.want, tt.ok)
 			}
 		})
+	}
+}
+
+func TestWebView2VersionAtLeast(t *testing.T) {
+	min, _ := parseWebView2Version(webview2MinVersion)
+	tests := []struct {
+		in   string
+		want bool
+	}{
+		{in: "86.0.616.0", want: true},
+		{in: "159.0.4402.78", want: true},
+		{in: "86.0.615.99", want: false},
+		{in: "85.0.0.0", want: false},
+	}
+	for _, tt := range tests {
+		v, ok := parseWebView2Version(tt.in)
+		if !ok {
+			t.Fatalf("parseWebView2Version(%q) 失败", tt.in)
+		}
+		if got := webView2VersionAtLeast(v, min); got != tt.want {
+			t.Fatalf("webView2VersionAtLeast(%q) = %v，期望 %v", tt.in, got, tt.want)
+		}
+	}
+}
+
+func TestWebview2DLLPath(t *testing.T) {
+	dir := t.TempDir()
+	got := webview2DLLPath(dir, "x64")
+	want := filepath.Join(dir, "EBWebView", "x64", "EmbeddedBrowserWebView.dll")
+	if got != want {
+		t.Fatalf("webview2DLLPath = %q，期望 %q", got, want)
 	}
 }

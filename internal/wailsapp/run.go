@@ -317,12 +317,6 @@ func Run(assets embed.FS, icon []byte) {
 		Name:        "LumeTerm",
 		Description: "Lightweight Terminal Client",
 		Icon:        icon,
-		ErrorHandler: func(err error) {
-			log.Printf("[Error] %v", err)
-			if platformruntime.IsWebView2UnavailableError(err) {
-				platformruntime.PromptWebView2Install()
-			}
-		},
 		Linux: application.LinuxOptions{
 			// GTK4 Wayland 以 GtkApplication 的 ApplicationID 作为 xdg_toplevel app_id，
 			// 须与 lumeterm.desktop 的 StartupWMClass 保持一致；否则 GNOME 会把窗口
@@ -361,6 +355,13 @@ func Run(assets embed.FS, icon []byte) {
 			log.Println("[Quit] OnShutdown done")
 		},
 	})
+
+	// 放在 application.New 之后：单实例唤醒在 New 内完成并退出，不会被 WebView2 预检拦住。
+	if !platformruntime.EnsureWebView2Runtime() {
+		log.Println("[Startup] WebView2 runtime not found, exiting")
+		closeLogs()
+		return
+	}
 
 	// 托盘使用 wails 内置 SystemTray（见 setupSystray 注释）：
 	// New 会被挂起（runOrDeferToAppRun），事件循环启动后自动 Run。

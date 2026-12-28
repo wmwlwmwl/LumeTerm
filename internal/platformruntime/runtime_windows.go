@@ -5,12 +5,16 @@ package platformruntime
 import (
 	"lumeterm/internal/apppaths"
 	"os"
+	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
 	"unsafe"
 
 	"github.com/wailsapp/wails/v3/pkg/w32"
+	"golang.org/x/sys/windows/registry"
 )
 
 var (
@@ -365,17 +369,97 @@ func WebviewGPUArgs(disabled bool) []string {
 	return nil
 }
 
-const webview2DownloadURL = "https://go.microsoft.com/fwlink/p/?LinkId=2124703"
+const (
+	webview2DownloadURL    = "https://go.microsoft.com/fwlink/p/?LinkId=2124703"
+	webview2MinVersion     = "86.0.616.0"
+	webview2InstallKeyPath = `Software\Microsoft\EdgeUpdate\ClientState\`
+)
 
-// IsWebView2UnavailableError 判断 Wails 启动错误是否由 WebView2 运行时缺失或无法初始化引起。
-// Wails 内部用未导出的哨兵错误 "no webview2 found"，初始化失败时另报
-// "unable to initialise WebView2 for window ..."，只能按错误文本识别。
-func IsWebView2UnavailableError(err error) bool {
-	if err == nil {
+// WebView2 运行时检测与缺失提示。
+// 检测规则与 Wails v3 webviewloader 保持一致（ClientState 下的 EBWebView 路径、
+// 相对路径按 exe 目录解析、最低版本 86.0.616.0、对应架构的 EmbeddedBrowserWebView.dll），
+// 避免注册表判定已安装但 Wails 实际找不到。
+var webview2ChannelGUIDs = []string{
+	"{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}", // stable
+	"{2CD8A007-E189-409D-A2C8-9AF4EF3C72AA}", // beta
+	"{0D50BFEC-CD6A-4F9A-964C-C7416E3ACB10}", // dev
+	"{65C35B14-6C1D-4122-AC46-7148CC9D6497}", // canary
+}
+
+func webview2DLLPath(folder, arch string) string {
+	return filepath.Join(folder, "EBWebView", arch, "EmbeddedBrowserWebView.dll")
+}
+
+func parseWebView2Version(s string) ([4]int, bool) {
+	var v [4]int
+	if i := strings.Index(s, " "); i > 0 {
+		s = s[:i]
+	}
+	parts := strings.Split(s, ".")
+	if len(parts) > 4 {
+		return v, false
+	}
+	for i, part := range parts {
+		n, err := strconv.Atoi(part)
+		if err != nil || n < 0 {
+			return v, false
+		}
+		v[i] = n
+	}
+	return v, true
+}
+
+func webView2VersionAtLeast(v, min [4]int) bool {
+	for i := 0; i < 4; i++ {
+		if v[i] != min[i] {
+			return v[i] > min[i]
+		}
+	}
+	return true
+}
+
+func webview2RuntimeInstalled() bool {
+	arch := ""
+	switch runtime.GOARCH {
+	case "amd64":
+		arch = "x64"
+	case "arm64":
+		arch = "arm64"
+	case "386":
+		arch = "x86"
+	default:
 		return false
 	}
-	msg := strings.ToLower(err.Error())
-	return strings.Contains(msg, "no webview2 found") || strings.Contains(msg, "unable to initialise webview2")
+	exeDir := ""
+	if exe, err := os.Executable(); err == nil {
+		exeDir = filepath.Dir(exe)
+	}
+	minVersion, _ := parseWebView2Version(webview2MinVersion)
+	for _, guid := range webview2ChannelGUIDs {
+		subKey := webview2InstallKeyPath + guid
+		for _, root := range []registry.Key{registry.LOCAL_MACHINE, registry.CURRENT_USER} {
+			key, err := registry.OpenKey(root, subKey, registry.READ|registry.WOW64_32KEY)
+			if err != nil {
+				continue
+			}
+			folder, _, err := key.GetStringValue("EBWebView")
+			_ = key.Close()
+			if err != nil || folder == "" {
+				continue
+			}
+			if !filepath.IsAbs(folder) && exeDir != "" {
+				folder = filepath.Join(exeDir, folder)
+			}
+			version, ok := parseWebView2Version(filepath.Base(folder))
+			if !ok || !webView2VersionAtLeast(version, minVersion) {
+				continue
+			}
+			if _, err := os.Stat(webview2DLLPath(folder, arch)); err == nil {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 var webview2PromptOnce sync.Once
@@ -388,4 +472,14 @@ func PromptWebView2Install() {
 			_ = w32.ShellExecute(0, "open", webview2DownloadURL, "", "", w32.SW_SHOWNORMAL)
 		}
 	})
+}
+
+// EnsureWebView2Runtime 检查 WebView2 运行时；缺失时弹窗提示并可打开下载页。
+// 返回 false 表示运行时缺失，调用方应退出（便携版没有安装器兜底）。
+func EnsureWebView2Runtime() bool {
+	if webview2RuntimeInstalled() {
+		return true
+	}
+	PromptWebView2Install()
+	return false
 }

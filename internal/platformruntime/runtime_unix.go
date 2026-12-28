@@ -39,8 +39,5 @@ func WndProcInterceptor() func(hwnd uintptr, msg uint32, wParam, lParam uintptr)
 	return nil
 }
 
-// IsWebView2UnavailableError 仅 Windows 使用 WebView2。
-func IsWebView2UnavailableError(error) bool { return false }
-
-// PromptWebView2Install 仅 Windows 使用 WebView2。
-func PromptWebView2Install() {}
+// EnsureWebView2Runtime 仅 Windows 需要 WebView2。
+func EnsureWebView2Runtime() bool { return true }
