@@ -6,8 +6,24 @@ import { getAIProviderDefinition } from './providers/index.ts';
 import type { ConversationSummary } from './aiConversationSummary.ts';
 import { ASSISTANT_TURN_CHILD_KINDS } from './chat/aiChatMessageTopology.ts';
 // 来自 Go 桥或事件 payload 的外部数据形状：字段均以 typeof 守卫读取，
+
 // 无索引签名（字段名拼错编译期报错）；新增字段时在此补充。
 // ============================================================
+
+export {
+  AI_COLLABORATION_CONTINUE_PREFIX,
+  AI_COLLABORATION_DONE_PREFIX,
+  AI_COLLABORATION_COMPRESSION_PREFIX,
+  AI_COLLABORATION_RETRY_PREFIX,
+  normalizeAICollaborationMode,
+  normalizeAICollaborationDecision,
+  parseAICollaborationStreamBuffer,
+} from './aiChatCollaboration.ts'
+export {
+  normalizeAIConversationSearchQuery,
+  extractAIConversationSearchText,
+  buildAIConversationSearchSnippet,
+} from './aiChatSearchLogic.ts'
 
 /** AI 事件 payload 的宽松形状（按需取用字段） */
 export interface AIEventPayloadShape {
@@ -245,10 +261,6 @@ export interface McpInfoState {
 }
 
 
-export const AI_COLLABORATION_CONTINUE_PREFIX = '[Continue]'
-export const AI_COLLABORATION_DONE_PREFIX = '[Done]'
-export const AI_COLLABORATION_COMPRESSION_PREFIX = '[Compression]'
-export const AI_COLLABORATION_RETRY_PREFIX = '[Retry]'
 
 export function createEmptyPanelState(): PanelState {
   return {
@@ -714,48 +726,6 @@ export function buildAIRequestModelMeta(provider: AIProviderLike | null | undefi
   }
 }
 
-export function normalizeAICollaborationMode(value: unknown) {
-  const nextValue = typeof value === 'string' ? value.trim() : ''
-  return nextValue === 'followup' || nextValue === 'completion' || nextValue === 'forced' ? nextValue : ''
-}
-
-export function normalizeAICollaborationDecision(value: unknown) {
-  const nextValue = typeof value === 'string' ? value.trim() : ''
-  return ['continue', 'done', 'compression', 'retry', 'fallback_followup', 'fallback_completion'].includes(nextValue) ? nextValue : ''
-}
-
-export function parseAICollaborationStreamBuffer(value: unknown) {
-  const nextValue = typeof value === 'string' ? value : ''
-  if (nextValue.startsWith(AI_COLLABORATION_CONTINUE_PREFIX)) {
-    return {
-      decision: 'continue',
-      bodyText: nextValue.slice(AI_COLLABORATION_CONTINUE_PREFIX.length).replace(/^\s+/, ''),
-    }
-  }
-  if (nextValue.startsWith(AI_COLLABORATION_DONE_PREFIX)) {
-    return {
-      decision: 'done',
-      bodyText: '',
-    }
-  }
-  if (nextValue.startsWith(AI_COLLABORATION_COMPRESSION_PREFIX)) {
-    return {
-      decision: 'compression',
-      bodyText: '',
-    }
-  }
-  if (nextValue.startsWith(AI_COLLABORATION_RETRY_PREFIX)) {
-    return {
-      decision: 'retry',
-      bodyText: '',
-    }
-  }
-  return {
-    decision: '',
-    bodyText: '',
-  }
-}
-
 export function buildAIConversationDisplayList(list: unknown): DisplayConversationItem[] {
   const items = Array.isArray(list)
     ? list.filter((item) => item && typeof item === 'object' && typeof item.id === 'string' && item.id.trim())
@@ -974,96 +944,6 @@ export function extractAIConversationDiffPrimaryPath(copyContent: unknown, fallb
   return typeof fallbackSummary === 'string' ? fallbackSummary.trim() : ''
 }
 
-export function normalizeAIConversationSearchQuery(value: unknown) {
-  return String(value || '').trim().replace(/\s+/g, ' ')
-}
-
-export function extractAIConversationSearchText(message: AIMessage) {
-  const kind = typeof message?.kind === 'string' ? message.kind.trim() : ''
-  if (kind === 'followup') {
-    const parts = []
-    const question = typeof message?.question === 'string' ? message.question.trim() : ''
-    if (question) {
-      parts.push(question)
-    }
-    const rawQuestions = message?.questions
-    const questions = Array.isArray(rawQuestions) ? rawQuestions : []
-    questions.forEach((item) => {
-      const title = typeof item?.text === 'string' ? item.text.trim() : ''
-      if (title) {
-        parts.push(title)
-      }
-      const rawOptions = item?.options
-      const options = Array.isArray(rawOptions) ? rawOptions : []
-      options.forEach((option) => {
-        const answer = typeof option?.answer === 'string' ? option.answer.trim() : ''
-        if (answer) {
-          parts.push(answer)
-        }
-      })
-    })
-    const rawSuggestions = message?.suggestions
-    const suggestions = Array.isArray(rawSuggestions)
-      ? rawSuggestions.filter((item) => typeof item === 'string' && item.trim()).map((item) => item.trim())
-      : []
-    parts.push(...suggestions)
-    return parts.join('\n\n').trim()
-  }
-  if (kind === 'completion') {
-    const parts = []
-    const summary = typeof message?.summary === 'string' ? message.summary.trim() : ''
-    const result = typeof message?.result === 'string' ? message.result.trim() : ''
-    const title = typeof message?.title === 'string' ? message.title.trim() : ''
-    if (summary) {
-      parts.push(summary)
-    }
-    if (result) {
-      parts.push(result)
-    }
-    if (parts.length === 0 && title) {
-      parts.push(title)
-    }
-    return parts.join('\n\n').trim()
-  }
-  if (kind !== 'user' && kind !== 'assistant') {
-    return ''
-  }
-  const primary = typeof message?.text === 'string' ? message.text.replace(/▍$/u, '').trim() : ''
-  const fallback = typeof message?.summary === 'string' ? message.summary.trim() : ''
-  return primary || fallback
-}
-
-export function buildAIConversationSearchSnippet(text: unknown, query: unknown) {
-  const normalizedText = String(text || '').trim()
-  const normalizedQuery = normalizeAIConversationSearchQuery(query)
-  if (!normalizedText) {
-    return ''
-  }
-  if (!normalizedQuery) {
-    const runes = Array.from(normalizedText)
-    return runes.length <= 72 ? normalizedText : `${runes.slice(0, 72).join('')}…`
-  }
-  const lowerText = normalizedText.toLowerCase()
-  const lowerQuery = normalizedQuery.toLowerCase()
-  const matchIndex = lowerText.indexOf(lowerQuery)
-  if (matchIndex < 0) {
-    const runes = Array.from(normalizedText)
-    return runes.length <= 72 ? normalizedText : `${runes.slice(0, 72).join('')}…`
-  }
-  const prefixRuneCount = Array.from(normalizedText.slice(0, matchIndex)).length
-  const queryRuneCount = Array.from(normalizedText.slice(matchIndex, matchIndex + normalizedQuery.length)).length
-  const runes = Array.from(normalizedText)
-  const start = Math.max(0, prefixRuneCount - 24)
-  const end = Math.min(runes.length, prefixRuneCount + queryRuneCount + 36)
-  let snippet = runes.slice(start, end).join('')
-  if (start > 0) {
-    snippet = `…${snippet}`
-  }
-  if (end < runes.length) {
-    snippet = `${snippet}…`
-  }
-  return snippet
-}
 
 export function resolveAIEventSound(payload: AIEventPayloadShape, fallbackSound = '', allowPayloadOverride = true) { 
   if (allowPayloadOverride && payload && typeof payload === 'object' && Object.prototype.hasOwnProperty.call(payload, 'sound')) {

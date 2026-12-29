@@ -504,8 +504,8 @@ export async function searchAIConversationMessages(query: unknown, conversationI
 }
 
 export async function saveAIConversation(snapshot: unknown): Promise<AIConversationSnapshot> {
-  const outgoingSnapshot = normalizeAIConversationSnapshot(snapshot)
-  const saved = normalizeAIConversationSnapshot(await AIBindings.SaveAIConversation(JSON.stringify(outgoingSnapshot)))
+  // Go 侧会做同样的归一化；入参直接序列化，省掉一次整份会话的深拷贝。
+  const saved = normalizeAIConversationSnapshot(await AIBindings.SaveAIConversation(JSON.stringify(snapshot)))
   publishAIConversationUpsert(saved)
   return saved
 }
@@ -575,10 +575,9 @@ function normalizeAITokenLedgerEntry(entry: unknown): AIConversationTokenLedgerE
 }
 
 export async function buildAIConversationTokenLedger(sessionId: unknown, snapshot: unknown): Promise<AIConversationTokenLedger | null> {
-  const outgoingSnapshot = normalizeAIConversationSnapshot(snapshot)
   const ledger = await AIBindings.BuildAIConversationTokenLedger(
     typeof sessionId === 'string' ? sessionId : '',
-    JSON.stringify(outgoingSnapshot),
+    JSON.stringify(snapshot),
   )
   if (!ledger || typeof ledger !== 'object') {
     return null
@@ -594,11 +593,10 @@ export async function buildAIConversationTokenLedger(sessionId: unknown, snapsho
 }
 
 export async function countAIConversationAPIMessageRawTokens(sessionId: unknown, conversationId: unknown, apiMessages: unknown): Promise<AIConversationTokenLedgerEntry[]> {
-  const outgoingMessages = Array.isArray(apiMessages) ? apiMessages.map(normalizeAIConversationAPIMessage) : []
   const entries = await AIBindings.CountAIConversationAPIMessageRawTokens(
     typeof sessionId === 'string' ? sessionId : '',
     typeof conversationId === 'string' ? conversationId : '',
-    JSON.stringify(outgoingMessages),
+    JSON.stringify(Array.isArray(apiMessages) ? apiMessages : []),
   )
   return Array.isArray(entries) ? entries.map(normalizeAITokenLedgerEntry) : []
 }

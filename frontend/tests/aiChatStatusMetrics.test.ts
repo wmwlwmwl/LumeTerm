@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { collectAIChatModelIdentities, computeAIChatStatusMetrics, formatAIChatStatusTokens, getAIChatModelIdentityKey, resolveAIChatMessageModelIdentity } from '../src/components/ai/aiChatStatusMetrics.ts';
+import { collectAIChatModelIdentities, computeAIChatStatusMetrics, formatAIChatStatusTokens, getAIChatModelIdentityKey, getAIChatStatusMetricsIndex, resolveAIChatMessageModelIdentity } from '../src/components/ai/aiChatStatusMetrics.ts';
 
 const userMessage = (id: string) => ({ id, kind: 'user' });
 const assistantMessage = (id: string, extra: Record<string, unknown> = {}) => ({ id, kind: 'assistant', extra });
@@ -187,4 +187,26 @@ test('按消息解析请求模型身份并收集会话内去重后的模型', ()
       getAIChatModelIdentityKey({ providerType: 'Compatible', modelName: 'gemini-pro' }),
     ],
   );
+});
+
+test('状态指标前缀索引按消息数组缓存并保持未命中/重复 id 语义', () => {
+  const messages = [
+    userMessage('u1'),
+    assistantMessage('a1', { promptTokens: 100, outputTokens: 10, cacheReadTokens: 50 }),
+    assistantMessage('a1', { promptTokens: 200, outputTokens: 20, cacheReadTokens: 100 }),
+    assistantMessage('a2', { promptTokens: 300, outputTokens: 30, cacheReadTokens: 150 }),
+  ];
+  const index = getAIChatStatusMetricsIndex(messages);
+  assert.equal(getAIChatStatusMetricsIndex(messages), index);
+  assert.notEqual(getAIChatStatusMetricsIndex([...messages]), index);
+
+  const duplicateId = computeAIChatStatusMetrics({ messages, upToAssistantId: 'a1' });
+  assert.equal(duplicateId.steps, 1);
+  assert.equal(duplicateId.totalTokens, 110);
+
+  const missingId = computeAIChatStatusMetrics({ messages, upToAssistantId: 'missing' });
+  const all = computeAIChatStatusMetrics({ messages });
+  assert.deepEqual(missingId, all);
+  assert.equal(missingId.steps, 3);
+  assert.equal(missingId.totalTokens, 110 + 220 + 330);
 });

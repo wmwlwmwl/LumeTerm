@@ -82,8 +82,13 @@ type aiDeltaBuffer struct {
 }
 
 type configBridge struct {
-	configDir string
-	mu        sync.RWMutex
+	configDir                  string
+	mu                         sync.RWMutex
+	summaryCacheMu             sync.Mutex
+	summaryCache               map[string]aiConversationSummaryCacheEntry
+	conversationListCacheMu    sync.Mutex
+	conversationListCache      []AIConversationSummary
+	conversationListCacheValid bool
 }
 
 type sshBridge struct {

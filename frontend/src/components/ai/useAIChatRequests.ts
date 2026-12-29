@@ -2,22 +2,26 @@ import { useCallback, useEffect } from 'react'
 import type * as React from 'react'
 import * as AppGo from '../../../bindings/lumeterm/internal/wailsapp/app'
 import { getLanguage, t as translate, type I18nKey } from '../../i18n.ts'
+import { useAIChatCondenseFlow } from './useAIChatCondenseFlow.ts'
+import { useAIChatRetryEditFlow } from './useAIChatRetryEditFlow.ts'
 import { getAIProviderState } from './aiProviderBridge.ts'
 import { rejectAIChatToolsForQueuedSubmission, resolveAIChatFollowup, startAIChat } from './aiChatBridge.ts'
-import { buildAIFollowupAnswerPayload, buildAIQueuedSubmission, buildRequestMessages, computeAILastAssistantTurnState, createAPIHistoryMessage, findLatestAIFollowupMessageByRequestId, normalizeMessageImages, shouldUseAssistantFirstReplyForConversation, truncateConversationTitle, AI_FOLLOWUP_COMPLETED_STATUS_KEY } from './aiChatLogic.ts'
+import { buildAIFollowupAnswerPayload, buildAIQueuedSubmission, buildRequestMessages, createAPIHistoryMessage, findLatestAIFollowupMessageByRequestId, normalizeMessageImages, shouldUseAssistantFirstReplyForConversation, truncateConversationTitle, AI_FOLLOWUP_COMPLETED_STATUS_KEY } from './aiChatLogic.ts'
 import type { AIConversationSnapshot, AIMessage, PanelState } from './aiChatLogic.ts'
-import { condenseAIConversationContext, createAIConversation, createAIConversationSummarySubtask, getAIAssistantFirstReply, normalizeAIConversationSnapshot, normalizeAIConversationTaskSettings, preprocessAIConversationLongText, readAIConversationWrappedFile } from './aiConversationBridge.ts'
+import { createAIConversation, getAIAssistantFirstReply, normalizeAIConversationTaskSettings, preprocessAIConversationLongText, readAIConversationWrappedFile } from './aiConversationBridge.ts'
 import { buildExecutionContextDetails, getExecutionContextSnapshot } from './aiExecutionContext.ts'
 import { saveAIGlobalSettings, type AIGlobalSettings } from './aiGlobalSettingsBridge.ts'
 import { processRemoteFileMentions } from './aiMentions.ts'
 import { expandFirstSlashCommandForPrompt } from './aiSlashCommands.ts'
 import { compressTerminalOutputForPrompt } from './aiTerminalScreen.ts'
-import { buildAIConversationSummarySubtaskContinuePrompt, formatMessageTime } from './aiTimeFormat.ts'
+import { formatMessageTime } from './aiTimeFormat.ts'
 import { upsertConversationSummary, type ConversationSummary } from './aiConversationSummary.ts'
 import type { AIProviderState } from './aiProviderBridge.ts'
 import type { AIProviderLike } from './AIProviderSelector.tsx'
+import { resolveAIChatContextTokensHint } from './aiChatContextTokensHint.ts'
 
 type LooseT = (key: I18nKey, vars?: Record<string, unknown>) => string
+
 
 // AI 请求主链路 hook：发送消息（含队列排队/临时会话/主题调色/@提及/斜杠命令展开）、
 // followup 应答、用户消息重试/编辑/删除、助理消息重试、上下文压缩（快速/全量摘要子任务）、
@@ -368,6 +372,7 @@ export function useAIChatRequests({ t, terminalId, sessionId, workspaceTabId, is
         sessionId: terminalId,
         autoApprove: effectiveAutoApprovalEnabled,
         skipNextAutomaticRequest: Boolean(panelState.skipNextAutomaticRequest),
+        contextTokens: resolveAIChatContextTokensHint(panelState, targetConversation.id),
         assistantFirstReplyText: assistantFirstReplyText || undefined,
         toolScope: effectiveToolScope || undefined,
         toolScopeSlot: effectiveToolScopeSlot || undefined,
@@ -578,6 +583,7 @@ export function useAIChatRequests({ t, terminalId, sessionId, workspaceTabId, is
         sessionId: terminalId,
         autoApprove: effectiveAutoApprovalEnabled,
         skipNextAutomaticRequest: false,
+        contextTokens: resolveAIChatContextTokensHint(currentPanel || panelState, currentConversation.id),
         toolScope: currentConversationToolScope || undefined,
         toolScopeSlot: currentConversationToolScopeSlot || undefined,
         messages: requestMessages,
@@ -691,397 +697,58 @@ export function useAIChatRequests({ t, terminalId, sessionId, workspaceTabId, is
     window.addEventListener('ai-theme-tuning-start', handleStartThemeTuning)
     return () => window.removeEventListener('ai-theme-tuning-start', handleStartThemeTuning)
   }, [handleSendMessage, isWorkspaceTabActive, sessionId, terminalId, workspaceTabId])
-  const handleRetryUserMessage = useCallback(async (messageId: string, text: string, images: unknown[] = []) => {
-    if (!activeConversation) {
-      return
-    }
-    if (isQueueBlocked) {
-      const queuedSubmission = buildAIQueuedSubmission({
-        kind: 'retry_user',
-        text,
-        images,
-        targetMessageId: messageId,
-        targetMessageText: text,
-      })
-      setPanelState(panelInstanceKey, (current) => ({
-        ...current,
-        queuedSubmission,
-        isFlushingQueuedSubmission: false,
-      }))
-      if (panelState.requestPhase === 'awaiting_tool_approval' && panelState.activeRequestId) {
-        try {
-          await rejectAIChatToolsForQueuedSubmission(panelState.activeRequestId)
-        } catch {}
-      }
-      return
-    }
-    await handleSendMessage(text, { images }, {
-      mode: 'retry',
-      targetMessageId: messageId,
-      targetMessageText: text,
-    }, { forceImmediate: true })
-  }, [activeConversation, handleSendMessage, isQueueBlocked, panelInstanceKey, panelState.activeRequestId, panelState.requestPhase, setPanelState])
-  const handleRetryAssistantMessage = useCallback(async (messageId: string) => {
-    if (!activeConversation || isArchivedAgentConversation) {
-      return false
-    }
-    clearRestorePreview()
-    if (isQueueBlocked) {
-      const queuedSubmission = buildAIQueuedSubmission({
-        kind: 'retry_assistant',
-        targetMessageId: messageId,
-      })
-      setPanelState(panelInstanceKey, (current) => ({
-        ...current,
-        queuedSubmission,
-        isFlushingQueuedSubmission: false,
-      }))
-      if (panelState.requestPhase === 'awaiting_tool_approval' && panelState.activeRequestId) {
-        try {
-          await rejectAIChatToolsForQueuedSubmission(panelState.activeRequestId)
-        } catch {}
-      }
-      return false
-    }
-
-    const targetAssistantMessage = (activeConversation.messages || []).find((message) => message.id === messageId && message.kind === 'assistant')
-    if (!targetAssistantMessage) {
-      return false
-    }
-
-    let baseConversation = activeConversation
-    try {
-      baseConversation = truncateConversationAfterMessage(activeConversation, messageId)
-    } catch {
-      await showAPIHistoryTruncateUnsafeAlert(activeConversation.id, messageId)
-      return false
-    }
-    const requestApiMessages = Array.isArray(baseConversation.apiMessages) ? baseConversation.apiMessages : []
-    if (requestApiMessages.length === 0) {
-      return false
-    }
-
-    const requestMessages = buildRequestMessages(requestApiMessages)
-    let assistantFirstReplyText = ''
-    if (shouldUseAssistantFirstReplyForConversation(baseConversation)) {
-      assistantFirstReplyText = (await getAIAssistantFirstReply(getLanguage())).trim()
-    }
-    const requestId = `ai-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
-    const assistantMessage = {
-      id: requestId,
-      turnId: requestId,
-      kind: 'assistant',
-      text: '▍',
-      time: formatMessageTime(),
-      metrics: [],
-      streaming: true,
-      extra: {
-        apiLengthBefore: requestMessages.length,
-        statusStartedAtMs: Date.now(),
-        firstTokenAtMs: 0,
-        requestStatusLive: true,
-      },
-    }
-    const persistedConversation = {
-      ...baseConversation,
-      updatedAt: Date.now(),
-      status: 'streaming',
-      messages: [...(baseConversation.messages || [])],
-      apiMessages: requestApiMessages,
-    }
-    const nextConversation = {
-      ...persistedConversation,
-      messages: [...persistedConversation.messages, assistantMessage],
-    }
-
-    resetComposerEditState()
-    requestConversationSmoothScrollToBottom()
-    if (!activeConversation.transient) {
-      setConversationList((prev) => upsertConversationSummary(prev, persistedConversation))
-    }
-    setPanelState(panelInstanceKey, {
-      activeConversationId: activeConversation.id,
-      conversation: nextConversation,
-      messages: nextConversation.messages,
-      apiMessages: requestApiMessages,
-      activeRequestId: requestId,
-      activeAssistantMessageId: requestId,
-      activeToolExecution: null,
-      recoverableToolStopReason: '',
-      lastAssistantTurnId: requestId,
-      lastTurnBusinessMessageKind: '',
-      requestPhase: 'streaming',
-      runtimePhase: 'api_request',
-      collaborationLocked: shouldLockAssistantCollaboration,
-      collaborationActive: false,
-      collaborationMode: '',
-      collaborationStreamBuffer: '',
-      collaborationAwaitingManualFollowup: false,
-      collaborationFollowupRequestId: '',
-      collaborationInterruptedRequestId: '',
-      collaborationStatusStartedAtMs: 0,
-      collaborationStatusFirstTokenAtMs: 0,
-      collaborationStatusText: '',
-      collaborationStatusReasoningText: '',
-    })
-
-    await saveConversationSnapshot(persistedConversation, panelInstanceKey, { hydrate: false })
-
-    try {
-      await startAIChat(requestId, {
-        conversationId: activeConversation.id,
-        sessionId: terminalId,
-        autoApprove: effectiveAutoApprovalEnabled,
-        skipNextAutomaticRequest: Boolean(panelState.skipNextAutomaticRequest),
-        assistantFirstReplyText: assistantFirstReplyText || undefined,
-        toolScope: typeof activeConversation?.toolScope === 'string' && activeConversation.toolScope.trim() ? activeConversation.toolScope.trim() : undefined,
-        toolScopeSlot: typeof activeConversation?.toolScopeSlot === 'string' && activeConversation.toolScopeSlot.trim() ? activeConversation.toolScopeSlot.trim() : undefined,
-        messages: requestMessages,
-      })
-      return true
-    } catch (error) {
-      const errorText = error instanceof Error ? error.message : translate('请求失败')
-      const erroredConversation = {
-        ...nextConversation,
-        updatedAt: Date.now(),
-        status: 'error',
-        messages: (nextConversation.messages || []).map((message: AIMessage) => {
-          if (message.id !== requestId || message.kind !== 'assistant') {
-            return message
-          }
-          const preservedText = typeof message.text === 'string' ? message.text.replace(/▍$/u, '').trim() : ''
-          return {
-            ...message,
-            text: preservedText,
-            metrics: [],
-            streaming: false,
-            extra: {
-              ...(message.extra || {}),
-              requestStatusLive: false,
-              errorText,
-            },
-          }
-        }),
-      }
-
-      setPanelState(panelInstanceKey, {
-        activeConversationId: activeConversation.id,
-        conversation: erroredConversation,
-        messages: erroredConversation.messages,
-        apiMessages: requestApiMessages,
-        activeRequestId: '',
-        activeAssistantMessageId: '',
-        activeToolExecution: null,
-        recoverableToolStopReason: '',
-        requestPhase: 'idle',
-        toolApprovalMode: '',
-        runtimePhase: 'ready',
-        skipNextAutomaticRequest: false,
-        collaborationLocked: false,
-        collaborationActive: false,
-        collaborationMode: '',
-        collaborationStreamBuffer: '',
-        collaborationAwaitingManualFollowup: false,
-        collaborationFollowupRequestId: '',
-      })
-      await saveConversationSnapshot(erroredConversation, panelInstanceKey)
-      return false
-    }
-  }, [activeConversation, effectiveAutoApprovalEnabled, isQueueBlocked, panelInstanceKey, panelState.activeRequestId, panelState.requestPhase, requestConversationSmoothScrollToBottom, resetComposerEditState, saveConversationSnapshot, setPanelState, shouldLockAssistantCollaboration, terminalId, truncateConversationAfterMessage])
-  const handleEditUserMessage = useCallback((messageId: string, text: string, images: unknown[] = []) => {
-    if (!activeConversation) {
-      return
-    }
-    setComposerEditState({
-      mode: 'edit',
-      targetMessageId: messageId,
-      targetMessageText: text,
-    })
-    setComposerInputValue(text || '')
-    setComposerImages(normalizeMessageImages(images))
-    requestConversationSmoothScrollToBottom()
-  }, [activeConversation, requestConversationSmoothScrollToBottom])
-  const handleDeleteMessage = useCallback(async (messageId: string) => {
-    if (!activeConversation) {
-      return
-    }
-    clearRestorePreview()
-    const confirmed = await requestDeleteConfirmation(t('确定删除这条消息及其后续对话吗？此操作不可撤销。'))
-    if (!confirmed) {
-      return
-    }
-    let nextConversation = activeConversation
-    try {
-      nextConversation = truncateConversationAfterMessage(activeConversation, messageId)
-    } catch {
-      await showAPIHistoryTruncateUnsafeAlert(activeConversation.id, messageId)
-      return
-    }
-    const nextLastTurnState = computeAILastAssistantTurnState(nextConversation.messages)
-    setPanelState(panelInstanceKey, (current) => ({
-      ...current,
-      conversation: nextConversation,
-      messages: nextConversation.messages || [],
-      apiMessages: nextConversation.apiMessages || [],
-      activeRequestId: '',
-      activeAssistantMessageId: '',
-      activeToolExecution: null,
-      requestPhase: 'idle',
-      runtimePhase: 'ready',
-      queuedSubmission: null,
-      isFlushingQueuedSubmission: false,
-      skipNextAutomaticRequest: false,
-      resumeAfterCancelRequestId: '',
-      recoverableToolStopReason: '',
-      ...nextLastTurnState,
-      collaborationLocked: false,
-      collaborationActive: false,
-      collaborationMode: '',
-      collaborationStreamBuffer: '',
-      collaborationAwaitingManualFollowup: false,
-      collaborationFollowupRequestId: '',
-    }))
-    if (composerEditState.targetMessageId === messageId) {
-      resetComposerEditState()
-    }
-    requestConversationSmoothScrollToBottom()
-    await saveConversationSnapshot(nextConversation, panelInstanceKey)
-  }, [activeConversation, composerEditState.targetMessageId, panelInstanceKey, requestConversationSmoothScrollToBottom, requestDeleteConfirmation, resetComposerEditState, saveConversationSnapshot, setPanelState, t, truncateConversationAfterMessage])
-  const handleCondenseContext = useCallback(async () => {
-    if (!activeConversation || isArchivedAgentConversation || runtimePhase !== 'ready' || panelState.isCondensingContext) {
-      return
-    }
-    setPanelState(panelInstanceKey, (current) => ({
-      ...current,
-      isCondensingContext: true,
-    }))
-    try {
-      const result = await condenseAIConversationContext(activeConversation.id, terminalId)
-      const nextSnapshot = normalizeAIConversationSnapshot((result as { snapshot?: unknown } | null)?.snapshot || result)
-      setConversationList((prev) => upsertConversationSummary(prev, nextSnapshot))
-      setPanelState(panelInstanceKey, (current) => ({
-        ...current,
-        conversation: nextSnapshot,
-        messages: nextSnapshot.messages,
-        apiMessages: nextSnapshot.apiMessages,
-        isCondensingContext: false,
-      }))
-      // 压缩改写了历史节点: 全量重建账本 (对每个节点重算并重新持久化压缩后的 Token)
-      void rebuildAIConversationTokenLedger(nextSnapshot, panelInstanceKey)
-    } catch {
-      setPanelState(panelInstanceKey, (current) => ({
-        ...current,
-        isCondensingContext: false,
-      }))
-    }
-  }, [activeConversation, panelInstanceKey, panelState.isCondensingContext, rebuildAIConversationTokenLedger, runtimePhase, setPanelState, terminalId])
-  const continueAIConversationSummarySubtask = useCallback(async (conversationSnapshot: AIConversationSnapshot, continueText: string, options: Record<string, unknown> = {}) => {
-    const nextConversationSnapshot = normalizeAIConversationSnapshot(conversationSnapshot)
-    const normalizedContinueText = typeof continueText === 'string' ? continueText.trim() : ''
-    const normalizedOptions = options && typeof options === 'object' ? options : {}
-    const finalContinueText = buildAIConversationSummarySubtaskContinuePrompt(normalizedContinueText, getLanguage())
-    if (!nextConversationSnapshot?.id || !finalContinueText) {
-      return false
-    }
-    return handleSendMessage(finalContinueText, { images: [] }, null, {
-      forceImmediate: true,
-      targetConversationSnapshot: nextConversationSnapshot,
-      autoRecoverySubtaskHops: Number.isFinite(Number(normalizedOptions.autoRecoverySubtaskHops))
-        ? Math.max(0, Math.trunc(Number(normalizedOptions.autoRecoverySubtaskHops)))
-        : undefined,
-    })
-  }, [handleSendMessage])
-  const runAIConversationSummarySubtaskFlow = useCallback(async (conversationSnapshot: AIConversationSnapshot, options: Record<string, unknown> = {}) => {
-    const nextConversationSnapshot = normalizeAIConversationSnapshot(conversationSnapshot)
-    const normalizedOptions = options && typeof options === 'object' ? options : {}
-    const summaryRequestId = typeof normalizedOptions.requestId === 'string' && normalizedOptions.requestId.trim()
-      ? normalizedOptions.requestId.trim()
-      : `summary-subtask-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
-    const preserveExistingCollaboration = normalizedOptions.preserveExistingCollaboration === true
-    if (!nextConversationSnapshot?.id) {
-      return false
-    }
-    if (!preserveExistingCollaboration) {
-      setComposerInputValue('')
-      setComposerImages([])
-      setPanelState(panelInstanceKey, (current) => ({
-        ...current,
-        activeRequestId: summaryRequestId,
-        isCondensingContext: true,
-        collaborationLocked: true,
-        collaborationActive: true,
-        collaborationMode: 'summary_subtask',
-        collaborationStreamBuffer: '',
-        collaborationAwaitingManualFollowup: false,
-        collaborationFollowupRequestId: '',
-        collaborationPendingMode: '',
-        collaborationPendingRequestId: '',
-        collaborationInterruptedRequestId: '',
-        collaborationStatusStartedAtMs: Date.now(),
-        collaborationStatusFirstTokenAtMs: 0,
-        collaborationStatusText: '',
-        collaborationStatusReasoningText: '',
-      }))
-    }
-    try {
-      const subtaskResult = await createAIConversationSummarySubtask(nextConversationSnapshot.id, terminalId, summaryRequestId)
-      const childSnapshot = normalizeAIConversationSnapshot(subtaskResult?.snapshot || subtaskResult)
-      const continueText = typeof subtaskResult?.continueText === 'string' ? subtaskResult.continueText.trim() : ''
-      if (!childSnapshot?.id || !continueText) {
-        throw new Error(t('摘要创建子任务失败'))
-      }
-      const accepted = await continueAIConversationSummarySubtask(childSnapshot, continueText, {
-        autoRecoverySubtaskHops: Number.isFinite(Number(normalizedOptions.autoRecoverySubtaskHops))
-          ? Math.max(0, Math.trunc(Number(normalizedOptions.autoRecoverySubtaskHops)))
-          : undefined,
-      })
-      if (!accepted) {
-        throw new Error(t('摘要创建子任务失败'))
-      }
-      return true
-    } catch (error) {
-      const interruptedRequestId = typeof terminalPanelsRef.current?.[panelInstanceKey]?.collaborationInterruptedRequestId === 'string'
-        ? terminalPanelsRef.current[panelInstanceKey].collaborationInterruptedRequestId.trim()
-        : ''
-      if (interruptedRequestId !== summaryRequestId) {
-        const message = error instanceof Error && error.message ? error.message : t('摘要创建子任务失败')
-        await showAlert(message)
-      }
-      setPanelState(panelInstanceKey, (current) => ({
-        ...current,
-        activeRequestId: '',
-        // 必须连请求相位一起复位：只清 activeRequestId 会让面板停在「生成中」
-        // （requestPhase='streaming' 时底部仍是停止按钮），而停止按钮因为拿不到
-        // requestId 直接空转，用户既看不到结束、也点不动停止。
-        activeAssistantMessageId: '',
-        activeToolExecution: null,
-        requestPhase: 'idle',
-        runtimePhase: 'ready',
-        toolApprovalMode: '',
-        isCondensingContext: false,
-        collaborationLocked: false,
-        collaborationActive: false,
-        collaborationMode: '',
-        collaborationStreamBuffer: '',
-        collaborationAwaitingManualFollowup: false,
-        collaborationFollowupRequestId: '',
-        collaborationPendingMode: '',
-        collaborationPendingRequestId: '',
-        collaborationInterruptedRequestId: '',
-        collaborationStatusStartedAtMs: 0,
-        collaborationStatusFirstTokenAtMs: 0,
-        collaborationStatusText: '',
-        collaborationStatusReasoningText: '',
-      }))
-      return false
-    }
-  }, [continueAIConversationSummarySubtask, panelInstanceKey, setComposerImages, setComposerInputValue, setPanelState, showAlert, t, terminalId])
-  const handleCondenseContextFullSummary = useCallback(async () => {
-    if (!activeConversation || runtimePhase !== 'ready' || panelState.isCondensingContext) {
-      return
-    }
-    void runAIConversationSummarySubtaskFlow(activeConversation)
-  }, [activeConversation, panelState.isCondensingContext, runAIConversationSummarySubtaskFlow, runtimePhase])
+  const {
+    handleRetryUserMessage,
+    handleRetryAssistantMessage,
+    handleEditUserMessage,
+    handleDeleteMessage,
+  } = useAIChatRetryEditFlow({
+    activeConversation,
+    isArchivedAgentConversation,
+    isQueueBlocked,
+    panelInstanceKey,
+    terminalId,
+    panelState,
+    setPanelState,
+    setConversationList,
+    handleSendMessage,
+    clearRestorePreview,
+    truncateConversationAfterMessage,
+    showAPIHistoryTruncateUnsafeAlert,
+    composerEditState,
+    resetComposerEditState,
+    setComposerEditState,
+    setComposerInputValue,
+    setComposerImages,
+    requestConversationSmoothScrollToBottom,
+    saveConversationSnapshot,
+    requestDeleteConfirmation,
+    shouldLockAssistantCollaboration,
+    effectiveAutoApprovalEnabled,
+    t,
+  })
+  const {
+    handleCondenseContext,
+    continueAIConversationSummarySubtask,
+    runAIConversationSummarySubtaskFlow,
+    handleCondenseContextFullSummary,
+  } = useAIChatCondenseFlow({
+    activeConversation,
+    isArchivedAgentConversation,
+    runtimePhase,
+    isCondensingContext: panelState.isCondensingContext,
+    panelInstanceKey,
+    terminalId,
+    terminalPanelsRef,
+    setConversationList,
+    setPanelState,
+    rebuildAIConversationTokenLedger,
+    handleSendMessage,
+    setComposerInputValue,
+    setComposerImages,
+    showAlert,
+    t,
+  })
   const resumeAIChatFromConversation = useCallback(async (conversationSnapshot: AIConversationSnapshot, targetPanelKey = panelInstanceKey, options: Record<string, unknown> = {}) => {
     if (!conversationSnapshot || !effectiveProviderId) {
       return false
@@ -1168,6 +835,7 @@ export function useAIChatRequests({ t, terminalId, sessionId, workspaceTabId, is
         sessionId: terminalId,
         autoApprove: effectiveAutoApprovalEnabled,
         skipNextAutomaticRequest: false,
+        contextTokens: resolveAIChatContextTokensHint(terminalPanelsRef.current?.[targetPanelKey] || panelState, conversationSnapshot.id),
         toolScope: typeof conversationSnapshot?.toolScope === 'string' && conversationSnapshot.toolScope.trim() ? conversationSnapshot.toolScope.trim() : undefined,
         toolScopeSlot: typeof conversationSnapshot?.toolScopeSlot === 'string' && conversationSnapshot.toolScopeSlot.trim() ? conversationSnapshot.toolScopeSlot.trim() : undefined,
         autoRecoverySubtaskHops,

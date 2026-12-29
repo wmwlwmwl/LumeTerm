@@ -429,6 +429,7 @@ func (c *configBridge) RestoreAIConversationBackup(conversationID string, backup
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	defer c.invalidateAIConversationListCache()
 	backupDir := c.aiConversationBackupDir(trimmedConversationID, trimmedBackupID)
 	if _, err := os.Stat(backupDir); err != nil {
 		return AIConversationSnapshot{}, err

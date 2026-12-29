@@ -501,6 +501,17 @@ func (a *Service) CondenseAIConversationContext(conversationID string, sessionID
 // 避免为一点点空间收益重写整个消息前缀（前缀重写会让 provider 端提示缓存全部失效）。
 const aiConversationAutoCondenseMinRate = 0.15
 
+// aiConversationAutoCondenseHintSafetyRatio 前端上报的 contextTokens 是上次落库后的统计值，
+// 留出 15% 余量吸收本次新增的用户消息；明显低于阈值时跳过读盘与全量分词计数。
+const aiConversationAutoCondenseHintSafetyRatio = 0.85
+
+func shouldSkipAIAutoCondenseByContextHint(hintTokens int, thresholdTokens int) bool {
+	if hintTokens <= 0 || thresholdTokens <= 0 {
+		return false
+	}
+	return float64(hintTokens) < float64(thresholdTokens)*aiConversationAutoCondenseHintSafetyRatio
+}
+
 // maybeAutoCondenseAIChatContext 在请求发出前做上下文压力检查：开启设置且上下文占用达到
 // 模型窗口阈值时，复用无损压缩管线在轮次边界静默压缩历史（主动式，对应失败恢复的被动式兜底）。
 // 任何前置条件不满足或中途出错都静默回退为原消息；返回压缩后的请求消息与是否发生了压缩。
@@ -526,19 +537,6 @@ func (a *Service) maybeAutoCondenseAIChatContext(ctx context.Context, requestID 
 	default:
 		return nil, false
 	}
-	snapshot, err := a.configManager.GetAIConversation(conversationID)
-	if err != nil || len(snapshot.APIMessages) == 0 {
-		return nil, false
-	}
-	select {
-	case <-ctx.Done():
-		return nil, false
-	default:
-	}
-	// 前端先落库再发起请求；快照消息数必须与本次请求严格一致。
-	if len(snapshot.APIMessages) != len(normalizeAIChatRequestMessages(payload.Messages)) {
-		return nil, false
-	}
 	contextWindow := aiprovider.GetModelContextWindow(profile.Provider, profile.Model)
 	if contextWindow <= 0 {
 		return nil, false
@@ -547,8 +545,30 @@ func (a *Service) maybeAutoCondenseAIChatContext(ctx context.Context, requestID 
 	if thresholdRatio <= 0 {
 		thresholdRatio = aitypes.DefaultAICondenseThresholdRatio
 	}
-	contextTokens, err := calculateAIConversationContextTokensWithProfile(conversationID, strings.TrimSpace(payload.SessionID), snapshot.APIMessages, profile)
-	if err != nil || contextTokens < int(float64(contextWindow)*thresholdRatio) {
+	thresholdTokens := int(float64(contextWindow) * thresholdRatio)
+	if shouldSkipAIAutoCondenseByContextHint(payload.ContextTokens, thresholdTokens) {
+		return nil, false
+	}
+	// 只读 API 历史做阈值判断：UI 消息可能很大，未达阈值时不应读盘解析。
+	apiMessages, err := a.configManager.GetAIConversationAPIMessages(conversationID)
+	if err != nil || len(apiMessages) == 0 {
+		return nil, false
+	}
+	select {
+	case <-ctx.Done():
+		return nil, false
+	default:
+	}
+	// 前端先落库再发起请求；快照消息数必须与本次请求严格一致。
+	if len(apiMessages) != len(normalizeAIChatRequestMessages(payload.Messages)) {
+		return nil, false
+	}
+	contextTokens, err := calculateAIConversationContextTokensWithProfile(conversationID, strings.TrimSpace(payload.SessionID), apiMessages, profile)
+	if err != nil || contextTokens < thresholdTokens {
+		return nil, false
+	}
+	snapshot, err := a.configManager.GetAIConversation(conversationID)
+	if err != nil || len(snapshot.APIMessages) == 0 {
 		return nil, false
 	}
 	preview, err := a.previewAIConversationContextCondenseFromSnapshot(snapshot, strings.TrimSpace(payload.SessionID))

@@ -1,6 +1,7 @@
 package ai
 
 import (
+	"bytes"
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
@@ -531,8 +532,25 @@ func (c *configBridge) aiConversationSettingsPath(conversationID string) string 
 	return filepath.Join(c.aiConversationDir(conversationID), "setting.json")
 }
 
+type aiConversationSummaryCacheEntry struct {
+	modTime int64
+	size    int64
+	summary AIConversationSummary
+}
+
 func (c *configBridge) readAIConversationSummary(conversationID string) (AIConversationSummary, error) {
-	data, err := os.ReadFile(c.aiConversationMetadataPath(conversationID))
+	path := c.aiConversationMetadataPath(conversationID)
+	info, err := os.Stat(path)
+	if err != nil {
+		return AIConversationSummary{}, err
+	}
+	c.summaryCacheMu.Lock()
+	if entry, ok := c.summaryCache[path]; ok && entry.modTime == info.ModTime().UnixNano() && entry.size == info.Size() {
+		c.summaryCacheMu.Unlock()
+		return entry.summary, nil
+	}
+	c.summaryCacheMu.Unlock()
+	data, err := os.ReadFile(path)
 	if err != nil {
 		return AIConversationSummary{}, err
 	}
@@ -540,7 +558,18 @@ func (c *configBridge) readAIConversationSummary(conversationID string) (AIConve
 	if err := json.Unmarshal(data, &summary); err != nil {
 		return AIConversationSummary{}, err
 	}
-	return normalizeAIConversationSummary(summary), nil
+	summary = normalizeAIConversationSummary(summary)
+	c.summaryCacheMu.Lock()
+	if c.summaryCache == nil {
+		c.summaryCache = make(map[string]aiConversationSummaryCacheEntry)
+	}
+	c.summaryCache[path] = aiConversationSummaryCacheEntry{
+		modTime: info.ModTime().UnixNano(),
+		size:    info.Size(),
+		summary: summary,
+	}
+	c.summaryCacheMu.Unlock()
+	return summary, nil
 }
 
 func (c *configBridge) readAIConversationMessages(conversationID string) []AIConversationMessage {
@@ -620,14 +649,25 @@ func marshalAIConversationJSON(value interface{}) ([]byte, error) {
 	var builder strings.Builder
 	encoder := json.NewEncoder(&builder)
 	encoder.SetEscapeHTML(false)
-	encoder.SetIndent("", "  ")
 	if err := encoder.Encode(value); err != nil {
 		return nil, err
 	}
 	return []byte(strings.TrimSuffix(builder.String(), "\n")), nil
 }
 
+// writeAIConversationFileIfChanged 跳过内容未变的文件：避免重复 fsync 与改写 mtime，
+// 也让会话摘要缓存保持有效。
+func writeAIConversationFileIfChanged(path string, data []byte, perm os.FileMode) error {
+	if info, err := os.Stat(path); err == nil && info.Size() == int64(len(data)) {
+		if existing, err := os.ReadFile(path); err == nil && bytes.Equal(existing, data) {
+			return nil
+		}
+	}
+	return atomicfile.Write(path, data, perm)
+}
+
 func (c *configBridge) writeAIConversationSnapshot(snapshot AIConversationSnapshot) error {
+	defer c.invalidateAIConversationListCache()
 	if err := os.MkdirAll(c.aiConversationDir(snapshot.ID), 0700); err != nil {
 		return err
 	}
@@ -656,7 +696,8 @@ func (c *configBridge) writeAIConversationSnapshot(snapshot AIConversationSnapsh
 	if err != nil {
 		return err
 	}
-	if err := atomicfile.Write(c.aiConversationMetadataPath(snapshot.ID), metadataBytes, 0600); err != nil {
+	metadataPath := c.aiConversationMetadataPath(snapshot.ID)
+	if err := writeAIConversationFileIfChanged(metadataPath, metadataBytes, 0600); err != nil {
 		return err
 	}
 
@@ -664,7 +705,7 @@ func (c *configBridge) writeAIConversationSnapshot(snapshot AIConversationSnapsh
 	if err != nil {
 		return err
 	}
-	if err := atomicfile.Write(c.aiConversationMessagesPath(snapshot.ID), messageBytes, 0600); err != nil {
+	if err := writeAIConversationFileIfChanged(c.aiConversationMessagesPath(snapshot.ID), messageBytes, 0600); err != nil {
 		return err
 	}
 
@@ -672,7 +713,7 @@ func (c *configBridge) writeAIConversationSnapshot(snapshot AIConversationSnapsh
 	if err != nil {
 		return err
 	}
-	if err := atomicfile.Write(c.aiConversationAPIMessagesPath(snapshot.ID), apiMessageBytes, 0600); err != nil {
+	if err := writeAIConversationFileIfChanged(c.aiConversationAPIMessagesPath(snapshot.ID), apiMessageBytes, 0600); err != nil {
 		return err
 	}
 
@@ -680,7 +721,17 @@ func (c *configBridge) writeAIConversationSnapshot(snapshot AIConversationSnapsh
 	if err != nil {
 		return err
 	}
-	return atomicfile.Write(c.aiConversationSettingsPath(snapshot.ID), settingsBytes, 0600)
+	return writeAIConversationFileIfChanged(c.aiConversationSettingsPath(snapshot.ID), settingsBytes, 0600)
+}
+
+func (c *configBridge) invalidateAIConversationListCache() {
+	if c == nil {
+		return
+	}
+	c.conversationListCacheMu.Lock()
+	c.conversationListCacheValid = false
+	c.conversationListCache = nil
+	c.conversationListCacheMu.Unlock()
 }
 
 func (c *configBridge) ListAIConversations() []AIConversationSummary {
@@ -689,6 +740,14 @@ func (c *configBridge) ListAIConversations() []AIConversationSummary {
 	}
 	c.mu.RLock()
 	defer c.mu.RUnlock()
+
+	c.conversationListCacheMu.Lock()
+	if c.conversationListCacheValid {
+		cached := append([]AIConversationSummary(nil), c.conversationListCache...)
+		c.conversationListCacheMu.Unlock()
+		return cached
+	}
+	c.conversationListCacheMu.Unlock()
 
 	entries, err := os.ReadDir(c.aiConversationsRootDir())
 	if err != nil {
@@ -713,6 +772,11 @@ func (c *configBridge) ListAIConversations() []AIConversationSummary {
 		}
 		return summaries[i].ID > summaries[j].ID
 	})
+
+	c.conversationListCacheMu.Lock()
+	c.conversationListCache = append([]AIConversationSummary(nil), summaries...)
+	c.conversationListCacheValid = true
+	c.conversationListCacheMu.Unlock()
 
 	return summaries
 }
@@ -788,6 +852,22 @@ func (c *configBridge) GetAIConversation(conversationID string) (AIConversationS
 	return normalizeAIConversationSnapshot(snapshot, fallbackSettings), nil
 }
 
+func (c *configBridge) GetAIConversationAPIMessages(conversationID string) ([]AIConversationAPIMessage, error) {
+	if c == nil {
+		return nil, fmt.Errorf("配置管理器不可用")
+	}
+	conversationID = strings.TrimSpace(conversationID)
+	if conversationID == "" {
+		return nil, fmt.Errorf("缺少对话 ID")
+	}
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if _, err := os.Stat(c.aiConversationMetadataPath(conversationID)); err != nil {
+		return nil, err
+	}
+	return c.readAIConversationAPIMessages(conversationID), nil
+}
+
 func (c *configBridge) SaveAIConversation(snapshot AIConversationSnapshot) (AIConversationSnapshot, error) {
 	if c == nil {
 		return AIConversationSnapshot{}, fmt.Errorf("配置管理器不可用")
@@ -821,6 +901,7 @@ func (c *configBridge) DeleteAIConversation(conversationID string) error {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	defer c.invalidateAIConversationListCache()
 	targetSummary, err := c.readAIConversationSummary(conversationID)
 	if err == nil && strings.TrimSpace(targetSummary.ParentConversationID) == "" {
 		if reorganizeErr := c.reorganizeAIRootConversationDescendantsLocked(targetSummary); reorganizeErr != nil {

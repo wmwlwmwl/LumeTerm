@@ -110,6 +110,111 @@ export interface AIChatStatusMetrics {
   contextPercent: number | null
 }
 
+interface AIChatStatusMetricsSnapshot {
+  rounds: number
+  steps: number
+  trackedPromptTokens: number
+  trackedOutputTokens: number
+  trackedCacheReadTokens: number
+  trackedStepCount: number
+  lastAssistant: Record<string, unknown> | null
+  usageProviderType: string | null
+}
+
+export interface AIChatStatusMetricsIndex {
+  byAssistantId: Map<string, AIChatStatusMetricsSnapshot>
+  final: AIChatStatusMetricsSnapshot
+}
+
+const EMPTY_MESSAGE_LIST: unknown[] = []
+const statusMetricsIndexCache = new WeakMap<object, AIChatStatusMetricsIndex>()
+
+function buildAIChatStatusMetricsIndex(messageList: unknown[]): AIChatStatusMetricsIndex {
+  const byAssistantId = new Map<string, AIChatStatusMetricsSnapshot>()
+  let rounds = 0
+  let steps = 0
+  let trackedPromptTokens = 0
+  let trackedOutputTokens = 0
+  let trackedCacheReadTokens = 0
+  let trackedStepCount = 0
+  let lastAssistant: Record<string, unknown> | null = null
+  let usageProviderType: string | null = null
+  let currentUserIdentity: AIChatModelIdentity | null = null
+
+  for (const item of messageList) {
+    if (!item || typeof item !== 'object') {
+      continue
+    }
+    const message = item as Record<string, unknown>
+    const kind = typeof message.kind === 'string' ? message.kind : ''
+    if (kind === 'user') {
+      rounds += 1
+      currentUserIdentity = normalizeAIChatModelIdentity(message.extra)
+      continue
+    }
+    if (kind !== 'assistant') {
+      continue
+    }
+    steps += 1
+    lastAssistant = message
+    const extra = message.extra && typeof message.extra === 'object' ? message.extra as Record<string, unknown> : null
+    const identity = normalizeAIChatModelIdentity(extra) || currentUserIdentity
+    usageProviderType = identity?.providerType ?? null
+    if (extra) {
+      const promptTokens = toNonNegativeNumber(extra.promptTokens)
+      const outputTokens = toNonNegativeNumber(extra.outputTokens)
+      const cacheReadTokens = toNonNegativeNumber(extra.cacheReadTokens)
+      if (promptTokens !== null && promptTokens > 0) {
+        trackedStepCount += 1
+        trackedPromptTokens += promptTokens
+        trackedOutputTokens += outputTokens ?? 0
+        if (cacheReadTokens !== null) {
+          trackedCacheReadTokens += cacheReadTokens
+        }
+      } else if (outputTokens !== null && outputTokens > 0) {
+        trackedOutputTokens += outputTokens
+      }
+    }
+    if (typeof message.id === 'string' && !byAssistantId.has(message.id)) {
+      byAssistantId.set(message.id, {
+        rounds,
+        steps,
+        trackedPromptTokens,
+        trackedOutputTokens,
+        trackedCacheReadTokens,
+        trackedStepCount,
+        lastAssistant,
+        usageProviderType,
+      })
+    }
+  }
+
+  return {
+    byAssistantId,
+    final: {
+      rounds,
+      steps,
+      trackedPromptTokens,
+      trackedOutputTokens,
+      trackedCacheReadTokens,
+      trackedStepCount,
+      lastAssistant,
+      usageProviderType,
+    },
+  }
+}
+
+export function getAIChatStatusMetricsIndex(messages: unknown): AIChatStatusMetricsIndex {
+  const messageList = (Array.isArray(messages) ? messages : EMPTY_MESSAGE_LIST) as unknown[]
+  const cached = statusMetricsIndexCache.get(messageList)
+  if (cached) {
+    return cached
+  }
+  const index = buildAIChatStatusMetricsIndex(messageList)
+  statusMetricsIndexCache.set(messageList, index)
+  return index
+}
+
 interface AIChatStatusMetricsInput {
   messages?: unknown
   contextTokens?: unknown
@@ -158,51 +263,21 @@ export function computeAIChatStatusMetrics({
   providerType,
   upToAssistantId,
 }: AIChatStatusMetricsInput): AIChatStatusMetrics {
-  const messageList = Array.isArray(messages) ? messages : []
+  const messageList = (Array.isArray(messages) ? messages : EMPTY_MESSAGE_LIST) as unknown[]
   const targetAssistantId = typeof upToAssistantId === 'string' ? upToAssistantId.trim() : ''
-  let rounds = 0
-  let steps = 0
-  let trackedPromptTokens = 0
-  let trackedOutputTokens = 0
-  let trackedCacheReadTokens = 0
-  let trackedStepCount = 0
-  let lastAssistant: Record<string, unknown> | null = null
-
-  for (const item of messageList) {
-    if (!item || typeof item !== 'object') {
-      continue
-    }
-    const message = item as Record<string, unknown>
-    const kind = typeof message.kind === 'string' ? message.kind : ''
-    if (kind === 'user') {
-      rounds += 1
-      continue
-    }
-    if (kind !== 'assistant') {
-      continue
-    }
-    steps += 1
-    lastAssistant = message
-    const extra = message.extra && typeof message.extra === 'object' ? message.extra as Record<string, unknown> : null
-    if (extra) {
-      const promptTokens = toNonNegativeNumber(extra.promptTokens)
-      const outputTokens = toNonNegativeNumber(extra.outputTokens)
-      const cacheReadTokens = toNonNegativeNumber(extra.cacheReadTokens)
-      if (promptTokens !== null && promptTokens > 0) {
-        trackedStepCount += 1
-        trackedPromptTokens += promptTokens
-        trackedOutputTokens += outputTokens ?? 0
-        if (cacheReadTokens !== null) {
-          trackedCacheReadTokens += cacheReadTokens
-        }
-      } else if (outputTokens !== null && outputTokens > 0) {
-        trackedOutputTokens += outputTokens
-      }
-    }
-    if (targetAssistantId && message.id === targetAssistantId) {
-      break
-    }
-  }
+  const index = getAIChatStatusMetricsIndex(messageList)
+  const snapshot = targetAssistantId && index.byAssistantId.has(targetAssistantId)
+    ? index.byAssistantId.get(targetAssistantId)!
+    : index.final
+  const {
+    rounds,
+    steps,
+    trackedPromptTokens,
+    trackedOutputTokens,
+    trackedCacheReadTokens,
+    trackedStepCount,
+    lastAssistant,
+  } = snapshot
 
   const normalizedUpstreamInput = toNonNegativeNumber(upstreamInputTokens) ?? 0
   const normalizedUpstreamOutput = toNonNegativeNumber(upstreamOutputTokens) ?? 0
@@ -218,8 +293,7 @@ export function computeAIChatStatusMetrics({
     const lastExtra = lastAssistant.extra && typeof lastAssistant.extra === 'object' ? lastAssistant.extra as Record<string, unknown> : null
     const lastCacheReadTokens = toNonNegativeNumber(lastExtra?.cacheReadTokens)
     if (lastCacheReadTokens !== null && normalizedUpstreamInput > 0) {
-      const lastAssistantId = typeof lastAssistant.id === 'string' ? lastAssistant.id : ''
-      const usageProviderType = resolveAIChatMessageModelIdentity(messageList, targetAssistantId || lastAssistantId)?.providerType || providerType
+      const usageProviderType = snapshot.usageProviderType || providerType
       // Messages 协议的 input_tokens 不含缓存读取部分，回退估算时需加回
       const promptDenominator = usageProviderType === 'Messages' ? normalizedUpstreamInput + lastCacheReadTokens : normalizedUpstreamInput
       if (usageProviderType === 'Messages') {

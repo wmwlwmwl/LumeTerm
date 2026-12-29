@@ -1,23 +1,96 @@
 import { ChevronDown } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso';
 import { useTranslation } from '../../../i18n.ts';
 import { Z } from '../../../constants/zIndex.ts';
 import { cn } from '../../../utils/cn.ts';
-import { groupConversationMessages } from './aiChatMessageTopology.ts';
+import { groupConversationMessagesIncremental, type AIConversationGrouping } from './aiChatMessageTopology.ts';
 import {
   getAIChatMessageEntryAnimationClass,
   getEntryKey,
   getLastAssistantTurnIndex,
   hasSubsequentAssistantTurn,
+  type ConversationHandlers,
   type GroupedConversationEntry,
 } from './conversation/conversationTypes.ts';
 import { collectNewEntryKeys } from './conversation/conversationEntryKeys.ts';
+import { areConversationEntriesEqual } from './conversation/conversationEntryCompare.ts';
 import { renderGroupedEntry } from './conversation/AIChatGroupedEntryRenderer.tsx';
 import AIChatMessageDotNav, { type UserMessageNavEntry } from './conversation/AIChatMessageDotNav.tsx';
 import { useConversationScroll } from './conversation/useConversationScroll.ts';
 
 export type { GroupedConversationEntry } from './conversation/conversationTypes.ts';
+
+const EMPTY_MESSAGES: unknown[] = [];
+
+interface ConversationRowProps {
+  entry: GroupedConversationEntry;
+  entryKey: string;
+  isFirst: boolean;
+  isLast: boolean;
+  isLastAssistantTurn: boolean;
+  hasSubsequentAssistantMessage: boolean;
+  isFirstUserMessage: boolean;
+  isHighlighted: boolean;
+  animating: boolean;
+  isEditingTarget: boolean;
+  handlers: ConversationHandlers;
+  onAnimationEnd: (entryKey: string) => void;
+}
+
+const ConversationRow = memo(function ConversationRow({
+  entry,
+  entryKey,
+  isFirst,
+  isLast,
+  isLastAssistantTurn,
+  hasSubsequentAssistantMessage,
+  isFirstUserMessage,
+  isHighlighted,
+  animating,
+  isEditingTarget,
+  handlers,
+  onAnimationEnd,
+}: ConversationRowProps) {
+  const entryAnimClass = getAIChatMessageEntryAnimationClass(entry, animating);
+  return (
+    <div
+      onAnimationEnd={(event) => {
+        if (event.target !== event.currentTarget) {
+          return;
+        }
+        onAnimationEnd(entryKey);
+      }}
+      className={cn(
+        '[direction:ltr] rounded-[14px] px-3.5',
+        isFirst ? 'pt-3.5' : '',
+        isLast ? 'pb-[18px]' : 'pb-3',
+        isHighlighted
+          ? 'animate-[ai-chat-message-flash_0.72s_ease-in-out_4] bg-[rgba(var(--accent-rgb),0.08)]'
+          : cn(entryAnimClass, 'bg-transparent'),
+        '[transition:background_180ms_ease,box-shadow_180ms_ease]',
+      )}>
+      {renderGroupedEntry(entry, { ...handlers, isEditingTarget }, {
+        isLastAssistantTurn,
+        hasSubsequentAssistantMessage,
+        isFirstUserMessage,
+      })}
+    </div>
+  );
+}, (prev, next) => (
+  prev.entryKey === next.entryKey
+  && prev.isFirst === next.isFirst
+  && prev.isLast === next.isLast
+  && prev.isLastAssistantTurn === next.isLastAssistantTurn
+  && prev.hasSubsequentAssistantMessage === next.hasSubsequentAssistantMessage
+  && prev.isFirstUserMessage === next.isFirstUserMessage
+  && prev.isHighlighted === next.isHighlighted
+  && prev.animating === next.animating
+  && prev.isEditingTarget === next.isEditingTarget
+  && prev.handlers === next.handlers
+  && prev.onAnimationEnd === next.onAnimationEnd
+  && areConversationEntriesEqual(prev.entry, next.entry)
+));
 
 export interface AIChatConversationProps {
   messages?: unknown[];
@@ -44,8 +117,8 @@ export interface AIChatConversationProps {
   renderConversationStatusMetrics?: (assistantId: string) => ReactNode;
 }
 
-export default function AIChatConversation({
-  messages = [],
+function AIChatConversation({
+  messages = EMPTY_MESSAGES,
   sessionId = '',
   terminalId = '',
   conversationId = '',
@@ -74,9 +147,29 @@ export default function AIChatConversation({
   const scrollerElementRef = useRef<HTMLElement | null>(null);
   const isLeftSide = side !== 'left';
 
-  const groupedMessages = useMemo(() => groupConversationMessages(messages) as GroupedConversationEntry[], [messages]);
+  const conversationGroupingRef = useRef<AIConversationGrouping | null>(null);
+  const groupedMessages = useMemo(() => {
+    const grouping = groupConversationMessagesIncremental(conversationGroupingRef.current, messages);
+    conversationGroupingRef.current = grouping;
+    return grouping.groups as GroupedConversationEntry[];
+  }, [messages]);
   const lastAssistantTurnIndex = useMemo(() => getLastAssistantTurnIndex(groupedMessages), [groupedMessages]);
   const firstUserMessageIndex = useMemo(() => groupedMessages.findIndex((entry) => entry?.type === 'user'), [groupedMessages]);
+  const rowHandlers = useMemo<ConversationHandlers>(() => ({
+    onSendUserMessage,
+    onRetryUserMessage,
+    onRetryAssistantMessage,
+    onEditUserMessage,
+    onDeleteMessage,
+    onPreviewRestore,
+    onPreviewDiffFetch,
+    onApplyRestore,
+    onRestoreToHere,
+    onReapplyRestore,
+    followupInteractionLocked,
+    sendPerfMetricsRef,
+    renderConversationStatusMetrics,
+  }), [onSendUserMessage, onRetryUserMessage, onRetryAssistantMessage, onEditUserMessage, onDeleteMessage, onPreviewRestore, onPreviewDiffFetch, onApplyRestore, onRestoreToHere, onReapplyRestore, followupInteractionLocked, sendPerfMetricsRef, renderConversationStatusMetrics]);
 
   const userMessageEntries = useMemo(() => {
     const result: UserMessageNavEntry[] = [];
@@ -94,6 +187,16 @@ export default function AIChatConversation({
   const [activeNavIndex, setActiveNavIndex] = useState(-1);
   const seenEntryKeysRef = useRef<{ conversationId: string; keys: Set<string> }>({ conversationId: '', keys: new Set() });
   const [animatingEntryKeys, setAnimatingEntryKeys] = useState<Set<string>>(() => new Set());
+  const handleRowAnimationEnd = useCallback((entryKey: string) => {
+    setAnimatingEntryKeys((current) => {
+      if (!current.has(entryKey)) {
+        return current;
+      }
+      const next = new Set(current);
+      next.delete(entryKey);
+      return next;
+    });
+  }, []);
 
   // 只给本次新增的条目播放入场动画：Virtuoso 滚动时会重新挂载条目，不能按挂载重播
   useEffect(() => {
@@ -229,6 +332,27 @@ export default function AIChatConversation({
     };
   }, [groupedMessages, sessionId, suspendFollow, tabId, terminalId, setHighlightedEntryKey]);
 
+  const renderItemContent = useCallback((index: number, entry: GroupedConversationEntry) => {
+    const entryKey = getEntryKey(entry, index);
+    const isEditingTargetEntry = entry?.type === 'user' && typeof entry?.message?.id === 'string' && entry.message.id.trim() && entry.message.id.trim() === editingTargetMessageId;
+    return (
+      <ConversationRow
+        entry={entry}
+        entryKey={entryKey}
+        isFirst={index === 0}
+        isLast={index === groupedMessages.length - 1}
+        isLastAssistantTurn={index === lastAssistantTurnIndex}
+        hasSubsequentAssistantMessage={hasSubsequentAssistantTurn(groupedMessages, index)}
+        isFirstUserMessage={index === firstUserMessageIndex}
+        isHighlighted={highlightedEntryKey === entryKey}
+        animating={animatingEntryKeys.has(entryKey)}
+        isEditingTarget={Boolean(isEditingTargetEntry)}
+        handlers={rowHandlers}
+        onAnimationEnd={handleRowAnimationEnd}
+      />
+    );
+  }, [animatingEntryKeys, editingTargetMessageId, firstUserMessageIndex, groupedMessages, handleRowAnimationEnd, highlightedEntryKey, lastAssistantTurnIndex, rowHandlers]);
+
   if (groupedMessages.length === 0) {
     return (
       <div className="flex h-full min-h-0 flex-1 items-center justify-center bg-transparent p-5">
@@ -279,58 +403,7 @@ export default function AIChatConversation({
           setShowScrollToBottom(!followIntentRef.current);
         }}
         computeItemKey={(index, entry) => getEntryKey(entry, index)}
-        itemContent={(index, entry) => {
-          const entryKey = getEntryKey(entry, index);
-          const isHighlighted = highlightedEntryKey === entryKey;
-          const entryAnimClass = getAIChatMessageEntryAnimationClass(entry, animatingEntryKeys.has(entryKey));
-          const isEditingTargetEntry = entry?.type === 'user' && typeof entry?.message?.id === 'string' && entry.message.id.trim() && entry.message.id.trim() === editingTargetMessageId;
-          return (
-            <div
-              onAnimationEnd={(event) => {
-                if (event.target !== event.currentTarget) {
-                  return;
-                }
-                setAnimatingEntryKeys((current) => {
-                  if (!current.has(entryKey)) {
-                    return current;
-                  }
-                  const next = new Set(current);
-                  next.delete(entryKey);
-                  return next;
-                });
-              }}
-              className={cn(
-                '[direction:ltr] rounded-[14px] px-3.5',
-                index === 0 ? 'pt-3.5' : '',
-                index === groupedMessages.length - 1 ? 'pb-[18px]' : 'pb-3',
-                isHighlighted
-                  ? 'animate-[ai-chat-message-flash_0.72s_ease-in-out_4] bg-[rgba(var(--accent-rgb),0.08)]'
-                  : cn(entryAnimClass, 'bg-transparent'),
-                '[transition:background_180ms_ease,box-shadow_180ms_ease]',
-              )}>
-              {renderGroupedEntry(entry, {
-                onSendUserMessage,
-                onRetryUserMessage,
-                onRetryAssistantMessage,
-                onEditUserMessage,
-                onDeleteMessage,
-                onPreviewRestore,
-                onPreviewDiffFetch,
-                onApplyRestore,
-                onRestoreToHere,
-                onReapplyRestore,
-                followupInteractionLocked,
-                sendPerfMetricsRef,
-                isEditingTarget: Boolean(isEditingTargetEntry),
-                renderConversationStatusMetrics,
-              }, {
-                isLastAssistantTurn: index === lastAssistantTurnIndex,
-                hasSubsequentAssistantMessage: hasSubsequentAssistantTurn(groupedMessages, index),
-                isFirstUserMessage: index === firstUserMessageIndex,
-              })}
-            </div>
-          );
-        }}
+        itemContent={renderItemContent}
       />
       <AIChatMessageDotNav
         userMessageEntries={userMessageEntries}
@@ -356,3 +429,5 @@ export default function AIChatConversation({
     </div>
   );
 }
+
+export default memo(AIChatConversation);
