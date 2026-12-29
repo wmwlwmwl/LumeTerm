@@ -1,4 +1,5 @@
 import { Bot } from 'lucide-react'
+import type { ReactNode } from 'react'
 import AIChatAssistantBodyPane from './AIChatAssistantBodyPane.tsx'
 import AIChatErrorBlock from './AIChatErrorBlock.tsx'
 import AIChatMessageActions from './AIChatMessageActions.tsx'
@@ -34,9 +35,10 @@ interface AIChatAssistantTurnProps {
   onReapplyRestore?: (artifactPath: string, targetTerminalId: string) => void;
   followupInteractionLocked?: boolean;
   perfMetricsText?: string;
+  renderConversationStatusMetrics?: (assistantId: string) => ReactNode;
 }
 
-export default function AIChatAssistantTurn({ assistant, reasoning = [], tools = [], isLastAssistantTurn = false, hasSubsequentAssistantMessage = false, onDelete, onRetry, onSendUserMessage, onPreviewRestore, onPreviewDiffFetch, onApplyRestore, onRestoreToHere, onReapplyRestore, followupInteractionLocked = false, perfMetricsText = '' }: AIChatAssistantTurnProps) {
+export default function AIChatAssistantTurn({ assistant, reasoning = [], tools = [], isLastAssistantTurn = false, hasSubsequentAssistantMessage = false, onDelete, onRetry, onSendUserMessage, onPreviewRestore, onPreviewDiffFetch, onApplyRestore, onRestoreToHere, onReapplyRestore, followupInteractionLocked = false, perfMetricsText = '', renderConversationStatusMetrics }: AIChatAssistantTurnProps) {
   const { t } = useTranslation()
   const title = assistant?.title || assistantTitleKey
   const time = assistant?.time || ''
@@ -60,6 +62,7 @@ export default function AIChatAssistantTurn({ assistant, reasoning = [], tools =
   const handleCopyPerfMetrics = perfMetricsText
     ? () => navigator.clipboard.writeText(perfMetricsText).catch(() => {})
     : undefined
+  const conversationStatusMetrics = renderConversationStatusMetrics ? renderConversationStatusMetrics(assistantId) : null
 
   const renderIdentityBadge = () => {
     const badge = (
@@ -113,10 +116,12 @@ export default function AIChatAssistantTurn({ assistant, reasoning = [], tools =
       {hasTools ? (
         <AIChatToolSessionPane items={tools} isLastAssistantTurn={isLastAssistantTurn} hasSubsequentAssistantMessage={hasSubsequentAssistantMessage} onSendUserMessage={onSendUserMessage} onPreviewRestore={onPreviewRestore} onPreviewDiffFetch={onPreviewDiffFetch} onApplyRestore={onApplyRestore} onRestoreToHere={onRestoreToHere} onReapplyRestore={onReapplyRestore} followupInteractionLocked={followupInteractionLocked} />
       ) : null}
-      <div className="flex flex-wrap items-center gap-2.5">
-        {time ? <span className="text-xs text-tertiary">{time}</span> : null}
-        {assistant?.streaming ? null : <AIChatMessageActions actions={messageActions} />}
-        <AIChatRequestStatusRow assistant={assistant} reasoning={reasoning} />
+      <div className="text-justify text-xs leading-5 [word-spacing:1px]">
+        <span className="inline-flex items-center gap-2 align-middle">
+          {time ? <span className="text-tertiary">{time}</span> : null}
+          {assistant?.streaming ? null : <AIChatMessageActions actions={messageActions} />}
+        </span>{' '}
+        {conversationStatusMetrics ?? <AIChatRequestStatusRow assistant={assistant} reasoning={reasoning} />}
       </div>
     </div>
   )

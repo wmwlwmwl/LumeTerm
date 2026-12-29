@@ -42,6 +42,7 @@ export function renderGroupedEntry(entry: GroupedConversationEntry, handlers: Co
           onReapplyRestore={handlers.onReapplyRestore}
           followupInteractionLocked={Boolean(handlers.followupInteractionLocked)}
           perfMetricsText={resolveSendPerfMetrics(handlers.sendPerfMetricsRef, entry.assistant?.id)}
+          renderConversationStatusMetrics={handlers.renderConversationStatusMetrics}
         />
       );
     case 'reasoning':

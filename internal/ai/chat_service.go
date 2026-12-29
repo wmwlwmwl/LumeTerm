@@ -14,6 +14,7 @@ import (
 	"unicode/utf16"
 	"unicode/utf8"
 
+	aiprovider "lumeterm/internal/ai/provider"
 	"lumeterm/internal/mcpserver"
 	"lumeterm/internal/wailsevents"
 )
@@ -2916,16 +2917,20 @@ func (a *Service) runCompatibleAIChatLoop(ctx context.Context, requestID string,
 					},
 				})
 				a.emitAIChatEvent(map[string]interface{}{
-					"kind":            "assistant_replace",
-					"requestId":       requestID,
-					"text":            visibleText,
-					"streaming":       false,
-					"firstTokenMs":    roundResult.FirstTokenMs,
-					"elapsedMs":       roundResult.ElapsedMs,
-					"inputTokens":     roundResult.InputTokens,
-					"outputTokens":    roundResult.OutputTokens,
-					"cacheReadTokens": roundResult.CacheReadTokens,
-					"tokensPerSecond": roundResult.TokensPerSecond,
+					"kind":                 "assistant_replace",
+					"requestId":            requestID,
+					"text":                 visibleText,
+					"streaming":            false,
+					"firstTokenMs":         roundResult.FirstTokenMs,
+					"elapsedMs":            roundResult.ElapsedMs,
+					"inputTokens":          roundResult.InputTokens,
+					"outputTokens":         roundResult.OutputTokens,
+					"cacheReadTokens":      roundResult.CacheReadTokens,
+					"promptTokens":         roundResult.PromptTokens,
+					"tokensPerSecond":      roundResult.TokensPerSecond,
+					"requestProviderType":  profile.Provider,
+					"requestModelName":     profile.Model,
+					"requestContextWindow": aiprovider.GetModelContextWindow(profile.Provider, profile.Model),
 				})
 				requestMessages = nextRequestMessages
 			}
@@ -2951,16 +2956,20 @@ func (a *Service) runCompatibleAIChatLoop(ctx context.Context, requestID string,
 					},
 				})
 				a.emitAIChatEvent(map[string]interface{}{
-					"kind":            "assistant_replace",
-					"requestId":       requestID,
-					"text":            visibleText,
-					"streaming":       false,
-					"firstTokenMs":    roundResult.FirstTokenMs,
-					"elapsedMs":       roundResult.ElapsedMs,
-					"inputTokens":     roundResult.InputTokens,
-					"outputTokens":    roundResult.OutputTokens,
-					"cacheReadTokens": roundResult.CacheReadTokens,
-					"tokensPerSecond": roundResult.TokensPerSecond,
+					"kind":                 "assistant_replace",
+					"requestId":            requestID,
+					"text":                 visibleText,
+					"streaming":            false,
+					"firstTokenMs":         roundResult.FirstTokenMs,
+					"elapsedMs":            roundResult.ElapsedMs,
+					"inputTokens":          roundResult.InputTokens,
+					"outputTokens":         roundResult.OutputTokens,
+					"cacheReadTokens":      roundResult.CacheReadTokens,
+					"promptTokens":         roundResult.PromptTokens,
+					"tokensPerSecond":      roundResult.TokensPerSecond,
+					"requestProviderType":  profile.Provider,
+					"requestModelName":     profile.Model,
+					"requestContextWindow": aiprovider.GetModelContextWindow(profile.Provider, profile.Model),
 				})
 				if a.consumeAIChatSkipNextAutomaticRequest(requestID) {
 					a.skipCompatibleAIChatAfterResolvedTools(requestID)
@@ -3010,16 +3019,20 @@ func (a *Service) runCompatibleAIChatLoop(ctx context.Context, requestID string,
 				},
 			})
 			a.emitAIChatEvent(map[string]interface{}{
-				"kind":            "assistant_replace",
-				"requestId":       requestID,
-				"text":            visibleText,
-				"streaming":       false,
-				"firstTokenMs":    roundResult.FirstTokenMs,
-				"elapsedMs":       roundResult.ElapsedMs,
-				"inputTokens":     roundResult.InputTokens,
-				"outputTokens":    roundResult.OutputTokens,
-				"cacheReadTokens": roundResult.CacheReadTokens,
-				"tokensPerSecond": roundResult.TokensPerSecond,
+				"kind":                 "assistant_replace",
+				"requestId":            requestID,
+				"text":                 visibleText,
+				"streaming":            false,
+				"firstTokenMs":         roundResult.FirstTokenMs,
+				"elapsedMs":            roundResult.ElapsedMs,
+				"inputTokens":          roundResult.InputTokens,
+				"outputTokens":         roundResult.OutputTokens,
+				"cacheReadTokens":      roundResult.CacheReadTokens,
+				"promptTokens":         roundResult.PromptTokens,
+				"tokensPerSecond":      roundResult.TokensPerSecond,
+				"requestProviderType":  profile.Provider,
+				"requestModelName":     profile.Model,
+				"requestContextWindow": aiprovider.GetModelContextWindow(profile.Provider, profile.Model),
 				"extra": map[string]interface{}{
 					"errorText": errorText,
 				},
@@ -3084,16 +3097,20 @@ func (a *Service) runCompatibleAIChatLoop(ctx context.Context, requestID string,
 			},
 		})
 		a.emitAIChatEvent(map[string]interface{}{
-			"kind":            "assistant_replace",
-			"requestId":       requestID,
-			"text":            visibleText,
-			"streaming":       false,
-			"firstTokenMs":    roundResult.FirstTokenMs,
-			"elapsedMs":       roundResult.ElapsedMs,
-			"inputTokens":     roundResult.InputTokens,
-			"outputTokens":    roundResult.OutputTokens,
-			"cacheReadTokens": roundResult.CacheReadTokens,
-			"tokensPerSecond": roundResult.TokensPerSecond,
+			"kind":                 "assistant_replace",
+			"requestId":            requestID,
+			"text":                 visibleText,
+			"streaming":            false,
+			"firstTokenMs":         roundResult.FirstTokenMs,
+			"elapsedMs":            roundResult.ElapsedMs,
+			"inputTokens":          roundResult.InputTokens,
+			"outputTokens":         roundResult.OutputTokens,
+			"cacheReadTokens":      roundResult.CacheReadTokens,
+			"promptTokens":         roundResult.PromptTokens,
+			"tokensPerSecond":      roundResult.TokensPerSecond,
+			"requestProviderType":  profile.Provider,
+			"requestModelName":     profile.Model,
+			"requestContextWindow": aiprovider.GetModelContextWindow(profile.Provider, profile.Model),
 		})
 
 		forceCollaboration, forceCollaborationReason := buildAIForcedCollaborationFlags(requestMessages, roundResult.Text, parsedTools)

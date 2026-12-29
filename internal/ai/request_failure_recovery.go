@@ -35,6 +35,9 @@ func finalizeAIChatRoundResult(result *aiChatRoundResult, startedAt time.Time, f
 	if result.OutputTokens > 0 && result.ElapsedMs > 0 && result.TokensPerSecond <= 0 {
 		result.TokensPerSecond = float64(result.OutputTokens) / (float64(result.ElapsedMs) / 1000)
 	}
+	if result.PromptTokens <= 0 && result.InputTokens > 0 {
+		result.PromptTokens = result.InputTokens
+	}
 }
 
 func hasAIChatRoundProducedOutput(result aiChatRoundResult) bool {

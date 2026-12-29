@@ -567,6 +567,11 @@ export function useAIChatStreamEvents({
               extra: {
                 ...(message.extra || {}),
                 cacheReadTokens: Number.isFinite(Number(payload.cacheReadTokens)) ? Math.max(0, Math.trunc(Number(payload.cacheReadTokens))) : undefined,
+                promptTokens: normalizeAIUpstreamTokenValue(payload.promptTokens),
+                outputTokens: normalizeAIUpstreamTokenValue(payload.outputTokens),
+                requestProviderType: typeof payload.requestProviderType === 'string' && payload.requestProviderType.trim() ? payload.requestProviderType.trim() : undefined,
+                requestModelName: typeof payload.requestModelName === 'string' && payload.requestModelName.trim() ? payload.requestModelName.trim() : undefined,
+                requestContextWindow: normalizeAIUpstreamTokenValue(payload.requestContextWindow) || undefined,
                 requestStatusLive: false,
                 finishedAtMs: Date.now(),
                 errorText: '',

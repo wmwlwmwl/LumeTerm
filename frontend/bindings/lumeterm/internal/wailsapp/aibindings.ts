@@ -105,6 +105,10 @@ export function GetAIGlobalSettings(): $CancellablePromise<ai$0.AIGlobalSettings
     });
 }
 
+export function GetAIModelContextWindow(provider: string, modelID: string): $CancellablePromise<number> {
+    return $Call.ByID(4079676236, provider, modelID);
+}
+
 export function GetAIProviderPromptCachePolicy(modelID: string): $CancellablePromise<ai$0.AIProviderPromptCachePolicy> {
     return $Call.ByID(3990922445, modelID).then(($result: any) => {
         return $$createType10($result);

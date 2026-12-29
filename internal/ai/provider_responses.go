@@ -354,6 +354,8 @@ func (a *Service) requestResponsesAIChatRound(ctx context.Context, requestID str
 							result.CacheReadTokens = event.Response.Usage.InputTokensDetails.CachedTokens
 						}
 					}
+					// Responses 的 input_tokens 本身已包含缓存命中部分
+					result.PromptTokens = result.InputTokens
 				}
 				if contentBuilder.Len() == 0 && event.Response.OutputText != "" {
 					bodyDelta, taggedReasoningDelta := contentParser.Feed(event.Response.OutputText)
@@ -399,6 +401,8 @@ func (a *Service) requestResponsesAIChatRound(ctx context.Context, requestID str
 						result.CacheReadTokens = event.Usage.InputTokensDetails.CachedTokens
 					}
 				}
+				// Responses 的 input_tokens 本身已包含缓存命中部分
+				result.PromptTokens = result.InputTokens
 			}
 			// 部分中转站在发送终态事件后既不发送 [DONE] 也不关闭连接, scanner.Scan() 会一直阻塞
 			// 到读超时。终态事件已携带完整正文, 用量与缓存对象, 且上面已全部落到 result 与

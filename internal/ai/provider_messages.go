@@ -255,6 +255,9 @@ func (a *Service) requestMessagesAIChatRound(ctx context.Context, requestID stri
 				lastOutputTokens = event.Message.Usage.OutputTokens
 				result.OutputTokens = lastOutputTokens
 				result.CacheReadTokens = event.Message.Usage.CacheReadTokens
+				result.CacheCreationTokens = event.Message.Usage.CacheCreationTokens
+				// Messages 的 input_tokens 不含缓存读写部分，需加回才是完整提示词用量
+				result.PromptTokens = result.InputTokens + result.CacheReadTokens + result.CacheCreationTokens
 			}
 		case "message_delta":
 			if event.Usage != nil {
@@ -264,6 +267,16 @@ func (a *Service) requestMessagesAIChatRound(ctx context.Context, requestID stri
 				}
 				result.OutputTokens = currentOutputTokens
 				lastOutputTokens = currentOutputTokens
+				if event.Usage.InputTokens > 0 {
+					result.InputTokens = event.Usage.InputTokens
+				}
+				if event.Usage.CacheReadTokens > 0 {
+					result.CacheReadTokens = event.Usage.CacheReadTokens
+				}
+				if event.Usage.CacheCreationTokens > 0 {
+					result.CacheCreationTokens = event.Usage.CacheCreationTokens
+				}
+				result.PromptTokens = result.InputTokens + result.CacheReadTokens + result.CacheCreationTokens
 			}
 		case "content_block_start":
 			if event.ContentBlock == nil {

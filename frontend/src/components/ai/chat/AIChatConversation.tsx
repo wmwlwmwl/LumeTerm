@@ -1,5 +1,5 @@
 import { ChevronDown } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso';
 import { useTranslation } from '../../../i18n.ts';
 import { Z } from '../../../constants/zIndex.ts';
@@ -41,6 +41,7 @@ export interface AIChatConversationProps {
   scrollToBottomSignal?: number;
   sendPerfMetricsRef?: { current: Map<string, unknown> | null } | null;
   editingTargetMessageId?: string;
+  renderConversationStatusMetrics?: (assistantId: string) => ReactNode;
 }
 
 export default function AIChatConversation({
@@ -65,6 +66,7 @@ export default function AIChatConversation({
   scrollToBottomSignal = 0,
   sendPerfMetricsRef = null,
   editingTargetMessageId = '',
+  renderConversationStatusMetrics,
 }: AIChatConversationProps) {
   const { t } = useTranslation();
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -320,6 +322,7 @@ export default function AIChatConversation({
                 followupInteractionLocked,
                 sendPerfMetricsRef,
                 isEditingTarget: Boolean(isEditingTargetEntry),
+                renderConversationStatusMetrics,
               }, {
                 isLastAssistantTurn: index === lastAssistantTurnIndex,
                 hasSubsequentAssistantMessage: hasSubsequentAssistantTurn(groupedMessages, index),

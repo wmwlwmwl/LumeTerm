@@ -50,6 +50,7 @@ export interface AIConversationStageDeps {
   composerEditState: ComposerEditState
   showAssistantCollaborationActiveImage: boolean
   renderedConversationList: React.ReactNode
+  renderConversationStatusMetrics?: (assistantId: string) => React.ReactNode
   handleGoHome: () => Promise<void>
 }
 
@@ -90,6 +91,7 @@ export function renderAIConversationStage({
   composerEditState,
   showAssistantCollaborationActiveImage,
   renderedConversationList,
+  renderConversationStatusMetrics,
   handleGoHome,
 }: AIConversationStageDeps) {
   return (
@@ -196,6 +198,7 @@ export function renderAIConversationStage({
                 scrollToBottomSignal={conversationScrollSignal}
                 sendPerfMetricsRef={sendPerfMetricsRef}
                 editingTargetMessageId={composerEditState.mode === 'edit' ? composerEditState.targetMessageId : ''}
+                renderConversationStatusMetrics={renderConversationStatusMetrics}
               />
             </>
           ) : renderedConversationList}

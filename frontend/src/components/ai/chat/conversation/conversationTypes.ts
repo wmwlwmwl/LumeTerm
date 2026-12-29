@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { t } from '../../../../i18n.ts';
 import type { AIChatToolSessionItem } from '../AIChatToolSessionPane.tsx';
 
@@ -52,6 +53,7 @@ export interface ConversationHandlers {
   followupInteractionLocked?: boolean;
   sendPerfMetricsRef?: { current: Map<string, unknown> | null } | null;
   isEditingTarget?: boolean;
+  renderConversationStatusMetrics?: (assistantId: string) => ReactNode;
 }
 
 export interface ConversationEntryMeta {
