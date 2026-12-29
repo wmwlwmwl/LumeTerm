@@ -1,8 +1,8 @@
 // AI 协同流前缀与解析（纯函数，从 aiChatLogic.ts 拆出）
-export const AI_COLLABORATION_CONTINUE_PREFIX = '[Continue]'
-export const AI_COLLABORATION_DONE_PREFIX = '[Done]'
-export const AI_COLLABORATION_COMPRESSION_PREFIX = '[Compression]'
-export const AI_COLLABORATION_RETRY_PREFIX = '[Retry]'
+const AI_COLLABORATION_CONTINUE_PREFIX = '[Continue]'
+const AI_COLLABORATION_DONE_PREFIX = '[Done]'
+const AI_COLLABORATION_COMPRESSION_PREFIX = '[Compression]'
+const AI_COLLABORATION_RETRY_PREFIX = '[Retry]'
 
 export function normalizeAICollaborationMode(value: unknown) {
   const nextValue = typeof value === 'string' ? value.trim() : ''

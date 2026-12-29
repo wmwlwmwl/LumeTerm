@@ -1,12 +1,16 @@
 import type { AIChatStreamEventContext } from './aiChatStreamEventContext.ts'
-import { buildAIQueuedSubmission, dropAssistantTurnMessages, normalizeAICollaborationDecision, normalizeAICollaborationMode, parseAICollaborationStreamBuffer } from './aiChatLogic.ts'
+import { buildAIQueuedSubmission, dropAssistantTurnMessages, normalizeAICollaborationDecision, normalizeAICollaborationMode, normalizeAIContextTokensValue, parseAICollaborationStreamBuffer } from './aiChatLogic.ts'
 import { disableAIChatCollaboration } from './aiChatBridge.ts'
+import { normalizeAIConversationSnapshot } from './aiConversationBridge.ts'
+import { upsertConversationSummary } from './aiConversationSummary.ts'
 
 const AI_CHAT_STREAM_COLLABORATION_EVENT_KINDS = new Set<string>([
   'collaboration_pending',
   'collaboration_started',
   'collaboration_reasoning_delta',
   'collaboration_delta',
+  'collaboration_context_condensed',
+  'context_auto_condensed',
   'auto_recovery_started',
   'auto_recovery_status',
   'auto_recovery_run_full_summary',
@@ -28,6 +32,8 @@ export function handleAIChatStreamCollaborationEvent(payload: any, ctx: AIChatSt
     shouldLockAssistantCollaboration,
     setComposerInputValue,
     setComposerImages,
+    setConversationList,
+    rebuildAIConversationTokenLedger,
     runAIConversationSummarySubtaskFlow,
   } = ctx
 
@@ -145,6 +151,25 @@ export function handleAIChatStreamCollaborationEvent(payload: any, ctx: AIChatSt
         return
       }
 
+
+      if ((payload.kind === 'collaboration_context_condensed' || payload.kind === 'context_auto_condensed') && payload.snapshot) {
+        const nextSnapshot = normalizeAIConversationSnapshot(payload.snapshot)
+        setConversationList((prev) => upsertConversationSummary(prev, nextSnapshot))
+        setPanelState(matchedPanelKey, (current) => {
+          if (current.activeConversationId !== nextSnapshot.id) {
+            return current
+          }
+          return {
+            ...current,
+            conversation: nextSnapshot,
+            messages: nextSnapshot.messages,
+            apiMessages: nextSnapshot.apiMessages,
+            contextTokens: normalizeAIContextTokensValue(payload.newContextTokens),
+          }
+        })
+        void rebuildAIConversationTokenLedger(nextSnapshot, matchedPanelKey)
+        return
+      }
 
       if (payload.kind === 'auto_recovery_started') {
         const recoveryRequestId = typeof payload.recoveryRequestId === 'string' ? payload.recoveryRequestId.trim() : ''

@@ -367,3 +367,50 @@ func toolNames(tools []aiParsedToolUse) []string {
 	}
 	return names
 }
+
+func TestParseAssistantToolUses_DeepSeekDSMLToolCalls(t *testing.T) {
+	marker := aiToolProtocolDSMLSingleMarker
+	raw := "<" + marker + " calls>\n" +
+		"<" + marker + " invoke name=\"get_work_path\">\n\n</get_work_path>\n" +
+		"<" + marker + " calls>\n" +
+		"<" + marker + " invoke name=\"execute_command\">\n" +
+		"<" + marker + " parameter name=\"command\" string=\"true\">uname -a; echo \"a&b < c\"</" + marker + " parameter>\n" +
+		"<" + marker + " parameter name=\"cwd\" string=\"true\">/</" + marker + " parameter>\n" +
+		"<" + marker + " parameter name=\"is_mutating\" string=\"false\">0</" + marker + " parameter>\n" +
+		"<" + marker + " parameter name=\"purpose\" string=\"true\">检查系统发行版</" + marker + " parameter>\n" +
+		"<" + marker + " parameter name=\"shellType\" string=\"true\">zsh</" + marker + " parameter>\n" +
+		"</" + marker + " invoke>\n</" + marker + " calls>"
+
+	tools, err := parseAssistantToolUses(raw)
+	if err != nil {
+		t.Fatalf("expected DSML parse success, got %v", err)
+	}
+	if len(tools) != 2 || tools[0].Name != "get_work_path" || tools[1].Name != "execute_command" {
+		t.Fatalf("unexpected DSML tools: %+v", tools)
+	}
+	if got := tools[1].Params["command"]; got != "uname -a; echo \"a&b < c\"" {
+		t.Fatalf("unexpected command param: %q", got)
+	}
+	if tools[1].Params["cwd"] != "/" || tools[1].Params["is_mutating"] != "0" || tools[1].Params["shellType"] != "zsh" {
+		t.Fatalf("unexpected DSML params: %+v", tools[1].Params)
+	}
+	if strings.Contains(tools[1].RawXML, marker) || !strings.HasPrefix(strings.TrimSpace(tools[1].RawXML), "<execute_command>") {
+		t.Fatalf("DSML raw xml was not converted: %q", tools[1].RawXML)
+	}
+	sanitized := sanitizeAIAssistantToolProtocolText(raw)
+	if strings.Contains(sanitized, marker) || !strings.Contains(sanitized, "<execute_command>") {
+		t.Fatalf("DSML sanitize failed: %q", sanitized)
+	}
+}
+
+func TestSanitizeAIAssistantToolProtocolText_DiscardsMalformedSingleDSMLMarker(t *testing.T) {
+	marker := aiToolProtocolDSMLSingleMarker
+	raw := "前置说明\n<" + marker + " calls>\n<" + marker + " invoke name=\"execute_command\">\n"
+	if got := sanitizeAIAssistantToolProtocolText(raw); got != "前置说明" {
+		t.Fatalf("malformed DSML should keep only prefix, got %q", got)
+	}
+	onlyDSML := "<" + marker + " calls>\n<" + marker + " invoke name=\"unknown_tool\">\n"
+	if got := sanitizeAIAssistantToolProtocolText(onlyDSML); got != "" {
+		t.Fatalf("unsupported DSML should be discarded, got %q", got)
+	}
+}

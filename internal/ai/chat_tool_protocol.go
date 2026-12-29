@@ -3,9 +3,126 @@ package ai
 import (
 	"fmt"
 	"html"
+	"regexp"
 	"strings"
 	"time"
 )
+
+var (
+	aiDSMLInvokeOpenPattern = regexp.MustCompile(`(?is)<` + regexp.QuoteMeta(aiToolProtocolDSMLSingleMarker) + `\s*invoke\b([^>]*)>`)
+	aiDSMLParameterPattern  = regexp.MustCompile(`(?is)<` + regexp.QuoteMeta(aiToolProtocolDSMLSingleMarker) + `\s*parameter\b([^>]*?)(?:/>|>(.*?)</(?:` + regexp.QuoteMeta(aiToolProtocolDSMLSingleMarker) + `\s*)?parameter\s*>)`)
+	aiDSMLNameAttrPattern   = regexp.MustCompile(`(?is)\bname\s*=\s*["']([^"']+)["']`)
+)
+
+func isAISupportedToolName(name string) bool {
+	for _, candidate := range aiSupportedToolNames {
+		if candidate == name {
+			return true
+		}
+	}
+	return false
+}
+
+func findAIDeepSeekDSMLMarkerIndex(text string) int {
+	index := -1
+	for _, marker := range []string{aiToolProtocolDSMLMarker, aiToolProtocolDSMLSingleMarker} {
+		candidate := strings.Index(text, marker)
+		if candidate >= 0 && (index < 0 || candidate < index) {
+			index = candidate
+		}
+	}
+	return index
+}
+
+// normalizeAIDeepSeekDSMLToolCalls 把 DeepSeek 原生 DSML 工具调用转换为宿主 XML 工具协议。
+// 只转换宿主支持的工具名；转换失败或格式残缺时返回 false，由调用方按旧逻辑丢弃标记。
+func normalizeAIDeepSeekDSMLToolCalls(content string) (string, bool) {
+	markerIndex := findAIDeepSeekDSMLMarkerIndex(content)
+	if markerIndex < 0 {
+		return content, false
+	}
+	normalized := content
+	if strings.Contains(normalized, aiToolProtocolDSMLMarker) {
+		normalized = strings.ReplaceAll(normalized, aiToolProtocolDSMLMarker, aiToolProtocolDSMLSingleMarker)
+	}
+	invokeMatches := aiDSMLInvokeOpenPattern.FindAllStringSubmatchIndex(normalized, -1)
+	if len(invokeMatches) == 0 {
+		return content, false
+	}
+	prefixEnd := markerIndex
+	if openIndex := strings.LastIndex(content[:markerIndex], "<"); openIndex >= 0 {
+		prefixEnd = openIndex
+	}
+	prefix := strings.TrimSpace(content[:prefixEnd])
+	toolsXML := make([]string, 0, len(invokeMatches))
+	for i, match := range invokeMatches {
+		attrs := normalized[match[2]:match[3]]
+		nameMatch := aiDSMLNameAttrPattern.FindStringSubmatch(attrs)
+		if len(nameMatch) < 2 {
+			continue
+		}
+		name := strings.TrimSpace(nameMatch[1])
+		if !isAISupportedToolName(name) {
+			continue
+		}
+		bodyEnd := len(normalized)
+		if i+1 < len(invokeMatches) {
+			bodyEnd = invokeMatches[i+1][0]
+		}
+		body := normalized[match[1]:bodyEnd]
+		lowerBody := strings.ToLower(body)
+		lowerMarker := strings.ToLower(aiToolProtocolDSMLSingleMarker)
+		hasClosingTag := strings.Contains(lowerBody, "</"+lowerMarker+" invoke>") ||
+			strings.Contains(lowerBody, "</"+strings.ToLower(name)+">") ||
+			strings.Contains(lowerBody, "</"+lowerMarker+" calls>") ||
+			strings.Contains(lowerBody, "</"+lowerMarker+" function_calls>")
+		if !hasClosingTag {
+			continue
+		}
+		paramMatches := aiDSMLParameterPattern.FindAllStringSubmatch(body, -1)
+		var builder strings.Builder
+		builder.WriteString("<")
+		builder.WriteString(name)
+		builder.WriteString(">")
+		for _, paramMatch := range paramMatches {
+			nameAttr := aiDSMLNameAttrPattern.FindStringSubmatch(paramMatch[1])
+			if len(nameAttr) < 2 {
+				continue
+			}
+			paramName := strings.TrimSpace(nameAttr[1])
+			if paramName == "" {
+				continue
+			}
+			value := ""
+			if len(paramMatch) > 2 {
+				value = paramMatch[2]
+			}
+			if !isRawPreserveToolParam(name, paramName) {
+				value = html.EscapeString(value)
+			}
+			builder.WriteString("<")
+			builder.WriteString(paramName)
+			builder.WriteString(">")
+			builder.WriteString(value)
+			builder.WriteString("</")
+			builder.WriteString(paramName)
+			builder.WriteString(">")
+		}
+		builder.WriteString("</")
+		builder.WriteString(name)
+		builder.WriteString(">")
+		toolsXML = append(toolsXML, builder.String())
+	}
+	if len(toolsXML) == 0 {
+		return content, false
+	}
+	parts := make([]string, 0, len(toolsXML)+1)
+	if prefix != "" {
+		parts = append(parts, prefix)
+	}
+	parts = append(parts, toolsXML...)
+	return strings.Join(parts, "\n"), true
+}
 
 func isRawPreserveToolParam(toolName string, paramName string) bool {
 	return (toolName == "write_to_file" && paramName == "content") || (toolName == "apply_diff" && (paramName == "diff" || paramName == "args"))
@@ -220,11 +337,14 @@ func sanitizeAIAssistantToolProtocolText(content string) string {
 	if text == "" {
 		return ""
 	}
-	// 部分模型(如 DeepSeek)会把原生工具调用以 DSML 标记泄漏进正文。宿主无法执行这种格式,
-	// 残缺块(只剩闭合标签、参数内容丢失)更会污染后面的工具协议解析,所以直接丢弃标记及其
-	// 之后的整块内容,只保留标记之前的正文。若标记之前也没有正文,就返回空,
+	// 部分模型(如 DeepSeek)会把原生工具调用以 DSML 标记泄漏进正文。先尝试把完整的
+	// DSML invoke 转成宿主 XML 工具标签；转换失败时(残缺块、只剩闭合标签、参数丢失)
+	// 直接丢弃标记及其之后的整块内容,只保留标记之前的正文。若标记之前也没有正文,就返回空,
 	// 交给调用方的空响应重试去重新生成。
-	if index := strings.Index(text, aiToolProtocolDSMLMarker); index >= 0 {
+	if normalized, ok := normalizeAIDeepSeekDSMLToolCalls(text); ok {
+		text = normalized
+	}
+	if index := findAIDeepSeekDSMLMarkerIndex(text); index >= 0 {
 		cutIndex := index
 		// 标记前的 '<'(以及可能的 '/')属于同一个标签,必须一起丢弃,
 		// 否则会剩下一个孤立的尖括号,又变成被包成假答复的垃圾文本。

@@ -11,10 +11,6 @@ import { ASSISTANT_TURN_CHILD_KINDS } from './chat/aiChatMessageTopology.ts';
 // ============================================================
 
 export {
-  AI_COLLABORATION_CONTINUE_PREFIX,
-  AI_COLLABORATION_DONE_PREFIX,
-  AI_COLLABORATION_COMPRESSION_PREFIX,
-  AI_COLLABORATION_RETRY_PREFIX,
   normalizeAICollaborationMode,
   normalizeAICollaborationDecision,
   parseAICollaborationStreamBuffer,

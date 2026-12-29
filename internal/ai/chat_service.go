@@ -188,7 +188,9 @@ var (
 	// 用于识别模型把原生工具调用泄漏进正文的情况。
 	// DSML 标记 = 全角竖线 x2 + "DSML" + 全角竖线 x2 (0xFF5C)。用码点构造,源码保持纯 ASCII。
 	aiToolProtocolDSMLMarker = string(rune(0xFF5C)) + string(rune(0xFF5C)) + "DSML" + string(rune(0xFF5C)) + string(rune(0xFF5C))
-	aiBareToolOpenTagPattern *regexp.Regexp
+	// DeepSeek 实际输出里常见单个全角竖线的标记形式(<｜DSML｜ ...>)。
+	aiToolProtocolDSMLSingleMarker = string(rune(0xFF5C)) + "DSML" + string(rune(0xFF5C))
+	aiBareToolOpenTagPattern       *regexp.Regexp
 )
 
 func init() {
