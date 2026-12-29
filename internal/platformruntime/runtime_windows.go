@@ -5,9 +5,16 @@ package platformruntime
 import (
 	"lumeterm/internal/apppaths"
 	"os"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"unsafe"
+
+	"github.com/wailsapp/wails/v3/pkg/w32"
+	"golang.org/x/sys/windows/registry"
 )
 
 var (
@@ -32,6 +39,7 @@ var (
 	procSendMessageTimeoutW      = user32.NewProc("SendMessageTimeoutW")
 	procGetWindowLongW           = user32.NewProc("GetWindowLongW")
 	procGetCurrentThreadId       = kernel32.NewProc("GetCurrentThreadId")
+	procOpenMutexW               = kernel32.NewProc("OpenMutexW")
 	procGetWindowThreadProcessId = user32.NewProc("GetWindowThreadProcessId")
 	procIsZoomed                 = user32.NewProc("IsZoomed")
 )
@@ -56,6 +64,8 @@ const (
 	lsfwUnlock = 2
 	// AllowSetForegroundWindow(-1) = ASFW_ANY
 	asfwAny = ^uint32(0)
+	// OpenMutexW
+	synchronize = 0x00100000
 	// GetWindowLongW（GWL_STYLE = -16，按 uintptr 传参用补码表示）
 	gwlStyle = ^uintptr(15)
 	// 主窗口带 WS_CAPTION 且不带 WS_DISABLED；托盘/消息窗不带，用于从 WndProcInterceptor 中识别主窗口。
@@ -360,4 +370,144 @@ func WebviewGPUArgs(disabled bool) []string {
 		return []string{"--disable-gpu"}
 	}
 	return nil
+}
+
+const (
+	webview2DownloadURL    = "https://go.microsoft.com/fwlink/p/?LinkId=2124703"
+	webview2MinVersion     = "86.0.616.0"
+	webview2InstallKeyPath = `Software\Microsoft\EdgeUpdate\ClientState\`
+)
+
+// WebView2 运行时检测与缺失提示。
+// 检测规则与 Wails v3 webviewloader 保持一致（ClientState 下的 EBWebView 路径、
+// 相对路径按 exe 目录解析、最低版本 86.0.616.0、对应架构的 EmbeddedBrowserWebView.dll），
+// 避免注册表判定已安装但 Wails 实际找不到。
+var webview2ChannelGUIDs = []string{
+	"{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}", // stable
+	"{2CD8A007-E189-409D-A2C8-9AF4EF3C72AA}", // beta
+	"{0D50BFEC-CD6A-4F9A-964C-C7416E3ACB10}", // dev
+	"{65C35B14-6C1D-4122-AC46-7148CC9D6497}", // canary
+}
+
+func webview2DLLPath(folder, arch string) string {
+	return filepath.Join(folder, "EBWebView", arch, "EmbeddedBrowserWebView.dll")
+}
+
+func parseWebView2Version(s string) ([4]int, bool) {
+	var v [4]int
+	if i := strings.Index(s, " "); i > 0 {
+		s = s[:i]
+	}
+	parts := strings.Split(s, ".")
+	if len(parts) > 4 {
+		return v, false
+	}
+	for i, part := range parts {
+		n, err := strconv.ParseInt(part, 10, 32)
+		if err != nil {
+			return v, false
+		}
+		v[i] = int(n)
+	}
+	return v, true
+}
+
+func webView2VersionAtLeast(v, min [4]int) bool {
+	for i := 0; i < 4; i++ {
+		if v[i] != min[i] {
+			return v[i] > min[i]
+		}
+	}
+	return true
+}
+
+func webview2RuntimeInstalled() bool {
+	arch := ""
+	switch runtime.GOARCH {
+	case "amd64":
+		arch = "x64"
+	case "arm64":
+		arch = "arm64"
+	case "386":
+		arch = "x86"
+	default:
+		return false
+	}
+	exeDir := ""
+	if exe, err := os.Executable(); err == nil {
+		exeDir = filepath.Dir(exe)
+	}
+	minVersion, _ := parseWebView2Version(webview2MinVersion)
+	for _, guid := range webview2ChannelGUIDs {
+		subKey := webview2InstallKeyPath + guid
+		for _, root := range []registry.Key{registry.LOCAL_MACHINE, registry.CURRENT_USER} {
+			key, err := registry.OpenKey(root, subKey, registry.READ|registry.WOW64_32KEY)
+			if err != nil {
+				continue
+			}
+			folder, _, err := key.GetStringValue("EBWebView")
+			_ = key.Close()
+			if err != nil || folder == "" {
+				continue
+			}
+			if !filepath.IsAbs(folder) && exeDir != "" {
+				folder = filepath.Join(exeDir, folder)
+			}
+			version, ok := parseWebView2Version(filepath.Base(folder))
+			if !ok || !webView2VersionAtLeast(version, minVersion) {
+				continue
+			}
+			if _, err := os.Stat(webview2DLLPath(folder, arch)); err == nil {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+var webview2PromptOnce sync.Once
+
+// PromptWebView2Install 弹窗提示安装 WebView2，用户确认后打开官方下载页。
+func PromptWebView2Install() {
+	webview2PromptOnce.Do(func() {
+		text := "未检测到 Microsoft Edge WebView2 运行时，LumeTerm 无法启动。\n\n是否现在打开下载页面安装 WebView2？安装完成后请重新打开 LumeTerm。"
+		if w32.MessageBox(0, text, "LumeTerm", w32.MB_YESNO|w32.MB_ICONWARNING) == w32.IDYES {
+			_ = w32.ShellExecute(0, "open", webview2DownloadURL, "", "", w32.SW_SHOWNORMAL)
+		}
+	})
+}
+
+// anotherInstanceRunning 检查 Wails 单实例互斥体是否已存在。
+// 互斥体命名跟随 Wails v3.2.0（wails-app-<UniqueID>-sim）；已有实例时跳过预检，
+// 让 Wails 自己走单实例通知并退出，避免预检拦住对已有窗口的唤醒。
+func anotherInstanceRunning(uniqueID string) bool {
+	name, err := syscall.UTF16PtrFromString("wails-app-" + uniqueID + "-sim")
+	if err != nil {
+		return false
+	}
+	handle, _, _ := procOpenMutexW.Call(synchronize, 0, uintptr(unsafe.Pointer(name)))
+	if handle == 0 {
+		return false
+	}
+	_ = syscall.CloseHandle(syscall.Handle(handle))
+	return true
+}
+
+// WebView2RuntimeAvailable 检查 WebView2 运行时；缺失时弹窗提示并可打开下载页。
+// 返回 false 表示运行时缺失，调用方应退出（便携版没有安装器兜底）。
+func WebView2RuntimeAvailable() bool {
+	if webview2RuntimeInstalled() {
+		return true
+	}
+	PromptWebView2Install()
+	return false
+}
+
+// EnsureWebView2Runtime 启动前预检：已有实例运行时跳过（交给 Wails 单实例唤醒），
+// 否则检查运行时。
+func EnsureWebView2Runtime(uniqueID string) bool {
+	if anotherInstanceRunning(uniqueID) {
+		return true
+	}
+	return WebView2RuntimeAvailable()
 }

@@ -293,10 +293,20 @@ func initLogFile() func() {
 	}
 }
 
+const singleInstanceUniqueID = "com.wmwlwmwl.lumeterm"
+
 // Run 启动应用。embed 资源由 main 包注入（//go:embed 路径必须相对根目录的 main.go）。
 func Run(assets embed.FS, icon []byte) {
 	// 日志落盘：先于一切业务日志，保证 [channel-diag] 等诊断可追溯
 	closeLogs := initLogFile()
+
+	// 放在 application.New 之前：缺失时不占用单实例互斥体，也不创建托盘/窗口；
+	// 已有实例运行时预检自动跳过，交给 Wails 单实例逻辑唤醒。
+	if !platformruntime.EnsureWebView2Runtime(singleInstanceUniqueID) {
+		log.Println("[Startup] WebView2 runtime not found, exiting")
+		closeLogs()
+		return
+	}
 
 	app := NewApp()
 	app.icon = icon
@@ -336,7 +346,7 @@ func Run(assets embed.FS, icon []byte) {
 			Handler: application.AssetFileServerFS(assets),
 		},
 		SingleInstance: &application.SingleInstanceOptions{
-			UniqueID: "com.wmwlwmwl.lumeterm",
+			UniqueID: singleInstanceUniqueID,
 			OnSecondInstanceLaunch: func(application.SecondInstanceData) {
 				forceShowWindow()
 			},
@@ -355,6 +365,13 @@ func Run(assets embed.FS, icon []byte) {
 			log.Println("[Quit] OnShutdown done")
 		},
 	})
+
+	// 竞态兜底：预检时以为已有实例，但它在 New 获取互斥体前退出，本进程成为首实例。
+	if !platformruntime.WebView2RuntimeAvailable() {
+		log.Println("[Startup] WebView2 runtime not found, exiting")
+		closeLogs()
+		return
+	}
 
 	// 托盘使用 wails 内置 SystemTray（见 setupSystray 注释）：
 	// New 会被挂起（runOrDeferToAppRun），事件循环启动后自动 Run。
