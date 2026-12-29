@@ -124,6 +124,7 @@ export function useServerList(props: ServerListProps) {
     payload: DragPayload,
   ) => {
     if (event.button !== 0) return;
+    if (dragCleanupRef.current) return;
     const target = event.target as HTMLElement | null;
     if (target?.closest(INTERACTIVE_DRAG_SELECTOR)) return;
     const sourceEl = event.currentTarget as HTMLElement;
@@ -353,7 +354,6 @@ export function useServerList(props: ServerListProps) {
       }
     }
 
-    dragCleanupRef.current?.();
     dragCleanupRef.current = cleanup;
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
