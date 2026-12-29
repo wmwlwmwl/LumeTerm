@@ -305,7 +305,7 @@ export function AIConversationTabPanel({ width, side, terminalId = 'global', ses
       return 0
     }
     if (identity.providerType === requestProviderType && identity.modelName === requestModelName) {
-      return contextWindow
+      return contextWindow || modelContextWindows[getAIChatModelIdentityKey(identity)] || 0
     }
     return modelContextWindows[getAIChatModelIdentityKey(identity)] ?? 0
   }
