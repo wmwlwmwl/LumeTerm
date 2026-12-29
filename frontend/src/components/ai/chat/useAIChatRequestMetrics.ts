@@ -69,7 +69,10 @@ export function useAIChatRequestMetrics(assistant?: AIChatRequestMetricsAssistan
     const timer = window.setInterval(() => {
       setNowMs(Date.now())
     }, 100)
-    return () => window.clearInterval(timer)
+    return () => {
+      window.clearInterval(timer)
+      samplesRef.current = []
+    }
   }, [active, isLive])
 
   useEffect(() => {
@@ -77,7 +80,7 @@ export function useAIChatRequestMetrics(assistant?: AIChatRequestMetricsAssistan
       return
     }
     const nextSample = {
-      ts: nowMs,
+      ts: Date.now(),
       tokens: estimateLiveTokenCount(combinedOutputText),
     }
     samplesRef.current = [...samplesRef.current.filter((sample) => nextSample.ts - sample.ts <= 4000), nextSample]

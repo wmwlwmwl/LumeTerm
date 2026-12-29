@@ -501,8 +501,9 @@ func (a *Service) CondenseAIConversationContext(conversationID string, sessionID
 // 避免为一点点空间收益重写整个消息前缀（前缀重写会让 provider 端提示缓存全部失效）。
 const aiConversationAutoCondenseMinRate = 0.15
 
-// aiConversationAutoCondenseHintSafetyRatio 前端上报的 contextTokens 是上次落库后的统计值，
-// 留出 15% 余量吸收本次新增的用户消息；明显低于阈值时跳过读盘与全量分词计数。
+// aiConversationAutoCondenseHintSafetyRatio 前端上报的 contextTokens 已把本次新增消息按保守上界计入
+// （见 aiChatContextTokensHint.ts）；这里再留 15% 余量吸收系统提示变化与账本刷新延迟，
+// 明显低于阈值时跳过读盘与全量分词计数。
 const aiConversationAutoCondenseHintSafetyRatio = 0.85
 
 func shouldSkipAIAutoCondenseByContextHint(hintTokens int, thresholdTokens int) bool {

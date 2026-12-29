@@ -10,6 +10,7 @@ import {
   getEntryKey,
   getLastAssistantTurnIndex,
   hasSubsequentAssistantTurn,
+  resolveSendPerfMetrics,
   type ConversationHandlers,
   type GroupedConversationEntry,
 } from './conversation/conversationTypes.ts';
@@ -34,6 +35,7 @@ interface ConversationRowProps {
   isHighlighted: boolean;
   animating: boolean;
   isEditingTarget: boolean;
+  perfMetricsText: string;
   handlers: ConversationHandlers;
   onAnimationEnd: (entryKey: string) => void;
 }
@@ -49,6 +51,7 @@ const ConversationRow = memo(function ConversationRow({
   isHighlighted,
   animating,
   isEditingTarget,
+  perfMetricsText,
   handlers,
   onAnimationEnd,
 }: ConversationRowProps) {
@@ -74,6 +77,7 @@ const ConversationRow = memo(function ConversationRow({
         isLastAssistantTurn,
         hasSubsequentAssistantMessage,
         isFirstUserMessage,
+        perfMetricsText,
       })}
     </div>
   );
@@ -87,6 +91,7 @@ const ConversationRow = memo(function ConversationRow({
   && prev.isHighlighted === next.isHighlighted
   && prev.animating === next.animating
   && prev.isEditingTarget === next.isEditingTarget
+  && prev.perfMetricsText === next.perfMetricsText
   && prev.handlers === next.handlers
   && prev.onAnimationEnd === next.onAnimationEnd
   && areConversationEntriesEqual(prev.entry, next.entry)
@@ -335,6 +340,8 @@ function AIChatConversation({
   const renderItemContent = useCallback((index: number, entry: GroupedConversationEntry) => {
     const entryKey = getEntryKey(entry, index);
     const isEditingTargetEntry = entry?.type === 'user' && typeof entry?.message?.id === 'string' && entry.message.id.trim() && entry.message.id.trim() === editingTargetMessageId;
+    const perfMetricsMessageId = entry?.type === 'user' ? entry.message?.id : (entry?.type === 'assistant-turn' ? entry.assistant?.id : '');
+    const perfMetricsText = resolveSendPerfMetrics(sendPerfMetricsRef, perfMetricsMessageId);
     return (
       <ConversationRow
         entry={entry}
@@ -347,11 +354,12 @@ function AIChatConversation({
         isHighlighted={highlightedEntryKey === entryKey}
         animating={animatingEntryKeys.has(entryKey)}
         isEditingTarget={Boolean(isEditingTargetEntry)}
+        perfMetricsText={perfMetricsText}
         handlers={rowHandlers}
         onAnimationEnd={handleRowAnimationEnd}
       />
     );
-  }, [animatingEntryKeys, editingTargetMessageId, firstUserMessageIndex, groupedMessages, handleRowAnimationEnd, highlightedEntryKey, lastAssistantTurnIndex, rowHandlers]);
+  }, [animatingEntryKeys, editingTargetMessageId, firstUserMessageIndex, groupedMessages, handleRowAnimationEnd, highlightedEntryKey, lastAssistantTurnIndex, rowHandlers, sendPerfMetricsRef]);
 
   if (groupedMessages.length === 0) {
     return (

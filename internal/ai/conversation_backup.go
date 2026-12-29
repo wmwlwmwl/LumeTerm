@@ -441,6 +441,7 @@ func (c *configBridge) RestoreAIConversationBackup(conversationID string, backup
 	if err := copyAIConversationBackupDir(backupDir, conversationDir); err != nil {
 		return AIConversationSnapshot{}, err
 	}
+	c.invalidateAIConversationSummary(trimmedConversationID)
 	return c.buildAIConversationSnapshotLocked(trimmedConversationID)
 }
 

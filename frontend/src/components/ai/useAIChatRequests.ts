@@ -372,7 +372,7 @@ export function useAIChatRequests({ t, terminalId, sessionId, workspaceTabId, is
         sessionId: terminalId,
         autoApprove: effectiveAutoApprovalEnabled,
         skipNextAutomaticRequest: Boolean(panelState.skipNextAutomaticRequest),
-        contextTokens: resolveAIChatContextTokensHint(panelState, targetConversation.id),
+        contextTokens: resolveAIChatContextTokensHint(panelState, targetConversation.id, processedPromptText, messageImages.length),
         assistantFirstReplyText: assistantFirstReplyText || undefined,
         toolScope: effectiveToolScope || undefined,
         toolScopeSlot: effectiveToolScopeSlot || undefined,
@@ -435,7 +435,7 @@ export function useAIChatRequests({ t, terminalId, sessionId, workspaceTabId, is
       await saveConversationSnapshot(erroredConversation, panelInstanceKey)
       return false
     }
-  }, [activeConversation, aiProviderState, availableAIProviders, buildConversationWithProviderId, composerEditState, composerImages, effectiveAutoApprovalEnabled, getAIAssistantFirstReply, globalAISettings, isQueueBlocked, normalizedGlobalAISettings.slashCommands, panelInstanceKey, panelState.activeRequestId, panelState.requestPhase, requestConversationSmoothScrollToBottom, resetComposerEditState, resolveAIRequestModelMeta, resolveAvailableProviderId, saveConversationSnapshot, setPanelState, shouldLockAssistantCollaboration, temporarySessionEnabled, terminalId, terminalOutputCharacterLimit, terminalOutputLineLimit, truncateConversationAfterMessage])
+  }, [activeConversation, aiProviderState, availableAIProviders, buildConversationWithProviderId, composerEditState, composerImages, effectiveAutoApprovalEnabled, getAIAssistantFirstReply, globalAISettings, isQueueBlocked, normalizedGlobalAISettings.slashCommands, panelInstanceKey, panelState.activeConversationId, panelState.activeRequestId, panelState.contextTokens, panelState.requestPhase, requestConversationSmoothScrollToBottom, resetComposerEditState, resolveAIRequestModelMeta, resolveAvailableProviderId, saveConversationSnapshot, setPanelState, shouldLockAssistantCollaboration, temporarySessionEnabled, terminalId, terminalOutputCharacterLimit, terminalOutputLineLimit, truncateConversationAfterMessage])
   const handleFollowupResponse = useCallback(async (payload: Record<string, unknown>) => {
     if (!payload || typeof payload !== 'object') {
       return false
@@ -583,7 +583,7 @@ export function useAIChatRequests({ t, terminalId, sessionId, workspaceTabId, is
         sessionId: terminalId,
         autoApprove: effectiveAutoApprovalEnabled,
         skipNextAutomaticRequest: false,
-        contextTokens: resolveAIChatContextTokensHint(currentPanel || panelState, currentConversation.id),
+        contextTokens: resolveAIChatContextTokensHint(currentPanel || panelState, currentConversation.id, followupContent, followupImages.length),
         toolScope: currentConversationToolScope || undefined,
         toolScopeSlot: currentConversationToolScopeSlot || undefined,
         messages: requestMessages,
@@ -638,7 +638,7 @@ export function useAIChatRequests({ t, terminalId, sessionId, workspaceTabId, is
       await saveConversationSnapshot(erroredConversation, panelInstanceKey)
       return false
     }
-  }, [activeConversation, effectiveAutoApprovalEnabled, panelInstanceKey, requestConversationSmoothScrollToBottom, resolveAIRequestModelMeta, saveConversationSnapshot, setPanelState, shouldLockAssistantCollaboration, terminalId])
+  }, [activeConversation, effectiveAutoApprovalEnabled, panelInstanceKey, panelState.activeConversationId, panelState.contextTokens, requestConversationSmoothScrollToBottom, resolveAIRequestModelMeta, saveConversationSnapshot, setPanelState, shouldLockAssistantCollaboration, terminalId])
   const handleConversationUserMessage = useCallback(async (payload: string | Record<string, unknown>) => {
     if (payload && typeof payload === 'object' && payload.kind === 'followup-response') {
       if (collaborationFollowupInteractionLocked) {
@@ -835,7 +835,6 @@ export function useAIChatRequests({ t, terminalId, sessionId, workspaceTabId, is
         sessionId: terminalId,
         autoApprove: effectiveAutoApprovalEnabled,
         skipNextAutomaticRequest: false,
-        contextTokens: resolveAIChatContextTokensHint(terminalPanelsRef.current?.[targetPanelKey] || panelState, conversationSnapshot.id),
         toolScope: typeof conversationSnapshot?.toolScope === 'string' && conversationSnapshot.toolScope.trim() ? conversationSnapshot.toolScope.trim() : undefined,
         toolScopeSlot: typeof conversationSnapshot?.toolScopeSlot === 'string' && conversationSnapshot.toolScopeSlot.trim() ? conversationSnapshot.toolScopeSlot.trim() : undefined,
         autoRecoverySubtaskHops,

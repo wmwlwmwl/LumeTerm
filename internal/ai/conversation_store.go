@@ -666,8 +666,19 @@ func writeAIConversationFileIfChanged(path string, data []byte, perm os.FileMode
 	return atomicfile.Write(path, data, perm)
 }
 
+func (c *configBridge) invalidateAIConversationSummary(conversationID string) {
+	if c == nil || strings.TrimSpace(conversationID) == "" {
+		return
+	}
+	path := c.aiConversationMetadataPath(conversationID)
+	c.summaryCacheMu.Lock()
+	delete(c.summaryCache, path)
+	c.summaryCacheMu.Unlock()
+}
+
 func (c *configBridge) writeAIConversationSnapshot(snapshot AIConversationSnapshot) error {
 	defer c.invalidateAIConversationListCache()
+	defer c.invalidateAIConversationSummary(snapshot.ID)
 	if err := os.MkdirAll(c.aiConversationDir(snapshot.ID), 0700); err != nil {
 		return err
 	}
@@ -902,6 +913,7 @@ func (c *configBridge) DeleteAIConversation(conversationID string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	defer c.invalidateAIConversationListCache()
+	defer c.invalidateAIConversationSummary(conversationID)
 	targetSummary, err := c.readAIConversationSummary(conversationID)
 	if err == nil && strings.TrimSpace(targetSummary.ParentConversationID) == "" {
 		if reorganizeErr := c.reorganizeAIRootConversationDescendantsLocked(targetSummary); reorganizeErr != nil {

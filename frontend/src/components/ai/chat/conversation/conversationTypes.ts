@@ -60,6 +60,7 @@ export interface ConversationEntryMeta {
   isLastAssistantTurn?: boolean;
   hasSubsequentAssistantMessage?: boolean;
   isFirstUserMessage?: boolean;
+  perfMetricsText?: string;
 }
 
 export { getEntryKey, getAIChatMessageEntryAnimationClass } from './conversationEntryKeys.ts';
