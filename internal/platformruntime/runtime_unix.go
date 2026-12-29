@@ -41,3 +41,6 @@ func WndProcInterceptor() func(hwnd uintptr, msg uint32, wParam, lParam uintptr)
 
 // EnsureWebView2Runtime 仅 Windows 需要 WebView2。
 func EnsureWebView2Runtime(string) bool { return true }
+
+// WebView2RuntimeAvailable 仅 Windows 需要 WebView2。
+func WebView2RuntimeAvailable() bool { return true }

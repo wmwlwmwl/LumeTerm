@@ -366,6 +366,13 @@ func Run(assets embed.FS, icon []byte) {
 		},
 	})
 
+	// 竞态兜底：预检时以为已有实例，但它在 New 获取互斥体前退出，本进程成为首实例。
+	if !platformruntime.WebView2RuntimeAvailable() {
+		log.Println("[Startup] WebView2 runtime not found, exiting")
+		closeLogs()
+		return
+	}
+
 	// 托盘使用 wails 内置 SystemTray（见 setupSystray 注释）：
 	// New 会被挂起（runOrDeferToAppRun），事件循环启动后自动 Run。
 	setupSystray(app, wailsApp)

@@ -493,12 +493,21 @@ func anotherInstanceRunning(uniqueID string) bool {
 	return true
 }
 
-// EnsureWebView2Runtime 检查 WebView2 运行时；缺失时弹窗提示并可打开下载页。
+// WebView2RuntimeAvailable 检查 WebView2 运行时；缺失时弹窗提示并可打开下载页。
 // 返回 false 表示运行时缺失，调用方应退出（便携版没有安装器兜底）。
-func EnsureWebView2Runtime(uniqueID string) bool {
-	if anotherInstanceRunning(uniqueID) || webview2RuntimeInstalled() {
+func WebView2RuntimeAvailable() bool {
+	if webview2RuntimeInstalled() {
 		return true
 	}
 	PromptWebView2Install()
 	return false
+}
+
+// EnsureWebView2Runtime 启动前预检：已有实例运行时跳过（交给 Wails 单实例唤醒），
+// 否则检查运行时。
+func EnsureWebView2Runtime(uniqueID string) bool {
+	if anotherInstanceRunning(uniqueID) {
+		return true
+	}
+	return WebView2RuntimeAvailable()
 }
