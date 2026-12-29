@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from 'react'
-import { ArrowDown, ArrowUp, Columns2, Database, Loader2, Search } from 'lucide-react'
+import { Loader2 } from 'lucide-react'
 import { useTranslation, getLanguage } from '../../i18n.ts'
 import { Z } from '../../constants/zIndex'
-import Tiptop from '../Tiptop.tsx'
-import AIPanelHeader, { formatAIContextTokens } from './AIPanelHeader.tsx'
+import AIPanelHeader from './AIPanelHeader.tsx'
+import AIChatStatusMetrics from './AIChatStatusMetrics.tsx'
+import { getAIModelContextWindow } from './aiProviderBridge.ts'
 import { normalizeAIConversationTaskSettings } from './aiConversationBridge.ts'
 import { useAIChatStreamEvents } from './useAIChatStreamEvents.ts'
 import { useAIPanelCoreState } from './useAIPanelCoreState.ts'
@@ -234,9 +235,29 @@ export function AIConversationTabPanel({ width, side, terminalId = 'global', ses
   "disabledForPrompts": false
 }`
   const configRows = Math.max(configText.split('\n').length, 1)
-  const normalizedUpstreamInputTokens = Number.isFinite(Number(panelState.upstreamInputTokens)) && Number(panelState.upstreamInputTokens) > 0 ? Math.trunc(Number(panelState.upstreamInputTokens)) : 0
-  const normalizedUpstreamOutputTokens = Number.isFinite(Number(panelState.upstreamOutputTokens)) && Number(panelState.upstreamOutputTokens) > 0 ? Math.trunc(Number(panelState.upstreamOutputTokens)) : 0
-  const hasUpstreamTokenUsage = normalizedUpstreamInputTokens > 0 || normalizedUpstreamOutputTokens > 0
+  const requestModelMeta = resolveAIRequestModelMeta(effectiveProviderId) as { requestModelName?: unknown; requestProviderType?: unknown }
+  const requestProviderType = typeof requestModelMeta.requestProviderType === 'string' && requestModelMeta.requestProviderType.trim()
+    ? requestModelMeta.requestProviderType.trim()
+    : 'Compatible'
+  const requestModelName = typeof requestModelMeta.requestModelName === 'string' ? requestModelMeta.requestModelName.trim() : ''
+  const [contextWindow, setContextWindow] = useState(0)
+  useEffect(() => {
+    let cancelled = false
+    void getAIModelContextWindow(requestProviderType, requestModelName)
+      .then((value) => {
+        if (!cancelled) {
+          setContextWindow(value)
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setContextWindow(0)
+        }
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [requestModelName, requestProviderType])
 
   const renderedConversationList = useMemo(() => renderAIHomeView({ t, side, conversationList, conversationOrganizer, conversationFilter, setConversationFilter, conversationSelectionMode, setConversationSelectionMode, selectedConversationIds, moveToGroupOpen, setMoveToGroupOpen, editingConversationGroupId, editingConversationGroupName, setEditingConversationGroupName, draggingConversationGroupId, dragOverConversationGroupId, setDraggingConversationGroupId, setDragOverConversationGroupId, panelState, globalSearchOpen, globalSearchQuery, setGlobalSearchQuery, normalizedGlobalSearchQuery, globalSearchLoading, globalSearchResults, globalSearchInputRef, conversationGroupRenameInputRef, resetGlobalSearchState, handleOpenGlobalSearch, handleSelectGlobalSearchResult, toggleConversationSelection, clearConversationSelection, handleOpenConversation, handleMakeConversationPermanent, handleOpenConversationFolder, handleRenameConversationTitle, handleDeleteConversation, handleCreateConversationGroup, beginRenameConversationGroup, cancelRenameConversationGroup, commitRenameConversationGroup, reorderConversationGroup, showSystemGroupRenameUnsupported, handleDeleteConversationGroup, handleMoveSelectedConversations, handleSetSelectedArchived, handleDeleteSelectedConversations }), [beginRenameConversationGroup, cancelRenameConversationGroup, clearConversationSelection, commitRenameConversationGroup, conversationFilter, conversationList, conversationOrganizer, conversationSelectionMode, dragOverConversationGroupId, draggingConversationGroupId, editingConversationGroupId, editingConversationGroupName, getLanguage, globalSearchLoading, globalSearchOpen, globalSearchQuery, globalSearchResults, handleCreateConversationGroup, handleDeleteConversation, handleDeleteConversationGroup, handleDeleteSelectedConversations, handleMakeConversationPermanent, handleMoveSelectedConversations, handleOpenConversation, handleOpenConversationFolder, handleOpenGlobalSearch, handleSelectGlobalSearchResult, handleSetSelectedArchived, moveToGroupOpen, normalizedGlobalSearchQuery, panelState.activeConversationId, reorderConversationGroup, resetGlobalSearchState, selectedConversationIds, showSystemGroupRenameUnsupported, side, t, toggleConversationSelection])
 
@@ -283,96 +304,24 @@ export function AIConversationTabPanel({ width, side, terminalId = 'global', ses
         onCondenseContext={handleCondenseContext}
         onCondenseContextFullSummary={handleCondenseContextFullSummary}
         fullSummaryCondenseAvailable={true}
+        showConversationActions={Boolean(activeConversation) && !isConversationLoading}
+        conversationSearchOpen={conversationSearchOpen}
+        onOpenConversationSearch={handleOpenConversationSearch}
+        onOpenConversationDiff={handleOpenConversationDiff}
       />
       {isWorkspaceTabActive ? tabBar : null}
-      {activeConversation && !isConversationLoading ? (
-        <div className="ai-chat-status-strip h-[26px] shrink-0 grid grid-cols-[minmax(0,1fr)_minmax(0,auto)_auto_minmax(min-content,1fr)] items-center gap-2 px-2 border-b border-line bg-raised leading-none">
-          <div />
-          <div className="ai-chat-cache-dots justify-self-center flex min-w-0 items-center justify-end gap-2 overflow-hidden py-2 -my-2">
-            {(() => {
-              const recentAssistantMessages = Array.isArray(panelState.messages)
-                ? panelState.messages.filter((message) => message.kind === 'assistant').slice(-8)
-                : []
-              return Array.from({ length: 8 }, (_, index) => {
-                const message = recentAssistantMessages[index - (8 - recentAssistantMessages.length)]
-                const cacheReadTokens = Number(message?.extra?.cacheReadTokens)
-                const hasCacheReadTokens = Boolean(message) && Number.isFinite(cacheReadTokens)
-                const isCacheHit = hasCacheReadTokens && cacheReadTokens >= 4000
-                const statusKey = !hasCacheReadTokens ? 'pending' : (isCacheHit ? 'hit' : 'miss')
-                const colorClassName = !hasCacheReadTokens
-                  ? 'text-tertiary'
-                  : isCacheHit
-                    ? 'text-success'
-                    : 'text-danger'
-                const animationClassName = statusKey === 'hit'
-                  ? 'animate-[ai-cache-status-hit-pop_2000ms_cubic-bezier(0.22,1,0.36,1)_both]'
-                  : statusKey === 'miss'
-                    ? 'animate-[ai-cache-status-miss-pop_2400ms_cubic-bezier(0.34,1.1,0.32,1)_both]'
-                    : ''
-                const label = !hasCacheReadTokens
-                  ? t('暂无 API 请求')
-                  : isCacheHit
-                    ? t('缓存命中')
-                    : t('缓存未命中')
-                // key 绑定消息与状态：状态首次确定时重挂载播放一次，列表滑动不重播
-                const statusNodeKey = message ? `${message.id}:${statusKey}` : `ai-cache-status-placeholder-${index}`
-                return (
-                  <Tiptop key={statusNodeKey} text={label} placement="top">
-                    <span className={`inline-flex items-center leading-none ${colorClassName} ${animationClassName}`} aria-label={label}>
-                      <Database size={16} className="block" fill="currentColor" fillOpacity={0.3} strokeWidth={2} />
-                    </span>
-                  </Tiptop>
-                )
-              })
-            })()}
-          </div>
-          {hasUpstreamTokenUsage ? (
-            <Tiptop text={t('上游实际用量,输入/输出 Token')} placement="bottom">
-              <span
-                aria-label={t('上游实际用量,输入/输出 Token')}
-                className="inline-flex items-center justify-center gap-1.5 w-fit min-w-0 h-5 px-2 rounded-[var(--radius-sm)] border border-line bg-transparent text-secondary text-xs font-bold whitespace-nowrap leading-none tabular-nums cursor-default select-none"
-              >
-                <span className="inline-flex items-center gap-0.5">
-                  <ArrowUp size={11} />
-                  <span>{formatAIContextTokens(normalizedUpstreamInputTokens)}</span>
-                </span>
-                <span className="inline-flex items-center gap-0.5">
-                  <ArrowDown size={11} />
-                  <span>{formatAIContextTokens(normalizedUpstreamOutputTokens)}</span>
-                </span>
-              </span>
-            </Tiptop>
-          ) : <div />}
-          <div className="justify-self-end flex shrink-0 items-center gap-1">
-            <Tiptop text={t('当前对话搜索')} placement="bottom">
-              <button
-                type="button"
-                aria-label={t('当前对话搜索')}
-                onClick={handleOpenConversationSearch}
-                className={`inline-flex items-center justify-center w-[20px] h-[20px] rounded-md border cursor-pointer transition-colors duration-[80ms] ${
-                  conversationSearchOpen
-                    ? 'text-accent bg-accent-dim border-accent-border'
-                    : 'text-secondary bg-transparent border-transparent'
-                }`}
-              >
-                <Search size={14} className="block" />
-              </button>
-            </Tiptop>
-            <Tiptop text={t('当前对话文件变更')} placement="bottom">
-              <button
-                type="button"
-                aria-label={t('当前对话文件变更')}
-                onClick={handleOpenConversationDiff}
-                className="inline-flex items-center justify-center w-[20px] h-[20px] rounded-md border border-transparent bg-transparent text-secondary cursor-pointer transition-colors duration-[80ms]"
-              >
-                <Columns2 size={14} className="block" />
-              </button>
-            </Tiptop>
-          </div>
-        </div>
-      ) : null}
       <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-        {renderAIConversationStage({ t, side, sessionId, terminalId, workspaceTabId, isHomeView, activeConversation, isThemeTuningConversation, isConversationLoading, normalizedInitialConversationId, conversationSearchOpen, conversationSearchQuery, setConversationSearchQuery, conversationSearchInputRef, resetConversationSearchState, handleCycleConversationSearchResult, conversationSearchResults, conversationSearchIndex, panelState, handleConversationUserMessage, handleRetryUserMessage, handleRetryAssistantMessage, handleEditUserMessage, handleDeleteMessage, handlePreviewRestore, handlePreviewDiff, handleApplyRestore, handleRestoreToHere, handleReapplyRestore, collaborationFollowupInteractionLocked, messageNavEnabled, conversationScrollSignal, sendPerfMetricsRef, composerEditState, showAssistantCollaborationActiveImage, renderedConversationList, handleGoHome })}
+        {renderAIConversationStage({ t, side, sessionId, terminalId, workspaceTabId, isHomeView, activeConversation, isThemeTuningConversation, isConversationLoading, normalizedInitialConversationId, conversationSearchOpen, conversationSearchQuery, setConversationSearchQuery, conversationSearchInputRef, resetConversationSearchState, handleCycleConversationSearchResult, conversationSearchResults, conversationSearchIndex, panelState, handleConversationUserMessage, handleRetryUserMessage, handleRetryAssistantMessage, handleEditUserMessage, handleDeleteMessage, handlePreviewRestore, handlePreviewDiff, handleApplyRestore, handleRestoreToHere, handleReapplyRestore, collaborationFollowupInteractionLocked, messageNavEnabled, conversationScrollSignal, sendPerfMetricsRef, composerEditState, showAssistantCollaborationActiveImage, renderedConversationList, handleGoHome, renderConversationStatusMetrics: activeConversation && !isConversationLoading ? (assistantId: string) => (
+          <AIChatStatusMetrics
+            assistantId={assistantId}
+            messages={panelState.messages}
+            contextTokens={panelState.contextTokens}
+            contextWindow={contextWindow}
+            upstreamInputTokens={panelState.upstreamInputTokens}
+            upstreamOutputTokens={panelState.upstreamOutputTokens}
+            providerType={requestProviderType}
+          />
+        ) : undefined })}
         {renderAIComposerSection({ t, terminalId, showComposer, panelState, activeConversation, isStreaming, isQueueBlocked, isAwaitingToolApproval, isToolRunning, isAwaitingCommandAction, isAwaitingTerminalAssignment, collaborationLocked, collaborationActive, toolResumeAvailable, shouldPersistProviderSelection, composerInteractionLocked, composerInteractionLockedLabel, effectiveProviderId, effectiveAutoApprovalSettings, providerBalanceRefreshSignal, approvalButtonOrder, commandActionButtonOrder, composerEditState, composerInputValue, setComposerInputValue, composerImages, setComposerImages, temporarySessionEnabled, setTemporarySessionEnabled, normalizedGlobalAISettings, popupDismissVersion, handleComposerSendMessage, handleCancelMessage, handleStopAndResumeMessage, handleProviderChange, handleResumeTask, handleListCommandTerminalCandidates, handleAssignToolTerminal, handleCancelQueuedSubmission, handleToggleSkipNextAutomaticRequest, handlePatchAutoApprovalSettings, handleCollaborationExtraPromptChange, handleCollaborationPromptPresetsChange, handleInterruptCollaboration, handleApproveTools, handleRejectTools, handleContinueTool, handleTerminateTool, resetComposerEditState })}
       </div>
       {renderAISettingsOverlaySection({ showSettingsPanel, setShowSettingsPanel, activeSettingsTab, setActiveSettingsTab, mcpInfo, configText, configRows, normalizedGlobalAISettings, activeConversation, panelState, runtimePhase, terminalOutputLineLimit, terminalOutputCharacterLimit, mcpClientServers, mcpClientGlobalConfigPath, mcpClientGlobalConfigText, mcpEmbeddedFirecrawlApiKey, handleSaveAIPanelGlobalSettings, handleToggleAiTerminalIsolation, handleToggleConfirmDelete, handleRestoreConversationBackup, handleTerminalOutputLineLimitChange, handleTerminalOutputCharacterLimitChange, handleSaveMCPGlobalServer, handleSaveMCPEmbeddedFirecrawlApiKey, handleReloadMCPGlobalServers, handleDeleteMCPGlobalServer, handleRestartMCPClientServer, handleToggleMCPClientServer, handleToggleMCPClientServerDisabledForPrompts, handleToggleMCPClientServerToolDisabledForPrompts, handleUpdateMCPClientServerTimeout, setTasksDirMigrating })}

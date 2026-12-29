@@ -1,4 +1,4 @@
-import { House, MessagesSquare, Settings } from 'lucide-react'
+import { Columns2, House, MessagesSquare, Search, Settings } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from '../../i18n.ts'
 import Tiptop from '../Tiptop.tsx'
@@ -36,7 +36,13 @@ interface AIPanelHeaderProps {
   onCondenseContext?: () => void
   onCondenseContextFullSummary?: () => void
   fullSummaryCondenseAvailable?: boolean
+  showConversationActions?: boolean
+  conversationSearchOpen?: boolean
+  onOpenConversationSearch?: () => void
+  onOpenConversationDiff?: () => void
 }
+
+const compactActionClassName = '@max-[440px]:w-6 @max-[440px]:h-6'
 
 export default function AIPanelHeader({
   showSettingsPanel,
@@ -52,6 +58,10 @@ export default function AIPanelHeader({
   onCondenseContext,
   onCondenseContextFullSummary,
   fullSummaryCondenseAvailable: _fullSummaryCondenseAvailable = false,
+  showConversationActions = false,
+  conversationSearchOpen = false,
+  onOpenConversationSearch,
+  onOpenConversationDiff,
 }: AIPanelHeaderProps) {
   const { t } = useTranslation()
   const [condenseActionsVisible, setCondenseActionsVisible] = useState(false)
@@ -109,12 +119,13 @@ export default function AIPanelHeader({
   }
 
   return (
-    <div className="h-[54px] px-3.5 grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2.5 border-b border-line bg-raised shrink-0">
+    <div className="@container h-[54px] border-b border-line bg-raised shrink-0">
+      <div className="h-full px-3.5 grid grid-cols-[minmax(0,1fr)_auto_minmax(max-content,1fr)] items-center gap-2.5 @max-[440px]:gap-1.5">
       <div className="flex items-center gap-1 min-w-0">
         <div className="text-md font-bold text-primary tracking-[0.2px]">{t('AI')}</div>
       </div>
       {showContextTokens ? (
-        <div className="justify-self-center inline-flex items-center gap-1.5 min-w-0 max-w-full">
+        <div className="justify-self-center inline-flex items-center gap-1.5 @max-[440px]:gap-1 min-w-0 max-w-full">
           <div
             className="relative inline-flex items-center"
             onMouseEnter={showCondenseActions}
@@ -132,7 +143,7 @@ export default function AIPanelHeader({
                 aria-label={condenseButtonTooltip}
                 disabled={!canOpenCondenseActions}
                 onClick={handleCondenseButtonClick}
-                className={`inline-flex items-center justify-center w-fit min-w-0 max-w-full h-7 px-2.5 rounded-[var(--radius-sm)] border text-sm font-bold transition-colors duration-[80ms] whitespace-nowrap leading-none tabular-nums ${
+                className={`inline-flex items-center justify-center w-fit min-w-0 max-w-full h-7 px-2.5 @max-[440px]:px-1.5 rounded-[var(--radius-sm)] border text-sm font-bold transition-colors duration-[80ms] whitespace-nowrap leading-none tabular-nums ${
                   isCondensingContext
                     ? 'border-accent-border bg-accent-dim text-accent'
                     : 'border-line bg-transparent text-secondary'
@@ -173,7 +184,7 @@ export default function AIPanelHeader({
           <Tiptop text={t('当前对话节点数')} placement="top">
             <span
               aria-label={t('当前对话节点数')}
-              className="inline-flex items-center justify-center gap-1 w-fit min-w-0 h-7 px-2.5 rounded-[var(--radius-sm)] border border-line bg-transparent text-secondary text-sm font-bold whitespace-nowrap leading-none tabular-nums cursor-default select-none"
+              className="inline-flex items-center justify-center gap-1 w-fit min-w-0 h-7 px-2.5 @max-[440px]:px-1.5 rounded-[var(--radius-sm)] border border-line bg-transparent text-secondary text-sm font-bold whitespace-nowrap leading-none tabular-nums cursor-default select-none"
             >
               <MessagesSquare size={12} />
               <span>{normalizedApiMessageCount}</span>
@@ -183,13 +194,24 @@ export default function AIPanelHeader({
       ) : (
         <div />
       )}
-      <div className="justify-self-end flex items-center gap-1.5">
-        <IconActionButton title={t('返回主页')} onClick={onGoHome}>
+      <div className="justify-self-end flex items-center gap-1.5 @max-[440px]:gap-1">
+        {showConversationActions ? (
+          <>
+            <IconActionButton title={t('当前对话搜索')} active={conversationSearchOpen} onClick={onOpenConversationSearch} className={compactActionClassName}>
+              <Search size={16} />
+            </IconActionButton>
+            <IconActionButton title={t('当前对话文件变更')} onClick={onOpenConversationDiff} className={compactActionClassName}>
+              <Columns2 size={16} />
+            </IconActionButton>
+          </>
+        ) : null}
+        <IconActionButton title={t('返回主页')} onClick={onGoHome} className={compactActionClassName}>
           <House size={16} />
         </IconActionButton>
-        <IconActionButton title={showSettingsPanel ? t('关闭设置面板') : t('打开设置面板')} active={showSettingsPanel} onClick={onToggleSettings}>
+        <IconActionButton title={showSettingsPanel ? t('关闭设置面板') : t('打开设置面板')} active={showSettingsPanel} onClick={onToggleSettings} className={compactActionClassName}>
           <Settings size={16} />
         </IconActionButton>
+      </div>
       </div>
     </div>
   )

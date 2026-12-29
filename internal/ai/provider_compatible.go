@@ -64,7 +64,9 @@ type aiChatRoundResult struct {
 	ElapsedMs           int64
 	InputTokens         int
 	OutputTokens        int
+	PromptTokens        int
 	CacheReadTokens     int
+	CacheCreationTokens int
 	TokensPerSecond     float64
 	NextRequestMessages []AIChatRequestMessage
 }
@@ -434,6 +436,8 @@ func (a *Service) requestCompatibleAIChatRound(ctx context.Context, requestID st
 					result.CacheReadTokens = chunk.Usage.PromptTokensDetails.CachedTokens
 				}
 			}
+			// Compatible 的 prompt_tokens 本身已包含缓存命中部分
+			result.PromptTokens = result.InputTokens
 		}
 		for _, choice := range chunk.Choices {
 			reasoningDelta := choice.Delta.ReasoningContent

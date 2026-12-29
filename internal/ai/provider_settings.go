@@ -97,6 +97,10 @@ func (a *Service) GetAIProviderPromptCachePolicy(modelID string) AIProviderPromp
 	return aiprovider.GetResponsesPromptCachePolicy(modelID)
 }
 
+func (a *Service) GetAIModelContextWindow(provider string, modelID string) int {
+	return aiprovider.GetModelContextWindow(provider, modelID)
+}
+
 func (a *Service) SaveAIProviderState(jsonStr string) error {
 	state := AIProviderState{
 		Providers: []AIProviderProfile{},

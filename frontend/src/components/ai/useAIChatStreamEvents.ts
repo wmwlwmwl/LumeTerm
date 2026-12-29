@@ -567,6 +567,8 @@ export function useAIChatStreamEvents({
               extra: {
                 ...(message.extra || {}),
                 cacheReadTokens: Number.isFinite(Number(payload.cacheReadTokens)) ? Math.max(0, Math.trunc(Number(payload.cacheReadTokens))) : undefined,
+                promptTokens: normalizeAIUpstreamTokenValue(payload.promptTokens),
+                outputTokens: normalizeAIUpstreamTokenValue(payload.outputTokens),
                 requestStatusLive: false,
                 finishedAtMs: Date.now(),
                 errorText: '',

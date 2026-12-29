@@ -396,6 +396,10 @@ func (b *AIBindings) GetAIProviderPromptCachePolicy(modelID string) ai.AIProvide
 	return b.runtime().GetAIProviderPromptCachePolicy(modelID)
 }
 
+func (b *AIBindings) GetAIModelContextWindow(provider string, modelID string) int {
+	return b.runtime().GetAIModelContextWindow(provider, modelID)
+}
+
 func (b *AIBindings) SaveAIProviderState(jsonStr string) error {
 	previous := b.runtime().GetAIProviderState()
 	if err := b.runtime().SaveAIProviderState(jsonStr); err != nil {

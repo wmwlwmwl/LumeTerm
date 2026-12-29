@@ -2925,6 +2925,7 @@ func (a *Service) runCompatibleAIChatLoop(ctx context.Context, requestID string,
 					"inputTokens":     roundResult.InputTokens,
 					"outputTokens":    roundResult.OutputTokens,
 					"cacheReadTokens": roundResult.CacheReadTokens,
+					"promptTokens":    roundResult.PromptTokens,
 					"tokensPerSecond": roundResult.TokensPerSecond,
 				})
 				requestMessages = nextRequestMessages
@@ -2960,6 +2961,7 @@ func (a *Service) runCompatibleAIChatLoop(ctx context.Context, requestID string,
 					"inputTokens":     roundResult.InputTokens,
 					"outputTokens":    roundResult.OutputTokens,
 					"cacheReadTokens": roundResult.CacheReadTokens,
+					"promptTokens":    roundResult.PromptTokens,
 					"tokensPerSecond": roundResult.TokensPerSecond,
 				})
 				if a.consumeAIChatSkipNextAutomaticRequest(requestID) {
@@ -3019,6 +3021,7 @@ func (a *Service) runCompatibleAIChatLoop(ctx context.Context, requestID string,
 				"inputTokens":     roundResult.InputTokens,
 				"outputTokens":    roundResult.OutputTokens,
 				"cacheReadTokens": roundResult.CacheReadTokens,
+				"promptTokens":    roundResult.PromptTokens,
 				"tokensPerSecond": roundResult.TokensPerSecond,
 				"extra": map[string]interface{}{
 					"errorText": errorText,
@@ -3093,6 +3096,7 @@ func (a *Service) runCompatibleAIChatLoop(ctx context.Context, requestID string,
 			"inputTokens":     roundResult.InputTokens,
 			"outputTokens":    roundResult.OutputTokens,
 			"cacheReadTokens": roundResult.CacheReadTokens,
+			"promptTokens":    roundResult.PromptTokens,
 			"tokensPerSecond": roundResult.TokensPerSecond,
 		})
 
