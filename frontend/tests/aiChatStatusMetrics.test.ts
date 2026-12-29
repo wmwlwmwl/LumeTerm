@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { computeAIChatStatusMetrics, formatAIChatStatusTokens } from '../src/components/ai/aiChatStatusMetrics.ts';
+import { collectAIChatModelIdentities, computeAIChatStatusMetrics, formatAIChatStatusTokens, getAIChatModelIdentityKey, resolveAIChatMessageModelIdentity } from '../src/components/ai/aiChatStatusMetrics.ts';
 
 const userMessage = (id: string) => ({ id, kind: 'user' });
 const assistantMessage = (id: string, extra: Record<string, unknown> = {}) => ({ id, kind: 'assistant', extra });
@@ -61,6 +61,8 @@ test('旧会话没有每步 promptTokens 时回退到最近请求用量与最近
     upstreamOutputTokens: 800,
     providerType: 'Messages',
   });
+  assert.equal(messagesProtocol.inputTokens, 75000);
+  assert.equal(messagesProtocol.totalTokens, 75800);
   assert.equal(messagesProtocol.cacheHitRate, 72000 / 75000 * 100);
 });
 
@@ -129,4 +131,28 @@ test('紧凑 token 格式化', () => {
   assert.equal(formatAIChatStatusTokens(2400000), '2.4M');
   assert.equal(formatAIChatStatusTokens(1250000000), '1.3B');
   assert.equal(formatAIChatStatusTokens('bad'), '0');
+});
+
+test('按消息解析请求模型身份并收集会话内去重后的模型', () => {
+  const messages = [
+    { id: 'u1', kind: 'user', extra: { requestProviderType: 'Messages', requestModelName: 'claude-sonnet' } },
+    { id: 'a1', kind: 'assistant', extra: {} },
+    { id: 'u2', kind: 'user', extra: { requestProviderType: 'Compatible', requestModelName: 'gemini-pro' } },
+    { id: 'a2', kind: 'assistant', extra: { requestProviderType: 'Responses', requestModelName: 'gpt-5' } },
+    { id: 'a3', kind: 'assistant', extra: {} },
+  ];
+
+  assert.deepEqual(resolveAIChatMessageModelIdentity(messages, 'a1'), { providerType: 'Messages', modelName: 'claude-sonnet' });
+  assert.deepEqual(resolveAIChatMessageModelIdentity(messages, 'a2'), { providerType: 'Responses', modelName: 'gpt-5' });
+  assert.deepEqual(resolveAIChatMessageModelIdentity(messages, 'a3'), { providerType: 'Compatible', modelName: 'gemini-pro' });
+  assert.deepEqual(resolveAIChatMessageModelIdentity(messages, 'missing'), { providerType: 'Compatible', modelName: 'gemini-pro' });
+  assert.equal(resolveAIChatMessageModelIdentity([], 'a1'), null);
+  assert.deepEqual(
+    collectAIChatModelIdentities(messages).map(getAIChatModelIdentityKey),
+    [
+      getAIChatModelIdentityKey({ providerType: 'Messages', modelName: 'claude-sonnet' }),
+      getAIChatModelIdentityKey({ providerType: 'Responses', modelName: 'gpt-5' }),
+      getAIChatModelIdentityKey({ providerType: 'Compatible', modelName: 'gemini-pro' }),
+    ],
+  );
 });

@@ -1981,7 +1981,7 @@ export default {
   "重新应用": "다시 신청하다",
   "已重新应用": "다시 적용",
   "缓存命中": "캐시 적중",
-  "{rounds} 轮 {steps} 步": "{rounds} 턴 {steps} 스텝",
+  "{rounds} 轮 {steps} 步": "턴/스텝: {rounds}/{steps}",
   "轮：用户消息数；步：AI 请求轮次": "턴: 사용자 메시지 수, 스텝: AI 요청 횟수",
   "上下文 {used} / {window}": "컨텍스트 {used} / {window}",
   "自动重连": "자동 재연결",

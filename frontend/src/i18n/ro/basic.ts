@@ -1981,7 +1981,7 @@ export default {
   "重新应用": "reaplicați",
   "已重新应用": "reaplicat",
   "缓存命中": "lovitura cache",
-  "{rounds} 轮 {steps} 步": "{rounds} runde {steps} pași",
+  "{rounds} 轮 {steps} 步": "Runde/Pași: {rounds}/{steps}",
   "轮：用户消息数；步：AI 请求轮次": "Runde: mesaje utilizator; pași: cereri AI",
   "上下文 {used} / {window}": "Context {used} / {window}",
   "自动重连": "Reconectare automată",

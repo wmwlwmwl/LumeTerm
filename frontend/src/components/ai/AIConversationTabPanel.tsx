@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Loader2 } from 'lucide-react'
 import { useTranslation, getLanguage } from '../../i18n.ts'
 import { Z } from '../../constants/zIndex'
 import AIPanelHeader from './AIPanelHeader.tsx'
 import AIChatStatusMetrics from './AIChatStatusMetrics.tsx'
+import { collectAIChatModelIdentities, getAIChatModelIdentityKey, resolveAIChatMessageModelIdentity } from './aiChatStatusMetrics.ts'
 import { getAIModelContextWindow } from './aiProviderBridge.ts'
 import { normalizeAIConversationTaskSettings } from './aiConversationBridge.ts'
 import { useAIChatStreamEvents } from './useAIChatStreamEvents.ts'
@@ -240,24 +241,62 @@ export function AIConversationTabPanel({ width, side, terminalId = 'global', ses
     ? requestModelMeta.requestProviderType.trim()
     : 'Compatible'
   const requestModelName = typeof requestModelMeta.requestModelName === 'string' ? requestModelMeta.requestModelName.trim() : ''
-  const [contextWindow, setContextWindow] = useState(0)
+  const contextWindowKey = `${requestProviderType}\u0000${requestModelName}`
+  const [contextWindowState, setContextWindowState] = useState<{ key: string; value: number }>({ key: '', value: 0 })
   useEffect(() => {
     let cancelled = false
     void getAIModelContextWindow(requestProviderType, requestModelName)
       .then((value) => {
         if (!cancelled) {
-          setContextWindow(value)
+          setContextWindowState({ key: contextWindowKey, value })
         }
       })
       .catch(() => {
         if (!cancelled) {
-          setContextWindow(0)
+          setContextWindowState({ key: contextWindowKey, value: 0 })
         }
       })
     return () => {
       cancelled = true
     }
-  }, [requestModelName, requestProviderType])
+  }, [contextWindowKey, requestModelName, requestProviderType])
+  const contextWindow = contextWindowState.key === contextWindowKey ? contextWindowState.value : 0
+  const modelIdentities = useMemo(() => collectAIChatModelIdentities(panelState.messages), [panelState.messages])
+  const [modelContextWindows, setModelContextWindows] = useState<Record<string, number>>({})
+  const requestedContextWindowKeysRef = useRef<Set<string>>(new Set())
+  useEffect(() => {
+    for (const identity of modelIdentities) {
+      const key = getAIChatModelIdentityKey(identity)
+      if (requestedContextWindowKeysRef.current.has(key)) {
+        continue
+      }
+      requestedContextWindowKeysRef.current.add(key)
+      void getAIModelContextWindow(identity.providerType, identity.modelName)
+        .then((value) => {
+          setModelContextWindows((prev) => ({ ...prev, [key]: value }))
+        })
+        .catch(() => {
+          setModelContextWindows((prev) => ({ ...prev, [key]: 0 }))
+        })
+    }
+  }, [modelIdentities])
+  const resolveMessageContextWindow = (assistantId: string) => {
+    const targetMessage = Array.isArray(panelState.messages)
+      ? panelState.messages.find((message) => message?.kind === 'assistant' && message.id === assistantId)
+      : undefined
+    const storedContextWindow = Number(targetMessage?.extra?.requestContextWindow)
+    if (Number.isFinite(storedContextWindow) && storedContextWindow > 0) {
+      return storedContextWindow
+    }
+    const identity = resolveAIChatMessageModelIdentity(panelState.messages, assistantId)
+    if (!identity) {
+      return 0
+    }
+    if (identity.providerType === requestProviderType && identity.modelName === requestModelName) {
+      return contextWindow
+    }
+    return modelContextWindows[getAIChatModelIdentityKey(identity)] ?? 0
+  }
 
   const renderedConversationList = useMemo(() => renderAIHomeView({ t, side, conversationList, conversationOrganizer, conversationFilter, setConversationFilter, conversationSelectionMode, setConversationSelectionMode, selectedConversationIds, moveToGroupOpen, setMoveToGroupOpen, editingConversationGroupId, editingConversationGroupName, setEditingConversationGroupName, draggingConversationGroupId, dragOverConversationGroupId, setDraggingConversationGroupId, setDragOverConversationGroupId, panelState, globalSearchOpen, globalSearchQuery, setGlobalSearchQuery, normalizedGlobalSearchQuery, globalSearchLoading, globalSearchResults, globalSearchInputRef, conversationGroupRenameInputRef, resetGlobalSearchState, handleOpenGlobalSearch, handleSelectGlobalSearchResult, toggleConversationSelection, clearConversationSelection, handleOpenConversation, handleMakeConversationPermanent, handleOpenConversationFolder, handleRenameConversationTitle, handleDeleteConversation, handleCreateConversationGroup, beginRenameConversationGroup, cancelRenameConversationGroup, commitRenameConversationGroup, reorderConversationGroup, showSystemGroupRenameUnsupported, handleDeleteConversationGroup, handleMoveSelectedConversations, handleSetSelectedArchived, handleDeleteSelectedConversations }), [beginRenameConversationGroup, cancelRenameConversationGroup, clearConversationSelection, commitRenameConversationGroup, conversationFilter, conversationList, conversationOrganizer, conversationSelectionMode, dragOverConversationGroupId, draggingConversationGroupId, editingConversationGroupId, editingConversationGroupName, getLanguage, globalSearchLoading, globalSearchOpen, globalSearchQuery, globalSearchResults, handleCreateConversationGroup, handleDeleteConversation, handleDeleteConversationGroup, handleDeleteSelectedConversations, handleMakeConversationPermanent, handleMoveSelectedConversations, handleOpenConversation, handleOpenConversationFolder, handleOpenGlobalSearch, handleSelectGlobalSearchResult, handleSetSelectedArchived, moveToGroupOpen, normalizedGlobalSearchQuery, panelState.activeConversationId, reorderConversationGroup, resetGlobalSearchState, selectedConversationIds, showSystemGroupRenameUnsupported, side, t, toggleConversationSelection])
 
@@ -316,7 +355,7 @@ export function AIConversationTabPanel({ width, side, terminalId = 'global', ses
             assistantId={assistantId}
             messages={panelState.messages}
             contextTokens={panelState.contextTokens}
-            contextWindow={contextWindow}
+            contextWindow={resolveMessageContextWindow(assistantId)}
             upstreamInputTokens={panelState.upstreamInputTokens}
             upstreamOutputTokens={panelState.upstreamOutputTokens}
             providerType={requestProviderType}

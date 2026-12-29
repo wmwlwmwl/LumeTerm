@@ -1981,7 +1981,7 @@ export default {
   "重新应用": "nộp đơn xin lại",
   "已重新应用": "áp dụng lại",
   "缓存命中": "nhấn bộ nhớ cache",
-  "{rounds} 轮 {steps} 步": "{rounds} vòng {steps} bước",
+  "{rounds} 轮 {steps} 步": "Vòng/Bước: {rounds}/{steps}",
   "轮：用户消息数；步：AI 请求轮次": "Vòng: tin nhắn người dùng; bước: yêu cầu AI",
   "上下文 {used} / {window}": "Ngữ cảnh {used} / {window}",
   "自动重连": "Tự động kết nối lại",

@@ -1981,7 +1981,7 @@ export default {
   "重新应用": "yeniden uygula",
   "已重新应用": "yeniden uygulandı",
   "缓存命中": "önbellek isabeti",
-  "{rounds} 轮 {steps} 步": "{rounds} tur {steps} adım",
+  "{rounds} 轮 {steps} 步": "Turlar/Adımlar: {rounds}/{steps}",
   "轮：用户消息数；步：AI 请求轮次": "Turlar: kullanıcı mesajları; adımlar: AI istekleri",
   "上下文 {used} / {window}": "Bağlam {used} / {window}",
   "自动重连": "otomatik yeniden bağlanma",

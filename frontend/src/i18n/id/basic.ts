@@ -1981,7 +1981,7 @@ export default {
   "重新应用": "melamar lagi",
   "已重新应用": "diterapkan kembali",
   "缓存命中": "cache terkena",
-  "{rounds} 轮 {steps} 步": "{rounds} putaran {steps} langkah",
+  "{rounds} 轮 {steps} 步": "Putaran/Langkah: {rounds}/{steps}",
   "轮：用户消息数；步：AI 请求轮次": "Putaran: pesan pengguna; langkah: permintaan AI",
   "上下文 {used} / {window}": "Konteks {used} / {window}",
   "自动重连": "Sambungkan ulang otomatis",

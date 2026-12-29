@@ -323,6 +323,8 @@ func (a *Service) requestCompatibleAIChatRound(ctx context.Context, requestID st
 		"model":    profile.Model,
 		"stream":   true,
 		"messages": aiprovider.BuildOpenAIChatMessages(systemPrompt, toAIProviderRuntimeMessages(requestMessages), aiprovider.ResolvePromptCacheStrategy(runtimeProfile, modelCapability)),
+		// 流式响应默认不返回 usage，开启后兼容上游才会在末尾返回 token 统计
+		"stream_options": map[string]any{"include_usage": true},
 	}
 	aiprovider.ApplySamplingParameters(requestBody, runtimeProfile)
 
@@ -334,40 +336,55 @@ func (a *Service) requestCompatibleAIChatRound(ctx context.Context, requestID st
 		}
 	}
 
-	body, err := json.Marshal(requestBody)
-	if err != nil {
-		return result, err
-	}
 	endpoint := strings.TrimRight(profile.BaseURL, "/") + "/chat/completions"
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
-	if err != nil {
-		return result, err
-	}
-
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("User-Agent", aiprovider.GetUserAgent(requestID))
-	req.Header.Set("Accept", "text/event-stream")
-	if apiKey := strings.TrimSpace(profile.APIKey); apiKey != "" {
-		req.Header.Set("Authorization", "Bearer "+apiKey)
-	}
-	aiprovider.ApplyCustomHeaders(req.Header, runtimeProfile.CustomHeaders)
-
 	client, err := a.newAINeverTimeoutHTTPClientForProfile(&profile)
 	if err != nil {
 		return result, err
 	}
-	resp, err := traceAIHTTPRound(client, req, aiDebugRoundMeta{
-		RequestID:         requestID,
-		ConversationID:    payload.ConversationID,
-		Protocol:          profile.Provider,
-		Model:             profile.Model,
-		Endpoint:          endpoint,
-		MessageCount:      len(requestMessages),
-		SystemPromptChars: len(systemPrompt),
-		APIKey:            profile.APIKey,
-	}, body)
+	sendRequest := func(body []byte) (*http.Response, error) {
+		req, reqErr := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+		if reqErr != nil {
+			return nil, reqErr
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("User-Agent", aiprovider.GetUserAgent(requestID))
+		req.Header.Set("Accept", "text/event-stream")
+		if apiKey := strings.TrimSpace(profile.APIKey); apiKey != "" {
+			req.Header.Set("Authorization", "Bearer "+apiKey)
+		}
+		aiprovider.ApplyCustomHeaders(req.Header, runtimeProfile.CustomHeaders)
+		return traceAIHTTPRound(client, req, aiDebugRoundMeta{
+			RequestID:         requestID,
+			ConversationID:    payload.ConversationID,
+			Protocol:          profile.Provider,
+			Model:             profile.Model,
+			Endpoint:          endpoint,
+			MessageCount:      len(requestMessages),
+			SystemPromptChars: len(systemPrompt),
+			APIKey:            profile.APIKey,
+		}, body)
+	}
+
+	body, err := json.Marshal(requestBody)
 	if err != nil {
 		return result, err
+	}
+	resp, err := sendRequest(body)
+	if err != nil {
+		return result, err
+	}
+	if resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusUnprocessableEntity {
+		// 部分兼容上游不认识 stream_options，去掉该字段重试一次
+		resp.Body.Close()
+		delete(requestBody, "stream_options")
+		body, err = json.Marshal(requestBody)
+		if err != nil {
+			return result, err
+		}
+		resp, err = sendRequest(body)
+		if err != nil {
+			return result, err
+		}
 	}
 	defer resp.Body.Close()
 

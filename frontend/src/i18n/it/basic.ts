@@ -1981,7 +1981,7 @@ export default {
   "重新应用": "riapplicare",
   "已重新应用": "riapplicato",
   "缓存命中": "colpo alla cache",
-  "{rounds} 轮 {steps} 步": "{rounds} round, {steps} passaggi",
+  "{rounds} 轮 {steps} 步": "Round/Passaggi: {rounds}/{steps}",
   "轮：用户消息数；步：AI 请求轮次": "Round: messaggi utente; passaggi: richieste AI",
   "上下文 {used} / {window}": "Contesto {used} / {window}",
   "自动重连": "Riconnessione automatica",

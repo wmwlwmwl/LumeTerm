@@ -1,5 +1,105 @@
 // AI 对话状态栏指标计算（纯函数，供 AIChatStatusMetrics 与单测使用）
 
+export interface AIChatModelIdentity {
+  providerType: string
+  modelName: string
+}
+
+function normalizeAIChatModelIdentity(extra: unknown): AIChatModelIdentity | null {
+  if (!extra || typeof extra !== 'object') {
+    return null
+  }
+  const record = extra as Record<string, unknown>
+  const modelName = typeof record.requestModelName === 'string' ? record.requestModelName.trim() : ''
+  if (!modelName) {
+    return null
+  }
+  const providerType = typeof record.requestProviderType === 'string' && record.requestProviderType.trim()
+    ? record.requestProviderType.trim()
+    : 'Compatible'
+  return { providerType, modelName }
+}
+
+export function getAIChatModelIdentityKey(identity: AIChatModelIdentity) {
+  return `${identity.providerType}\u0000${identity.modelName}`
+}
+
+export function collectAIChatModelIdentities(messages: unknown): AIChatModelIdentity[] {
+  const list = Array.isArray(messages) ? messages : []
+  const seen = new Set<string>()
+  const result: AIChatModelIdentity[] = []
+  let currentUserIdentity: AIChatModelIdentity | null = null
+  for (const item of list) {
+    if (!item || typeof item !== 'object') {
+      continue
+    }
+    const message = item as Record<string, unknown>
+    const kind = typeof message.kind === 'string' ? message.kind : ''
+    if (kind === 'user') {
+      currentUserIdentity = normalizeAIChatModelIdentity(message.extra)
+      continue
+    }
+    if (kind !== 'assistant') {
+      continue
+    }
+    const identity = normalizeAIChatModelIdentity(message.extra) || currentUserIdentity
+    if (!identity) {
+      continue
+    }
+    const key = getAIChatModelIdentityKey(identity)
+    if (seen.has(key)) {
+      continue
+    }
+    seen.add(key)
+    result.push(identity)
+  }
+  return result
+}
+
+export function resolveAIChatMessageModelIdentity(messages: unknown, assistantId: unknown): AIChatModelIdentity | null {
+  const list = Array.isArray(messages) ? messages : []
+  const normalizedAssistantId = typeof assistantId === 'string' ? assistantId.trim() : ''
+  let targetIndex = -1
+  if (normalizedAssistantId) {
+    targetIndex = list.findIndex((item) => {
+      if (!item || typeof item !== 'object') {
+        return false
+      }
+      const message = item as Record<string, unknown>
+      return message.kind === 'assistant' && message.id === normalizedAssistantId
+    })
+  }
+  if (targetIndex < 0) {
+    for (let index = list.length - 1; index >= 0; index -= 1) {
+      const item = list[index]
+      if (item && typeof item === 'object' && (item as Record<string, unknown>).kind === 'assistant') {
+        targetIndex = index
+        break
+      }
+    }
+  }
+  if (targetIndex < 0) {
+    return null
+  }
+  const target = list[targetIndex] as Record<string, unknown>
+  const ownIdentity = normalizeAIChatModelIdentity(target.extra)
+  if (ownIdentity) {
+    return ownIdentity
+  }
+  for (let index = targetIndex - 1; index >= 0; index -= 1) {
+    const item = list[index]
+    if (!item || typeof item !== 'object') {
+      continue
+    }
+    const message = item as Record<string, unknown>
+    if (message.kind !== 'user') {
+      continue
+    }
+    return normalizeAIChatModelIdentity(message.extra)
+  }
+  return null
+}
+
 export interface AIChatStatusMetrics {
   rounds: number
   steps: number
@@ -120,6 +220,9 @@ export function computeAIChatStatusMetrics({
     if (lastCacheReadTokens !== null && normalizedUpstreamInput > 0) {
       // Messages 协议的 input_tokens 不含缓存读取部分，回退估算时需加回
       const promptDenominator = providerType === 'Messages' ? normalizedUpstreamInput + lastCacheReadTokens : normalizedUpstreamInput
+      if (providerType === 'Messages') {
+        inputTokens = promptDenominator
+      }
       cacheHitRate = promptDenominator > 0 ? clampPercent((lastCacheReadTokens / promptDenominator) * 100) : null
     }
   }

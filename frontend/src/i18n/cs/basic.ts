@@ -1981,7 +1981,7 @@ export default {
   "重新应用": "znovu použít",
   "已重新应用": "znovu aplikováno",
   "缓存命中": "Cache hit",
-  "{rounds} 轮 {steps} 步": "{rounds} kol {steps} kroků",
+  "{rounds} 轮 {steps} 步": "Kola/kroky: {rounds}/{steps}",
   "轮：用户消息数；步：AI 请求轮次": "Kola: zprávy uživatele; kroky: požadavky AI",
   "上下文 {used} / {window}": "Kontext {used} / {window}",
   "自动重连": "Automatické obnovení",
