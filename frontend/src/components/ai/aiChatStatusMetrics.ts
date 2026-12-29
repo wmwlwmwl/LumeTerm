@@ -218,9 +218,11 @@ export function computeAIChatStatusMetrics({
     const lastExtra = lastAssistant.extra && typeof lastAssistant.extra === 'object' ? lastAssistant.extra as Record<string, unknown> : null
     const lastCacheReadTokens = toNonNegativeNumber(lastExtra?.cacheReadTokens)
     if (lastCacheReadTokens !== null && normalizedUpstreamInput > 0) {
+      const lastAssistantId = typeof lastAssistant.id === 'string' ? lastAssistant.id : ''
+      const usageProviderType = resolveAIChatMessageModelIdentity(messageList, targetAssistantId || lastAssistantId)?.providerType || providerType
       // Messages 协议的 input_tokens 不含缓存读取部分，回退估算时需加回
-      const promptDenominator = providerType === 'Messages' ? normalizedUpstreamInput + lastCacheReadTokens : normalizedUpstreamInput
-      if (providerType === 'Messages') {
+      const promptDenominator = usageProviderType === 'Messages' ? normalizedUpstreamInput + lastCacheReadTokens : normalizedUpstreamInput
+      if (usageProviderType === 'Messages') {
         inputTokens = promptDenominator
       }
       cacheHitRate = promptDenominator > 0 ? clampPercent((lastCacheReadTokens / promptDenominator) * 100) : null

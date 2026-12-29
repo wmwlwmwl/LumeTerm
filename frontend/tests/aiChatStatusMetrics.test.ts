@@ -66,6 +66,38 @@ test('旧会话没有每步 promptTokens 时回退到最近请求用量与最近
   assert.equal(messagesProtocol.cacheHitRate, 72000 / 75000 * 100);
 });
 
+test('旧会话按请求时协议回退，不受当前切换的供应商影响', () => {
+  const compatibleMessages = [
+    { id: 'u1', kind: 'user', extra: { requestProviderType: 'Compatible', requestModelName: 'gpt-x' } },
+    assistantMessage('a1', { cacheReadTokens: 72000 }),
+  ];
+  const switchedToMessages = computeAIChatStatusMetrics({
+    messages: compatibleMessages,
+    contextTokens: 80000,
+    contextWindow: 128000,
+    upstreamInputTokens: 75000,
+    upstreamOutputTokens: 800,
+    providerType: 'Messages',
+  });
+  assert.equal(switchedToMessages.inputTokens, 75000);
+  assert.equal(switchedToMessages.totalTokens, 75800);
+
+  const messagesConversation = [
+    { id: 'u1', kind: 'user', extra: { requestProviderType: 'Messages', requestModelName: 'claude-x' } },
+    assistantMessage('a1', { cacheReadTokens: 72000 }),
+  ];
+  const switchedToCompatible = computeAIChatStatusMetrics({
+    messages: messagesConversation,
+    contextTokens: 80000,
+    contextWindow: 128000,
+    upstreamInputTokens: 3000,
+    upstreamOutputTokens: 800,
+    providerType: 'Compatible',
+  });
+  assert.equal(switchedToCompatible.inputTokens, 75000);
+  assert.equal(switchedToCompatible.totalTokens, 75800);
+});
+
 test('上下文占比缺失或越界时安全处理', () => {
   const noWindow = computeAIChatStatusMetrics({ contextTokens: 50000, contextWindow: 0 });
   assert.equal(noWindow.contextPercent, null);

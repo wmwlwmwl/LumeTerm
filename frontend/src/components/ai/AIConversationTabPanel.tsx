@@ -28,6 +28,7 @@ import type { ConversationSummary } from './aiConversationSummary.ts'
 // AIConversationTabPanel：单个工作区标签页的对话面板（外壳见 ../../AIPanel.tsx）。
 // ============================================================
 // ============================================================
+const MAX_MODEL_CONTEXT_WINDOW_RETRIES = 2
 
 export function AIConversationTabPanel({ width, side, terminalId = 'global', sessionId = '', sessionTerminals = [], workspaceTabId = '', isHomeView = false, isWorkspaceTabActive = true, isActiveTab = true, showComposer = true, initialConversationId = '', tabBar = null, onGoHomeRequested, onOpenConversationRequested, onWorkspaceTabDisplaySettingsChange, onWorkspaceTabStateChange, addToast }: AIPanelProps) {
   const { t } = useTranslation()
@@ -264,10 +265,16 @@ export function AIConversationTabPanel({ width, side, terminalId = 'global', ses
   const modelIdentities = useMemo(() => collectAIChatModelIdentities(panelState.messages), [panelState.messages])
   const [modelContextWindows, setModelContextWindows] = useState<Record<string, number>>({})
   const requestedContextWindowKeysRef = useRef<Set<string>>(new Set())
+  const contextWindowFailureCountsRef = useRef<Map<string, number>>(new Map())
+  const [contextWindowRetryTick, setContextWindowRetryTick] = useState(0)
   useEffect(() => {
     for (const identity of modelIdentities) {
       const key = getAIChatModelIdentityKey(identity)
       if (requestedContextWindowKeysRef.current.has(key)) {
+        continue
+      }
+      const failureCount = contextWindowFailureCountsRef.current.get(key) ?? 0
+      if (failureCount > MAX_MODEL_CONTEXT_WINDOW_RETRIES) {
         continue
       }
       requestedContextWindowKeysRef.current.add(key)
@@ -276,10 +283,15 @@ export function AIConversationTabPanel({ width, side, terminalId = 'global', ses
           setModelContextWindows((prev) => ({ ...prev, [key]: value }))
         })
         .catch(() => {
-          setModelContextWindows((prev) => ({ ...prev, [key]: 0 }))
+          requestedContextWindowKeysRef.current.delete(key)
+          const nextFailureCount = failureCount + 1
+          contextWindowFailureCountsRef.current.set(key, nextFailureCount)
+          if (nextFailureCount <= MAX_MODEL_CONTEXT_WINDOW_RETRIES) {
+            setContextWindowRetryTick((tick) => tick + 1)
+          }
         })
     }
-  }, [modelIdentities])
+  }, [contextWindowRetryTick, modelIdentities])
   const resolveMessageContextWindow = (assistantId: string) => {
     const targetMessage = Array.isArray(panelState.messages)
       ? panelState.messages.find((message) => message?.kind === 'assistant' && message.id === assistantId)

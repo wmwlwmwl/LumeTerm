@@ -286,12 +286,8 @@ export async function getAIProviderPromptCachePolicy(modelId: unknown): Promise<
 export async function getAIModelContextWindow(provider: unknown, modelId: unknown): Promise<number> {
   const normalizedProvider = typeof provider === 'string' && provider.trim() ? provider.trim() : 'Compatible'
   const normalizedModelId = typeof modelId === 'string' ? modelId.trim() : ''
-  try {
-    const value = Number(await AIBindings.GetAIModelContextWindow(normalizedProvider, normalizedModelId))
-    return Number.isFinite(value) && value > 0 ? Math.trunc(value) : 0
-  } catch {
-    return 0
-  }
+  const value = Number(await AIBindings.GetAIModelContextWindow(normalizedProvider, normalizedModelId))
+  return Number.isFinite(value) && value > 0 ? Math.trunc(value) : 0
 }
 
 export async function saveAIProviderState(state: unknown): Promise<AIProviderState> {
