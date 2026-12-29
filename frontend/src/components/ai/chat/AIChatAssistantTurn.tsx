@@ -116,12 +116,14 @@ export default function AIChatAssistantTurn({ assistant, reasoning = [], tools =
       {hasTools ? (
         <AIChatToolSessionPane items={tools} isLastAssistantTurn={isLastAssistantTurn} hasSubsequentAssistantMessage={hasSubsequentAssistantMessage} onSendUserMessage={onSendUserMessage} onPreviewRestore={onPreviewRestore} onPreviewDiffFetch={onPreviewDiffFetch} onApplyRestore={onApplyRestore} onRestoreToHere={onRestoreToHere} onReapplyRestore={onReapplyRestore} followupInteractionLocked={followupInteractionLocked} />
       ) : null}
-      <div className="text-justify text-xs leading-5 [word-spacing:1px]">
-        <span className="inline-flex items-center gap-2 align-middle">
-          {time ? <span className="text-tertiary">{time}</span> : null}
-          {assistant?.streaming ? null : <AIChatMessageActions actions={messageActions} />}
-        </span>{' '}
+      <div className="flow-root min-w-0 text-xs leading-5">
         {conversationStatusMetrics ?? <AIChatRequestStatusRow assistant={assistant} reasoning={reasoning} />}
+        {time || !assistant?.streaming ? (
+          <span className="float-right ml-1.5 inline-flex items-center gap-2">
+            {time ? <span className="text-tertiary">{time}</span> : null}
+            {assistant?.streaming ? null : <AIChatMessageActions actions={messageActions} />}
+          </span>
+        ) : null}
       </div>
     </div>
   )

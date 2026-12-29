@@ -523,3 +523,29 @@ func TestSanitizeAIAssistantToolProtocolText_IgnoresDSMLInsideHostToolContent(t 
 		t.Fatalf("host tool content corrupted: %+v", tools)
 	}
 }
+
+func TestParseAssistantToolUses_DSMLBatchPreservesHostTagLiteralInRawParam(t *testing.T) {
+	marker := aiToolProtocolDSMLSingleMarker
+	raw := "<" + marker + " calls>\n" +
+		"<" + marker + " invoke name=\"write_to_file\">\n" +
+		"<" + marker + " parameter name=\"path\" string=\"true\">/tmp/a.txt</" + marker + " parameter>" +
+		"<" + marker + " parameter name=\"content\" string=\"true\"><read_file></" + marker + " parameter>" +
+		"</" + marker + " invoke>\n" +
+		"<" + marker + " invoke name=\"write_to_file\">\n" +
+		"<" + marker + " parameter name=\"path\" string=\"true\">/tmp/b.txt</" + marker + " parameter>" +
+		"<" + marker + " parameter name=\"content\" string=\"true\">two</" + marker + " parameter>" +
+		"</" + marker + " invoke>\n</" + marker + " calls>"
+	tools, err := parseAssistantToolUses(raw)
+	if err != nil {
+		t.Fatalf("expected two DSML tools, got %v", err)
+	}
+	if len(tools) != 2 {
+		t.Fatalf("expected 2 tools, got %d (%+v)", len(tools), tools)
+	}
+	if tools[0].Name != "write_to_file" || tools[0].Params["path"] != "/tmp/a.txt" || tools[0].Params["content"] != "<read_file>" {
+		t.Fatalf("unexpected first tool: %+v", tools[0])
+	}
+	if tools[1].Name != "write_to_file" || tools[1].Params["path"] != "/tmp/b.txt" || tools[1].Params["content"] != "two" {
+		t.Fatalf("unexpected second tool: %+v", tools[1])
+	}
+}

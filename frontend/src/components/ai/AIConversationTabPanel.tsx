@@ -7,6 +7,7 @@ import AIChatStatusMetrics from './AIChatStatusMetrics.tsx'
 import { collectAIChatModelIdentities, getAIChatModelIdentityKey, resolveAIChatMessageModelIdentity } from './aiChatStatusMetrics.ts'
 import { getAIModelContextWindow } from './aiProviderBridge.ts'
 import { normalizeAIConversationTaskSettings } from './aiConversationBridge.ts'
+import { buildAIChatContextProfileKey } from './aiChatContextTokensHint.ts'
 import { useAIChatStreamEvents } from './useAIChatStreamEvents.ts'
 import { useAIPanelCoreState } from './useAIPanelCoreState.ts'
 import { useAIPanelSettingsState } from './useAIPanelSettingsState.ts'
@@ -45,8 +46,8 @@ export function AIConversationTabPanel({ width, side, terminalId = 'global', ses
     activeConversationRelationType, activeConversationArchived, isThemeTuningConversation,
     runtimePhase, isStreaming, isAwaitingToolApproval, isToolRunning,
     isAwaitingCommandAction, isAwaitingTerminalAssignment, isQueueBlocked,
-    setPanelState, truncateConversationAfterMessage, rebuildAIConversationTokenLedger,
-    saveConversationSnapshot,
+    setPanelState, truncateConversationAfterMessage, invalidateAIConversationTokenLedger,
+    rebuildAIConversationTokenLedger, saveConversationSnapshot,
   } = useAIPanelCoreState({ terminalId, sessionId, workspaceTabId, initialConversationId, isActiveTab, onWorkspaceTabStateChange, setConversationList })
 
   const {
@@ -183,7 +184,7 @@ export function AIConversationTabPanel({ width, side, terminalId = 'global', ses
     setConversationList, setAIProviderState, setGlobalAISettings, setComposerEditState,
     setComposerInputValue, setComposerImages, resetComposerEditState,
     requestConversationSmoothScrollToBottom, clearRestorePreview, truncateConversationAfterMessage,
-    saveConversationSnapshot, rebuildAIConversationTokenLedger, showAlert, requestDeleteConfirmation,
+    saveConversationSnapshot, tokenLedgerRef, rebuildAIConversationTokenLedger, showAlert, requestDeleteConfirmation,
     resolveAvailableProviderId, buildConversationWithProviderId, resolveAIRequestModelMeta,
     setThemeToolPreview, globalAISettings, normalizedGlobalAISettings, aiProviderState,
     availableAIProviders, composerEditState, composerImages, temporarySessionEnabled,
@@ -250,6 +251,34 @@ export function AIConversationTabPanel({ width, side, terminalId = 'global', ses
     : 'Compatible'
   const requestModelName = typeof requestModelMeta.requestModelName === 'string' ? requestModelMeta.requestModelName.trim() : ''
   const contextWindowKey = `${requestProviderType}\u0000${requestModelName}`
+  const requestProfileKey = useMemo(() => {
+    const effectiveProvider = availableAIProviders.find((item) => item?.id === effectiveProviderId) || null
+    return buildAIChatContextProfileKey(effectiveProvider)
+  }, [availableAIProviders, effectiveProviderId])
+  const previousRequestProfileKeyRef = useRef(requestProfileKey)
+  useEffect(() => {
+    const profileChanged = previousRequestProfileKeyRef.current !== requestProfileKey
+    previousRequestProfileKeyRef.current = requestProfileKey
+    if (profileChanged) {
+      invalidateAIConversationTokenLedger()
+    }
+    if (!profileChanged || !requestProfileKey || !activeConversation?.id) {
+      return
+    }
+    void rebuildAIConversationTokenLedger(activeConversation, panelInstanceKey)
+  }, [activeConversation, invalidateAIConversationTokenLedger, panelInstanceKey, rebuildAIConversationTokenLedger, requestProfileKey])
+  const systemPromptPresetsSignature = useMemo(() => JSON.stringify(Array.isArray(globalAISettings?.systemPromptPresets) ? globalAISettings.systemPromptPresets : []), [globalAISettings])
+  const previousSystemPromptPresetsSignatureRef = useRef(systemPromptPresetsSignature)
+  useEffect(() => {
+    if (previousSystemPromptPresetsSignatureRef.current === systemPromptPresetsSignature) {
+      return
+    }
+    previousSystemPromptPresetsSignatureRef.current = systemPromptPresetsSignature
+    invalidateAIConversationTokenLedger()
+    if (activeConversation?.id) {
+      void rebuildAIConversationTokenLedger(activeConversation, panelInstanceKey)
+    }
+  }, [activeConversation, invalidateAIConversationTokenLedger, panelInstanceKey, rebuildAIConversationTokenLedger, systemPromptPresetsSignature])
   const [contextWindowState, setContextWindowState] = useState<{ key: string; value: number }>({ key: '', value: 0 })
   useEffect(() => {
     let cancelled = false

@@ -33,6 +33,7 @@ export function useAIPanelCoreState({ terminalId, sessionId, workspaceTabId, ini
   const conversationLoadRequestRef = useRef(0)
   const panelMountedRef = useRef(true)
   const tokenLedgerRef = useRef<Map<string, TokenLedger>>(new Map())
+  const tokenLedgerRequestSeqRef = useRef(0)
   const sendPerfMetricsRef = useRef<Map<string, PerfRecord>>(new Map())
   // 同一会话的快照保存串行链：流式 upsert 与终态清理的保存并发时，若旧快照后落盘
   // 会把清理结果覆盖回去（已清理的滞留卡片复活），必须保证最后一次保存最后写入。
@@ -224,14 +225,25 @@ export function useAIPanelCoreState({ terminalId, sessionId, workspaceTabId, ini
       .filter((messageId) => messageId)
   }, [])
 
+  const invalidateAIConversationTokenLedger = useCallback((conversationId?: string) => {
+    tokenLedgerRequestSeqRef.current += 1
+    const normalizedConversationId = typeof conversationId === 'string' ? conversationId.trim() : ''
+    if (normalizedConversationId) {
+      tokenLedgerRef.current.delete(normalizedConversationId)
+      return
+    }
+    tokenLedgerRef.current.clear()
+  }, [])
+
   // 全量重建账本: 进入任务/恢复备份/压缩后调用,对每个节点逐条重算 raw token 并持久化到内存账本
   const rebuildAIConversationTokenLedger = useCallback(async (snapshot: AIConversationSnapshot, targetPanelKey = panelInstanceKey) => {
     if (!snapshot?.id) {
       return 0
     }
+    const requestSeq = ++tokenLedgerRequestSeqRef.current
     try {
       const ledger = await buildAIConversationTokenLedger(terminalId, snapshot)
-      if (!ledger) {
+      if (!ledger || requestSeq !== tokenLedgerRequestSeqRef.current) {
         return 0
       }
       const entryMap = new Map<string, number>()
@@ -243,6 +255,7 @@ export function useAIPanelCoreState({ terminalId, sessionId, workspaceTabId, ini
       const nextLedger = {
         systemRawTokens: ledger.systemRawTokens,
         entries: entryMap,
+        profileKey: ledger.profileKey || '',
       }
       tokenLedgerRef.current.set(snapshot.id, nextLedger)
       const contextTokens = ledger.contextTokens || computeAITokenLedgerContextTokens({
@@ -273,6 +286,7 @@ export function useAIPanelCoreState({ terminalId, sessionId, workspaceTabId, ini
     if (!existingLedger) {
       return rebuildAIConversationTokenLedger(snapshot, targetPanelKey)
     }
+    const requestSeq = ++tokenLedgerRequestSeqRef.current
     const currentApiMessageIds = buildAIConversationCurrentApiMessageIds(snapshot)
     const currentIdSet = new Set(currentApiMessageIds)
     // 删除/编辑/重试导致的节点消失: 从账本移除
@@ -291,18 +305,25 @@ export function useAIPanelCoreState({ terminalId, sessionId, workspaceTabId, ini
     if (missingMessages.length > 0) {
       try {
         const entries = await countAIConversationAPIMessageRawTokens(terminalId, snapshot.id, missingMessages)
+        if (requestSeq !== tokenLedgerRequestSeqRef.current) {
+          return 0
+        }
         entries.forEach((entry) => {
           if (entry.messageId) {
             nextEntries.set(entry.messageId, entry.rawTokens)
           }
         })
       } catch {
+        if (requestSeq !== tokenLedgerRequestSeqRef.current) {
+          return 0
+        }
         return rebuildAIConversationTokenLedger(snapshot, targetPanelKey)
       }
     }
     const nextLedger = {
       systemRawTokens: existingLedger.systemRawTokens,
       entries: nextEntries,
+      profileKey: existingLedger.profileKey || '',
     }
     tokenLedgerRef.current.set(snapshot.id, nextLedger)
     const contextTokens = computeAITokenLedgerContextTokens({
@@ -458,6 +479,7 @@ export function useAIPanelCoreState({ terminalId, sessionId, workspaceTabId, ini
     setPanelState,
     getMessageApiLengthBefore,
     truncateConversationAfterMessage,
+    invalidateAIConversationTokenLedger,
     rebuildAIConversationTokenLedger,
     refreshAIConversationContextTokens,
     saveConversationSnapshot,

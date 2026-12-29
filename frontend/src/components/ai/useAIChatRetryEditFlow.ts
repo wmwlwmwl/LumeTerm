@@ -13,7 +13,6 @@ import {
 import type { AIConversationSnapshot, AIMessage, PanelState } from './aiChatLogic.ts'
 import { formatMessageTime } from './aiTimeFormat.ts'
 import { upsertConversationSummary, type ConversationSummary } from './aiConversationSummary.ts'
-import { resolveAIChatContextTokensHint } from './aiChatContextTokensHint.ts'
 import type { ComposerEditState } from './aiChatLogic.ts'
 
 type LooseT = (key: I18nKey, vars?: Record<string, unknown>) => string
@@ -47,6 +46,7 @@ interface UseAIChatRetryEditFlowOptions {
   requestDeleteConfirmation: (message: string) => Promise<boolean>
   shouldLockAssistantCollaboration: boolean
   effectiveAutoApprovalEnabled: unknown
+  resolveContextTokensHint: (conversationId: string, baseApiMessages: unknown[]) => number | undefined
   t: LooseT
 }
 
@@ -73,6 +73,7 @@ export function useAIChatRetryEditFlow({
   requestDeleteConfirmation,
   shouldLockAssistantCollaboration,
   effectiveAutoApprovalEnabled,
+  resolveContextTokensHint,
   t,
 }: UseAIChatRetryEditFlowOptions) {
   const handleRetryUserMessage = useCallback(async (messageId: string, text: string, images: unknown[] = []) => {
@@ -217,7 +218,7 @@ export function useAIChatRetryEditFlow({
         sessionId: terminalId,
         autoApprove: effectiveAutoApprovalEnabled,
         skipNextAutomaticRequest: Boolean(panelState.skipNextAutomaticRequest),
-        contextTokens: resolveAIChatContextTokensHint(panelState, activeConversation.id),
+        contextTokens: resolveContextTokensHint(activeConversation.id, requestApiMessages),
         assistantFirstReplyText: assistantFirstReplyText || undefined,
         toolScope: typeof activeConversation?.toolScope === 'string' && activeConversation.toolScope.trim() ? activeConversation.toolScope.trim() : undefined,
         toolScopeSlot: typeof activeConversation?.toolScopeSlot === 'string' && activeConversation.toolScopeSlot.trim() ? activeConversation.toolScopeSlot.trim() : undefined,
@@ -272,7 +273,7 @@ export function useAIChatRetryEditFlow({
       await saveConversationSnapshot(erroredConversation, panelInstanceKey)
       return false
     }
-  }, [activeConversation, effectiveAutoApprovalEnabled, isQueueBlocked, panelInstanceKey, panelState.activeConversationId, panelState.activeRequestId, panelState.contextTokens, panelState.requestPhase, requestConversationSmoothScrollToBottom, resetComposerEditState, saveConversationSnapshot, setPanelState, shouldLockAssistantCollaboration, terminalId, truncateConversationAfterMessage])
+  }, [activeConversation, effectiveAutoApprovalEnabled, isQueueBlocked, panelInstanceKey, panelState.activeConversationId, panelState.activeRequestId, panelState.requestPhase, requestConversationSmoothScrollToBottom, resetComposerEditState, resolveContextTokensHint, saveConversationSnapshot, setPanelState, shouldLockAssistantCollaboration, terminalId, truncateConversationAfterMessage])
   const handleEditUserMessage = useCallback((messageId: string, text: string, images: unknown[] = []) => {
     if (!activeConversation) {
       return

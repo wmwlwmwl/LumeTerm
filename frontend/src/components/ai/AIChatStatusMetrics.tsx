@@ -119,7 +119,7 @@ export default function AIChatStatusMetrics({
     items.push({
       key: item.key,
       node: (
-        <span style={{ color: item.color }} className="inline-block align-middle text-xs leading-none whitespace-nowrap tabular-nums [transition:color_180ms_ease]">{item.label}</span>
+        <span style={{ color: item.color }} className="inline text-xs leading-none tabular-nums [transition:color_180ms_ease]">{item.label}</span>
       ),
     })
   }
@@ -140,7 +140,7 @@ export default function AIChatStatusMetrics({
     items.push({
       key: 'cache',
       node: (
-        <span className="ai-chat-status-cache inline-block align-middle text-xs leading-none text-secondary whitespace-nowrap">{cacheHitLabel}</span>
+        <span className="ai-chat-status-cache inline text-xs leading-none text-secondary">{cacheHitLabel}</span>
       ),
     })
   }

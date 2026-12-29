@@ -163,6 +163,7 @@ export type AIConversationTokenLedger = {
   systemRawTokens: number
   entries: AIConversationTokenLedgerEntry[]
   contextTokens: number
+  profileKey: string
 }
 
 function normalizeAIPromptCacheBypassTimestamp(value: unknown): string {
@@ -589,6 +590,7 @@ export async function buildAIConversationTokenLedger(sessionId: unknown, snapsho
     systemRawTokens: Number.isFinite(systemRawTokens) && systemRawTokens > 0 ? Math.trunc(systemRawTokens) : 0,
     entries: Array.isArray(ledgerRecord.entries) ? ledgerRecord.entries.map(normalizeAITokenLedgerEntry) : [],
     contextTokens: Number.isFinite(contextTokens) && contextTokens > 0 ? Math.trunc(contextTokens) : 0,
+    profileKey: typeof ledgerRecord.profileKey === 'string' ? ledgerRecord.profileKey.trim() : '',
   }
 }
 

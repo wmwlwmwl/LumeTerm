@@ -233,6 +233,7 @@ export interface PanelState {
 export interface TokenLedger {
   systemRawTokens: number
   entries: Map<string, number>
+  profileKey: string
 }
 
 export interface PerfRecord {

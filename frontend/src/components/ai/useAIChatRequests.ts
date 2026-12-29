@@ -18,7 +18,7 @@ import { formatMessageTime } from './aiTimeFormat.ts'
 import { upsertConversationSummary, type ConversationSummary } from './aiConversationSummary.ts'
 import type { AIProviderState } from './aiProviderBridge.ts'
 import type { AIProviderLike } from './AIProviderSelector.tsx'
-import { resolveAIChatContextTokensHint } from './aiChatContextTokensHint.ts'
+import { resolveAIChatContextProfileKey, resolveAIChatContextTokensHint } from './aiChatContextTokensHint.ts'
 
 type LooseT = (key: I18nKey, vars?: Record<string, unknown>) => string
 
@@ -27,7 +27,7 @@ type LooseT = (key: I18nKey, vars?: Record<string, unknown>) => string
 // followup 应答、用户消息重试/编辑/删除、助理消息重试、上下文压缩（快速/全量摘要子任务）、
 // 会话恢复请求与主题调色启动事件。
 // 从 AIConversationTabPanel 原样搬移，闭包依赖经参数同名注入，代码零改动。
-export function useAIChatRequests({ t, terminalId, sessionId, workspaceTabId, isWorkspaceTabActive, activeConversation, panelState, panelInstanceKey, terminalPanelsRef, sendPerfMetricsRef, setPanelState, setConversationList, setAIProviderState, setGlobalAISettings, setComposerEditState, setComposerInputValue, setComposerImages, resetComposerEditState, requestConversationSmoothScrollToBottom, clearRestorePreview, truncateConversationAfterMessage, saveConversationSnapshot, rebuildAIConversationTokenLedger, showAlert, requestDeleteConfirmation, resolveAvailableProviderId, buildConversationWithProviderId, resolveAIRequestModelMeta, setThemeToolPreview, globalAISettings, normalizedGlobalAISettings, aiProviderState, availableAIProviders, composerEditState, composerImages, temporarySessionEnabled, isQueueBlocked, isArchivedAgentConversation, runtimePhase, effectiveProviderId, effectiveAutoApprovalEnabled, shouldLockAssistantCollaboration, collaborationFollowupInteractionLocked, terminalOutputLineLimit, terminalOutputCharacterLimit }: {
+export function useAIChatRequests({ t, terminalId, sessionId, workspaceTabId, isWorkspaceTabActive, activeConversation, panelState, panelInstanceKey, terminalPanelsRef, sendPerfMetricsRef, setPanelState, setConversationList, setAIProviderState, setGlobalAISettings, setComposerEditState, setComposerInputValue, setComposerImages, resetComposerEditState, requestConversationSmoothScrollToBottom, clearRestorePreview, truncateConversationAfterMessage, saveConversationSnapshot, tokenLedgerRef, rebuildAIConversationTokenLedger, showAlert, requestDeleteConfirmation, resolveAvailableProviderId, buildConversationWithProviderId, resolveAIRequestModelMeta, setThemeToolPreview, globalAISettings, normalizedGlobalAISettings, aiProviderState, availableAIProviders, composerEditState, composerImages, temporarySessionEnabled, isQueueBlocked, isArchivedAgentConversation, runtimePhase, effectiveProviderId, effectiveAutoApprovalEnabled, shouldLockAssistantCollaboration, collaborationFollowupInteractionLocked, terminalOutputLineLimit, terminalOutputCharacterLimit }: {
   t: LooseT
   terminalId: string
   sessionId: string
@@ -50,6 +50,7 @@ export function useAIChatRequests({ t, terminalId, sessionId, workspaceTabId, is
   clearRestorePreview: () => void
   truncateConversationAfterMessage: (conversation: AIConversationSnapshot, messageId: string) => AIConversationSnapshot
   saveConversationSnapshot: (snapshot: AIConversationSnapshot, targetPanelKey?: string, options?: { hydrate?: boolean }) => Promise<AIConversationSnapshot | undefined>
+  tokenLedgerRef: React.RefObject<Map<string, import('./aiChatLogic.ts').TokenLedger>>
   rebuildAIConversationTokenLedger: (snapshot: AIConversationSnapshot, targetPanelKey?: string) => Promise<number>
   showAlert: (message: string) => Promise<void>
   requestDeleteConfirmation: (message: string) => Promise<boolean>
@@ -80,6 +81,32 @@ export function useAIChatRequests({ t, terminalId, sessionId, workspaceTabId, is
       messageId: typeof messageId === 'string' && messageId.trim() ? messageId.trim() : '-',
     }))
   }, [showAlert, t])
+  const resolveRequestContextTokensHint = useCallback(({
+    conversationId,
+    baseApiMessages,
+    pendingText,
+    pendingImageCount,
+    providerId,
+    providers = null,
+  }: {
+    conversationId: string
+    baseApiMessages: unknown[]
+    pendingText: string
+    pendingImageCount: number
+    providerId: string
+    providers?: AIProviderLike[] | null
+  }) => {
+    const sourceProviders = Array.isArray(providers) ? providers : availableAIProviders
+    const requiredMessageIds = (Array.isArray(baseApiMessages) ? baseApiMessages : []).map((message) => {
+      const record = message && typeof message === 'object' ? message as Record<string, unknown> : null
+      return typeof record?.messageId === 'string' ? record.messageId.trim() : ''
+    })
+    return resolveAIChatContextTokensHint(conversationId, pendingText, pendingImageCount, {
+      ledger: tokenLedgerRef.current.get(conversationId) || null,
+      expectedProfileKey: resolveAIChatContextProfileKey(providerId, sourceProviders),
+      requiredMessageIds,
+    })
+  }, [availableAIProviders, tokenLedgerRef])
   const handleSendMessage = useCallback(async (text: string, sendOptionsOrEditState: Record<string, unknown> | null = null, explicitEditState: Record<string, unknown> | null = null, runtimeOptions: Record<string, unknown> = {}) => {
     const perfStages: Array<{ label: string; ms: number }> = []
     let perfLastMark = performance.now()
@@ -372,7 +399,14 @@ export function useAIChatRequests({ t, terminalId, sessionId, workspaceTabId, is
         sessionId: terminalId,
         autoApprove: effectiveAutoApprovalEnabled,
         skipNextAutomaticRequest: Boolean(panelState.skipNextAutomaticRequest),
-        contextTokens: resolveAIChatContextTokensHint(panelState, targetConversation.id, processedPromptText, messageImages.length),
+        contextTokens: resolveRequestContextTokensHint({
+          conversationId: targetConversation.id,
+          baseApiMessages,
+          pendingText: processedPromptText,
+          pendingImageCount: messageImages.length,
+          providerId: resolvedProviderId,
+          providers: latestProviders,
+        }),
         assistantFirstReplyText: assistantFirstReplyText || undefined,
         toolScope: effectiveToolScope || undefined,
         toolScopeSlot: effectiveToolScopeSlot || undefined,
@@ -435,7 +469,7 @@ export function useAIChatRequests({ t, terminalId, sessionId, workspaceTabId, is
       await saveConversationSnapshot(erroredConversation, panelInstanceKey)
       return false
     }
-  }, [activeConversation, aiProviderState, availableAIProviders, buildConversationWithProviderId, composerEditState, composerImages, effectiveAutoApprovalEnabled, getAIAssistantFirstReply, globalAISettings, isQueueBlocked, normalizedGlobalAISettings.slashCommands, panelInstanceKey, panelState.activeConversationId, panelState.activeRequestId, panelState.contextTokens, panelState.requestPhase, requestConversationSmoothScrollToBottom, resetComposerEditState, resolveAIRequestModelMeta, resolveAvailableProviderId, saveConversationSnapshot, setPanelState, shouldLockAssistantCollaboration, temporarySessionEnabled, terminalId, terminalOutputCharacterLimit, terminalOutputLineLimit, truncateConversationAfterMessage])
+  }, [activeConversation, aiProviderState, availableAIProviders, buildConversationWithProviderId, composerEditState, composerImages, effectiveAutoApprovalEnabled, getAIAssistantFirstReply, globalAISettings, isQueueBlocked, normalizedGlobalAISettings.slashCommands, panelInstanceKey, panelState.activeConversationId, panelState.activeRequestId, panelState.requestPhase, requestConversationSmoothScrollToBottom, resetComposerEditState, resolveAIRequestModelMeta, resolveAvailableProviderId, resolveRequestContextTokensHint, saveConversationSnapshot, setPanelState, shouldLockAssistantCollaboration, temporarySessionEnabled, terminalId, terminalOutputCharacterLimit, terminalOutputLineLimit, truncateConversationAfterMessage])
   const handleFollowupResponse = useCallback(async (payload: Record<string, unknown>) => {
     if (!payload || typeof payload !== 'object') {
       return false
@@ -583,7 +617,13 @@ export function useAIChatRequests({ t, terminalId, sessionId, workspaceTabId, is
         sessionId: terminalId,
         autoApprove: effectiveAutoApprovalEnabled,
         skipNextAutomaticRequest: false,
-        contextTokens: resolveAIChatContextTokensHint(currentPanel || panelState, currentConversation.id, followupContent, followupImages.length),
+        contextTokens: resolveRequestContextTokensHint({
+          conversationId: currentConversation.id,
+          baseApiMessages: currentApiMessages,
+          pendingText: followupContent,
+          pendingImageCount: followupImages.length,
+          providerId: followupProviderId || effectiveProviderId,
+        }),
         toolScope: currentConversationToolScope || undefined,
         toolScopeSlot: currentConversationToolScopeSlot || undefined,
         messages: requestMessages,
@@ -638,7 +678,7 @@ export function useAIChatRequests({ t, terminalId, sessionId, workspaceTabId, is
       await saveConversationSnapshot(erroredConversation, panelInstanceKey)
       return false
     }
-  }, [activeConversation, effectiveAutoApprovalEnabled, panelInstanceKey, panelState.activeConversationId, panelState.contextTokens, requestConversationSmoothScrollToBottom, resolveAIRequestModelMeta, saveConversationSnapshot, setPanelState, shouldLockAssistantCollaboration, terminalId])
+  }, [activeConversation, effectiveAutoApprovalEnabled, effectiveProviderId, panelInstanceKey, panelState.activeConversationId, requestConversationSmoothScrollToBottom, resolveAIRequestModelMeta, resolveRequestContextTokensHint, saveConversationSnapshot, setPanelState, shouldLockAssistantCollaboration, terminalId])
   const handleConversationUserMessage = useCallback(async (payload: string | Record<string, unknown>) => {
     if (payload && typeof payload === 'object' && payload.kind === 'followup-response') {
       if (collaborationFollowupInteractionLocked) {
@@ -697,6 +737,19 @@ export function useAIChatRequests({ t, terminalId, sessionId, workspaceTabId, is
     window.addEventListener('ai-theme-tuning-start', handleStartThemeTuning)
     return () => window.removeEventListener('ai-theme-tuning-start', handleStartThemeTuning)
   }, [handleSendMessage, isWorkspaceTabActive, sessionId, terminalId, workspaceTabId])
+  const resolveRetryContextTokensHint = useCallback((conversationId: string, baseApiMessages: unknown[]) => {
+    const rawSettings = activeConversation?.settings && typeof activeConversation.settings === 'object' ? activeConversation.settings as Record<string, unknown> : null
+    const providerId = typeof rawSettings?.currentProviderId === 'string' && rawSettings.currentProviderId.trim()
+      ? rawSettings.currentProviderId.trim()
+      : effectiveProviderId
+    return resolveRequestContextTokensHint({
+      conversationId,
+      baseApiMessages,
+      pendingText: '',
+      pendingImageCount: 0,
+      providerId,
+    })
+  }, [activeConversation, effectiveProviderId, resolveRequestContextTokensHint])
   const {
     handleRetryUserMessage,
     handleRetryAssistantMessage,
@@ -725,6 +778,7 @@ export function useAIChatRequests({ t, terminalId, sessionId, workspaceTabId, is
     requestDeleteConfirmation,
     shouldLockAssistantCollaboration,
     effectiveAutoApprovalEnabled,
+    resolveContextTokensHint: resolveRetryContextTokensHint,
     t,
   })
   const {

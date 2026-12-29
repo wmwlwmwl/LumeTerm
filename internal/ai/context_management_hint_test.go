@@ -25,3 +25,16 @@ func TestShouldSkipAIAutoCondenseByContextHint(t *testing.T) {
 		})
 	}
 }
+
+func TestBuildAIProviderProfileKeyIncludesModelAndPromptSettings(t *testing.T) {
+	base := AIProviderProfile{ID: "p1", Provider: "Compatible", Model: "model-a"}
+	if got := buildAIProviderProfileKey(base); got != "p1\x00Compatible\x00model-a\x00\x00" {
+		t.Fatalf("unexpected profile key: %q", got)
+	}
+	if buildAIProviderProfileKey(base) == buildAIProviderProfileKey(AIProviderProfile{ID: "p1", Provider: "Compatible", Model: "model-b"}) {
+		t.Fatal("model change must change profile key")
+	}
+	if buildAIProviderProfileKey(base) == buildAIProviderProfileKey(AIProviderProfile{ID: "p1", Provider: "Compatible", Model: "model-a", SystemPromptAppend: "extra"}) {
+		t.Fatal("system prompt change must change profile key")
+	}
+}

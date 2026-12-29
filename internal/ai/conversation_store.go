@@ -884,15 +884,14 @@ func (c *configBridge) SaveAIConversation(snapshot AIConversationSnapshot) (AICo
 		return AIConversationSnapshot{}, fmt.Errorf("配置管理器不可用")
 	}
 	fallbackSettings := defaultAIConversationTaskSettings(c.GetAIGlobalSettings())
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	if strings.TrimSpace(snapshot.PromptCacheBypassTimestamp) == "" && strings.TrimSpace(snapshot.ID) != "" {
 		if existingSummary, err := c.readAIConversationSummary(strings.TrimSpace(snapshot.ID)); err == nil {
 			snapshot.PromptCacheBypassTimestamp = existingSummary.PromptCacheBypassTimestamp
 		}
 	}
 	normalized := normalizeAIConversationSnapshot(snapshot, fallbackSettings)
-
-	c.mu.Lock()
-	defer c.mu.Unlock()
 	if err := c.writeAIConversationSnapshot(normalized); err != nil {
 		return AIConversationSnapshot{}, err
 	}

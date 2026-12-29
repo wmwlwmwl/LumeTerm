@@ -42,57 +42,64 @@ type aiDSMLParsedParam struct {
 	Value string
 }
 
-// maskAIHostToolXMLSpans 用空格覆盖已存在的宿主工具 XML 区间，保持字节长度不变，
-// 让后续 DSML 搜索只命中顶层标记，不误改工具原始参数里的 DSML 示例文本。
-func maskAIHostToolXMLSpans(content string) string {
-	masked := []byte(content)
-	maskedAny := false
-	cursor := 0
-	for cursor < len(content) {
-		nextIndex := -1
-		nextName := ""
-		nextTagLen := 0
-		for _, name := range aiSupportedToolNames {
-			tag := "<" + name + ">"
-			if idx := strings.Index(content[cursor:], tag); idx >= 0 {
-				abs := cursor + idx
-				if nextIndex < 0 || abs < nextIndex {
-					nextIndex = abs
-					nextName = name
-					nextTagLen = len(tag)
-				}
+func findNextAIHostToolOpenTag(content string, start int) (int, string, int) {
+	nextIndex := -1
+	nextName := ""
+	nextTagLen := 0
+	for _, name := range aiSupportedToolNames {
+		tag := "<" + name + ">"
+		if idx := strings.Index(content[start:], tag); idx >= 0 {
+			abs := start + idx
+			if nextIndex < 0 || abs < nextIndex {
+				nextIndex = abs
+				nextName = name
+				nextTagLen = len(tag)
 			}
 		}
-		if nextIndex < 0 {
-			break
-		}
-		closeTag := "</" + nextName + ">"
-		bodyStart := nextIndex + nextTagLen
-		closeIndex := strings.Index(content[bodyStart:], closeTag)
-		spanEnd := len(content)
-		if closeIndex >= 0 {
-			spanEnd = bodyStart + closeIndex + len(closeTag)
-		}
-		for i := nextIndex; i < spanEnd; i++ {
-			masked[i] = ' '
-		}
-		maskedAny = true
-		cursor = spanEnd
 	}
-	if !maskedAny {
-		return content
+	return nextIndex, nextName, nextTagLen
+}
+
+func matchAIHostToolOpenTagAt(content string, pos int) (string, int, bool) {
+	if pos < 0 || pos >= len(content) || content[pos] != '<' {
+		return "", 0, false
 	}
-	return string(masked)
+	remaining := content[pos:]
+	for _, name := range aiSupportedToolNames {
+		tag := "<" + name + ">"
+		if strings.HasPrefix(remaining, tag) {
+			return name, len(tag), true
+		}
+	}
+	return "", 0, false
+}
+
+func findAIHostToolSpanEnd(content string, openIndex int, name string, tagLen int) int {
+	closeTag := "</" + name + ">"
+	bodyStart := openIndex + tagLen
+	if closeIndex := strings.Index(content[bodyStart:], closeTag); closeIndex >= 0 {
+		return bodyStart + closeIndex + len(closeTag)
+	}
+	return len(content)
 }
 
 func findTopLevelAIDeepSeekDSMLMarkerIndex(content string) int {
-	return findAIDeepSeekDSMLMarkerIndex(maskAIHostToolXMLSpans(content))
-}
-
-func hasAIDSMLMarkerPrefix(content string) bool {
-	lower := strings.ToLower(content)
-	lowerMarker := strings.ToLower(aiToolProtocolDSMLSingleMarker)
-	return strings.HasPrefix(lower, "<"+lowerMarker) || strings.HasPrefix(lower, "</"+lowerMarker)
+	cursor := 0
+	for cursor < len(content) {
+		hostIndex, hostName, hostTagLen := findNextAIHostToolOpenTag(content, cursor)
+		dsmlIndex := findAIDeepSeekDSMLMarkerIndex(content[cursor:])
+		if dsmlIndex >= 0 {
+			dsmlIndex += cursor
+		}
+		if dsmlIndex < 0 && hostIndex < 0 {
+			return -1
+		}
+		if dsmlIndex >= 0 && (hostIndex < 0 || dsmlIndex < hostIndex) {
+			return dsmlIndex
+		}
+		cursor = findAIHostToolSpanEnd(content, hostIndex, hostName, hostTagLen)
+	}
+	return -1
 }
 
 func matchAIDSMLInvokeCloseTag(content string, toolName string) int {
@@ -180,8 +187,7 @@ func normalizeAIDeepSeekDSMLToolCalls(content string) (string, bool) {
 	if strings.Contains(normalized, aiToolProtocolDSMLMarker) {
 		normalized = strings.ReplaceAll(normalized, aiToolProtocolDSMLMarker, aiToolProtocolDSMLSingleMarker)
 	}
-	masked := maskAIHostToolXMLSpans(normalized)
-	markerIndex := findAIDeepSeekDSMLMarkerIndex(masked)
+	markerIndex := findTopLevelAIDeepSeekDSMLMarkerIndex(normalized)
 	if markerIndex < 0 {
 		return content, false
 	}
@@ -191,53 +197,68 @@ func normalizeAIDeepSeekDSMLToolCalls(content string) (string, bool) {
 	}
 	prefix := strings.TrimSpace(normalized[:prefixEnd])
 	var toolsXML []string
-	searchFrom := 0
-	for {
-		loc := aiDSMLInvokeOpenPattern.FindStringSubmatchIndex(masked[searchFrom:])
-		if loc == nil {
+	cursor := prefixEnd
+	for cursor < len(normalized) {
+		nextTag := strings.IndexByte(normalized[cursor:], '<')
+		if nextTag < 0 {
 			break
 		}
-		openEnd := searchFrom + loc[1]
-		attrs := normalized[searchFrom+loc[2] : searchFrom+loc[3]]
-		nameMatch := aiDSMLNameAttrPattern.FindStringSubmatch(attrs)
-		if len(nameMatch) < 2 {
-			return content, false
-		}
-		name := strings.TrimSpace(nameMatch[1])
-		if name == "" {
-			return content, false
-		}
-		params, nextCursor, ok := parseAIDSMLInvoke(normalized, openEnd, name)
-		if !ok {
-			return content, false
-		}
-		searchFrom = nextCursor
-		if !isAISupportedToolName(name) {
+		pos := cursor + nextTag
+		remaining := normalized[pos:]
+		if name, tagLen, ok := matchAIHostToolOpenTagAt(normalized, pos); ok {
+			cursor = findAIHostToolSpanEnd(normalized, pos, name, tagLen)
 			continue
 		}
-		var builder strings.Builder
-		builder.WriteString("<")
-		builder.WriteString(name)
-		builder.WriteString(">")
-		for _, param := range params {
+		if loc := aiDSMLInvokeOpenPattern.FindStringSubmatchIndex(remaining); loc != nil && loc[0] == 0 {
+			openEnd := pos + loc[1]
+			attrs := remaining[loc[2]:loc[3]]
+			nameMatch := aiDSMLNameAttrPattern.FindStringSubmatch(attrs)
+			if len(nameMatch) < 2 {
+				return content, false
+			}
+			name := strings.TrimSpace(nameMatch[1])
+			if name == "" {
+				return content, false
+			}
+			params, nextCursor, ok := parseAIDSMLInvoke(normalized, openEnd, name)
+			if !ok {
+				return content, false
+			}
+			cursor = nextCursor
+			if !isAISupportedToolName(name) {
+				continue
+			}
+			var builder strings.Builder
 			builder.WriteString("<")
-			builder.WriteString(param.Name)
+			builder.WriteString(name)
 			builder.WriteString(">")
-			if isRawPreserveToolParam(name, param.Name) {
-				builder.WriteString("\n")
-				builder.WriteString(param.Value)
-				builder.WriteString("\n")
-			} else {
-				builder.WriteString(html.EscapeString(param.Value))
+			for _, param := range params {
+				builder.WriteString("<")
+				builder.WriteString(param.Name)
+				builder.WriteString(">")
+				if isRawPreserveToolParam(name, param.Name) {
+					builder.WriteString("\n")
+					builder.WriteString(param.Value)
+					builder.WriteString("\n")
+				} else {
+					builder.WriteString(html.EscapeString(param.Value))
+				}
+				builder.WriteString("</")
+				builder.WriteString(param.Name)
+				builder.WriteString(">")
 			}
 			builder.WriteString("</")
-			builder.WriteString(param.Name)
+			builder.WriteString(name)
 			builder.WriteString(">")
+			toolsXML = append(toolsXML, builder.String())
+			continue
 		}
-		builder.WriteString("</")
-		builder.WriteString(name)
-		builder.WriteString(">")
-		toolsXML = append(toolsXML, builder.String())
+		tagEnd := strings.IndexByte(remaining, '>')
+		if tagEnd < 0 {
+			cursor = pos + 1
+			continue
+		}
+		cursor = pos + tagEnd + 1
 	}
 	if len(toolsXML) == 0 {
 		return content, false

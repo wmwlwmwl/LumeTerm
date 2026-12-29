@@ -25,6 +25,7 @@ type AIConversationTokenLedger struct {
 	SystemRawTokens int                                  `json:"systemRawTokens"`
 	Entries         []AIConversationAPIMessageTokenEntry `json:"entries"`
 	ContextTokens   int                                  `json:"contextTokens"`
+	ProfileKey      string                               `json:"profileKey"`
 }
 
 type AIConversationContextCondenseResult struct {
@@ -319,6 +320,16 @@ func buildAIConversationAPIMessageTokenBlocks(message AIConversationAPIMessage, 
 	return blocks
 }
 
+func buildAIProviderProfileKey(profile AIProviderProfile) string {
+	return strings.Join([]string{
+		strings.TrimSpace(profile.ID),
+		strings.TrimSpace(profile.Provider),
+		strings.TrimSpace(profile.Model),
+		strings.TrimSpace(profile.SystemPromptAppend),
+		strings.TrimSpace(profile.SystemPromptPresetID),
+	}, "\x00")
+}
+
 func buildAIConversationTokenLedger(conversationID string, sessionID string, messages []AIConversationAPIMessage, profile AIProviderProfile) (AIConversationTokenLedger, error) {
 	systemRawTokens, err := buildAISystemPromptRawTokens(conversationID, sessionID, profile)
 	if err != nil {
@@ -339,6 +350,7 @@ func buildAIConversationTokenLedger(conversationID string, sessionID string, mes
 		SystemRawTokens: systemRawTokens,
 		Entries:         entries,
 		ContextTokens:   totalRawTokens,
+		ProfileKey:      buildAIProviderProfileKey(profile),
 	}, nil
 }
 
@@ -352,7 +364,7 @@ func (a *Service) BuildAIConversationTokenLedger(sessionID string, snapshotJSON 
 	}
 	snapshot = normalizeAIConversationSnapshot(snapshot, defaultAIConversationTaskSettings(a.configManager.GetAIGlobalSettings()))
 	profile := AIProviderProfile{}
-	if resolvedProfile, err := a.getAIProviderProfileForConversation(snapshot.ID); err == nil {
+	if resolvedProfile, err := a.getAIProviderProfileByID(snapshot.Settings.CurrentProviderID); err == nil {
 		profile = resolvedProfile
 	}
 	return buildAIConversationTokenLedger(snapshot.ID, strings.TrimSpace(sessionID), snapshot.APIMessages, profile)
