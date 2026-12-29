@@ -43,15 +43,10 @@ export interface SessionWorkspaceDashboardProps {
   handleReorderGroup: (groupName: string, targetGroupName: string, position: 'before' | 'after') => Promise<void>;
   handleMoveServerToGroup: (serverId: string, groupName: string) => Promise<void>;
   handleOpenImportExport: () => void;
-  handleRefreshPing: () => void;
   handleRenameGroup: (groupName: string) => Promise<string | boolean>;
   handleSaveAndConnectServer: (data: ServerFormData, shouldClearAfterAdd?: boolean) => Promise<config.Connection | null>;
   handleSaveServer: (data: ServerFormData, shouldClearAfterAdd?: boolean) => Promise<config.Connection | null>;
   hideSensitive: boolean;
-  isRefreshingPing: boolean;
-  pingCounts: unknown;
-  pingEnabled: boolean;
-  pings: Record<string, unknown>;
   recentConnectionIds: string[];
   removeRecentConnection: (serverId: string) => void;
   saveFlowHighlights: { serverId: string | null; rowPulse: unknown; fields: Record<string, unknown> };

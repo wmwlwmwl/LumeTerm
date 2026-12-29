@@ -9,11 +9,14 @@ import {
   LayoutGrid,
   List,
   Monitor,
+  PanelLeftClose,
+  PanelLeftOpen,
   Search,
   Terminal,
   Trash2,
   X,
 } from 'lucide-react';
+import { memo } from 'react';
 import type React from 'react';
 import type { ServerListViewMode } from '../../hooks/useDashboardPreferences.ts';
 import { useTranslation } from '../../i18n.ts';
@@ -28,6 +31,8 @@ export interface DashboardHeaderActionsProps {
   recentServersCount: number;
   searchQuery: string;
   onSearchChange: (e: React.ChangeEvent<HTMLInputElement>) => void;
+  onClearSearch: () => void;
+  searchInputRef: React.RefObject<HTMLInputElement | null>;
   localMenuPos: { x: number; y: number } | null;
   setLocalMenuPos: (pos: { x: number; y: number } | null) => void;
   localMenuItems: MenuItem[];
@@ -43,14 +48,18 @@ export interface DashboardHeaderActionsProps {
   onOpenImportExport: () => void;
   onClearRecent: () => Promise<void>;
   hasRecentServers: boolean;
+  leftPanelCollapsed: boolean;
+  onToggleLeftPanel: () => void;
 }
 
-export function DashboardHeaderActions({
+export const DashboardHeaderActions = memo(function DashboardHeaderActions({
   hostPageMode,
   switchHostPageMode,
   recentServersCount,
   searchQuery,
   onSearchChange,
+  onClearSearch,
+  searchInputRef,
   localMenuPos,
   setLocalMenuPos,
   localMenuItems,
@@ -66,6 +75,8 @@ export function DashboardHeaderActions({
   onOpenImportExport,
   onClearRecent,
   hasRecentServers,
+  leftPanelCollapsed,
+  onToggleLeftPanel,
 }: DashboardHeaderActionsProps) {
   const { t } = useTranslation();
 
@@ -73,6 +84,18 @@ export function DashboardHeaderActions({
     <div className="flex w-full flex-wrap items-center gap-x-3 gap-y-2 py-1">
       {/* 左侧：模式切换 + 搜索（占满剩余宽度，输入框不再窄） */}
       <div className="flex min-w-0 flex-1 items-center gap-3">
+        <Tiptop text={leftPanelCollapsed ? t('展开') : t('收起')} placement="bottom">
+          <Button
+            variant="ghost"
+            size="icon"
+            className="!h-8.5 !w-8.5 !min-w-8.5 shrink-0 rounded-[var(--radius-sm)] !border !border-line-subtle !bg-sunken hover:!bg-hover hover:!text-primary hover:!border-line"
+            aria-label={leftPanelCollapsed ? t('展开') : t('收起')}
+            aria-pressed={leftPanelCollapsed}
+            onClick={onToggleLeftPanel}
+          >
+            {leftPanelCollapsed ? <PanelLeftOpen size={15} /> : <PanelLeftClose size={15} />}
+          </Button>
+        </Tiptop>
         <div className="inline-flex h-8.5 shrink-0 items-center gap-0.5 rounded-[var(--radius-sm)] border border-line-subtle bg-sunken p-0.5">
           <Tiptop text={t('主机')} placement="bottom">
             <button
@@ -128,6 +151,7 @@ export function DashboardHeaderActions({
             className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted"
           />
           <input
+            ref={searchInputRef}
             id="server-search"
             name="serverSearch"
             type="search"
@@ -137,12 +161,18 @@ export function DashboardHeaderActions({
             placeholder={t('搜索服务器...')}
             value={searchQuery}
             onChange={onSearchChange}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape' && searchQuery) {
+                e.preventDefault();
+                onClearSearch();
+              }
+            }}
           />
           {searchQuery && (
             <button
               type="button"
               aria-label={t('清空')}
-              onClick={() => onSearchChange({ target: { value: '' } } as unknown as React.ChangeEvent<HTMLInputElement>)}
+              onClick={onClearSearch}
               className="absolute right-1.5 inline-flex h-6 w-6 items-center justify-center rounded-[var(--radius-sm)] text-muted hover:bg-hover hover:text-primary transition-colors"
             >
               <X size={13} />
@@ -313,4 +343,4 @@ export function DashboardHeaderActions({
       </div>
     </div>
   );
-}
+});

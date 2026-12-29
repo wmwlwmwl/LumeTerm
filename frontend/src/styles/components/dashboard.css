@@ -322,6 +322,10 @@ body.theme-light .batch-operation-bar {
   outline: 2px solid var(--border-focus);
   outline-offset: -2px;
 }
+/* 列表内容区的按钮（空状态等）不贴容器边缘，沿用全局外扩焦点环 */
+.hosts-scroll-area button:focus-visible {
+  outline-offset: 2px;
+}
 
 .save-flow-target {
   display: inline-flex;
@@ -391,6 +395,7 @@ body.theme-light .batch-operation-bar {
   min-height: 0;
   flex-shrink: 0;
 }
+.dashboard-left.collapsed { display: none; }
 
 .dashboard-right {
   flex: 1;
@@ -666,7 +671,57 @@ body.theme-light .dashboard-server-editor {
 }
 .stat-item:hover { border-color: var(--border); background: var(--surface-hover); box-shadow: none; }
 .stat-val { font-size: 15px; font-weight: 700; font-family: var(--font-mono); color: var(--text-primary); line-height: 1.15; }
+.stat-val.stat-online { color: var(--success); }
+.stat-val.stat-offline { color: var(--danger); }
 .stat-lbl { font-size: 11px; color: var(--probe-label); font-weight: 500; margin-top: 3px; }
+
+.status-ratio {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: 8px;
+}
+.status-ratio-bar {
+  flex: 1;
+  height: 6px;
+  border-radius: var(--radius-xs);
+  background: var(--danger-dim);
+  overflow: hidden;
+}
+.status-ratio-online {
+  display: block;
+  height: 100%;
+  border-radius: var(--radius-xs);
+  background: var(--success);
+  transition: width var(--transition-fast);
+}
+.status-ratio-label {
+  flex-shrink: 0;
+  font-size: var(--text-xs);
+  font-family: var(--font-mono);
+  color: var(--text-tertiary);
+}
+
+/* 最近连接表格 */
+.recent-index { color: var(--text-tertiary); font-family: var(--font-mono); font-size: var(--text-xs); }
+.recent-name { font-weight: 500; color: var(--text-primary); }
+.recent-name-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.recent-connected-badge {
+  margin-left: 6px;
+  font-size: 10px;
+  color: var(--success);
+  padding: 2px 4px;
+  background: var(--success-dim);
+  border-radius: var(--radius-xs);
+}
+.recent-host { font-family: var(--font-mono); font-size: var(--text-sm); color: var(--text-secondary); }
+.recent-user { color: var(--text-secondary); }
+.recent-group { font-size: var(--text-xs); color: var(--text-tertiary); }
+
+/* 无 hover 设备（触屏）上卡片编辑按钮常显 */
+@media (hover: none) {
+  .server-card-edit-btn { opacity: 1; }
+}
 
 @layer components {
   /* 已迁移至 Button，保留空壳避免回退 */
@@ -685,4 +740,35 @@ body.theme-light .dashboard-server-editor {
 
 .hosts-section-container { flex: 1; display: flex; flex-direction: column; gap: 6px; overflow: hidden; position: relative; }
 .hosts-scroll-area { flex: 1; overflow-y: auto; padding-right: 2px; padding-bottom: 6px; }
+
+/* 指针拖拽：跟随幽灵与全局抓取光标 */
+body.server-dragging,
+body.server-dragging * { cursor: grabbing !important; user-select: none; }
+.server-drag-ghost {
+  z-index: 9999;
+  opacity: 0.94;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+  pointer-events: none;
+}
+.server-drag-chip {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  max-width: 240px;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--accent-border);
+  background: var(--surface-overlay);
+  color: var(--text-primary);
+  font-size: var(--text-sm);
+}
+.server-drag-chip-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.server-drag-chip-host {
+  font-size: var(--text-xs);
+  color: var(--text-tertiary);
+  font-family: var(--font-mono);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .hosts-scroll-area.batch-mode-active { padding-bottom: 64px; }

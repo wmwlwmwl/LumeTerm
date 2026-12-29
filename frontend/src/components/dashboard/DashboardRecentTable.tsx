@@ -1,4 +1,5 @@
 import { Clock, X } from 'lucide-react';
+import { memo } from 'react';
 import type * as config from '../../../bindings/lumeterm/internal/config/models';
 import { useTranslation } from '../../i18n.ts';
 import { Button, EmptyState } from '../ui';
@@ -12,9 +13,10 @@ export interface DashboardRecentTableProps {
   hideSensitive: boolean;
   onConnect?: (server: config.Connection) => void;
   onRemoveRecentConnection?: (id: string) => void;
+  onGoHosts?: () => void;
 }
 
-export function DashboardRecentTable({
+export const DashboardRecentTable = memo(function DashboardRecentTable({
   recentServers,
   filteredRecentServers,
   sessions,
@@ -22,6 +24,7 @@ export function DashboardRecentTable({
   hideSensitive,
   onConnect,
   onRemoveRecentConnection,
+  onGoHosts,
 }: DashboardRecentTableProps) {
   const { t } = useTranslation();
 
@@ -32,8 +35,15 @@ export function DashboardRecentTable({
         icon={<Clock size={48} strokeWidth={1.5} />}
         text={t('暂无最近连接')}
         action={
-          <div className="mt-2 text-xs text-tertiary">
-            {t('连接成功后会出现在这里，方便快速再连')}
+          <div className="flex flex-col items-center gap-2">
+            <div className="text-xs text-tertiary">
+              {t('连接成功后会出现在这里，方便快速再连')}
+            </div>
+            {onGoHosts && (
+              <Button variant="secondary" size="sm" onClick={onGoHosts}>
+                {t('查看全部')}
+              </Button>
+            )}
           </div>
         }
       />
@@ -81,26 +91,16 @@ export function DashboardRecentTable({
                   }
                 }}
               >
-                <td style={{ color: 'var(--text-tertiary)', fontFamily: 'var(--font-mono)', fontSize: 12 }}>
-                  {index + 1}
-                </td>
-                <td style={{ fontWeight: 500, color: 'var(--text-primary)' }}>
-                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                    {displayName}
-                  </span>
+                <td className="recent-index">{index + 1}</td>
+                <td className="recent-name">
+                  <span className="recent-name-text">{displayName}</span>
                   {connected && (
-                    <span style={{ marginLeft: 6, fontSize: 10, color: 'var(--success)', padding: '2px 4px', background: 'var(--success-dim)', borderRadius: 4 }}>
-                      {t('已连接')}
-                    </span>
+                    <span className="recent-connected-badge">{t('已连接')}</span>
                   )}
                 </td>
-                <td style={{ fontFamily: 'var(--font-mono)', fontSize: 13, color: 'var(--text-secondary)' }}>
-                  {hostText}
-                </td>
-                <td style={{ color: 'var(--text-secondary)' }}>{userText || '-'}</td>
-                <td style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>
-                  {groupText}
-                </td>
+                <td className="recent-host">{hostText}</td>
+                <td className="recent-user">{userText || '-'}</td>
+                <td className="recent-group">{groupText}</td>
                 <td>
                   <Button
                     type="button"
@@ -122,4 +122,4 @@ export function DashboardRecentTable({
       </table>
     </div>
   );
-}
+});

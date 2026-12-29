@@ -10,16 +10,30 @@ export type ReorderPosition = 'before' | 'after';
 
 /** 拖拽排序事件集合 + 键盘等价操作，挂到卡片/表格行/分组头上 */
 export interface ServerDragProps {
-  draggable?: boolean;
   className?: string;
-  onMouseDown?: React.MouseEventHandler;
-  onDragStart?: React.DragEventHandler;
-  onDragOver?: React.DragEventHandler;
-  onDrop?: React.DragEventHandler;
-  onDragEnd?: React.DragEventHandler;
   tabIndex?: number;
   onKeyDown?: React.KeyboardEventHandler;
+  onPointerDown?: React.PointerEventHandler;
   'aria-keyshortcuts'?: string;
+}
+
+export interface SaveFlowHighlights {
+  serverId: string | null;
+  rowPulse: unknown;
+  fields: Record<string, unknown>;
+}
+
+export function getSaveFlowTokens(highlights: SaveFlowHighlights | undefined, serverId: string) {
+  if (!highlights || highlights.serverId !== serverId) {
+    return { rowToken: null, nameToken: null, hostToken: null, usernameToken: null };
+  }
+  const fields = highlights.fields || {};
+  return {
+    rowToken: highlights.rowPulse || null,
+    nameToken: fields.name || null,
+    hostToken: fields.host || fields.port || fields.username || null,
+    usernameToken: fields.username || null,
+  };
 }
 
 export interface ServerListProps {
@@ -31,6 +45,9 @@ export interface ServerListProps {
   activeSessionId: string | null;
   viewMode?: ServerListViewMode;
   hideSensitive?: boolean;
+  searchQuery?: string;
+  onClearSearch?: () => void;
+  onAddFirstServer?: () => void;
   onConnect: (server: config.Connection) => void;
   onEdit: (server: config.Connection, payload: unknown) => void;
   onClone: (server: config.Connection, payload: unknown) => void;
@@ -40,7 +57,7 @@ export interface ServerListProps {
   onReorderGroup?: (groupName: string, targetGroupName: string, position: ReorderPosition) => void;
   onMoveServerToGroup?: (serverId: string, groupName: string) => void;
   addToast: (message: string | Error, type?: string, duration?: number, actions?: unknown[]) => number;
-  saveFlowHighlights?: { serverId: string | null; rowPulse: unknown; fields: Record<string, unknown> };
+  saveFlowHighlights?: SaveFlowHighlights;
   selectionMode?: boolean;
   selectedIds?: string[];
   onSelectChange: (payload: string | string[] | Array<{ id: string; selected: boolean }>) => void;

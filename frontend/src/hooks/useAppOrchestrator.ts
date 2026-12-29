@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef, useMemo, type RefObject } from 'react';
+import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import type * as config from '../../bindings/lumeterm/internal/config/models';
 import type { TopbarSession } from '../components/AppTopbar.tsx';
 import { clearAIWorkspaceTabGroup } from '../utils/aiWorkspaceTabs.ts';
@@ -11,7 +11,6 @@ import {
 } from '../utils/sessionWorkspace.ts';
 
 import { useTranslation } from '../i18n.ts';
-import useServerPing, { type PingServerLike } from './useServerPing.ts';
 import useToasts from './useToasts.ts';
 import useDashboardPreferences from './useDashboardPreferences.ts';
 import useImportExport from './useImportExport.ts';
@@ -159,12 +158,6 @@ export default function useAppOrchestrator() {
     keepOnSessionSwitch: gitReviewKeepOnSessionSwitch,
     setKeepOnSessionSwitch: setGitReviewKeepOnSessionSwitch,
   } = useGitReview(sessionState.activeSessionId);
-
-  const { pings, pingEnabled, isRefreshingPing, pingCounts, handleRefreshPing } = useServerPing({
-    serversRef: serversRef as unknown as RefObject<PingServerLike[] | null>,
-    activeSessionId: sessionState.activeSessionId,
-    dashboardHostPageMode,
-  });
 
   const [activeAIWorkspaceTabs, setActiveAIWorkspaceTabs] = useState<Record<string, string>>({});
   const activeAIPanelKey = useMemo(() => buildAIWorkspaceTerminalPanelKey(sessionState.activeSessionId || '', sessionState.activeTerminalId || ''), [sessionState.activeSessionId, sessionState.activeTerminalId]);
@@ -363,11 +356,6 @@ export default function useAppOrchestrator() {
     setShowCredentials,
     setShowSerialModal,
     handleOpenImportExport,
-    handleRefreshPing,
-    isRefreshingPing,
-    pingCounts,
-    pingEnabled,
-    pings,
     handleBatchExport,
     openPortForwardDialog,
     serversRef,

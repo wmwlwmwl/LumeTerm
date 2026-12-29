@@ -38,15 +38,10 @@ export default function WorkspaceDashboardSection({
     handleReorderGroup = async () => {},
     handleMoveServerToGroup = async () => {},
     handleOpenImportExport = () => {},
-    handleRefreshPing = () => {},
     handleRenameGroup = async () => false,
     handleSaveAndConnectServer = async () => null,
     handleSaveServer = async () => null,
     hideSensitive = false,
-    isRefreshingPing = false,
-    pingCounts,
-    pingEnabled = false,
-    pings = {},
     recentConnectionIds = [],
     removeRecentConnection = () => {},
     saveFlowHighlights = { serverId: null, rowPulse: null, fields: {} },
@@ -89,12 +84,7 @@ export default function WorkspaceDashboardSection({
         serverListViewMode={serverListViewMode}
         onViewModeChange={setServerListViewMode as (mode: ServerListViewMode) => void}
         servers={servers}
-        pingEnabled={pingEnabled}
-        pingCounts={pingCounts as Parameters<typeof Dashboard>[0]['pingCounts']}
-        isRefreshingPing={isRefreshingPing}
-        onRefreshPing={handleRefreshPing}
         filteredServers={filteredServers}
-        pings={pings as Parameters<typeof Dashboard>[0]['pings']}
         sessions={dashboard.connectedSessions as Parameters<typeof Dashboard>[0]['sessions']}
         activeSessionId={activeSessionId}
         recentConnectionIds={recentConnectionIds}
