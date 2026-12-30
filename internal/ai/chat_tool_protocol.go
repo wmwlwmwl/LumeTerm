@@ -76,6 +76,9 @@ func matchAIHostToolOpenTagAt(content string, pos int) (string, int, bool) {
 }
 
 func findAIHostToolSpanEnd(content string, openIndex int, name string, tagLen int) int {
+	if _, endIndex, ok := parseAINextToolUseFromXML(content, openIndex); ok && endIndex > openIndex {
+		return endIndex
+	}
 	closeTag := "</" + name + ">"
 	bodyStart := openIndex + tagLen
 	if closeIndex := strings.Index(content[bodyStart:], closeTag); closeIndex >= 0 {

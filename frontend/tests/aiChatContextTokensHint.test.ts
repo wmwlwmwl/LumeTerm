@@ -55,6 +55,7 @@ test('MCP 提示签名覆盖启停、连接、提示可见性与工具定义变�
     disabled: false,
     disabledForPrompts: false,
     instructions: 'read files',
+    config: JSON.stringify({ type: 'stdio', command: 'npx', args: ['-y', 'server-fs'] }),
     resources: [],
     resourceTemplates: [],
     tools: [{ name: 'read', description: 'read file', inputSchema: { type: 'object' }, enabledForPrompt: true }],
@@ -68,4 +69,6 @@ test('MCP 提示签名覆盖启停、连接、提示可见性与工具定义变�
   assert.notEqual(buildAIChatMCPPromptSignature([{ ...baseServer, tools: [{ ...baseServer.tools[0], description: 'changed' }] }]), base)
   assert.notEqual(buildAIChatMCPPromptSignature([{ ...baseServer, tools: [{ ...baseServer.tools[0], inputSchema: { type: 'object', properties: {} } }] }]), base)
   assert.notEqual(buildAIChatMCPPromptSignature([baseServer, { ...baseServer, name: 'git' }]), base)
+  assert.notEqual(buildAIChatMCPPromptSignature([{ ...baseServer, config: JSON.stringify({ type: 'stdio', command: 'npx', args: ['-y', 'server-fs-extra'] }) }]), base)
+  assert.equal(buildAIChatMCPPromptSignature([{ ...baseServer, config: JSON.stringify({ type: 'stdio', command: 'npx', args: ['-y', 'server-fs'], env: { DEBUG: '1' } }) }]), base)
 })

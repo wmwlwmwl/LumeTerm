@@ -637,3 +637,40 @@ func TestParseAssistantToolUses_DSMLPreservesLiteralWrapperTagInRawParam(t *test
 		t.Fatalf("host raw content changed: got %q want %q", got, content)
 	}
 }
+
+func TestParseAssistantToolUses_DSMLBatchPreservesHostToolClosingTagInRawParam(t *testing.T) {
+	marker := aiToolProtocolDSMLSingleMarker
+	dsml := "<" + marker + " calls>\n" +
+		"<" + marker + " invoke name=\"get_work_path\">\n\n</get_work_path>\n</" + marker + " calls>"
+	host := "<write_to_file><path>/tmp/a.txt</path><content>before</write_to_file>after</content></write_to_file>"
+	for _, tc := range []struct {
+		name string
+		raw  string
+	}{
+		{name: "dsml then host", raw: dsml + "\n" + host},
+		{name: "host then dsml", raw: host + "\n" + dsml},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tools, err := parseAssistantToolUses(tc.raw)
+			if err != nil {
+				t.Fatalf("expected mixed protocol parse success, got %v", err)
+			}
+			if len(tools) != 2 {
+				t.Fatalf("expected 2 tools, got %d (%+v)", len(tools), tools)
+			}
+			var writeTool *aiParsedToolUse
+			for index := range tools {
+				if tools[index].Name == "write_to_file" {
+					writeTool = &tools[index]
+					break
+				}
+			}
+			if writeTool == nil {
+				t.Fatalf("missing write_to_file tool: %+v", tools)
+			}
+			if got := writeTool.Params["content"]; got != "before</write_to_file>after" {
+				t.Fatalf("write_to_file content truncated: got %q", got)
+			}
+		})
+	}
+}

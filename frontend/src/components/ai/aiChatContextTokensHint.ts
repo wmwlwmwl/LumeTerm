@@ -38,12 +38,31 @@ export function buildAIChatContextProfileKey(provider: AIChatContextProfileProvi
   return [id, providerType, model, systemPromptAppend, systemPromptPresetId, webSearchEnabled].join(AI_CONTEXT_PROFILE_KEY_SEPARATOR)
 }
 
+function parseAIChatMCPServerPromptCommand(rawConfig: unknown) {
+  if (typeof rawConfig !== 'string' || !rawConfig.trim()) {
+    return { command: '', args: [] as string[] }
+  }
+  try {
+    const config = JSON.parse(rawConfig) as Record<string, unknown>
+    if (!config || typeof config !== 'object') {
+      return { command: '', args: [] as string[] }
+    }
+    return {
+      command: typeof config.command === 'string' ? config.command.trim() : '',
+      args: Array.isArray(config.args) ? config.args.filter((arg): arg is string => typeof arg === 'string') : [],
+    }
+  } catch {
+    return { command: '', args: [] as string[] }
+  }
+}
+
 export function buildAIChatMCPPromptSignature(servers: unknown) {
   if (!Array.isArray(servers)) {
     return ''
   }
   const normalized = servers.map((rawServer) => {
     const server = rawServer && typeof rawServer === 'object' ? rawServer as Record<string, unknown> : {}
+    const { command, args } = parseAIChatMCPServerPromptCommand(server.config)
     const tools = (Array.isArray(server.tools) ? server.tools : []).map((rawTool) => {
       const tool = rawTool && typeof rawTool === 'object' ? rawTool as Record<string, unknown> : {}
       return {
@@ -60,6 +79,8 @@ export function buildAIChatMCPPromptSignature(servers: unknown) {
       disabledForPrompts: server.disabledForPrompts === true,
       status: typeof server.status === 'string' ? server.status.trim() : '',
       instructions: typeof server.instructions === 'string' ? server.instructions : '',
+      command,
+      args,
       resources: Array.isArray(server.resources) ? server.resources : [],
       resourceTemplates: Array.isArray(server.resourceTemplates) ? server.resourceTemplates : [],
       tools,

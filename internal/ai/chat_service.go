@@ -431,7 +431,7 @@ func (a *Service) requestAIAssistantFirstReplyRound(ctx context.Context, request
 }
 
 func convertToolArguments(tool aiParsedToolUse, sessionID string) map[string]any {
-	arguments := make(map[string]any, len(tool.Params)+1)
+	arguments := make(map[string]any)
 	for key, value := range tool.Params {
 		switch key {
 		case "remaining_file_edits", "start_line", "end_line", "is_mutating":
