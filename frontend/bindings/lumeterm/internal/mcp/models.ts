@@ -158,12 +158,15 @@ export class ServerTool {
     "description"?: string;
     "inputSchema"?: { [_ in string]?: any };
     "alwaysAllow"?: boolean;
-    "enabledForPrompt"?: boolean;
+    "enabledForPrompt": boolean;
 
     /** Creates a new ServerTool instance. */
     constructor($$source: Partial<ServerTool> = {}) {
         if (!("name" in $$source)) {
             this["name"] = "";
+        }
+        if (!("enabledForPrompt" in $$source)) {
+            this["enabledForPrompt"] = false;
         }
 
         Object.assign(this, $$source);
