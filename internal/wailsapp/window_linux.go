@@ -14,8 +14,13 @@ static void lumeterm_window_set_dark_background(GtkWidget *widget) {
 	// Exposed GtkWindow area uses the light theme background before WebKit repaints.
 	gtk_widget_add_css_class(widget, "lumeterm-dark-window");
 	GtkCssProvider *provider = gtk_css_provider_new();
+#if GTK_CHECK_VERSION(4, 12, 0)
+	gtk_css_provider_load_from_string(provider,
+		"window.lumeterm-dark-window { background-color: rgb(8, 12, 20); }");
+#else
 	gtk_css_provider_load_from_data(provider,
 		"window.lumeterm-dark-window { background-color: rgb(8, 12, 20); }", -1);
+#endif
 	gtk_style_context_add_provider_for_display(gdk_display_get_default(),
 		GTK_STYLE_PROVIDER(provider), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
 	g_object_unref(provider);
@@ -54,5 +59,3 @@ func setWindowDarkBackground(w *application.WebviewWindow) {
 		C.lumeterm_window_set_dark_background((*C.GtkWidget)(native))
 	})
 }
-
-
