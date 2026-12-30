@@ -1986,6 +1986,7 @@ export default {
   "工具调用用时": "工具调用用时",
   "首 token 平均": "首 token 平均",
   "输出速度": "输出速度",
+  "耗时": "耗时",
   "{seconds}秒": "{seconds}秒",
   "{minutes}分{seconds}秒": "{minutes}分{seconds}秒",
   "{hours}时{minutes}分": "{hours}时{minutes}分",

@@ -1987,6 +1987,7 @@ export default {
   "工具调用用时": "Thời gian công cụ",
   "首 token 平均": "TB token đầu tiên",
   "输出速度": "Tốc độ đầu ra",
+  "耗时": "Thời gian",
   "{seconds}秒": "{seconds} giây",
   "{minutes}分{seconds}秒": "{minutes} phút {seconds} giây",
   "{hours}时{minutes}分": "{hours} giờ {minutes} phút",

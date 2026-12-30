@@ -1987,6 +1987,7 @@ export default {
   "工具调用用时": "Čas nástrojů",
   "首 token 平均": "Prům. první token",
   "输出速度": "Rychlost výstupu",
+  "耗时": "Čas",
   "{seconds}秒": "{seconds} s",
   "{minutes}分{seconds}秒": "{minutes} min {seconds} s",
   "{hours}时{minutes}分": "{hours} h {minutes} min",

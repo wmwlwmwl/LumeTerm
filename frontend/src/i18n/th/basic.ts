@@ -1987,6 +1987,7 @@ export default {
   "工具调用用时": "เวลาเรียกเครื่องมือ",
   "首 token 平均": "เฉลี่ยโทเคนแรก",
   "输出速度": "ความเร็วเอาต์พุต",
+  "耗时": "เวลา",
   "{seconds}秒": "{seconds} วินาที",
   "{minutes}分{seconds}秒": "{minutes} นาที {seconds} วินาที",
   "{hours}时{minutes}分": "{hours} ชม. {minutes} นาที",

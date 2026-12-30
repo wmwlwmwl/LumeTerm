@@ -1987,6 +1987,7 @@ export default {
   "工具调用用时": "Gereedschapstijd",
   "首 token 平均": "Gem. eerste token",
   "输出速度": "Uputsnelheid",
+  "耗时": "Duur",
   "{seconds}秒": "{seconds} s",
   "{minutes}分{seconds}秒": "{minutes} min {seconds} s",
   "{hours}时{minutes}分": "{hours} u {minutes} min",

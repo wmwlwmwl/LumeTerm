@@ -1987,6 +1987,7 @@ export default {
   "工具调用用时": "وقت استدعاء الأدوات",
   "首 token 平均": "متوسط أول رمز",
   "输出速度": "سرعة الإخراج",
+  "耗时": "المدة",
   "{seconds}秒": "{seconds} ث",
   "{minutes}分{seconds}秒": "{minutes} د {seconds} ث",
   "{hours}时{minutes}分": "{hours} س {minutes} د",

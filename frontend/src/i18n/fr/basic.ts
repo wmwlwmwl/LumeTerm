@@ -1987,6 +1987,7 @@ export default {
   "工具调用用时": "Temps des outils",
   "首 token 平均": "Moy. premier jeton",
   "输出速度": "Vitesse de sortie",
+  "耗时": "Durée",
   "{seconds}秒": "{seconds} s",
   "{minutes}分{seconds}秒": "{minutes} min {seconds} s",
   "{hours}时{minutes}分": "{hours} h {minutes} min",

@@ -1987,6 +1987,7 @@ export default {
   "工具调用用时": "Tiempo de herramientas",
   "首 token 平均": "Prom. primer token",
   "输出速度": "Velocidad de salida",
+  "耗时": "Duración",
   "{seconds}秒": "{seconds} s",
   "{minutes}分{seconds}秒": "{minutes} min {seconds} s",
   "{hours}时{minutes}分": "{hours} h {minutes} min",

@@ -1987,6 +1987,7 @@ export default {
   "工具调用用时": "Timp instrumente",
   "首 token 平均": "Medie primul token",
   "输出速度": "Viteză ieșire",
+  "耗时": "Durată",
   "{seconds}秒": "{seconds} s",
   "{minutes}分{seconds}秒": "{minutes} min {seconds} s",
   "{hours}时{minutes}分": "{hours} ore {minutes} min",

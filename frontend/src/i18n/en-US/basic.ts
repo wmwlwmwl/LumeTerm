@@ -1987,6 +1987,7 @@ export default {
   "工具调用用时": "Tool call time",
   "首 token 平均": "Avg first token",
   "输出速度": "Output speed",
+  "耗时": "Elapsed",
   "{seconds}秒": "{seconds}s",
   "{minutes}分{seconds}秒": "{minutes}m {seconds}s",
   "{hours}时{minutes}分": "{hours}h {minutes}m",

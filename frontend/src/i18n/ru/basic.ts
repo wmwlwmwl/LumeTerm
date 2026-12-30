@@ -1987,6 +1987,7 @@ export default {
   "工具调用用时": "Время инструментов",
   "首 token 平均": "Ср. первый токен",
   "输出速度": "Скорость вывода",
+  "耗时": "Время",
   "{seconds}秒": "{seconds} с",
   "{minutes}分{seconds}秒": "{minutes} мин {seconds} с",
   "{hours}时{minutes}分": "{hours} ч {minutes} мин",

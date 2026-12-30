@@ -176,7 +176,10 @@ export default function AIChatStatusMetrics({
     items.push({
       key: item.key,
       node: (
-        <span style={{ color: item.color }} className="inline text-xs leading-none tabular-nums [transition:color_180ms_ease]">{item.label}</span>
+        // 上游 #458 的单请求指标里，总耗时是个不带标签的裸「3.4s」，与「首字 3.0s」并排时容易误读，这里补上标签
+        <span style={{ color: item.color }} className="inline text-xs leading-none tabular-nums [transition:color_180ms_ease]">
+          {item.kind === 'elapsed' ? `${t('耗时')} ` : null}{item.label}
+        </span>
       ),
     })
   }

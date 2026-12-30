@@ -1987,6 +1987,7 @@ export default {
   "工具调用用时": "زمان ابزار",
   "首 token 平均": "میانگین اولین توکن",
   "输出速度": "سرعت خروجی",
+  "耗时": "مدت",
   "{seconds}秒": "{seconds} ثانیه",
   "{minutes}分{seconds}秒": "{minutes} دقیقه {seconds} ثانیه",
   "{hours}时{minutes}分": "{hours} ساعت {minutes} دقیقه",

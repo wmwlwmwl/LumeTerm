@@ -1987,6 +1987,7 @@ export default {
   "工具调用用时": "Waktu alat",
   "首 token 平均": "Rata-rata token pertama",
   "输出速度": "Kecepatan output",
+  "耗时": "Durasi",
   "{seconds}秒": "{seconds} d",
   "{minutes}分{seconds}秒": "{minutes} mnt {seconds} d",
   "{hours}时{minutes}分": "{hours} jam {minutes} mnt",

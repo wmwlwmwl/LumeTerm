@@ -1987,6 +1987,7 @@ export default {
   "工具调用用时": "Час інструментів",
   "首 token 平均": "Сер. перший токен",
   "输出速度": "Швидкість виводу",
+  "耗时": "Час",
   "{seconds}秒": "{seconds} с",
   "{minutes}分{seconds}秒": "{minutes} хв {seconds} с",
   "{hours}时{minutes}分": "{hours} год {minutes} хв",

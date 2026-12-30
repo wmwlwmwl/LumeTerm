@@ -1987,6 +1987,7 @@ export default {
   "工具调用用时": "Χρόνος εργαλείων",
   "首 token 平均": "Μέσος πρώτο token",
   "输出速度": "Ταχύτητα εξόδου",
+  "耗时": "Διάρκεια",
   "{seconds}秒": "{seconds} δευτ",
   "{minutes}分{seconds}秒": "{minutes} λεπ {seconds} δευτ",
   "{hours}时{minutes}分": "{hours} ώρες {minutes} λεπ",

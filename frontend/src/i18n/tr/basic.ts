@@ -1987,6 +1987,7 @@ export default {
   "工具调用用时": "Araç çağrı süresi",
   "首 token 平均": "Ort. ilk token",
   "输出速度": "Çıkış hızı",
+  "耗时": "Süre",
   "{seconds}秒": "{seconds} sn",
   "{minutes}分{seconds}秒": "{minutes} dk {seconds} sn",
   "{hours}时{minutes}分": "{hours} sa {minutes} dk",
