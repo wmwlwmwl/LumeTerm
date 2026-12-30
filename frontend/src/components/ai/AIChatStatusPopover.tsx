@@ -5,6 +5,7 @@
 // 外部 pointerdown / Esc / 窗口失焦 / 页面隐藏时关闭，同一时刻只保留一个浮层（模块级单例）。
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
+import { useOverlayScrollLock } from '../../hooks/useOverlayScrollLock.ts'
 
 interface AIChatStatusPopoverProps {
   /** 浮层内容 */
@@ -33,6 +34,8 @@ export default function AIChatStatusPopover({ content, children, ariaLabel }: AI
   const hasFocusedPanelRef = useRef(false)
   const [open, setOpen] = useState(false)
   const [position, setPosition] = useState<AIChatStatusPopoverPosition | null>(null)
+  // portal 到 body 的弹层：Linux WebKitGTK 下防止背景滚动条穿透（见 useOverlayScrollLock）
+  useOverlayScrollLock(open)
 
   const close = useCallback((restoreFocus = false) => {
     setOpen(false)
@@ -85,8 +88,8 @@ export default function AIChatStatusPopover({ content, children, ariaLabel }: AI
       : centered
     const roomAbove = rect.top - POPOVER_MARGIN
     const roomBelow = window.innerHeight - rect.bottom - POPOVER_MARGIN
-    const placement = panelHeight > 0 && panelHeight + POPOVER_GAP > roomAbove && roomBelow > roomAbove ? 'bottom' : 'top'
-    const next = {
+    const placement: AIChatStatusPopoverPosition['placement'] = panelHeight > 0 && panelHeight + POPOVER_GAP > roomAbove && roomBelow > roomAbove ? 'bottom' : 'top'
+    const next: AIChatStatusPopoverPosition = {
       left: Math.round(left),
       top: Math.round(placement === 'top' ? rect.top - POPOVER_GAP : rect.bottom + POPOVER_GAP),
       placement,
