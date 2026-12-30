@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { collectAIChatModelIdentities, computeAIChatStatusMetrics, formatAIChatStatusTokens, getAIChatModelIdentityKey, getAIChatStatusMetricsIndex, resolveAIChatMessageModelIdentity } from '../src/components/ai/aiChatStatusMetrics.ts';
+import { collectAIChatModelIdentities, computeAIChatContextTokenBreakdown, computeAIChatSessionTiming, computeAIChatStatusMetrics, formatAIChatDuration, formatAIChatStatusTokens, formatAIChatTokenCount, getAIChatModelIdentityKey, getAIChatStatusMetricsIndex, resolveAIChatMessageModelIdentity } from '../src/components/ai/aiChatStatusMetrics.ts';
 
 const userMessage = (id: string) => ({ id, kind: 'user' });
 const assistantMessage = (id: string, extra: Record<string, unknown> = {}) => ({ id, kind: 'assistant', extra });
@@ -209,4 +209,116 @@ test('状态指标前缀索引按消息数组缓存并保持未命中/重复 id 
   assert.deepEqual(missingId, all);
   assert.equal(missingId.steps, 3);
   assert.equal(missingId.totalTokens, 110 + 220 + 330);
+});
+
+test('返回累计缓存读取 token，未缓存输入 = 输入 - 缓存读取', () => {
+  const tracked = computeAIChatStatusMetrics({
+    messages: [
+      userMessage('u1'),
+      assistantMessage('a1', { promptTokens: 100000, outputTokens: 500, cacheReadTokens: 90000 }),
+      assistantMessage('a2', { promptTokens: 120000, outputTokens: 300, cacheReadTokens: 114000 }),
+    ],
+  });
+  assert.equal(tracked.cacheReadTokens, 204000);
+  assert.equal(tracked.inputTokens - tracked.cacheReadTokens, 16000);
+
+  // Messages 协议回退：input 不含缓存读取，需加回后作为分母
+  const fallback = computeAIChatStatusMetrics({
+    messages: [userMessage('u1'), assistantMessage('a1', { cacheReadTokens: 60000 })],
+    upstreamInputTokens: 50000,
+    providerType: 'Messages',
+  });
+  assert.equal(fallback.cacheReadTokens, 60000);
+  assert.equal(fallback.inputTokens, 110000);
+  assert.equal(fallback.inputTokens - fallback.cacheReadTokens, 50000);
+
+  assert.equal(computeAIChatStatusMetrics({ messages: [userMessage('u1')] }).cacheReadTokens, 0);
+});
+
+test('会话时长：模型用时/首字均值/输出速度只统计已完成步骤，工具间隔需确有工具消息', () => {
+  const T0 = 1_000_000;
+  const messages = [
+    userMessage('u1'),
+    assistantMessage('a1', { statusStartedAtMs: T0, firstTokenAtMs: T0 + 2000, finishedAtMs: T0 + 12000, outputTokens: 2000 }),
+    { id: 't1', kind: 'tool' },
+    assistantMessage('a2', { statusStartedAtMs: T0 + 42000, firstTokenAtMs: T0 + 50000, finishedAtMs: T0 + 60000, outputTokens: 1000 }),
+    // 流式中的步骤：即使写入了 finishedAtMs 也不计
+    { id: 'a3', kind: 'assistant', streaming: true, extra: { statusStartedAtMs: T0 + 61000, firstTokenAtMs: T0 + 62000, finishedAtMs: T0 + 70000, outputTokens: 999 } },
+  ];
+  const timing = computeAIChatSessionTiming(messages);
+  assert.equal(timing.modelMs, 12000 + 18000);
+  assert.equal(timing.toolMs, 30000);
+  assert.equal(timing.avgFirstTokenMs, (2000 + 8000) / 2);
+  assert.equal(timing.tokensPerSecond, 3000 / 20);
+  assert.equal(timing.timedStepCount, 2);
+  assert.equal(timing.firstTokenCount, 2);
+
+  const upToFirst = computeAIChatSessionTiming(messages, 'a1');
+  assert.equal(upToFirst.modelMs, 12000);
+  assert.equal(upToFirst.toolMs, 0);
+  assert.equal(upToFirst.tokensPerSecond, 200);
+});
+
+test('工具调用用时：跨轮次、或两步之间只有 reasoning 等非工具消息的间隔不计', () => {
+  const T0 = 1_000_000;
+  const acrossRound = computeAIChatSessionTiming([
+    userMessage('u1'),
+    assistantMessage('a1', { statusStartedAtMs: T0, finishedAtMs: T0 + 10000 }),
+    userMessage('u2'),
+    assistantMessage('a2', { statusStartedAtMs: T0 + 60000, finishedAtMs: T0 + 70000 }),
+  ]);
+  assert.equal(acrossRound.toolMs, 0);
+  assert.equal(acrossRound.modelMs, 20000);
+
+  const withoutTool = computeAIChatSessionTiming([
+    userMessage('u1'),
+    assistantMessage('a1', { statusStartedAtMs: T0, finishedAtMs: T0 + 10000 }),
+    { id: 'a1-reasoning', kind: 'reasoning' },
+    assistantMessage('a2', { statusStartedAtMs: T0 + 30000, finishedAtMs: T0 + 40000 }),
+  ]);
+  assert.equal(withoutTool.toolMs, 0);
+
+  const legacy = computeAIChatSessionTiming([userMessage('u1'), assistantMessage('a1', { promptTokens: 100 })]);
+  assert.deepEqual(legacy, { modelMs: 0, toolMs: 0, avgFirstTokenMs: null, tokensPerSecond: null, timedStepCount: 0, firstTokenCount: 0 });
+});
+
+test('时长格式化：秒带一位小数，分/秒与时/分取整，文案走整句模板', () => {
+  assert.equal(formatAIChatDuration(0), '');
+  assert.equal(formatAIChatDuration(-1), '');
+  assert.equal(formatAIChatDuration('x'), '');
+  assert.equal(formatAIChatDuration(9200), '9.2秒');
+  assert.equal(formatAIChatDuration(9000), '9.0秒');
+  assert.equal(formatAIChatDuration(59_400), '59.4秒');
+  assert.equal(formatAIChatDuration(59_960), '1分0秒');
+  assert.equal(formatAIChatDuration(3_533_000), '58分53秒');
+  assert.equal(formatAIChatDuration(7_500_000), '2时5分');
+  const templates = {
+    '{seconds}秒': '{seconds}s',
+    '{minutes}分{seconds}秒': '{minutes}m {seconds}s',
+    '{hours}时{minutes}分': '{hours}h {minutes}m',
+  };
+  const translate = (key: keyof typeof templates, params: Record<string, number | string>) => templates[key].replace(/\{(\w+)\}/g, (_, name) => String(params[name]));
+  assert.equal(formatAIChatDuration(9200, translate), '9.2s');
+  assert.equal(formatAIChatDuration(3_533_000, translate), '58m 53s');
+  assert.equal(formatAIChatDuration(7_500_000, translate), '2h 5m');
+});
+
+test('精确 token 数千分位格式化，非法 locale 回退无分隔', () => {
+  assert.equal(formatAIChatTokenCount(0), '0');
+  assert.equal(formatAIChatTokenCount(-3), '0');
+  assert.equal(formatAIChatTokenCount(819.4), '819');
+  assert.equal(formatAIChatTokenCount(473561), '473561');
+  assert.equal(formatAIChatTokenCount(473561, 'en-US'), '473,561');
+  assert.equal(formatAIChatTokenCount(473561, 'not a locale!'), '473561');
+});
+
+test('上下文分项：系统提示词 + 各消息估算值之和，负数忽略，工具定义预留为 0', () => {
+  assert.deepEqual(
+    computeAIChatContextTokenBreakdown({ systemRawTokens: 23800, entries: new Map<string, unknown>([['m1', 1000], ['m2', 25600], ['bad', -5]]) }),
+    { systemRawTokens: 23800, toolRawTokens: 0, messageRawTokens: 26600 },
+  );
+  const empty = { systemRawTokens: 0, toolRawTokens: 0, messageRawTokens: 0 };
+  assert.deepEqual(computeAIChatContextTokenBreakdown(null), empty);
+  assert.deepEqual(computeAIChatContextTokenBreakdown({ entries: null }), empty);
+  assert.deepEqual(computeAIChatContextTokenBreakdown({ systemRawTokens: 'bad', entries: undefined }), empty);
 });

@@ -6,6 +6,7 @@ import { AI_API_HISTORY_TRUNCATE_UNSAFE_ERROR, collectRetainedUIMessageIds, crea
 import type { AIConversationSnapshot, AIMessage, AIPanelProps, ComposerEditState, PanelState, PerfRecord, TokenLedger } from './aiChatLogic.ts'
 import { upsertTemporaryAIConversation } from './aiTemporaryConversations.ts'
 import { upsertConversationSummary, type ConversationSummary } from './aiConversationSummary.ts'
+import { computeAIChatContextTokenBreakdown } from './aiChatStatusMetrics.ts'
 import type * as React from 'react'
 
 // AI 面板状态基座：终端面板状态机（terminalPanels/setPanelState）、composer 草稿、
@@ -279,6 +280,7 @@ export function useAIPanelCoreState({ terminalId, sessionId, workspaceTabId, ini
         systemRawTokens: nextLedger.systemRawTokens,
         entries: Array.from(entryMap.values()),
       })
+      const contextTokenBreakdown = computeAIChatContextTokenBreakdown(nextLedger)
       setPanelState(targetPanelKey, (current) => {
         if (current.activeConversationId !== snapshot.id) {
           return current
@@ -286,6 +288,7 @@ export function useAIPanelCoreState({ terminalId, sessionId, workspaceTabId, ini
         return {
           ...current,
           contextTokens,
+          contextTokenBreakdown,
         }
       })
       return contextTokens
@@ -348,6 +351,7 @@ export function useAIPanelCoreState({ terminalId, sessionId, workspaceTabId, ini
       systemRawTokens: nextLedger.systemRawTokens,
       entries: Array.from(nextEntries.values()),
     })
+    const contextTokenBreakdown = computeAIChatContextTokenBreakdown(nextLedger)
     setPanelState(targetPanelKey, (current) => {
       if (current.activeConversationId !== snapshot.id) {
         return current
@@ -355,6 +359,7 @@ export function useAIPanelCoreState({ terminalId, sessionId, workspaceTabId, ini
       return {
         ...current,
         contextTokens,
+        contextTokenBreakdown,
       }
     })
     return contextTokens

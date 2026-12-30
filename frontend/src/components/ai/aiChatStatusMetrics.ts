@@ -106,8 +106,34 @@ export interface AIChatStatusMetrics {
   totalTokens: number
   inputTokens: number
   outputTokens: number
+  /** 累计缓存读取 token（无数据时为 0）；未缓存输入 = inputTokens - cacheReadTokens */
+  cacheReadTokens: number
   cacheHitRate: number | null
   contextPercent: number | null
+}
+
+/** 会话时长统计：基于每步 assistant 消息 extra 里的起止/首字时间戳，只统计已完成步骤 */
+export interface AIChatSessionTiming {
+  /** 模型用时：Σ 已完成步骤 (finishedAtMs - statusStartedAtMs) */
+  modelMs: number
+  /** 工具调用用时：Σ 相邻两步之间、且确有工具执行消息出现的间隔 */
+  toolMs: number
+  /** 首 token 平均耗时（毫秒），无样本时为 null */
+  avgFirstTokenMs: number | null
+  /** 输出速度（tok/s）：首字之后的输出 token 总数 / 首字到结束的总时长，无样本时为 null */
+  tokensPerSecond: number | null
+  /** 有完整起止时间的步骤数 */
+  timedStepCount: number
+  /** 有首字时间的步骤数 */
+  firstTokenCount: number
+}
+
+/** 上下文 token 分项（来自账本的估算值，供状态栏弹层展示） */
+export interface AIChatContextTokenBreakdown {
+  systemRawTokens: number
+  /** 工具定义 token：后端账本尚未统计，预留字段，有值时才展示该行 */
+  toolRawTokens: number
+  messageRawTokens: number
 }
 
 interface AIChatStatusMetricsSnapshot {
@@ -119,6 +145,13 @@ interface AIChatStatusMetricsSnapshot {
   trackedStepCount: number
   lastAssistant: Record<string, unknown> | null
   usageProviderType: string | null
+  modelMs: number
+  toolMs: number
+  firstTokenTotalMs: number
+  firstTokenCount: number
+  generationMs: number
+  generationOutputTokens: number
+  timedStepCount: number
 }
 
 export interface AIChatStatusMetricsIndex {
@@ -128,6 +161,9 @@ export interface AIChatStatusMetricsIndex {
 
 const EMPTY_MESSAGE_LIST: unknown[] = []
 const statusMetricsIndexCache = new WeakMap<object, AIChatStatusMetricsIndex>()
+
+/** 视为「工具执行」的子消息类型：相邻两步之间只有出现过这些消息，间隔才计入工具调用用时 */
+const AI_CHAT_TOOL_EXECUTION_KINDS = new Set(['tool', 'command', 'mcp'])
 
 function buildAIChatStatusMetricsIndex(messageList: unknown[]): AIChatStatusMetricsIndex {
   const byAssistantId = new Map<string, AIChatStatusMetricsSnapshot>()
@@ -140,6 +176,16 @@ function buildAIChatStatusMetricsIndex(messageList: unknown[]): AIChatStatusMetr
   let lastAssistant: Record<string, unknown> | null = null
   let usageProviderType: string | null = null
   let currentUserIdentity: AIChatModelIdentity | null = null
+  let modelMs = 0
+  let toolMs = 0
+  let firstTokenTotalMs = 0
+  let firstTokenCount = 0
+  let generationMs = 0
+  let generationOutputTokens = 0
+  let timedStepCount = 0
+  // 工具调用用时推导：记住上一步的结束时间，以及两步之间是否出现过工具执行消息
+  let previousAssistantFinishedAtMs = 0
+  let toolExecutionSincePreviousAssistant = false
 
   for (const item of messageList) {
     if (!item || typeof item !== 'object') {
@@ -150,9 +196,14 @@ function buildAIChatStatusMetricsIndex(messageList: unknown[]): AIChatStatusMetr
     if (kind === 'user') {
       rounds += 1
       currentUserIdentity = normalizeAIChatModelIdentity(message.extra)
+      previousAssistantFinishedAtMs = 0
+      toolExecutionSincePreviousAssistant = false
       continue
     }
     if (kind !== 'assistant') {
+      if (AI_CHAT_TOOL_EXECUTION_KINDS.has(kind)) {
+        toolExecutionSincePreviousAssistant = true
+      }
       continue
     }
     steps += 1
@@ -175,6 +226,30 @@ function buildAIChatStatusMetricsIndex(messageList: unknown[]): AIChatStatusMetr
         trackedOutputTokens += outputTokens
       }
     }
+
+    const startedAtMs = toNonNegativeNumber(extra?.statusStartedAtMs) ?? 0
+    const finishedAtMs = toNonNegativeNumber(extra?.finishedAtMs) ?? 0
+    // 流式中（含中途 replace 写入的 finishedAtMs）的步骤不计，完成后再纳入统计
+    const isLiveStep = message.streaming === true || extra?.requestStatusLive === true
+    if (startedAtMs > 0 && finishedAtMs > startedAtMs && !isLiveStep) {
+      modelMs += finishedAtMs - startedAtMs
+      timedStepCount += 1
+      const firstTokenAtMs = toNonNegativeNumber(extra?.firstTokenAtMs) ?? 0
+      if (firstTokenAtMs > startedAtMs) {
+        firstTokenTotalMs += firstTokenAtMs - startedAtMs
+        firstTokenCount += 1
+        generationMs += Math.max(0, finishedAtMs - firstTokenAtMs)
+        generationOutputTokens += toNonNegativeNumber(extra?.outputTokens) ?? 0
+      }
+      if (previousAssistantFinishedAtMs > 0 && startedAtMs > previousAssistantFinishedAtMs && toolExecutionSincePreviousAssistant) {
+        toolMs += startedAtMs - previousAssistantFinishedAtMs
+      }
+      previousAssistantFinishedAtMs = finishedAtMs
+    } else {
+      previousAssistantFinishedAtMs = 0
+    }
+    toolExecutionSincePreviousAssistant = false
+
     if (typeof message.id === 'string' && !byAssistantId.has(message.id)) {
       byAssistantId.set(message.id, {
         rounds,
@@ -185,6 +260,13 @@ function buildAIChatStatusMetricsIndex(messageList: unknown[]): AIChatStatusMetr
         trackedStepCount,
         lastAssistant,
         usageProviderType,
+        modelMs,
+        toolMs,
+        firstTokenTotalMs,
+        firstTokenCount,
+        generationMs,
+        generationOutputTokens,
+        timedStepCount,
       })
     }
   }
@@ -200,6 +282,13 @@ function buildAIChatStatusMetricsIndex(messageList: unknown[]): AIChatStatusMetr
       trackedStepCount,
       lastAssistant,
       usageProviderType,
+      modelMs,
+      toolMs,
+      firstTokenTotalMs,
+      firstTokenCount,
+      generationMs,
+      generationOutputTokens,
+      timedStepCount,
     },
   }
 }
@@ -213,6 +302,14 @@ export function getAIChatStatusMetricsIndex(messages: unknown): AIChatStatusMetr
   const index = buildAIChatStatusMetricsIndex(messageList)
   statusMetricsIndexCache.set(messageList, index)
   return index
+}
+
+function resolveAIChatStatusMetricsSnapshot(messages: unknown, upToAssistantId: unknown) {
+  const index = getAIChatStatusMetricsIndex(messages)
+  const targetAssistantId = typeof upToAssistantId === 'string' ? upToAssistantId.trim() : ''
+  return targetAssistantId && index.byAssistantId.has(targetAssistantId)
+    ? index.byAssistantId.get(targetAssistantId)!
+    : index.final
 }
 
 interface AIChatStatusMetricsInput {
@@ -254,6 +351,58 @@ export function formatAIChatStatusTokens(value: unknown) {
   return String(Math.round(parsed))
 }
 
+/** 精确 token 数（千分位分隔），用于弹层里的用量明细 */
+export function formatAIChatTokenCount(value: unknown, locale?: string) {
+  const parsed = Number(value)
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    return '0'
+  }
+  const rounded = Math.round(parsed)
+  if (!locale) {
+    return String(rounded)
+  }
+  try {
+    return rounded.toLocaleString(locale)
+  } catch {
+    return String(rounded)
+  }
+}
+
+/** 时长单位文案的翻译键 */
+/**
+ * 时长模板的翻译键。整句交给译者控制格式，而不是拼「分/秒」单字——
+ * 已有的 "分" 在多数语言里译作「分数/积分」（Punkt / point / ポイント），拼出来会是「58Punkt53s」。
+ */
+export type AIChatDurationTemplate = '{seconds}秒' | '{minutes}分{seconds}秒' | '{hours}时{minutes}分'
+
+export type AIChatDurationTranslate = (key: AIChatDurationTemplate, params: Record<string, number | string>) => string
+
+function interpolateAIChatDurationTemplate(key: AIChatDurationTemplate, params: Record<string, number | string>) {
+  return key.replace(/\{(\w+)\}/g, (_, name: string) => String(params[name] ?? ''))
+}
+
+/**
+ * 时长格式化：< 60 秒保留一位小数（「9.2秒」），之后按 分/秒、时/分 取整（「58分53秒」「2时5分」）。
+ * 文案经 translate 取 i18n 模板，默认回退为中文模板，便于纯函数单测。
+ */
+export function formatAIChatDuration(milliseconds: unknown, translate: AIChatDurationTranslate = interpolateAIChatDurationTemplate) {
+  const parsed = Number(milliseconds)
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    return ''
+  }
+  const totalSeconds = Math.round(parsed / 1000)
+  if (totalSeconds < 60) {
+    return translate('{seconds}秒', { seconds: (parsed / 1000).toFixed(1) })
+  }
+  const hours = Math.floor(totalSeconds / 3600)
+  const minutes = Math.floor((totalSeconds % 3600) / 60)
+  const seconds = totalSeconds % 60
+  if (hours > 0) {
+    return translate('{hours}时{minutes}分', { hours, minutes })
+  }
+  return translate('{minutes}分{seconds}秒', { minutes, seconds })
+}
+
 export function computeAIChatStatusMetrics({
   messages,
   contextTokens,
@@ -263,12 +412,7 @@ export function computeAIChatStatusMetrics({
   providerType,
   upToAssistantId,
 }: AIChatStatusMetricsInput): AIChatStatusMetrics {
-  const messageList = (Array.isArray(messages) ? messages : EMPTY_MESSAGE_LIST) as unknown[]
-  const targetAssistantId = typeof upToAssistantId === 'string' ? upToAssistantId.trim() : ''
-  const index = getAIChatStatusMetricsIndex(messageList)
-  const snapshot = targetAssistantId && index.byAssistantId.has(targetAssistantId)
-    ? index.byAssistantId.get(targetAssistantId)!
-    : index.final
+  const snapshot = resolveAIChatStatusMetricsSnapshot(messages, upToAssistantId)
   const {
     rounds,
     steps,
@@ -283,11 +427,13 @@ export function computeAIChatStatusMetrics({
   const normalizedUpstreamOutput = toNonNegativeNumber(upstreamOutputTokens) ?? 0
   let inputTokens = normalizedUpstreamInput
   let outputTokens = normalizedUpstreamOutput
+  let cacheReadTokens = 0
   let cacheHitRate: number | null = null
 
   if (trackedStepCount > 0) {
     inputTokens = trackedPromptTokens
     outputTokens = trackedOutputTokens
+    cacheReadTokens = trackedCacheReadTokens
     cacheHitRate = clampPercent((trackedCacheReadTokens / trackedPromptTokens) * 100)
   } else if (lastAssistant) {
     const lastExtra = lastAssistant.extra && typeof lastAssistant.extra === 'object' ? lastAssistant.extra as Record<string, unknown> : null
@@ -299,6 +445,7 @@ export function computeAIChatStatusMetrics({
       if (usageProviderType === 'Messages') {
         inputTokens = promptDenominator
       }
+      cacheReadTokens = lastCacheReadTokens
       cacheHitRate = promptDenominator > 0 ? clampPercent((lastCacheReadTokens / promptDenominator) * 100) : null
     }
   }
@@ -315,7 +462,45 @@ export function computeAIChatStatusMetrics({
     totalTokens: inputTokens + outputTokens,
     inputTokens,
     outputTokens,
+    cacheReadTokens,
     cacheHitRate,
     contextPercent,
+  }
+}
+
+/** 会话累计时长/速度，upToAssistantId 语义同 computeAIChatStatusMetrics */
+export function computeAIChatSessionTiming(messages: unknown, upToAssistantId?: unknown): AIChatSessionTiming {
+  const snapshot = resolveAIChatStatusMetricsSnapshot(messages, upToAssistantId)
+  const avgFirstTokenMs = snapshot.firstTokenCount > 0 ? snapshot.firstTokenTotalMs / snapshot.firstTokenCount : null
+  const tokensPerSecond = snapshot.generationMs > 0 && snapshot.generationOutputTokens > 0
+    ? snapshot.generationOutputTokens / (snapshot.generationMs / 1000)
+    : null
+  return {
+    modelMs: snapshot.modelMs,
+    toolMs: snapshot.toolMs,
+    avgFirstTokenMs,
+    tokensPerSecond,
+    timedStepCount: snapshot.timedStepCount,
+    firstTokenCount: snapshot.firstTokenCount,
+  }
+}
+
+/** 由账本推导上下文分项：系统提示词 + 各 API 消息估算值之和 */
+export function computeAIChatContextTokenBreakdown(
+  ledger: { systemRawTokens?: unknown; entries?: Map<string, unknown> | null } | null | undefined,
+): AIChatContextTokenBreakdown {
+  let messageRawTokens = 0
+  if (ledger?.entries && typeof ledger.entries.values === 'function') {
+    for (const rawTokens of ledger.entries.values()) {
+      const tokens = toNonNegativeNumber(rawTokens)
+      if (tokens !== null) {
+        messageRawTokens += tokens
+      }
+    }
+  }
+  return {
+    systemRawTokens: toNonNegativeNumber(ledger?.systemRawTokens) ?? 0,
+    toolRawTokens: 0,
+    messageRawTokens,
   }
 }
