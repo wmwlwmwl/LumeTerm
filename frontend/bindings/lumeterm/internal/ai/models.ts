@@ -632,6 +632,7 @@ export class AIConversationTokenLedger {
     "systemRawTokens": number;
     "entries": AIConversationAPIMessageTokenEntry[];
     "contextTokens": number;
+    "profileKey": string;
 
     /** Creates a new AIConversationTokenLedger instance. */
     constructor($$source: Partial<AIConversationTokenLedger> = {}) {
@@ -643,6 +644,9 @@ export class AIConversationTokenLedger {
         }
         if (!("contextTokens" in $$source)) {
             this["contextTokens"] = 0;
+        }
+        if (!("profileKey" in $$source)) {
+            this["profileKey"] = "";
         }
 
         Object.assign(this, $$source);
