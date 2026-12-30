@@ -165,6 +165,7 @@ export function handleAIChatStreamCollaborationEvent(payload: any, ctx: AIChatSt
             messages: nextSnapshot.messages,
             apiMessages: nextSnapshot.apiMessages,
             contextTokens: normalizeAIContextTokensValue(payload.newContextTokens),
+            contextTokenBreakdown: undefined,
           }
         })
         void rebuildAIConversationTokenLedger(nextSnapshot, matchedPanelKey)

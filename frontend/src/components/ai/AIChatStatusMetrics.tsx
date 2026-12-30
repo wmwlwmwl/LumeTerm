@@ -9,6 +9,7 @@ import {
   formatAIChatDuration,
   formatAIChatStatusTokens,
   formatAIChatTokenCount,
+  isAIChatBareElapsedMetric,
   type AIChatContextTokenBreakdown,
 } from './aiChatStatusMetrics.ts'
 import { useAIWorkspaceTabContext } from './aiWorkspaceTabContext.ts'
@@ -97,7 +98,7 @@ export function AIChatTurnRequestMetrics({ messages, assistantId }: AIChatTurnRe
           {index > 0 ? ' ' : null}
           <span style={{ color: item.color }} className="inline text-xs leading-none tabular-nums [transition:color_180ms_ease]">
             {/* 上游 #458 的单请求指标里，总耗时是个不带标签的裸「3.4s」，与「首字 3.0s」并排时容易误读 */}
-            {item.kind === 'elapsed' ? `${t('耗时')} ` : null}{item.label}
+            {item.kind === 'elapsed' && isAIChatBareElapsedMetric(item.label) ? `${t('耗时')} ` : null}{item.label}
           </span>
         </Fragment>
       ))}

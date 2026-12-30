@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { collectAIChatModelIdentities, computeAIChatContextTokenBreakdown, computeAIChatSessionTiming, computeAIChatStatusMetrics, formatAIChatDuration, formatAIChatStatusTokens, formatAIChatTokenCount, getAIChatModelIdentityKey, getAIChatStatusMetricsIndex, resolveAIChatMessageModelIdentity } from '../src/components/ai/aiChatStatusMetrics.ts';
+import { collectAIChatModelIdentities, computeAIChatContextTokenBreakdown, computeAIChatSessionTiming, computeAIChatStatusMetrics, formatAIChatDuration, formatAIChatStatusTokens, formatAIChatTokenCount, getAIChatModelIdentityKey, getAIChatStatusMetricsIndex, isAIChatBareElapsedMetric, isAIChatLabeledDurationMetric, resolveAIChatMessageModelIdentity } from '../src/components/ai/aiChatStatusMetrics.ts';
 
 const userMessage = (id: string) => ({ id, kind: 'user' });
 const assistantMessage = (id: string, extra: Record<string, unknown> = {}) => ({ id, kind: 'assistant', extra });
@@ -239,8 +239,9 @@ test('会话时长：模型用时/首字均值/输出速度只统计已完成步
   const T0 = 1_000_000;
   const messages = [
     userMessage('u1'),
+    // 真实存储顺序：工具卡片由 insertMessageBeforeAssistant 插在所属 assistant 之前
+    { id: 'a1-tool-0', turnId: 'a1', kind: 'tool' },
     assistantMessage('a1', { statusStartedAtMs: T0, firstTokenAtMs: T0 + 2000, finishedAtMs: T0 + 12000, outputTokens: 2000 }),
-    { id: 't1', kind: 'tool' },
     assistantMessage('a2', { statusStartedAtMs: T0 + 42000, firstTokenAtMs: T0 + 50000, finishedAtMs: T0 + 60000, outputTokens: 1000 }),
     // 流式中的步骤：即使写入了 finishedAtMs 也不计
     { id: 'a3', kind: 'assistant', streaming: true, extra: { statusStartedAtMs: T0 + 61000, firstTokenAtMs: T0 + 62000, finishedAtMs: T0 + 70000, outputTokens: 999 } },
@@ -282,6 +283,57 @@ test('工具调用用时：跨轮次、或两步之间只有 reasoning 等非工
   assert.deepEqual(legacy, { modelMs: 0, toolMs: 0, avgFirstTokenMs: null, tokensPerSecond: null, timedStepCount: 0, firstTokenCount: 0 });
 });
 
+test('工具调用用时：按 turnId 归属统计间隔，不依赖工具卡片在数组里的位置', () => {
+  const T0 = 1_000_000;
+  const order = [
+    userMessage('u1'),
+    { id: 'a1-tool-0', turnId: 'a1', kind: 'tool' },
+    assistantMessage('a1', { statusStartedAtMs: T0, finishedAtMs: T0 + 10000 }),
+    assistantMessage('a2', { statusStartedAtMs: T0 + 13000, finishedAtMs: T0 + 20000 }),
+  ];
+  assert.equal(computeAIChatSessionTiming(order).toolMs, 3000);
+
+  const twoSteps = [
+    userMessage('u1'),
+    { id: 'a1-tool-0', turnId: 'a1', kind: 'tool' },
+    assistantMessage('a1', { statusStartedAtMs: T0, finishedAtMs: T0 + 10000 }),
+    // a2 自己的工具卡片排在 a1 与 a2 之间，但实际执行发生在 a2 结束之后
+    { id: 'a2-tool-0', turnId: 'a2', kind: 'tool' },
+    assistantMessage('a2', { statusStartedAtMs: T0 + 13000, finishedAtMs: T0 + 20000 }),
+    assistantMessage('a3', { statusStartedAtMs: T0 + 25000, finishedAtMs: T0 + 30000 }),
+  ];
+  // a1→a2 计 3000（a1 的工具），a2→a3 计 5000（a2 的工具）
+  assert.equal(computeAIChatSessionTiming(twoSteps).toolMs, 8000);
+
+  // 旧快照缺失 turnId 时按 id 前缀归属；没有可归属信息时工具在前/在后都能兜底
+  const prefixedId = computeAIChatSessionTiming([
+    userMessage('u1'),
+    { id: 'a1-tool-0', kind: 'tool' },
+    assistantMessage('a1', { statusStartedAtMs: T0, finishedAtMs: T0 + 10000 }),
+    assistantMessage('a2', { statusStartedAtMs: T0 + 13000, finishedAtMs: T0 + 20000 }),
+  ]);
+  assert.equal(prefixedId.toolMs, 3000);
+  const unowned = computeAIChatSessionTiming([
+    userMessage('u1'),
+    { id: 'legacy-card', kind: 'tool' },
+    assistantMessage('a1', { statusStartedAtMs: T0, finishedAtMs: T0 + 10000 }),
+    assistantMessage('a2', { statusStartedAtMs: T0 + 13000, finishedAtMs: T0 + 20000 }),
+  ]);
+  assert.equal(unowned.toolMs, 3000);
+});
+
+test('工具调用用时：流式步骤完成后仍能计入与上一步的工具间隔', () => {
+  const T0 = 1_000_000;
+  const base = [
+    userMessage('u1'),
+    { id: 'a1-tool-0', turnId: 'a1', kind: 'tool' },
+    assistantMessage('a1', { statusStartedAtMs: T0, finishedAtMs: T0 + 10000 }),
+  ];
+  const completed = assistantMessage('a2', { statusStartedAtMs: T0 + 13000, finishedAtMs: T0 + 20000 });
+  assert.equal(computeAIChatSessionTiming([...base, { ...completed, streaming: true }]).toolMs, 0);
+  assert.equal(computeAIChatSessionTiming([...base, completed]).toolMs, 3000);
+});
+
 test('时长格式化：秒带一位小数，分/秒与时/分取整，文案走整句模板', () => {
   assert.equal(formatAIChatDuration(0), '');
   assert.equal(formatAIChatDuration(-1), '');
@@ -310,6 +362,20 @@ test('精确 token 数千分位格式化，非法 locale 回退无分隔', () =>
   assert.equal(formatAIChatTokenCount(473561), '473561');
   assert.equal(formatAIChatTokenCount(473561, 'en-US'), '473,561');
   assert.equal(formatAIChatTokenCount(473561, 'not a locale!'), '473561');
+});
+
+test('单请求指标识别：只有裸时长算总耗时，带标签的时长按跨语言首字指标处理', () => {
+  assert.equal(isAIChatBareElapsedMetric('3.4s'), true);
+  assert.equal(isAIChatBareElapsedMetric(' 3.4s '), true);
+  assert.equal(isAIChatBareElapsedMetric('首字 3.0s'), false);
+  assert.equal(isAIChatBareElapsedMetric('First token 2.0s'), false);
+  assert.equal(isAIChatBareElapsedMetric('46.5 tok/s'), false);
+  assert.equal(isAIChatBareElapsedMetric(undefined), false);
+  assert.equal(isAIChatLabeledDurationMetric('首字 3.0s'), true);
+  assert.equal(isAIChatLabeledDurationMetric('First token 2.0s'), true);
+  assert.equal(isAIChatLabeledDurationMetric('Erstes Token 2.0s'), true);
+  assert.equal(isAIChatLabeledDurationMetric('3.4s'), false);
+  assert.equal(isAIChatLabeledDurationMetric('46.5 tok/s'), false);
 });
 
 test('上下文分项：系统提示词 + 各消息估算值之和，负数忽略，工具定义预留为 0', () => {

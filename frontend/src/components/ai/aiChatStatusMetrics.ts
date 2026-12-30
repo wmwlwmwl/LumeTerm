@@ -164,6 +164,31 @@ const statusMetricsIndexCache = new WeakMap<object, AIChatStatusMetricsIndex>()
 
 /** 视为「工具执行」的子消息类型：相邻两步之间只有出现过这些消息，间隔才计入工具调用用时 */
 const AI_CHAT_TOOL_EXECUTION_KINDS = new Set(['tool', 'command', 'mcp'])
+const AI_CHAT_TOOL_MESSAGE_ID_MARKERS = ['-tool-', '-command-', '-mcp-']
+
+/** 工具卡片所属的 assistant 回合 id：优先 turnId，旧快照回落到 `<assistantId>-tool-<n>` 前缀 */
+function resolveAIChatToolOwnerTurnId(message: Record<string, unknown>) {
+  const turnId = typeof message.turnId === 'string' ? message.turnId.trim() : ''
+  if (turnId) {
+    return turnId
+  }
+  const messageId = typeof message.id === 'string' ? message.id.trim() : ''
+  if (!messageId) {
+    return ''
+  }
+  for (const marker of AI_CHAT_TOOL_MESSAGE_ID_MARKERS) {
+    const markerIndex = messageId.indexOf(marker)
+    if (markerIndex > 0) {
+      return messageId.slice(0, markerIndex)
+    }
+  }
+  return ''
+}
+
+function resolveAIChatAssistantTurnId(message: Record<string, unknown>) {
+  const turnId = typeof message.turnId === 'string' ? message.turnId.trim() : ''
+  return turnId || (typeof message.id === 'string' ? message.id.trim() : '')
+}
 
 function buildAIChatStatusMetricsIndex(messageList: unknown[]): AIChatStatusMetricsIndex {
   const byAssistantId = new Map<string, AIChatStatusMetricsSnapshot>()
@@ -183,9 +208,15 @@ function buildAIChatStatusMetricsIndex(messageList: unknown[]): AIChatStatusMetr
   let generationMs = 0
   let generationOutputTokens = 0
   let timedStepCount = 0
-  // 工具调用用时推导：记住上一步的结束时间，以及两步之间是否出现过工具执行消息
+  // 工具调用用时推导：记住上一步的结束时间与「所属」工具卡片。
+  // 真实消息顺序里工具卡片插在所属 assistant 之前（insertMessageBeforeAssistant），
+  // 且工具卡片归属产生它的那一步（turnId 指向上一步 assistant），所以必须按归属判断，
+  // 不能看数组位置：a2 自己的工具卡片常常排在 a1 与 a2 之间，其实是 a2 这条请求之后才执行的。
   let previousAssistantFinishedAtMs = 0
-  let toolExecutionSincePreviousAssistant = false
+  let previousAssistantTurnId = ''
+  let lastAssistantTurnId = ''
+  let pendingUnownedToolExecution = false
+  const toolOwnerTurnIds = new Set<string>()
 
   for (const item of messageList) {
     if (!item || typeof item !== 'object') {
@@ -197,17 +228,34 @@ function buildAIChatStatusMetricsIndex(messageList: unknown[]): AIChatStatusMetr
       rounds += 1
       currentUserIdentity = normalizeAIChatModelIdentity(message.extra)
       previousAssistantFinishedAtMs = 0
-      toolExecutionSincePreviousAssistant = false
+      previousAssistantTurnId = ''
+      lastAssistantTurnId = ''
+      pendingUnownedToolExecution = false
       continue
     }
     if (kind !== 'assistant') {
       if (AI_CHAT_TOOL_EXECUTION_KINDS.has(kind)) {
-        toolExecutionSincePreviousAssistant = true
+        const ownerTurnId = resolveAIChatToolOwnerTurnId(message)
+        if (ownerTurnId) {
+          toolOwnerTurnIds.add(ownerTurnId)
+        } else if (lastAssistantTurnId) {
+          // 旧快照缺少 turnId/前缀：工具卡排在所属 assistant 之后时归到上一步
+          toolOwnerTurnIds.add(lastAssistantTurnId)
+        } else {
+          // 工具卡排在所属 assistant 之前且缺少归属信息：交给下一条 assistant 认领
+          pendingUnownedToolExecution = true
+        }
       }
       continue
     }
     steps += 1
     lastAssistant = message
+    const assistantTurnId = resolveAIChatAssistantTurnId(message)
+    if (pendingUnownedToolExecution && assistantTurnId) {
+      toolOwnerTurnIds.add(assistantTurnId)
+      pendingUnownedToolExecution = false
+    }
+    lastAssistantTurnId = assistantTurnId
     const extra = message.extra && typeof message.extra === 'object' ? message.extra as Record<string, unknown> : null
     const identity = normalizeAIChatModelIdentity(extra) || currentUserIdentity
     usageProviderType = identity?.providerType ?? null
@@ -241,14 +289,17 @@ function buildAIChatStatusMetricsIndex(messageList: unknown[]): AIChatStatusMetr
         generationMs += Math.max(0, finishedAtMs - firstTokenAtMs)
         generationOutputTokens += toNonNegativeNumber(extra?.outputTokens) ?? 0
       }
-      if (previousAssistantFinishedAtMs > 0 && startedAtMs > previousAssistantFinishedAtMs && toolExecutionSincePreviousAssistant) {
+      const previousStepHasToolExecution = previousAssistantTurnId ? toolOwnerTurnIds.has(previousAssistantTurnId) : false
+      if (previousAssistantFinishedAtMs > 0 && startedAtMs > previousAssistantFinishedAtMs && previousStepHasToolExecution) {
         toolMs += startedAtMs - previousAssistantFinishedAtMs
       }
       previousAssistantFinishedAtMs = finishedAtMs
-    } else {
+      previousAssistantTurnId = assistantTurnId
+    } else if (!isLiveStep) {
+      // 流式中的步骤不重置上一步结束时间：完成后还要用它和上一步计算工具调用间隔
       previousAssistantFinishedAtMs = 0
+      previousAssistantTurnId = assistantTurnId
     }
-    toolExecutionSincePreviousAssistant = false
 
     if (typeof message.id === 'string' && !byAssistantId.has(message.id)) {
       byAssistantId.set(message.id, {
@@ -349,6 +400,16 @@ export function formatAIChatStatusTokens(value: unknown) {
     return `${Math.round(parsed / 1e3)}k`
   }
   return String(Math.round(parsed))
+}
+
+/** 单请求指标里的总耗时是不带标签的裸时长（如 "3.4s"）；带标签的时长不是总耗时 */
+export function isAIChatBareElapsedMetric(metric: unknown) {
+  return typeof metric === 'string' && /^\d+(?:\.\d+)?s$/.test(metric.trim())
+}
+
+/** 其它语言保存的首字指标形如「<标签> 3.0s」（标签可能含空格），按结尾的时长识别 */
+export function isAIChatLabeledDurationMetric(metric: unknown) {
+  return typeof metric === 'string' && /\s+\d+(?:\.\d+)?s$/.test(metric.trim())
 }
 
 /** 精确 token 数（千分位分隔），用于弹层里的用量明细 */

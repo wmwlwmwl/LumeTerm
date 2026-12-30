@@ -259,6 +259,16 @@ export function useAIPanelCoreState({ terminalId, sessionId, workspaceTabId, ini
     const globalSeq = tokenLedgerGlobalSeqRef.current
     // 重建期间旧账本立即失效，避免恢复备份扩大正文后继续复用旧的低计数。
     tokenLedgerRef.current.delete(snapshot.id)
+    // 分项与总量一起清空：重建完成前或重建失败时不能继续展示上一份账本的过期分项。
+    setPanelState(targetPanelKey, (current) => {
+      if (current.activeConversationId !== snapshot.id || !current.contextTokenBreakdown) {
+        return current
+      }
+      return {
+        ...current,
+        contextTokenBreakdown: undefined,
+      }
+    })
     try {
       const ledger = await buildAIConversationTokenLedger(terminalId, snapshot)
       if (!ledger || !isAIConversationTokenLedgerSeqCurrent(snapshot.id, requestSeq, globalSeq)) {

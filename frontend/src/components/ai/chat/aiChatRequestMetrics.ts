@@ -1,4 +1,5 @@
 import { t as translate } from '../../../i18n.ts'
+import { isAIChatBareElapsedMetric, isAIChatLabeledDurationMetric } from '../aiChatStatusMetrics.ts'
 
 export type AIChatRequestMetricKind = 'firstToken' | 'elapsed' | 'rate'
 
@@ -65,7 +66,10 @@ function buildAIChatRequestMetricItem(metric: string, index: number): AIChatRequ
   if (typeof metric !== 'string' || !metric.trim()) {
     return null
   }
-  if (metric.startsWith(`${translate('首字')} `)) {
+  const normalized = metric.trim()
+  // 已完成消息的指标会按生成时的语言持久化：切换语言后，「首字」前缀可能不是当前语言，
+  // 这类带标签的时长仍按首字指标处理，只有裸时长才当作总耗时。
+  if (normalized.startsWith(`${translate('首字')} `) || (!isAIChatBareElapsedMetric(normalized) && !/tok\/s$/i.test(normalized) && isAIChatLabeledDurationMetric(normalized))) {
     return {
       key: `metric-${index}-${metric}`,
       label: metric,
@@ -73,7 +77,7 @@ function buildAIChatRequestMetricItem(metric: string, index: number): AIChatRequ
       kind: 'firstToken',
     }
   }
-  if (/tok\/s$/i.test(metric)) {
+  if (/tok\/s$/i.test(normalized)) {
     return {
       key: `metric-${index}-${metric}`,
       label: metric,
