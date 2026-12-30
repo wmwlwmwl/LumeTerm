@@ -47,7 +47,7 @@ type ServerTool struct {
 	Description      string         `json:"description,omitempty"`
 	InputSchema      map[string]any `json:"inputSchema,omitempty"`
 	AlwaysAllow      bool           `json:"alwaysAllow,omitempty"`
-	EnabledForPrompt bool           `json:"enabledForPrompt,omitempty"`
+	EnabledForPrompt bool           `json:"enabledForPrompt"`
 }
 
 type ServerResource struct {

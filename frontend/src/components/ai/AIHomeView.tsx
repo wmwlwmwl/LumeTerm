@@ -132,8 +132,8 @@ export function renderAIHomeView({
 
     if (globalSearchOpen) {
       content = (
-        <div className="grid min-h-0">
-          <div className="px-3.5 py-2.5 border-b border-line-subtle bg-canvas">
+        <div className="grid min-h-0 min-w-0 w-full max-w-full">
+          <div className="px-3.5 py-2.5 border-b border-line-subtle bg-canvas min-w-0">
             <div className="grid grid-cols-[1fr_auto] gap-2 items-center">
               <input
                 id="ai-panel-main-global-search"
@@ -172,7 +172,7 @@ export function renderAIHomeView({
                 {t('没有找到匹配内容')}
               </div>
             ) : (
-              <div className="grid">
+              <div className="grid min-w-0 w-full max-w-full">
                 {globalSearchResults.map((result) => {
                   const historyTimeParts = buildAIHistoryDisplayTimeParts(result.updatedAt || 0, getLanguage() || 'zh-CN')
                   const historyRelativeToneStyle = getAIHistoryRelativeTimeToneStyle(result.updatedAt || 0)
@@ -180,7 +180,7 @@ export function renderAIHomeView({
                   return (
                     <div
                       key={`${result.conversationId}:${result.messageId}`}
-                      className="w-full flex items-center border-0 border-b border-line transition-colors duration-[120ms]"
+                      className="w-full min-w-0 max-w-full flex items-center border-0 border-b border-line transition-colors duration-[120ms] overflow-hidden"
                       style={{
                         background: isSelected ? 'rgba(var(--accent-rgb), 0.12)' : 'transparent',
                       }}
@@ -211,10 +211,10 @@ export function renderAIHomeView({
                             void handleSelectGlobalSearchResult(result)
                           }
                         }}
-                        className="flex-1 min-w-0 grid gap-2 py-3 px-3.5 border-0 bg-transparent text-left cursor-pointer"
+                        className="flex-1 min-w-0 max-w-full grid gap-2 py-3 px-3.5 border-0 bg-transparent text-left cursor-pointer"
                       >
-                        <div className="flex items-center justify-between gap-3">
-                          <div className="min-w-0 text-md font-bold text-primary whitespace-nowrap overflow-hidden text-ellipsis">{result.conversationTitle}</div>
+                        <div className="flex min-w-0 items-start justify-between gap-3">
+                          <div className="min-w-0 flex-1 text-md font-bold text-primary break-words [overflow-wrap:anywhere]">{result.conversationTitle}</div>
                           <div className="shrink-0 text-xs text-tertiary">{result.role === 'user' ? t('用户') : t('AI')}</div>
                         </div>
                         <div className="text-xs text-muted flex items-center gap-0 flex-wrap">
@@ -223,7 +223,7 @@ export function renderAIHomeView({
                             <span style={historyRelativeToneStyle}>({historyTimeParts.relativeText})</span>
                           ) : null}
                         </div>
-                        <div className="text-sm text-secondary leading-[1.6] whitespace-pre-wrap break-words">{result.snippet}</div>
+                        <div className="min-w-0 text-sm text-secondary leading-[1.6] whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{result.snippet}</div>
                       </button>
                     </div>
                   )
@@ -349,10 +349,10 @@ export function renderAIHomeView({
           </div>
         </div>
         <div
-          className="flex-1 min-h-0 overflow-y-auto"
+          className="flex-1 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden"
           style={{ direction: side !== 'left' ? 'rtl' : 'ltr', marginInlineEnd: 8 }}
         >
-          <div style={{ direction: 'ltr' }}>{content}</div>
+          <div className="min-w-0 w-full max-w-full" style={{ direction: 'ltr' }}>{content}</div>
         </div>
         {conversationSelectionMode && selectedConversationIds.size > 0 ? (
           <div className="shrink-0 p-2 border-t border-line bg-raised grid gap-1.5" style={{ zIndex: Z.STACK + 1 }}>

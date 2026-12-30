@@ -367,3 +367,310 @@ func toolNames(tools []aiParsedToolUse) []string {
 	}
 	return names
 }
+
+func TestParseAssistantToolUses_DeepSeekDSMLToolCalls(t *testing.T) {
+	marker := aiToolProtocolDSMLSingleMarker
+	raw := "<" + marker + " calls>\n" +
+		"<" + marker + " invoke name=\"get_work_path\">\n\n</get_work_path>\n" +
+		"<" + marker + " calls>\n" +
+		"<" + marker + " invoke name=\"execute_command\">\n" +
+		"<" + marker + " parameter name=\"command\" string=\"true\">uname -a; echo \"a&b < c\"</" + marker + " parameter>\n" +
+		"<" + marker + " parameter name=\"cwd\" string=\"true\">/</" + marker + " parameter>\n" +
+		"<" + marker + " parameter name=\"is_mutating\" string=\"false\">0</" + marker + " parameter>\n" +
+		"<" + marker + " parameter name=\"purpose\" string=\"true\">检查系统发行版</" + marker + " parameter>\n" +
+		"<" + marker + " parameter name=\"shellType\" string=\"true\">zsh</" + marker + " parameter>\n" +
+		"</" + marker + " invoke>\n</" + marker + " calls>"
+
+	tools, err := parseAssistantToolUses(raw)
+	if err != nil {
+		t.Fatalf("expected DSML parse success, got %v", err)
+	}
+	if len(tools) != 2 || tools[0].Name != "get_work_path" || tools[1].Name != "execute_command" {
+		t.Fatalf("unexpected DSML tools: %+v", tools)
+	}
+	if got := tools[1].Params["command"]; got != "uname -a; echo \"a&b < c\"" {
+		t.Fatalf("unexpected command param: %q", got)
+	}
+	if tools[1].Params["cwd"] != "/" || tools[1].Params["is_mutating"] != "0" || tools[1].Params["shellType"] != "zsh" {
+		t.Fatalf("unexpected DSML params: %+v", tools[1].Params)
+	}
+	if strings.Contains(tools[1].RawXML, marker) || !strings.HasPrefix(strings.TrimSpace(tools[1].RawXML), "<execute_command>") {
+		t.Fatalf("DSML raw xml was not converted: %q", tools[1].RawXML)
+	}
+	sanitized := sanitizeAIAssistantToolProtocolText(raw)
+	if strings.Contains(sanitized, marker) || !strings.Contains(sanitized, "<execute_command>") {
+		t.Fatalf("DSML sanitize failed: %q", sanitized)
+	}
+}
+
+func TestSanitizeAIAssistantToolProtocolText_DiscardsMalformedSingleDSMLMarker(t *testing.T) {
+	marker := aiToolProtocolDSMLSingleMarker
+	raw := "前置说明\n<" + marker + " calls>\n<" + marker + " invoke name=\"execute_command\">\n"
+	if got := sanitizeAIAssistantToolProtocolText(raw); got != "前置说明" {
+		t.Fatalf("malformed DSML should keep only prefix, got %q", got)
+	}
+	onlyDSML := "<" + marker + " calls>\n<" + marker + " invoke name=\"unknown_tool\">\n"
+	if got := sanitizeAIAssistantToolProtocolText(onlyDSML); got != "" {
+		t.Fatalf("unsupported DSML should be discarded, got %q", got)
+	}
+}
+
+func TestParseAssistantToolUses_RejectsDSMLInvokeWithoutOwnClosing(t *testing.T) {
+	marker := aiToolProtocolDSMLSingleMarker
+	for _, envelope := range []string{"calls", "function_calls"} {
+		raw := "<" + marker + " " + envelope + ">\n" +
+			"<" + marker + " invoke name=\"execute_command\">\n" +
+			"<" + marker + " parameter name=\"command\" string=\"true\">echo hi</" + marker + " parameter>" +
+			"</" + marker + " " + envelope + ">"
+		if _, err := parseAssistantToolUses(raw); err == nil {
+			t.Fatalf("%s: missing invoke closing must be rejected", envelope)
+		}
+		if got := sanitizeAIAssistantToolProtocolText(raw); got != "" {
+			t.Fatalf("%s: malformed DSML should be discarded, got %q", envelope, got)
+		}
+	}
+}
+
+func TestParseAssistantToolUses_RejectsDSMLUnclosedParameter(t *testing.T) {
+	marker := aiToolProtocolDSMLSingleMarker
+	raw := "<" + marker + " calls>\n" +
+		"<" + marker + " invoke name=\"execute_command\">\n" +
+		"<" + marker + " parameter name=\"command\" string=\"true\">echo hi</" + marker + " parameter>" +
+		"<" + marker + " parameter name=\"cwd\" string=\"true\">/root\n" +
+		"</" + marker + " invoke>\n</" + marker + " calls>"
+	if _, err := parseAssistantToolUses(raw); err == nil {
+		t.Fatal("unclosed DSML parameter must not produce a partial tool call")
+	}
+}
+
+func TestParseAssistantToolUses_PreservesDSMLFollowUpStructuredXML(t *testing.T) {
+	marker := aiToolProtocolDSMLSingleMarker
+	followUp := `<question label="Choose?" type="single"><option>one</option><option>two</option></question>`
+	raw := "<" + marker + " calls>\n" +
+		"<" + marker + " invoke name=\"ask_followup_question\">\n" +
+		"<" + marker + " parameter name=\"follow_up\" string=\"true\">" + followUp + "</" + marker + " parameter>" +
+		"</" + marker + " invoke>\n</" + marker + " calls>"
+	tools, err := parseAssistantToolUses(raw)
+	if err != nil {
+		t.Fatalf("expected followup DSML parse success, got %v", err)
+	}
+	if len(tools) != 1 || tools[0].Name != "ask_followup_question" {
+		t.Fatalf("unexpected tools: %+v", tools)
+	}
+	if strings.Contains(tools[0].Params["follow_up"], "&lt;question") {
+		t.Fatalf("follow_up structured XML was escaped: %q", tools[0].Params["follow_up"])
+	}
+	questions, _, err := parseAIFollowupPayload(tools[0].Params["follow_up"], "")
+	if err != nil {
+		t.Fatalf("followup payload parse failed: %v (%q)", err, tools[0].Params["follow_up"])
+	}
+	if len(questions) != 1 || len(questions[0].Options) != 2 {
+		t.Fatalf("unexpected followup questions: %+v", questions)
+	}
+}
+
+func TestParseAssistantToolUses_RejectsDSMLRawParamClosingTagConflict(t *testing.T) {
+	marker := aiToolProtocolDSMLSingleMarker
+	raw := "<" + marker + " calls>\n" +
+		"<" + marker + " invoke name=\"write_to_file\">\n" +
+		"<" + marker + " parameter name=\"path\" string=\"true\">/tmp/a.txt</" + marker + " parameter>" +
+		"<" + marker + " parameter name=\"content\" string=\"true\">before</content>after</" + marker + " parameter>" +
+		"</" + marker + " invoke>\n</" + marker + " calls>"
+	if _, err := parseAssistantToolUses(raw); err == nil {
+		t.Fatal("raw DSML parameter containing closing tag must be rejected")
+	}
+}
+
+func TestParseAssistantToolUses_PreservesDSMLRawParamEdgeNewlines(t *testing.T) {
+	marker := aiToolProtocolDSMLSingleMarker
+	cases := []struct {
+		name  string
+		value string
+	}{
+		{name: "trailing newline", value: "hello\n"},
+		{name: "both newlines", value: "\nhello\n"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := "<" + marker + " calls>\n" +
+				"<" + marker + " invoke name=\"write_to_file\">\n" +
+				"<" + marker + " parameter name=\"path\" string=\"true\">/tmp/a.txt</" + marker + " parameter>" +
+				"<" + marker + " parameter name=\"content\" string=\"true\">" + tc.value + "</" + marker + " parameter>" +
+				"</" + marker + " invoke>\n</" + marker + " calls>"
+			tools, err := parseAssistantToolUses(raw)
+			if err != nil {
+				t.Fatalf("parse failed: %v", err)
+			}
+			if got := tools[0].Params["content"]; got != tc.value {
+				t.Fatalf("content newlines changed: got %q want %q", got, tc.value)
+			}
+		})
+	}
+}
+
+func TestSanitizeAIAssistantToolProtocolText_IgnoresDSMLInsideHostToolContent(t *testing.T) {
+	marker := aiToolProtocolDSMLSingleMarker
+	literal := "<" + marker + " invoke name=\"get_work_path\"></" + marker + " invoke>"
+	raw := "<write_to_file>\n<path>/tmp/a.txt</path>\n<content>" + literal + "</content>\n</write_to_file>"
+	if got := sanitizeAIAssistantToolProtocolText(raw); got != raw {
+		t.Fatalf("host tool content containing DSML literal changed:\ngot:  %q\nwant: %q", got, raw)
+	}
+	tools, err := parseAssistantToolUses(raw)
+	if err != nil {
+		t.Fatalf("host tool XML parse failed: %v", err)
+	}
+	if len(tools) != 1 || tools[0].Name != "write_to_file" || tools[0].Params["content"] != literal {
+		t.Fatalf("host tool content corrupted: %+v", tools)
+	}
+}
+
+func TestParseAssistantToolUses_DSMLBatchPreservesHostTagLiteralInRawParam(t *testing.T) {
+	marker := aiToolProtocolDSMLSingleMarker
+	raw := "<" + marker + " calls>\n" +
+		"<" + marker + " invoke name=\"write_to_file\">\n" +
+		"<" + marker + " parameter name=\"path\" string=\"true\">/tmp/a.txt</" + marker + " parameter>" +
+		"<" + marker + " parameter name=\"content\" string=\"true\"><read_file></" + marker + " parameter>" +
+		"</" + marker + " invoke>\n" +
+		"<" + marker + " invoke name=\"write_to_file\">\n" +
+		"<" + marker + " parameter name=\"path\" string=\"true\">/tmp/b.txt</" + marker + " parameter>" +
+		"<" + marker + " parameter name=\"content\" string=\"true\">two</" + marker + " parameter>" +
+		"</" + marker + " invoke>\n</" + marker + " calls>"
+	tools, err := parseAssistantToolUses(raw)
+	if err != nil {
+		t.Fatalf("expected two DSML tools, got %v", err)
+	}
+	if len(tools) != 2 {
+		t.Fatalf("expected 2 tools, got %d (%+v)", len(tools), tools)
+	}
+	if tools[0].Name != "write_to_file" || tools[0].Params["path"] != "/tmp/a.txt" || tools[0].Params["content"] != "<read_file>" {
+		t.Fatalf("unexpected first tool: %+v", tools[0])
+	}
+	if tools[1].Name != "write_to_file" || tools[1].Params["path"] != "/tmp/b.txt" || tools[1].Params["content"] != "two" {
+		t.Fatalf("unexpected second tool: %+v", tools[1])
+	}
+}
+
+func TestParseAssistantToolUses_DSMLPreservesDoubleMarkerInRawParam(t *testing.T) {
+	single := aiToolProtocolDSMLSingleMarker
+	double := aiToolProtocolDSMLMarker
+	literal := "before" + double + "after"
+	raw := "<" + double + " calls>\n" +
+		"<" + double + " invoke name=\"write_to_file\">\n" +
+		"<" + single + " parameter name=\"path\" string=\"true\">/tmp/a.txt</" + single + " parameter\n" +
+		"<" + single + " parameter name=\"content\" string=\"true\">" + literal + "</" + single + " parameter\n" +
+		"</" + double + " invoke>\n</" + double + " calls>"
+	raw = strings.ReplaceAll(raw, "parameter\n", "parameter>")
+	tools, err := parseAssistantToolUses(raw)
+	if err != nil {
+		t.Fatalf("expected mixed-marker DSML parse success, got %v", err)
+	}
+	if len(tools) != 1 || tools[0].Name != "write_to_file" {
+		t.Fatalf("unexpected tools: %+v", tools)
+	}
+	if got := tools[0].Params["content"]; got != literal {
+		t.Fatalf("raw param marker literal changed: got %q want %q", got, literal)
+	}
+}
+
+func TestParseAssistantToolUses_DSMLBatchPreservesFollowingHostTool(t *testing.T) {
+	marker := aiToolProtocolDSMLSingleMarker
+	dsml := "<" + marker + " calls>\n" +
+		"<" + marker + " invoke name=\"get_work_path\">\n\n</get_work_path>\n</" + marker + " calls>"
+	host := "<list_terminals></list_terminals>"
+	for _, tc := range []struct {
+		name string
+		raw  string
+		want []string
+	}{
+		{name: "dsml then host", raw: dsml + "\n" + host, want: []string{"get_work_path", "list_terminals"}},
+		{name: "host then dsml", raw: host + "\n" + dsml, want: []string{"list_terminals", "get_work_path"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tools, err := parseAssistantToolUses(tc.raw)
+			if err != nil {
+				t.Fatalf("expected mixed protocol parse success, got %v", err)
+			}
+			if len(tools) != 2 || tools[0].Name != tc.want[0] || tools[1].Name != tc.want[1] {
+				t.Fatalf("unexpected tools: %+v", tools)
+			}
+		})
+	}
+}
+
+func TestParseAssistantToolUses_DSMLPreservesLiteralWrapperTagInRawParam(t *testing.T) {
+	marker := aiToolProtocolDSMLSingleMarker
+	content := "before<tool_call>after"
+	raw := "<" + marker + " calls>\n" +
+		"<" + marker + " invoke name=\"write_to_file\">\n" +
+		"<" + marker + " parameter name=\"path\" string=\"true\">/tmp/a.txt</" + marker + " parameter\n" +
+		"<" + marker + " parameter name=\"content\" string=\"true\">" + content + "</" + marker + " parameter\n" +
+		"</" + marker + " invoke>\n</" + marker + " calls>"
+	raw = strings.ReplaceAll(raw, "parameter\n", "parameter>")
+	tools, err := parseAssistantToolUses(raw)
+	if err != nil {
+		t.Fatalf("expected DSML parse success, got %v", err)
+	}
+	if got := tools[0].Params["content"]; got != content {
+		t.Fatalf("DSML raw content changed: got %q want %q", got, content)
+	}
+	sanitized := sanitizeAIAssistantToolProtocolText(raw)
+	if sanitizedAgain := sanitizeAIAssistantToolProtocolText(sanitized); sanitizedAgain != sanitized {
+		t.Fatalf("sanitize is not idempotent:\nfirst:  %q\nsecond: %q", sanitized, sanitizedAgain)
+	}
+	sanitizedTools, err := parseAssistantToolUses(sanitized)
+	if err != nil {
+		t.Fatalf("sanitized DSML parse failed: %v", err)
+	}
+	if got := sanitizedTools[0].Params["content"]; got != content {
+		t.Fatalf("sanitized raw content changed: got %q want %q", got, content)
+	}
+
+	hostRaw := "<write_to_file>\n<path>/tmp/a.txt</path>\n<content>" + content + "</content>\n</write_to_file>"
+	if got := sanitizeAIAssistantToolProtocolText(hostRaw); got != hostRaw {
+		t.Fatalf("host raw content containing wrapper tag changed:\ngot:  %q\nwant: %q", got, hostRaw)
+	}
+	hostTools, err := parseAssistantToolUses(hostRaw)
+	if err != nil {
+		t.Fatalf("host raw content parse failed: %v", err)
+	}
+	if got := hostTools[0].Params["content"]; got != content {
+		t.Fatalf("host raw content changed: got %q want %q", got, content)
+	}
+}
+
+func TestParseAssistantToolUses_DSMLBatchPreservesHostToolClosingTagInRawParam(t *testing.T) {
+	marker := aiToolProtocolDSMLSingleMarker
+	dsml := "<" + marker + " calls>\n" +
+		"<" + marker + " invoke name=\"get_work_path\">\n\n</get_work_path>\n</" + marker + " calls>"
+	host := "<write_to_file><path>/tmp/a.txt</path><content>before</write_to_file>after</content></write_to_file>"
+	for _, tc := range []struct {
+		name string
+		raw  string
+	}{
+		{name: "dsml then host", raw: dsml + "\n" + host},
+		{name: "host then dsml", raw: host + "\n" + dsml},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tools, err := parseAssistantToolUses(tc.raw)
+			if err != nil {
+				t.Fatalf("expected mixed protocol parse success, got %v", err)
+			}
+			if len(tools) != 2 {
+				t.Fatalf("expected 2 tools, got %d (%+v)", len(tools), tools)
+			}
+			var writeTool *aiParsedToolUse
+			for index := range tools {
+				if tools[index].Name == "write_to_file" {
+					writeTool = &tools[index]
+					break
+				}
+			}
+			if writeTool == nil {
+				t.Fatalf("missing write_to_file tool: %+v", tools)
+			}
+			if got := writeTool.Params["content"]; got != "before</write_to_file>after" {
+				t.Fatalf("write_to_file content truncated: got %q", got)
+			}
+		})
+	}
+}

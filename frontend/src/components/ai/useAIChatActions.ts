@@ -153,9 +153,11 @@ export function useAIChatActions({ addToast, terminalId, workspaceTabId, activeC
     if (!targetArtifactPath) {
       return false
     }
+    const currentPanel = terminalPanelsRef.current[panelInstanceKey] || null
+    const currentMessages = Array.isArray(currentPanel?.messages) ? currentPanel.messages : []
     const paths: string[] = []
-    for (let index = panelState.messages.length - 1; index >= 0; index -= 1) {
-      const message = panelState.messages[index] as Record<string, unknown>
+    for (let index = currentMessages.length - 1; index >= 0; index -= 1) {
+      const message = currentMessages[index] as Record<string, unknown>
       if (!message || message.kind !== 'tool') {
         continue
       }
@@ -187,7 +189,7 @@ export function useAIChatActions({ addToast, terminalId, workspaceTabId, activeC
       await showAlert(error instanceof Error ? translate(error.message as I18nKey) : translate('当前状态不支持还原'))
       return false
     }
-  }, [addToast, clearRestorePreview, panelState.messages, showAlert, terminalId, translate, updateRestoreActionState])
+  }, [addToast, clearRestorePreview, panelInstanceKey, showAlert, terminalId, terminalPanelsRef, translate, updateRestoreActionState])
   const handleReapplyRestore = useCallback(async (restoreArtifactPath: string) => {
     try {
       await reapplyAIChatTool(restoreArtifactPath, terminalId)

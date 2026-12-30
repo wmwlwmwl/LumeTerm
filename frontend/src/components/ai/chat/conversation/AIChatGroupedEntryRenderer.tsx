@@ -19,7 +19,7 @@ export function renderGroupedEntry(entry: GroupedConversationEntry, handlers: Co
           onRetry={handlers.onRetryUserMessage}
           onEdit={handlers.onEditUserMessage}
           onDelete={handlers.onDeleteMessage}
-          perfMetricsText={resolveSendPerfMetrics(handlers.sendPerfMetricsRef, entry.message?.id)}
+          perfMetricsText={entryMeta.perfMetricsText ?? resolveSendPerfMetrics(handlers.sendPerfMetricsRef, entry.message?.id)}
           isEditingTarget={Boolean(handlers.isEditingTarget)}
           isFirstUserMessage={Boolean(entryMeta.isFirstUserMessage)}
         />
@@ -41,7 +41,7 @@ export function renderGroupedEntry(entry: GroupedConversationEntry, handlers: Co
           onRestoreToHere={handlers.onRestoreToHere}
           onReapplyRestore={handlers.onReapplyRestore}
           followupInteractionLocked={Boolean(handlers.followupInteractionLocked)}
-          perfMetricsText={resolveSendPerfMetrics(handlers.sendPerfMetricsRef, entry.assistant?.id)}
+          perfMetricsText={entryMeta.perfMetricsText ?? resolveSendPerfMetrics(handlers.sendPerfMetricsRef, entry.assistant?.id)}
           renderConversationStatusMetrics={handlers.renderConversationStatusMetrics}
         />
       );

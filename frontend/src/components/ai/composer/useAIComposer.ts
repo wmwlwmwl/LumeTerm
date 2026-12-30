@@ -19,6 +19,8 @@ import {
   insertSlashCommandToken,
   normalizeAISlashCommands,
 } from '../aiSlashCommands.ts';
+import { useAIComposerTerminalAssignment } from './useAIComposerTerminalAssignment.ts';
+import { useAIComposerImages } from './useAIComposerImages.ts';
 import {
   buildComposerContextHighlightHTML,
   buildEmptyMentionItems,
@@ -27,14 +29,9 @@ import {
   createTopLevelMentionItems,
   defaultSlashCommandMenuState,
   filterTopLevelMentionItems,
-  maxComposerImages,
-  compressImageDataUrl,
-  readAndCompressImageFile,
-  translateTerminalAssignmentError,
   type MentionMenuItem,
   type MentionMenuState,
   type SlashCommandMenuState,
-  type TerminalAssignmentCandidate,
 } from './composerTypes.ts';
 
 export interface UseAIComposerOptions {
@@ -116,7 +113,6 @@ export function useAIComposer({
 }: UseAIComposerOptions) {
   const { t } = useTranslation();
   const [localInputValue, setLocalInputValue] = useState('');
-  const [isDraggingOver, setIsDraggingOver] = useState(false);
   const [mentionMenu, setMentionMenu] = useState<MentionMenuState>(createMentionMenuState());
   const [slashCommandMenu, setSlashCommandMenu] = useState<SlashCommandMenuState>(defaultSlashCommandMenuState);
   const [currentCwd, setCurrentCwd] = useState('/');
@@ -125,7 +121,6 @@ export function useAIComposer({
   const mentionMenuListRef = useRef<HTMLDivElement | null>(null);
   const mentionDebounceRef = useRef<number | null>(null);
   const mentionRequestRef = useRef(0);
-  const terminalAssignmentRef = useRef<HTMLDivElement | null>(null);
   const collaborationToggleRef = useRef<HTMLButtonElement | null>(null);
   const [collaborationPromptOpen, setCollaborationPromptOpen] = useState(false);
   const [cursorPosition, setCursorPosition] = useState(0);
@@ -147,12 +142,27 @@ export function useAIComposer({
   }, [normalizedImages, onSelectedImagesChange]);
 
   const normalizedSlashCommands = useMemo(() => normalizeAISlashCommands(slashCommands), [slashCommands]);
-  const [terminalAssignmentOpen, setTerminalAssignmentOpen] = useState(false);
-  const [terminalAssignmentLoading, setTerminalAssignmentLoading] = useState(false);
-  const [terminalAssignmentSubmitting, setTerminalAssignmentSubmitting] = useState(false);
-  const [terminalAssignmentCandidates, setTerminalAssignmentCandidates] = useState<TerminalAssignmentCandidate[]>([]);
-  const [terminalAssignmentError, setTerminalAssignmentError] = useState('');
-  const [terminalAssignmentSelectedIndex, setTerminalAssignmentSelectedIndex] = useState(0);
+  const {
+    terminalAssignmentRef,
+    terminalAssignmentOpen,
+    setTerminalAssignmentOpen,
+    terminalAssignmentLoading,
+    terminalAssignmentSubmitting,
+    terminalAssignmentCandidates,
+    terminalAssignmentSelectedIndex,
+    setTerminalAssignmentSelectedIndex,
+    terminalAssignmentError,
+    recommendedTerminalCandidate,
+    secondaryTerminalCandidates,
+    activeTerminalAssignmentCandidate,
+    handleOpenTerminalAssignment,
+    handleAssignTerminalCandidate,
+  } = useAIComposerTerminalAssignment({
+    terminalAssignmentRequired,
+    onListCommandTerminalCandidates,
+    onAssignToolTerminal,
+    t,
+  });
 
   const canSend = Boolean(currentProviderId) && Boolean(value.trim() || normalizedImages.length > 0);
   const isCollaborationBlocked = collaborationLocked === true;
@@ -160,11 +170,6 @@ export function useAIComposer({
   const isComposerInteractionLocked = conversationInputLocked === true && !(collaborationActive && collaborationMode === 'summary_subtask');
   const isComposerBlocked = isQueuedSubmissionBlocked || isComposerInteractionLocked;
   const composerInteractionLockedLabel = typeof conversationInputLockedLabel === 'string' && conversationInputLockedLabel.trim() ? conversationInputLockedLabel.trim() : t('子代理任务');
-  const recommendedTerminalCandidate = terminalAssignmentCandidates.find((candidate) => candidate?.recommended) || terminalAssignmentCandidates[0] || null;
-  const secondaryTerminalCandidates = recommendedTerminalCandidate
-    ? terminalAssignmentCandidates.filter((candidate) => candidate?.sessionId !== recommendedTerminalCandidate.sessionId)
-    : terminalAssignmentCandidates;
-  const activeTerminalAssignmentCandidate = terminalAssignmentCandidates[terminalAssignmentSelectedIndex] || recommendedTerminalCandidate || null;
   const queuedSubmissionVisualLabel = isCollaborationBlocked
     ? (collaborationMode === 'summary_subtask'
         ? `${t('助理协同')} · ${t('执行中')}`
@@ -332,6 +337,22 @@ export function useAIComposer({
     focusTextAreaAt(start + nextText.length);
   }, [focusTextAreaAt, setValue, value]);
 
+  const {
+    isDraggingOver,
+    handleSelectImages,
+    handleRemoveImage,
+    handlePaste,
+    handleDragEnter,
+    handleDragOver,
+    handleDragLeave,
+    handleDrop,
+  } = useAIComposerImages({
+    isComposerBlocked,
+    normalizedImages,
+    setImages,
+    insertTextAtSelection,
+  });
+
   const readClipboardText = useCallback(async () => {
     try {
       const text = await navigator.clipboard.readText();
@@ -421,17 +442,6 @@ export function useAIComposer({
   }, [closeInlineMenus, isComposerBlocked]);
 
   useEffect(() => {
-    if (!terminalAssignmentRequired) {
-      setTerminalAssignmentOpen(false);
-      setTerminalAssignmentLoading(false);
-      setTerminalAssignmentSubmitting(false);
-      setTerminalAssignmentCandidates([]);
-      setTerminalAssignmentError('');
-      setTerminalAssignmentSelectedIndex(0);
-    }
-  }, [terminalAssignmentRequired]);
-
-  useEffect(() => {
     closeInlineMenus();
     setTerminalAssignmentOpen(false);
   }, [closeInlineMenus, dismissSignal]);
@@ -441,50 +451,6 @@ export function useAIComposer({
       setCollaborationPromptOpen(false);
     }
   }, [alwaysAllowAssistantCollaboration]);
-
-  useEffect(() => {
-    if (!terminalAssignmentOpen) {
-      return undefined;
-    }
-    const handlePointerDown = (event: MouseEvent) => {
-      if (terminalAssignmentRef.current && !terminalAssignmentRef.current.contains(event.target as Node)) {
-        setTerminalAssignmentOpen(false);
-      }
-    };
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        setTerminalAssignmentOpen(false);
-        return;
-      }
-      if (event.key === 'ArrowDown') {
-        event.preventDefault();
-        setTerminalAssignmentSelectedIndex((current) => (
-          terminalAssignmentCandidates.length === 0 ? 0 : (current + 1) % terminalAssignmentCandidates.length
-        ));
-        return;
-      }
-      if (event.key === 'ArrowUp') {
-        event.preventDefault();
-        setTerminalAssignmentSelectedIndex((current) => (
-          terminalAssignmentCandidates.length === 0 ? 0 : (current - 1 + terminalAssignmentCandidates.length) % terminalAssignmentCandidates.length
-        ));
-        return;
-      }
-      if (event.key === 'Enter') {
-        event.preventDefault();
-        if (activeTerminalAssignmentCandidate?.sessionId) {
-          void handleAssignTerminalCandidate(activeTerminalAssignmentCandidate.sessionId);
-        }
-      }
-    };
-    window.addEventListener('pointerdown', handlePointerDown);
-    window.addEventListener('keydown', handleKeyDown);
-    return () => {
-      window.removeEventListener('pointerdown', handlePointerDown);
-      window.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [activeTerminalAssignmentCandidate, terminalAssignmentCandidates.length, terminalAssignmentOpen]);
 
   useEffect(() => () => clearMentionDebounce(), [clearMentionDebounce]);
 
@@ -637,52 +603,6 @@ export function useAIComposer({
     }, 160);
   }, [clearMentionDebounce, loadMentionSuggestions, loadSlashCommandSuggestions]);
 
-  const appendImageFiles = useCallback(async (files: FileList | File[] | null) => {
-    if (isComposerBlocked) {
-      return;
-    }
-    const imageFiles = Array.from(files || []).filter((file) => file && typeof file.type === 'string' && file.type.startsWith('image/'));
-    if (imageFiles.length === 0) {
-      return;
-    }
-    const availableSlots = Math.max(0, maxComposerImages - normalizedImages.length);
-    if (availableSlots === 0) {
-      return;
-    }
-    const nextImages = await Promise.all(imageFiles.slice(0, availableSlots).map((file) => readAndCompressImageFile(file)));
-    const validImages = nextImages.filter((item) => typeof item === 'string' && item.trim());
-    if (validImages.length === 0) {
-      return;
-    }
-    setImages((prev) => [...prev, ...validImages]);
-  }, [isComposerBlocked, normalizedImages.length, setImages]);
-
-  // 走 Go 侧系统对话框：WebView2 内置文件选择器关闭后会导致窗口焦点恢复失败并退出应用
-  const handleSelectImages = useCallback(async () => {
-    if (isComposerBlocked) {
-      return;
-    }
-    const availableSlots = Math.max(0, maxComposerImages - normalizedImages.length);
-    if (availableSlots === 0) {
-      return;
-    }
-    let selected: string[] = [];
-    try {
-      selected = await AppGo.SelectAIComposerImages();
-    } catch {
-      return;
-    }
-    if (!Array.isArray(selected) || selected.length === 0) {
-      return;
-    }
-    const nextImages = await Promise.all(selected.slice(0, availableSlots).map((item) => compressImageDataUrl(item)));
-    const validImages = nextImages.filter((item) => typeof item === 'string' && item.trim());
-    if (validImages.length === 0) {
-      return;
-    }
-    setImages((prev) => [...prev, ...validImages]);
-  }, [isComposerBlocked, normalizedImages.length, setImages]);
-
   const handleInsertRemotePathFromClipboard = useCallback(async () => {
     if (isComposerBlocked) {
       return;
@@ -703,10 +623,6 @@ export function useAIComposer({
     focusTextAreaAt(mentionIndex + mentionValue.length + 1);
     closeInlineMenus();
   }, [closeInlineMenus, focusTextAreaAt, isComposerBlocked, readClipboardText, setValue, value]);
-
-  const handleRemoveImage = useCallback((targetIndex: number) => {
-    setImages((prev) => prev.filter((_, index) => index !== targetIndex));
-  }, [setImages]);
 
   const handleMentionItemSelect = useCallback((item: MentionMenuItem) => {
     if (!item || item.kind === 'empty') {
@@ -744,117 +660,6 @@ export function useAIComposer({
     focusTextAreaAt(mentionIndex + mentionValue.length + 1);
     closeInlineMenus();
   }, [closeInlineMenus, focusTextAreaAt, loadMentionSuggestions, setValue, value]);
-
-  const handlePaste = useCallback(async (event: React.ClipboardEvent) => {
-    if (isComposerBlocked) {
-      return;
-    }
-    const imageFiles = Array.from(event.clipboardData?.items || [])
-      .filter((item) => item.kind === 'file' && typeof item.type === 'string' && item.type.startsWith('image/'))
-      .map((item) => item.getAsFile())
-      .filter((file): file is File => !!file);
-    if (imageFiles.length === 0) {
-      return;
-    }
-    event.preventDefault();
-    const pastedText = event.clipboardData?.getData('text/plain') || '';
-    if (pastedText) {
-      insertTextAtSelection(pastedText);
-    }
-    await appendImageFiles(imageFiles);
-  }, [appendImageFiles, insertTextAtSelection, isComposerBlocked]);
-
-  const handleDragEnter = useCallback((event: React.DragEvent) => {
-    event.preventDefault();
-    if (!isComposerBlocked) {
-      setIsDraggingOver(true);
-    }
-  }, [isComposerBlocked]);
-
-  const handleDragOver = useCallback((event: React.DragEvent) => {
-    event.preventDefault();
-    if (!isComposerBlocked) {
-      event.dataTransfer.dropEffect = 'copy';
-      setIsDraggingOver(true);
-    }
-  }, [isComposerBlocked]);
-
-  const handleDragLeave = useCallback((event: React.DragEvent) => {
-    event.preventDefault();
-    if (event.currentTarget === event.target) {
-      setIsDraggingOver(false);
-    }
-  }, []);
-
-  const handleDrop = useCallback(async (event: React.DragEvent) => {
-    event.preventDefault();
-    setIsDraggingOver(false);
-    if (isComposerBlocked) {
-      return;
-    }
-    await appendImageFiles(event.dataTransfer?.files || []);
-  }, [appendImageFiles, isComposerBlocked]);
-
-  async function loadTerminalAssignmentCandidates() {
-    if (typeof onListCommandTerminalCandidates !== 'function') {
-      setTerminalAssignmentCandidates([]);
-      setTerminalAssignmentSelectedIndex(0);
-      setTerminalAssignmentError(t('终端候选能力未就绪'));
-      return;
-    }
-    setTerminalAssignmentLoading(true);
-    setTerminalAssignmentError('');
-    try {
-      const candidates = await onListCommandTerminalCandidates();
-      const normalizedCandidates = Array.isArray(candidates)
-        ? candidates
-            .filter((candidate): candidate is Record<string, unknown> => !!candidate && typeof candidate === 'object')
-            .filter((candidate) => typeof candidate.sessionId === 'string' && String(candidate.sessionId).trim())
-            .map((candidate) => ({
-              sessionId: String(candidate.sessionId).trim(),
-              label: typeof candidate.label === 'string' && String(candidate.label).trim() ? String(candidate.label).trim() : String(candidate.sessionId).trim(),
-              busy: candidate.busy === true,
-              cwd: typeof candidate.cwd === 'string' ? String(candidate.cwd).trim() : '',
-              current: candidate.current === true,
-              recommended: candidate.recommended === true,
-            }))
-        : [];
-      setTerminalAssignmentCandidates(normalizedCandidates);
-      const recommendedIndex = normalizedCandidates.findIndex((candidate) => candidate.recommended);
-      setTerminalAssignmentSelectedIndex(recommendedIndex >= 0 ? recommendedIndex : 0);
-    } catch (error) {
-      setTerminalAssignmentCandidates([]);
-      setTerminalAssignmentSelectedIndex(0);
-      setTerminalAssignmentError(translateTerminalAssignmentError(error instanceof Error ? error.message : '', t));
-    } finally {
-      setTerminalAssignmentLoading(false);
-    }
-  }
-
-  async function handleOpenTerminalAssignment() {
-    if (terminalAssignmentLoading || terminalAssignmentSubmitting) {
-      return;
-    }
-    setTerminalAssignmentOpen(true);
-    await loadTerminalAssignmentCandidates();
-  }
-
-  async function handleAssignTerminalCandidate(targetSessionId: string) {
-    const nextTargetSessionId = typeof targetSessionId === 'string' ? targetSessionId.trim() : '';
-    if (!nextTargetSessionId || typeof onAssignToolTerminal !== 'function' || terminalAssignmentSubmitting) {
-      return;
-    }
-    setTerminalAssignmentSubmitting(true);
-    setTerminalAssignmentError('');
-    try {
-      await onAssignToolTerminal(nextTargetSessionId);
-      setTerminalAssignmentOpen(false);
-    } catch (error) {
-      setTerminalAssignmentError(translateTerminalAssignmentError(error instanceof Error ? error.message : '', t));
-    } finally {
-      setTerminalAssignmentSubmitting(false);
-    }
-  }
 
   const handleSubmit = async () => {
     const text = value.trim();

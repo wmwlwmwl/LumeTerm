@@ -113,13 +113,54 @@ function attachMessageToTurn(turnEntry: AssistantTurnEntry | null | undefined, m
   turnEntry.tools.push(message)
 }
 
-export function groupConversationMessages(messages: unknown = []): ConversationGroup[] {
-  const list = (Array.isArray(messages) ? messages : []) as AIChatMessageLike[]
-  const grouped: ConversationGroup[] = []
-  const turnMap = new Map<string, AssistantTurnEntry>()
-  const pendingChildren = new Map<string, AIChatMessageLike[]>()
+export interface AIConversationGrouping {
+  messages: AIChatMessageLike[]
+  groups: ConversationGroup[]
+  startIndices: number[]
+  minIndices: number[]
+  maxIndices: number[]
+  turnIdToGroupIndex: Map<string, number>
+  orphanCount: number
+  ordered: boolean
+}
 
-  for (const message of list) {
+interface PendingChild {
+  message: AIChatMessageLike
+  index: number
+}
+
+function groupConversationMessagesWithMeta(messages: unknown = []): AIConversationGrouping {
+  const list = (Array.isArray(messages) ? messages : []) as AIChatMessageLike[]
+  const groups: ConversationGroup[] = []
+  const startIndices: number[] = []
+  const minIndices: number[] = []
+  const maxIndices: number[] = []
+  const turnMap = new Map<string, AssistantTurnEntry>()
+  const turnIdToGroupIndex = new Map<string, number>()
+  const pendingChildren = new Map<string, PendingChild[]>()
+  let orphanCount = 0
+
+  const addGroup = (entry: ConversationGroup, startIndex: number, minIndex: number, maxIndex: number) => {
+    groups.push(entry)
+    startIndices.push(startIndex)
+    minIndices.push(minIndex)
+    maxIndices.push(maxIndex)
+    return groups.length - 1
+  }
+  const expandGroupRange = (groupIndex: number | undefined, index: number) => {
+    if (groupIndex === undefined) {
+      return
+    }
+    if (index < minIndices[groupIndex]) {
+      minIndices[groupIndex] = index
+    }
+    if (index > maxIndices[groupIndex]) {
+      maxIndices[groupIndex] = index
+    }
+  }
+
+  for (let index = 0; index < list.length; index += 1) {
+    const message = list[index]
     if (!message || typeof message !== 'object') {
       continue
     }
@@ -127,26 +168,30 @@ export function groupConversationMessages(messages: unknown = []): ConversationG
     const kind = normalizeString(message.kind)
 
     if (kind === 'user') {
-      grouped.push({ type: 'user', id: message.id, message })
+      addGroup({ type: 'user', id: message.id, message }, index, index, index)
       continue
     }
 
     if (kind === 'condense_context') {
-      grouped.push({ type: 'context-condense', id: message.id, message })
+      addGroup({ type: 'context-condense', id: message.id, message }, index, index, index)
       continue
     }
 
     if (kind === 'assistant') {
       const turnEntry = createAssistantTurnEntry(message)
+      const groupIndex = addGroup(turnEntry, index, index, index)
       if (turnEntry.turnId) {
         turnMap.set(turnEntry.turnId, turnEntry)
+        turnIdToGroupIndex.set(turnEntry.turnId, groupIndex)
         const queuedChildren = pendingChildren.get(turnEntry.turnId)
         if (Array.isArray(queuedChildren) && queuedChildren.length > 0) {
-          queuedChildren.forEach((child) => attachMessageToTurn(turnEntry, child))
+          queuedChildren.forEach((child) => {
+            attachMessageToTurn(turnEntry, child.message)
+            expandGroupRange(groupIndex, child.index)
+          })
           pendingChildren.delete(turnEntry.turnId)
         }
       }
-      grouped.push(turnEntry)
       continue
     }
 
@@ -157,36 +202,160 @@ export function groupConversationMessages(messages: unknown = []): ConversationG
     const turnId = deriveAssistantTurnId(message)
     if (turnId && turnMap.has(turnId)) {
       attachMessageToTurn(turnMap.get(turnId), message)
+      expandGroupRange(turnIdToGroupIndex.get(turnId), index)
       continue
     }
 
     if (turnId) {
       const currentPending = pendingChildren.get(turnId) || []
-      pendingChildren.set(turnId, [...currentPending, message])
+      currentPending.push({ message, index })
+      pendingChildren.set(turnId, currentPending)
       continue
     }
 
     if (kind === 'reasoning') {
-      grouped.push({ type: 'reasoning', id: message.id, message })
+      addGroup({ type: 'reasoning', id: message.id, message }, index, index, index)
     } else {
-      grouped.push({ type: 'tool-session', id: message.id, tools: [message] })
+      addGroup({ type: 'tool-session', id: message.id, tools: [message] }, index, index, index)
     }
   }
 
   for (const [turnId, queuedChildren] of pendingChildren.entries()) {
-    const fallbackReasoning = queuedChildren.filter((item) => normalizeString(item?.kind) === 'reasoning')
-    const fallbackTools = queuedChildren.filter((item) => normalizeString(item?.kind) !== 'reasoning')
+    orphanCount += 1
+    const fallbackReasoning = queuedChildren.filter((item) => normalizeString(item.message?.kind) === 'reasoning')
+    const fallbackTools = queuedChildren.filter((item) => normalizeString(item.message?.kind) !== 'reasoning')
 
     if (fallbackReasoning.length > 0) {
-      fallbackReasoning.forEach((item) => grouped.push({ type: 'reasoning', id: item.id, message: item }))
+      fallbackReasoning.forEach((item) => {
+        addGroup({ type: 'reasoning', id: item.message.id, message: item.message }, -1, item.index, item.index)
+      })
     }
 
     if (fallbackTools.length > 0) {
-      grouped.push({ type: 'tool-session', id: `orphan-${turnId}`, tools: fallbackTools })
+      const minIndex = Math.min(...fallbackTools.map((item) => item.index))
+      const maxIndex = Math.max(...fallbackTools.map((item) => item.index))
+      addGroup({ type: 'tool-session', id: `orphan-${turnId}`, tools: fallbackTools.map((item) => item.message) }, -1, minIndex, maxIndex)
     }
   }
 
-  return grouped
+  let ordered = true
+  let previousMax = -1
+  for (let groupIndex = 0; groupIndex < groups.length; groupIndex += 1) {
+    if (startIndices[groupIndex] < 0 || minIndices[groupIndex] <= previousMax) {
+      ordered = false
+      break
+    }
+    previousMax = maxIndices[groupIndex]
+  }
+
+  return {
+    messages: list,
+    groups,
+    startIndices,
+    minIndices,
+    maxIndices,
+    turnIdToGroupIndex,
+    orphanCount,
+    ordered,
+  }
+}
+
+export function groupConversationMessages(messages: unknown = []): ConversationGroup[] {
+  return groupConversationMessagesWithMeta(messages).groups
+}
+
+export function groupConversationMessagesIncremental(previous: AIConversationGrouping | null | undefined, messages: unknown = []): AIConversationGrouping {
+  const nextList = (Array.isArray(messages) ? messages : []) as AIChatMessageLike[]
+  if (!previous) {
+    return groupConversationMessagesWithMeta(nextList)
+  }
+  if (previous.messages === nextList) {
+    return previous
+  }
+  if (!previous.ordered || previous.orphanCount > 0 || previous.messages.length === 0) {
+    return groupConversationMessagesWithMeta(nextList)
+  }
+  const prevList = previous.messages
+  const prevLength = prevList.length
+  const nextLength = nextList.length
+  if (nextLength < prevLength) {
+    return groupConversationMessagesWithMeta(nextList)
+  }
+  let prefixLen = 0
+  const minLength = Math.min(prevLength, nextLength)
+  while (prefixLen < minLength && prevList[prefixLen] === nextList[prefixLen]) {
+    prefixLen += 1
+  }
+  if (prefixLen === prevLength && nextLength === prevLength) {
+    return { ...previous, messages: nextList }
+  }
+
+  const affected = new Set<number>()
+  let low = 0
+  let high = previous.groups.length
+  while (low < high) {
+    const mid = (low + high) >> 1
+    if (previous.maxIndices[mid] < prefixLen) {
+      low = mid + 1
+    } else {
+      high = mid
+    }
+  }
+  for (let groupIndex = low; groupIndex < previous.groups.length; groupIndex += 1) {
+    affected.add(groupIndex)
+  }
+  for (let index = prefixLen; index < nextLength; index += 1) {
+    const message = nextList[index]
+    if (!message || typeof message !== 'object') {
+      continue
+    }
+    const kind = normalizeString(message.kind)
+    if (kind !== 'assistant' && !isAssistantTurnChildMessage(message)) {
+      continue
+    }
+    const turnId = deriveAssistantTurnId(message)
+    if (!turnId) {
+      continue
+    }
+    const groupIndex = previous.turnIdToGroupIndex.get(turnId)
+    if (groupIndex !== undefined) {
+      affected.add(groupIndex)
+    }
+  }
+
+  let reuseCount = previous.groups.length
+  let rebuildStart = prefixLen
+  if (affected.size > 0) {
+    const firstAffected = Math.min(...affected)
+    reuseCount = firstAffected
+    rebuildStart = Math.min(previous.minIndices[firstAffected], prefixLen)
+  }
+
+  const suffix = groupConversationMessagesWithMeta(nextList.slice(rebuildStart))
+  const groups = previous.groups.slice(0, reuseCount).concat(suffix.groups)
+  const startIndices = previous.startIndices.slice(0, reuseCount).concat(suffix.startIndices.map((index) => (index < 0 ? -1 : index + rebuildStart)))
+  const minIndices = previous.minIndices.slice(0, reuseCount).concat(suffix.minIndices.map((index) => index + rebuildStart))
+  const maxIndices = previous.maxIndices.slice(0, reuseCount).concat(suffix.maxIndices.map((index) => index + rebuildStart))
+  const turnIdToGroupIndex = new Map<string, number>()
+  for (const [turnId, groupIndex] of previous.turnIdToGroupIndex) {
+    if (groupIndex < reuseCount) {
+      turnIdToGroupIndex.set(turnId, groupIndex)
+    }
+  }
+  for (const [turnId, groupIndex] of suffix.turnIdToGroupIndex) {
+    turnIdToGroupIndex.set(turnId, groupIndex + reuseCount)
+  }
+
+  return {
+    messages: nextList,
+    groups,
+    startIndices,
+    minIndices,
+    maxIndices,
+    turnIdToGroupIndex,
+    orphanCount: suffix.orphanCount,
+    ordered: suffix.ordered,
+  }
 }
 
 export function getConversationBranchAnchor(messages: unknown = [], messageId = ''): ConversationBranchAnchor {

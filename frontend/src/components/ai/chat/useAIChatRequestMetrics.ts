@@ -35,7 +35,7 @@ function formatDurationLabel(milliseconds: number) {
   return `${(milliseconds / 1000).toFixed(1)}s`
 }
 
-export function useAIChatRequestMetrics(assistant?: AIChatRequestMetricsAssistant, reasoning: AIChatRequestMetricsReasoning[] = []) {
+export function useAIChatRequestMetrics(assistant?: AIChatRequestMetricsAssistant, reasoning: AIChatRequestMetricsReasoning[] = [], active = true) {
   const assistantId = typeof assistant?.id === 'string' ? assistant.id : ''
   const [nowMs, setNowMs] = useState(Date.now())
   const samplesRef = useRef<Array<{ ts: number; tokens: number }>>([])
@@ -62,26 +62,29 @@ export function useAIChatRequestMetrics(assistant?: AIChatRequestMetricsAssistan
   }, [assistantId])
 
   useEffect(() => {
-    if (!isLive) {
+    if (!isLive || !active) {
       return undefined
     }
     setNowMs(Date.now())
     const timer = window.setInterval(() => {
       setNowMs(Date.now())
     }, 100)
-    return () => window.clearInterval(timer)
-  }, [isLive])
+    return () => {
+      window.clearInterval(timer)
+      samplesRef.current = []
+    }
+  }, [active, isLive])
 
   useEffect(() => {
-    if (!isLive || !Number.isFinite(startedAtMs) || startedAtMs <= 0) {
+    if (!isLive || !active || !Number.isFinite(startedAtMs) || startedAtMs <= 0) {
       return
     }
     const nextSample = {
-      ts: nowMs,
+      ts: Date.now(),
       tokens: estimateLiveTokenCount(combinedOutputText),
     }
     samplesRef.current = [...samplesRef.current.filter((sample) => nextSample.ts - sample.ts <= 4000), nextSample]
-  }, [combinedOutputText, isLive, nowMs, startedAtMs])
+  }, [active, combinedOutputText, isLive, nowMs, startedAtMs])
 
   const liveMetrics = useMemo(() => {
     if (!isLive || !Number.isFinite(startedAtMs) || startedAtMs <= 0) {

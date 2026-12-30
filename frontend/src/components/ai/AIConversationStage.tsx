@@ -10,6 +10,8 @@ import type * as React from 'react'
 
 type LooseT = (key: I18nKey, vars?: Record<string, unknown>) => string
 
+const EMPTY_MESSAGES: unknown[] = []
+
 // 对话舞台渲染段：配色模式横幅 + 当前对话搜索条 + AIChatConversation 消息流 +
 // 协同思考动效视频。从 AIConversationTabPanel return JSX 原样搬移，
 // 闭包依赖经 deps 同名注入，代码零改动。
@@ -177,7 +179,7 @@ export function renderAIConversationStage({
                 </div>
               ) : null}
               <AIChatConversation
-                messages={isConversationLoading ? [] : panelState.messages}
+                messages={isConversationLoading ? EMPTY_MESSAGES : panelState.messages}
                 sessionId={sessionId}
                 terminalId={terminalId}
                 conversationId={isConversationLoading ? normalizedInitialConversationId || workspaceTabId : activeConversation?.id || workspaceTabId}

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Loader2 } from 'lucide-react'
 import { useTranslation, getLanguage } from '../../i18n.ts'
 import { Z } from '../../constants/zIndex'
@@ -7,6 +7,7 @@ import AIChatStatusMetrics from './AIChatStatusMetrics.tsx'
 import { collectAIChatModelIdentities, getAIChatModelIdentityKey, resolveAIChatMessageModelIdentity } from './aiChatStatusMetrics.ts'
 import { getAIModelContextWindow } from './aiProviderBridge.ts'
 import { normalizeAIConversationTaskSettings } from './aiConversationBridge.ts'
+import { buildAIChatContextProfileKey, buildAIChatMCPPromptSignature } from './aiChatContextTokensHint.ts'
 import { useAIChatStreamEvents } from './useAIChatStreamEvents.ts'
 import { useAIPanelCoreState } from './useAIPanelCoreState.ts'
 import { useAIPanelSettingsState } from './useAIPanelSettingsState.ts'
@@ -45,8 +46,8 @@ export function AIConversationTabPanel({ width, side, terminalId = 'global', ses
     activeConversationRelationType, activeConversationArchived, isThemeTuningConversation,
     runtimePhase, isStreaming, isAwaitingToolApproval, isToolRunning,
     isAwaitingCommandAction, isAwaitingTerminalAssignment, isQueueBlocked,
-    setPanelState, truncateConversationAfterMessage, rebuildAIConversationTokenLedger,
-    saveConversationSnapshot,
+    setPanelState, truncateConversationAfterMessage, invalidateAIConversationTokenLedger,
+    rebuildAIConversationTokenLedger, saveConversationSnapshot,
   } = useAIPanelCoreState({ terminalId, sessionId, workspaceTabId, initialConversationId, isActiveTab, onWorkspaceTabStateChange, setConversationList })
 
   const {
@@ -103,6 +104,13 @@ export function AIConversationTabPanel({ width, side, terminalId = 'global', ses
     refreshMCPOutputCompressionSettings, globalAISettings, setGlobalAISettings, conversationList, setConversationList,
     resetGlobalSearchState, resetConversationSearchState, locateConversationMessage, requestDeleteConfirmation,
   })
+
+  const aiWorkspaceTabContextValue = useMemo(() => ({
+    sessionId: sessionId || '',
+    terminalId: terminalId || '',
+    tabId: workspaceTabId || '',
+    active: isWorkspaceTabActive,
+  }), [sessionId, terminalId, workspaceTabId, isWorkspaceTabActive])
 
   const effectiveAutoApprovalSettings = useMemo(() => {
     if (!activeConversation) {
@@ -176,7 +184,7 @@ export function AIConversationTabPanel({ width, side, terminalId = 'global', ses
     setConversationList, setAIProviderState, setGlobalAISettings, setComposerEditState,
     setComposerInputValue, setComposerImages, resetComposerEditState,
     requestConversationSmoothScrollToBottom, clearRestorePreview, truncateConversationAfterMessage,
-    saveConversationSnapshot, rebuildAIConversationTokenLedger, showAlert, requestDeleteConfirmation,
+    saveConversationSnapshot, tokenLedgerRef, rebuildAIConversationTokenLedger, showAlert, requestDeleteConfirmation,
     resolveAvailableProviderId, buildConversationWithProviderId, resolveAIRequestModelMeta,
     setThemeToolPreview, globalAISettings, normalizedGlobalAISettings, aiProviderState,
     availableAIProviders, composerEditState, composerImages, temporarySessionEnabled,
@@ -243,6 +251,46 @@ export function AIConversationTabPanel({ width, side, terminalId = 'global', ses
     : 'Compatible'
   const requestModelName = typeof requestModelMeta.requestModelName === 'string' ? requestModelMeta.requestModelName.trim() : ''
   const contextWindowKey = `${requestProviderType}\u0000${requestModelName}`
+  const requestProfileKey = useMemo(() => {
+    const effectiveProvider = availableAIProviders.find((item) => item?.id === effectiveProviderId) || null
+    return buildAIChatContextProfileKey(effectiveProvider)
+  }, [availableAIProviders, effectiveProviderId])
+  const previousRequestProfileKeyRef = useRef(requestProfileKey)
+  useEffect(() => {
+    const profileChanged = previousRequestProfileKeyRef.current !== requestProfileKey
+    previousRequestProfileKeyRef.current = requestProfileKey
+    if (profileChanged) {
+      invalidateAIConversationTokenLedger()
+    }
+    if (!profileChanged || !requestProfileKey || !activeConversation?.id) {
+      return
+    }
+    void rebuildAIConversationTokenLedger(activeConversation, panelInstanceKey)
+  }, [activeConversation, invalidateAIConversationTokenLedger, panelInstanceKey, rebuildAIConversationTokenLedger, requestProfileKey])
+  const systemPromptPresetsSignature = useMemo(() => JSON.stringify(Array.isArray(globalAISettings?.systemPromptPresets) ? globalAISettings.systemPromptPresets : []), [globalAISettings])
+  const previousSystemPromptPresetsSignatureRef = useRef(systemPromptPresetsSignature)
+  useEffect(() => {
+    if (previousSystemPromptPresetsSignatureRef.current === systemPromptPresetsSignature) {
+      return
+    }
+    previousSystemPromptPresetsSignatureRef.current = systemPromptPresetsSignature
+    invalidateAIConversationTokenLedger()
+    if (activeConversation?.id) {
+      void rebuildAIConversationTokenLedger(activeConversation, panelInstanceKey)
+    }
+  }, [activeConversation, invalidateAIConversationTokenLedger, panelInstanceKey, rebuildAIConversationTokenLedger, systemPromptPresetsSignature])
+  const mcpPromptSignature = useMemo(() => buildAIChatMCPPromptSignature(mcpClientServers), [mcpClientServers])
+  const previousMCPPromptSignatureRef = useRef(mcpPromptSignature)
+  useEffect(() => {
+    if (previousMCPPromptSignatureRef.current === mcpPromptSignature) {
+      return
+    }
+    previousMCPPromptSignatureRef.current = mcpPromptSignature
+    invalidateAIConversationTokenLedger()
+    if (activeConversation?.id) {
+      void rebuildAIConversationTokenLedger(activeConversation, panelInstanceKey)
+    }
+  }, [activeConversation, invalidateAIConversationTokenLedger, mcpPromptSignature, panelInstanceKey, rebuildAIConversationTokenLedger])
   const [contextWindowState, setContextWindowState] = useState<{ key: string; value: number }>({ key: '', value: 0 })
   useEffect(() => {
     let cancelled = false
@@ -292,15 +340,18 @@ export function AIConversationTabPanel({ width, side, terminalId = 'global', ses
         })
     }
   }, [contextWindowRetryTick, modelIdentities])
-  const resolveMessageContextWindow = (assistantId: string) => {
-    const targetMessage = Array.isArray(panelState.messages)
-      ? panelState.messages.find((message) => message?.kind === 'assistant' && message.id === assistantId)
+  const panelStateRef = useRef(panelState)
+  panelStateRef.current = panelState
+  const resolveMessageContextWindow = useCallback((assistantId: string) => {
+    const latestMessages = panelStateRef.current.messages
+    const targetMessage = Array.isArray(latestMessages)
+      ? latestMessages.find((message) => message?.kind === 'assistant' && message.id === assistantId)
       : undefined
     const storedContextWindow = Number(targetMessage?.extra?.requestContextWindow)
     if (Number.isFinite(storedContextWindow) && storedContextWindow > 0) {
       return storedContextWindow
     }
-    const identity = resolveAIChatMessageModelIdentity(panelState.messages, assistantId)
+    const identity = resolveAIChatMessageModelIdentity(latestMessages, assistantId)
     if (!identity) {
       return 0
     }
@@ -308,12 +359,26 @@ export function AIConversationTabPanel({ width, side, terminalId = 'global', ses
       return contextWindow || modelContextWindows[getAIChatModelIdentityKey(identity)] || 0
     }
     return modelContextWindows[getAIChatModelIdentityKey(identity)] ?? 0
-  }
+  }, [contextWindow, modelContextWindows, requestModelName, requestProviderType])
+  const renderConversationStatusMetrics = useCallback((assistantId: string) => {
+    const latestPanelState = panelStateRef.current
+    return (
+      <AIChatStatusMetrics
+        assistantId={assistantId}
+        messages={latestPanelState.messages}
+        contextTokens={latestPanelState.contextTokens}
+        contextWindow={resolveMessageContextWindow(assistantId)}
+        upstreamInputTokens={latestPanelState.upstreamInputTokens}
+        upstreamOutputTokens={latestPanelState.upstreamOutputTokens}
+        providerType={requestProviderType}
+      />
+    )
+  }, [panelState.contextTokens, panelState.upstreamInputTokens, panelState.upstreamOutputTokens, requestProviderType, resolveMessageContextWindow])
 
   const renderedConversationList = useMemo(() => renderAIHomeView({ t, side, conversationList, conversationOrganizer, conversationFilter, setConversationFilter, conversationSelectionMode, setConversationSelectionMode, selectedConversationIds, moveToGroupOpen, setMoveToGroupOpen, editingConversationGroupId, editingConversationGroupName, setEditingConversationGroupName, draggingConversationGroupId, dragOverConversationGroupId, setDraggingConversationGroupId, setDragOverConversationGroupId, panelState, globalSearchOpen, globalSearchQuery, setGlobalSearchQuery, normalizedGlobalSearchQuery, globalSearchLoading, globalSearchResults, globalSearchInputRef, conversationGroupRenameInputRef, resetGlobalSearchState, handleOpenGlobalSearch, handleSelectGlobalSearchResult, toggleConversationSelection, clearConversationSelection, handleOpenConversation, handleMakeConversationPermanent, handleOpenConversationFolder, handleRenameConversationTitle, handleDeleteConversation, handleCreateConversationGroup, beginRenameConversationGroup, cancelRenameConversationGroup, commitRenameConversationGroup, reorderConversationGroup, showSystemGroupRenameUnsupported, handleDeleteConversationGroup, handleMoveSelectedConversations, handleSetSelectedArchived, handleDeleteSelectedConversations }), [beginRenameConversationGroup, cancelRenameConversationGroup, clearConversationSelection, commitRenameConversationGroup, conversationFilter, conversationList, conversationOrganizer, conversationSelectionMode, dragOverConversationGroupId, draggingConversationGroupId, editingConversationGroupId, editingConversationGroupName, getLanguage, globalSearchLoading, globalSearchOpen, globalSearchQuery, globalSearchResults, handleCreateConversationGroup, handleDeleteConversation, handleDeleteConversationGroup, handleDeleteSelectedConversations, handleMakeConversationPermanent, handleMoveSelectedConversations, handleOpenConversation, handleOpenConversationFolder, handleOpenGlobalSearch, handleSelectGlobalSearchResult, handleSetSelectedArchived, moveToGroupOpen, normalizedGlobalSearchQuery, panelState.activeConversationId, reorderConversationGroup, resetGlobalSearchState, selectedConversationIds, showSystemGroupRenameUnsupported, side, t, toggleConversationSelection])
 
   return (
-    <AIWorkspaceTabProvider value={{ sessionId: sessionId || '', terminalId: terminalId || '', tabId: workspaceTabId || '' }}>
+    <AIWorkspaceTabProvider value={aiWorkspaceTabContextValue}>
       <div
         data-ai-panel-root="true"
         style={{
@@ -362,17 +427,7 @@ export function AIConversationTabPanel({ width, side, terminalId = 'global', ses
       />
       {isWorkspaceTabActive ? tabBar : null}
       <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-        {renderAIConversationStage({ t, side, sessionId, terminalId, workspaceTabId, isHomeView, activeConversation, isThemeTuningConversation, isConversationLoading, normalizedInitialConversationId, conversationSearchOpen, conversationSearchQuery, setConversationSearchQuery, conversationSearchInputRef, resetConversationSearchState, handleCycleConversationSearchResult, conversationSearchResults, conversationSearchIndex, panelState, handleConversationUserMessage, handleRetryUserMessage, handleRetryAssistantMessage, handleEditUserMessage, handleDeleteMessage, handlePreviewRestore, handlePreviewDiff, handleApplyRestore, handleRestoreToHere, handleReapplyRestore, collaborationFollowupInteractionLocked, messageNavEnabled, conversationScrollSignal, sendPerfMetricsRef, composerEditState, showAssistantCollaborationActiveImage, renderedConversationList, handleGoHome, renderConversationStatusMetrics: activeConversation && !isConversationLoading ? (assistantId: string) => (
-          <AIChatStatusMetrics
-            assistantId={assistantId}
-            messages={panelState.messages}
-            contextTokens={panelState.contextTokens}
-            contextWindow={resolveMessageContextWindow(assistantId)}
-            upstreamInputTokens={panelState.upstreamInputTokens}
-            upstreamOutputTokens={panelState.upstreamOutputTokens}
-            providerType={requestProviderType}
-          />
-        ) : undefined })}
+        {renderAIConversationStage({ t, side, sessionId, terminalId, workspaceTabId, isHomeView, activeConversation, isThemeTuningConversation, isConversationLoading, normalizedInitialConversationId, conversationSearchOpen, conversationSearchQuery, setConversationSearchQuery, conversationSearchInputRef, resetConversationSearchState, handleCycleConversationSearchResult, conversationSearchResults, conversationSearchIndex, panelState, handleConversationUserMessage, handleRetryUserMessage, handleRetryAssistantMessage, handleEditUserMessage, handleDeleteMessage, handlePreviewRestore, handlePreviewDiff, handleApplyRestore, handleRestoreToHere, handleReapplyRestore, collaborationFollowupInteractionLocked, messageNavEnabled, conversationScrollSignal, sendPerfMetricsRef, composerEditState, showAssistantCollaborationActiveImage, renderedConversationList, handleGoHome, renderConversationStatusMetrics: activeConversation && !isConversationLoading ? renderConversationStatusMetrics : undefined })}
         {renderAIComposerSection({ t, terminalId, showComposer, panelState, activeConversation, isStreaming, isQueueBlocked, isAwaitingToolApproval, isToolRunning, isAwaitingCommandAction, isAwaitingTerminalAssignment, collaborationLocked, collaborationActive, toolResumeAvailable, shouldPersistProviderSelection, composerInteractionLocked, composerInteractionLockedLabel, effectiveProviderId, effectiveAutoApprovalSettings, providerBalanceRefreshSignal, approvalButtonOrder, commandActionButtonOrder, composerEditState, composerInputValue, setComposerInputValue, composerImages, setComposerImages, temporarySessionEnabled, setTemporarySessionEnabled, normalizedGlobalAISettings, popupDismissVersion, handleComposerSendMessage, handleCancelMessage, handleStopAndResumeMessage, handleProviderChange, handleResumeTask, handleListCommandTerminalCandidates, handleAssignToolTerminal, handleCancelQueuedSubmission, handleToggleSkipNextAutomaticRequest, handlePatchAutoApprovalSettings, handleCollaborationExtraPromptChange, handleCollaborationPromptPresetsChange, handleInterruptCollaboration, handleApproveTools, handleRejectTools, handleContinueTool, handleTerminateTool, resetComposerEditState })}
       </div>
       {renderAISettingsOverlaySection({ showSettingsPanel, setShowSettingsPanel, activeSettingsTab, setActiveSettingsTab, mcpInfo, configText, configRows, normalizedGlobalAISettings, activeConversation, panelState, runtimePhase, terminalOutputLineLimit, terminalOutputCharacterLimit, mcpClientServers, mcpClientGlobalConfigPath, mcpClientGlobalConfigText, mcpEmbeddedFirecrawlApiKey, handleSaveAIPanelGlobalSettings, handleToggleAiTerminalIsolation, handleToggleConfirmDelete, handleRestoreConversationBackup, handleTerminalOutputLineLimitChange, handleTerminalOutputCharacterLimitChange, handleSaveMCPGlobalServer, handleSaveMCPEmbeddedFirecrawlApiKey, handleReloadMCPGlobalServers, handleDeleteMCPGlobalServer, handleRestartMCPClientServer, handleToggleMCPClientServer, handleToggleMCPClientServerDisabledForPrompts, handleToggleMCPClientServerToolDisabledForPrompts, handleUpdateMCPClientServerTimeout, setTasksDirMigrating })}

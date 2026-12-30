@@ -3,9 +3,11 @@ package ai
 import (
 	"database/sql"
 	"fmt"
+	"hash/fnv"
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"unicode"
@@ -83,7 +85,8 @@ func (c *configBridge) ensureAIConversationSearchSchemaLocked(tx *sql.Tx) error 
 			conversation_title TEXT NOT NULL,
 			role TEXT NOT NULL,
 			body TEXT NOT NULL,
-			updated_at INTEGER NOT NULL
+			updated_at INTEGER NOT NULL,
+			body_hash TEXT NOT NULL DEFAULT ''
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_ai_conversation_message_index_conversation_id ON ai_conversation_message_index (conversation_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_ai_conversation_message_index_updated_at ON ai_conversation_message_index (updated_at DESC)`,
@@ -96,7 +99,8 @@ func (c *configBridge) ensureAIConversationSearchSchemaLocked(tx *sql.Tx) error 
 		)`,
 		`CREATE TABLE IF NOT EXISTS ai_conversation_search_state (
 			conversation_id TEXT PRIMARY KEY,
-			updated_at INTEGER NOT NULL
+			updated_at INTEGER NOT NULL,
+			content_hash TEXT NOT NULL DEFAULT ''
 		)`,
 	}
 	for _, statement := range statements {
@@ -104,7 +108,61 @@ func (c *configBridge) ensureAIConversationSearchSchemaLocked(tx *sql.Tx) error 
 			return err
 		}
 	}
-	return nil
+	if err := ensureAIConversationSearchStateContentHashColumn(tx); err != nil {
+		return err
+	}
+	return ensureAIConversationMessageIndexBodyHashColumn(tx)
+}
+
+// ensureAIConversationSearchStateContentHashColumn 给旧库补列：升级后首次保存会全量同步一次索引。
+func ensureAIConversationSearchStateContentHashColumn(tx *sql.Tx) error {
+	rows, err := tx.Query(`PRAGMA table_info(ai_conversation_search_state)`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var cid, notNull, pk int
+		var name, columnType string
+		var defaultValue sql.NullString
+		if err := rows.Scan(&cid, &name, &columnType, &notNull, &defaultValue, &pk); err != nil {
+			return err
+		}
+		if name == "content_hash" {
+			return nil
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	_, err = tx.Exec(`ALTER TABLE ai_conversation_search_state ADD COLUMN content_hash TEXT NOT NULL DEFAULT ''`)
+	return err
+}
+
+// ensureAIConversationMessageIndexBodyHashColumn 给旧库补列：已有行 body_hash 为空，
+// 下次内容变化时按行哈希判断会把这些行全部重写一次并补齐哈希。
+func ensureAIConversationMessageIndexBodyHashColumn(tx *sql.Tx) error {
+	rows, err := tx.Query(`PRAGMA table_info(ai_conversation_message_index)`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var cid, notNull, pk int
+		var name, columnType string
+		var defaultValue sql.NullString
+		if err := rows.Scan(&cid, &name, &columnType, &notNull, &defaultValue, &pk); err != nil {
+			return err
+		}
+		if name == "body_hash" {
+			return nil
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	_, err = tx.Exec(`ALTER TABLE ai_conversation_message_index ADD COLUMN body_hash TEXT NOT NULL DEFAULT ''`)
+	return err
 }
 
 func normalizeAIConversationSearchBody(message AIConversationMessage) string {
@@ -173,6 +231,16 @@ func extractAIConversationSearchRecord(message AIConversationMessage) (string, s
 	return messageID, role, body, true
 }
 
+func hashAIConversationSearchRow(title, role, body string) string {
+	hasher := fnv.New64a()
+	for _, value := range []string{title, role, body} {
+		_, _ = hasher.Write([]byte(strconv.Itoa(len(value))))
+		_, _ = hasher.Write([]byte{':'})
+		_, _ = hasher.Write([]byte(value))
+	}
+	return strconv.FormatUint(hasher.Sum64(), 16)
+}
+
 // replaceAIConversationSearchRowsLocked 将会话的搜索索引与快照对齐（增量）。
 // 之前每次保存都全删全插：长会话每存一次要重写上千行（含 FTS 大文本），而流式
 // 过程中保存会被触发约 10 次。现在只删除消失的消息、重写内容变化的行、插入新增
@@ -191,6 +259,7 @@ func (c *configBridge) replaceAIConversationSearchRowsLocked(tx *sql.Tx, snapsho
 		title string
 		role  string
 		body  string
+		hash  string
 	}
 	desired := make(map[string]aiConversationSearchRow, len(snapshot.Messages))
 	for _, message := range snapshot.Messages {
@@ -198,21 +267,79 @@ func (c *configBridge) replaceAIConversationSearchRowsLocked(tx *sql.Tx, snapsho
 		if !ok {
 			continue
 		}
-		desired[messageID] = aiConversationSearchRow{title: conversationTitle, role: role, body: body}
+		desired[messageID] = aiConversationSearchRow{
+			title: conversationTitle,
+			role:  role,
+			body:  body,
+			hash:  hashAIConversationSearchRow(conversationTitle, role, body),
+		}
 	}
 
-	rows, err := tx.Query(`SELECT message_id, conversation_title, role, body FROM ai_conversation_message_index WHERE conversation_id = ?`, conversationID)
+	var stateUpdatedAt int64
+	var stateContentHash string
+	hasState := false
+	stateRows, err := tx.Query(`SELECT updated_at, content_hash FROM ai_conversation_search_state WHERE conversation_id = ?`, conversationID)
+	if err != nil {
+		return err
+	}
+	for stateRows.Next() {
+		if err := stateRows.Scan(&stateUpdatedAt, &stateContentHash); err != nil {
+			stateRows.Close()
+			return err
+		}
+		hasState = true
+	}
+	stateRows.Close()
+	if err := stateRows.Err(); err != nil {
+		return err
+	}
+
+	desiredIDs := make([]string, 0, len(desired))
+	for messageID := range desired {
+		desiredIDs = append(desiredIDs, messageID)
+	}
+	sort.Strings(desiredIDs)
+	hasher := fnv.New64a()
+	hashPart := func(value string) {
+		_, _ = hasher.Write([]byte(strconv.Itoa(len(value))))
+		_, _ = hasher.Write([]byte{':'})
+		_, _ = hasher.Write([]byte(value))
+	}
+	for _, messageID := range desiredIDs {
+		hashPart(messageID)
+		hashPart(desired[messageID].hash)
+	}
+	contentHash := strconv.FormatUint(hasher.Sum64(), 16)
+
+	// 内容未变时只需同步会话级时间戳，跳过大文本行读取与 FTS 写入。
+	// 搜索结果的 updated_at 统一取 ai_conversation_search_state，避免刷新整会话所有行。
+	if hasState && stateContentHash == contentHash {
+		if stateUpdatedAt == snapshot.UpdatedAt {
+			return nil
+		}
+		if _, err := tx.Exec(
+			`INSERT OR REPLACE INTO ai_conversation_search_state (conversation_id, updated_at, content_hash) VALUES (?, ?, ?)`,
+			conversationID,
+			snapshot.UpdatedAt,
+			contentHash,
+		); err != nil {
+			return err
+		}
+		return nil
+	}
+
+	rows, err := tx.Query(`SELECT message_id, conversation_title, role, body_hash FROM ai_conversation_message_index WHERE conversation_id = ?`, conversationID)
 	if err != nil {
 		return err
 	}
 	existing := make(map[string]aiConversationSearchRow)
 	for rows.Next() {
-		var messageID, title, role, body string
-		if err := rows.Scan(&messageID, &title, &role, &body); err != nil {
+		var messageID, title, role, bodyHash string
+		if err := rows.Scan(&messageID, &title, &role, &bodyHash); err != nil {
 			rows.Close()
 			return err
 		}
-		existing[messageID] = aiConversationSearchRow{title: title, role: role, body: body}
+		existing[messageID] = aiConversationSearchRow{title: title, role: role, hash: bodyHash}
 	}
 	if err := rows.Err(); err != nil {
 		rows.Close()
@@ -231,7 +358,7 @@ func (c *configBridge) replaceAIConversationSearchRowsLocked(tx *sql.Tx, snapsho
 	}
 	defer ftsDeleteStmt.Close()
 	// 索引表 message_id 是主键，变化行直接 OR REPLACE 覆盖，省一次显式删除
-	indexInsertStmt, err := tx.Prepare(`INSERT OR REPLACE INTO ai_conversation_message_index (message_id, conversation_id, conversation_title, role, body, updated_at) VALUES (?, ?, ?, ?, ?, ?)`)
+	indexInsertStmt, err := tx.Prepare(`INSERT OR REPLACE INTO ai_conversation_message_index (message_id, conversation_id, conversation_title, role, body, updated_at, body_hash) VALUES (?, ?, ?, ?, ?, ?, ?)`)
 	if err != nil {
 		return err
 	}
@@ -258,7 +385,7 @@ func (c *configBridge) replaceAIConversationSearchRowsLocked(tx *sql.Tx, snapsho
 	// 新增或内容变化的消息：FTS 必须先删旧行再插入，否则编辑过的消息在全文索引里出现两条
 	for messageID, want := range desired {
 		had, ok := existing[messageID]
-		if ok && had == want {
+		if ok && had.hash != "" && had.hash == want.hash {
 			continue
 		}
 		if ok {
@@ -266,7 +393,7 @@ func (c *configBridge) replaceAIConversationSearchRowsLocked(tx *sql.Tx, snapsho
 				return err
 			}
 		}
-		if _, err := indexInsertStmt.Exec(messageID, conversationID, want.title, want.role, want.body, snapshot.UpdatedAt); err != nil {
+		if _, err := indexInsertStmt.Exec(messageID, conversationID, want.title, want.role, want.body, snapshot.UpdatedAt, want.hash); err != nil {
 			return err
 		}
 		if _, err := ftsInsertStmt.Exec(messageID, conversationID, want.title, want.role, want.body); err != nil {
@@ -274,34 +401,11 @@ func (c *configBridge) replaceAIConversationSearchRowsLocked(tx *sql.Tx, snapsho
 		}
 	}
 
-	// 与全量重写保持一致的时间戳语义：搜索结果按行上的 updated_at 排序，会话更新
-	// 时间变化时统一刷新该会话所有行。首次保存（无 state 行）不需要——所有行刚写入。
-	var stateUpdatedAt int64
-	hasState := false
-	stateRows, err := tx.Query(`SELECT updated_at FROM ai_conversation_search_state WHERE conversation_id = ?`, conversationID)
-	if err != nil {
-		return err
-	}
-	for stateRows.Next() {
-		if err := stateRows.Scan(&stateUpdatedAt); err != nil {
-			stateRows.Close()
-			return err
-		}
-		hasState = true
-	}
-	stateRows.Close()
-	if err := stateRows.Err(); err != nil {
-		return err
-	}
-	if hasState && stateUpdatedAt != snapshot.UpdatedAt {
-		if _, err := tx.Exec(`UPDATE ai_conversation_message_index SET updated_at = ? WHERE conversation_id = ?`, snapshot.UpdatedAt, conversationID); err != nil {
-			return err
-		}
-	}
 	if _, err := tx.Exec(
-		`INSERT OR REPLACE INTO ai_conversation_search_state (conversation_id, updated_at) VALUES (?, ?)`,
+		`INSERT OR REPLACE INTO ai_conversation_search_state (conversation_id, updated_at, content_hash) VALUES (?, ?, ?)`,
 		conversationID,
 		snapshot.UpdatedAt,
+		contentHash,
 	); err != nil {
 		return err
 	}
@@ -525,11 +629,12 @@ func (c *configBridge) appendAIConversationSearchResultsFromFTS(db *sql.DB, resu
 		return results, nil
 	}
 	rows, err := db.Query(
-		`SELECT idx.conversation_id, idx.conversation_title, idx.message_id, idx.role, idx.body, idx.updated_at
+		`SELECT idx.conversation_id, idx.conversation_title, idx.message_id, idx.role, idx.body, COALESCE(state.updated_at, idx.updated_at)
 		FROM ai_conversation_message_fts
 		JOIN ai_conversation_message_index idx ON idx.message_id = ai_conversation_message_fts.message_id
+		LEFT JOIN ai_conversation_search_state state ON state.conversation_id = idx.conversation_id
 		WHERE ai_conversation_message_fts MATCH ? AND (? = '' OR idx.conversation_id = ?)
-		ORDER BY bm25(ai_conversation_message_fts), idx.updated_at DESC
+		ORDER BY bm25(ai_conversation_message_fts), COALESCE(state.updated_at, idx.updated_at) DESC
 		LIMIT ?`,
 		ftsQuery,
 		conversationID,
@@ -565,10 +670,11 @@ func (c *configBridge) appendAIConversationSearchResultsFromFTS(db *sql.DB, resu
 func (c *configBridge) appendAIConversationSearchResultsFromLike(db *sql.DB, results []AIConversationMessageSearchResult, seen map[string]struct{}, query string, conversationID string, limit int) ([]AIConversationMessageSearchResult, error) {
 	pattern := "%" + strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(query, `\`, `\\`), `%`, `\%`), `_`, `\_`) + "%"
 	rows, err := db.Query(
-		`SELECT conversation_id, conversation_title, message_id, role, body, updated_at
-		FROM ai_conversation_message_index
-		WHERE body LIKE ? ESCAPE '\' AND (? = '' OR conversation_id = ?)
-		ORDER BY updated_at DESC
+		`SELECT idx.conversation_id, idx.conversation_title, idx.message_id, idx.role, idx.body, COALESCE(state.updated_at, idx.updated_at)
+		FROM ai_conversation_message_index idx
+		LEFT JOIN ai_conversation_search_state state ON state.conversation_id = idx.conversation_id
+		WHERE idx.body LIKE ? ESCAPE '\' AND (? = '' OR idx.conversation_id = ?)
+		ORDER BY COALESCE(state.updated_at, idx.updated_at) DESC
 		LIMIT ?`,
 		pattern,
 		conversationID,

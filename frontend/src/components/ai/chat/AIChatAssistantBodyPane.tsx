@@ -1,18 +1,22 @@
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from '../../../i18n.ts'
+import { useAIWorkspaceTabContext } from '../aiWorkspaceTabContext.ts'
 import AIChatMarkdown from './AIChatMarkdown.tsx'
 import { isRawAIToolProtocolText } from './aiToolProtocolText.ts'
 
 const STREAM_RENDER_INTERVAL_MS = 100
 
-// 流式节流：原始增量每 token 到达，Markdown 最多每 100ms 重解析一次
-function useStreamingText(text: string, isStreaming: boolean) {
+// 流式节流：原始增量每 token 到达，Markdown 最多每 100ms 重解析一次；
+// 非活动工作区标签页不解析，切回时再补上最新文本。
+function useStreamingText(text: string, isStreaming: boolean, active: boolean) {
   const [rendered, setRendered] = useState(text)
   const lastRenderAtRef = useRef(0)
   useEffect(() => {
-    if (!isStreaming) {
+    if (!isStreaming || !active) {
       lastRenderAtRef.current = 0
-      setRendered(text)
+      if (!isStreaming && active) {
+        setRendered(text)
+      }
       return undefined
     }
     const delay = Math.max(0, STREAM_RENDER_INTERVAL_MS - (performance.now() - lastRenderAtRef.current))
@@ -21,7 +25,7 @@ function useStreamingText(text: string, isStreaming: boolean) {
       setRendered(text)
     }, delay)
     return () => window.clearTimeout(timer)
-  }, [text, isStreaming])
+  }, [text, isStreaming, active])
   return rendered
 }
 
@@ -47,9 +51,10 @@ const bodyCardClass = 'min-w-0 rounded-[var(--radius-md)] border border-line bg-
 
 export default function AIChatAssistantBodyPane({ text, isStreaming = false }: AIChatAssistantBodyPaneProps) {
   const { t } = useTranslation()
+  const { active } = useAIWorkspaceTabContext()
   const content = typeof text === 'string' ? text.trim() : ''
   const displayContent = isStreaming && content.endsWith('▍') ? content.slice(0, -1) : content
-  const throttledContent = useStreamingText(displayContent, isStreaming)
+  const throttledContent = useStreamingText(displayContent, isStreaming, active)
   const renderText = isStreaming ? throttledContent : displayContent
 
   if (!renderText) {

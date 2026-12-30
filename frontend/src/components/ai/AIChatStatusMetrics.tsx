@@ -5,6 +5,7 @@ import Tiptop from '../Tiptop.tsx'
 import { formatAIContextTokens } from './AIPanelHeader.tsx'
 import type { AIMessage } from './aiChatLogic.ts'
 import { computeAIChatStatusMetrics, formatAIChatStatusTokens } from './aiChatStatusMetrics.ts'
+import { useAIWorkspaceTabContext } from './aiWorkspaceTabContext.ts'
 import { buildAIChatRequestMetricItems } from './chat/aiChatRequestMetrics.ts'
 import { useAIChatRequestMetrics } from './chat/useAIChatRequestMetrics.ts'
 
@@ -41,6 +42,7 @@ export default function AIChatStatusMetrics({
   assistantId,
 }: AIChatStatusMetricsProps) {
   const { t } = useTranslation()
+  const { active } = useAIWorkspaceTabContext()
   const { targetAssistant, targetReasoning, isLatestAssistant } = useMemo(() => {
     const list = Array.isArray(messages) ? messages : []
     const normalizedAssistantId = typeof assistantId === 'string' ? assistantId.trim() : ''
@@ -70,7 +72,7 @@ export default function AIChatStatusMetrics({
     const reasoning = list.filter((message) => message?.kind === 'reasoning' && (message.id === reasoningId || message.turnId === target.id))
     return { targetAssistant: target, targetReasoning: reasoning, isLatestAssistant: targetIndex === latestAssistantIndex }
   }, [assistantId, messages])
-  const { metrics: latestMetrics } = useAIChatRequestMetrics(targetAssistant, targetReasoning)
+  const { metrics: latestMetrics } = useAIChatRequestMetrics(targetAssistant, targetReasoning, active)
   const requestMetricItems = useMemo(() => buildAIChatRequestMetricItems(latestMetrics), [latestMetrics])
   const targetPromptTokens = Number(targetAssistant?.extra?.promptTokens)
   const effectiveContextTokens = Number.isFinite(targetPromptTokens) && targetPromptTokens > 0
@@ -117,7 +119,7 @@ export default function AIChatStatusMetrics({
     items.push({
       key: item.key,
       node: (
-        <span style={{ color: item.color }} className="inline-block align-middle text-xs leading-none whitespace-nowrap tabular-nums [transition:color_180ms_ease]">{item.label}</span>
+        <span style={{ color: item.color }} className="inline text-xs leading-none tabular-nums [transition:color_180ms_ease]">{item.label}</span>
       ),
     })
   }
@@ -138,7 +140,7 @@ export default function AIChatStatusMetrics({
     items.push({
       key: 'cache',
       node: (
-        <span className="ai-chat-status-cache inline-block align-middle text-xs leading-none text-secondary whitespace-nowrap">{cacheHitLabel}</span>
+        <span className="ai-chat-status-cache inline text-xs leading-none text-secondary">{cacheHitLabel}</span>
       ),
     })
   }
