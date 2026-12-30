@@ -7,7 +7,7 @@ import AIChatStatusMetrics from './AIChatStatusMetrics.tsx'
 import { collectAIChatModelIdentities, getAIChatModelIdentityKey, resolveAIChatMessageModelIdentity } from './aiChatStatusMetrics.ts'
 import { getAIModelContextWindow } from './aiProviderBridge.ts'
 import { normalizeAIConversationTaskSettings } from './aiConversationBridge.ts'
-import { buildAIChatContextProfileKey } from './aiChatContextTokensHint.ts'
+import { buildAIChatContextProfileKey, buildAIChatMCPPromptSignature } from './aiChatContextTokensHint.ts'
 import { useAIChatStreamEvents } from './useAIChatStreamEvents.ts'
 import { useAIPanelCoreState } from './useAIPanelCoreState.ts'
 import { useAIPanelSettingsState } from './useAIPanelSettingsState.ts'
@@ -279,6 +279,18 @@ export function AIConversationTabPanel({ width, side, terminalId = 'global', ses
       void rebuildAIConversationTokenLedger(activeConversation, panelInstanceKey)
     }
   }, [activeConversation, invalidateAIConversationTokenLedger, panelInstanceKey, rebuildAIConversationTokenLedger, systemPromptPresetsSignature])
+  const mcpPromptSignature = useMemo(() => buildAIChatMCPPromptSignature(mcpClientServers), [mcpClientServers])
+  const previousMCPPromptSignatureRef = useRef(mcpPromptSignature)
+  useEffect(() => {
+    if (previousMCPPromptSignatureRef.current === mcpPromptSignature) {
+      return
+    }
+    previousMCPPromptSignatureRef.current = mcpPromptSignature
+    invalidateAIConversationTokenLedger()
+    if (activeConversation?.id) {
+      void rebuildAIConversationTokenLedger(activeConversation, panelInstanceKey)
+    }
+  }, [activeConversation, invalidateAIConversationTokenLedger, mcpPromptSignature, panelInstanceKey, rebuildAIConversationTokenLedger])
   const [contextWindowState, setContextWindowState] = useState<{ key: string; value: number }>({ key: '', value: 0 })
   useEffect(() => {
     let cancelled = false

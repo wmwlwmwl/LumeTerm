@@ -33,7 +33,8 @@ export function useAIPanelCoreState({ terminalId, sessionId, workspaceTabId, ini
   const conversationLoadRequestRef = useRef(0)
   const panelMountedRef = useRef(true)
   const tokenLedgerRef = useRef<Map<string, TokenLedger>>(new Map())
-  const tokenLedgerRequestSeqRef = useRef(0)
+  const tokenLedgerRequestSeqRef = useRef<Map<string, number>>(new Map())
+  const tokenLedgerGlobalSeqRef = useRef(0)
   const sendPerfMetricsRef = useRef<Map<string, PerfRecord>>(new Map())
   // 同一会话的快照保存串行链：流式 upsert 与终态清理的保存并发时，若旧快照后落盘
   // 会把清理结果覆盖回去（已清理的滞留卡片复活），必须保证最后一次保存最后写入。
@@ -225,25 +226,41 @@ export function useAIPanelCoreState({ terminalId, sessionId, workspaceTabId, ini
       .filter((messageId) => messageId)
   }, [])
 
+  const nextAIConversationTokenLedgerSeq = useCallback((conversationId: string) => {
+    const nextSeq = (tokenLedgerRequestSeqRef.current.get(conversationId) || 0) + 1
+    tokenLedgerRequestSeqRef.current.set(conversationId, nextSeq)
+    return nextSeq
+  }, [])
+
+  const isAIConversationTokenLedgerSeqCurrent = useCallback((conversationId: string, requestSeq: number, globalSeq: number) => {
+    return globalSeq === tokenLedgerGlobalSeqRef.current
+      && requestSeq === (tokenLedgerRequestSeqRef.current.get(conversationId) || 0)
+  }, [])
+
   const invalidateAIConversationTokenLedger = useCallback((conversationId?: string) => {
-    tokenLedgerRequestSeqRef.current += 1
     const normalizedConversationId = typeof conversationId === 'string' ? conversationId.trim() : ''
     if (normalizedConversationId) {
+      nextAIConversationTokenLedgerSeq(normalizedConversationId)
       tokenLedgerRef.current.delete(normalizedConversationId)
       return
     }
+    tokenLedgerGlobalSeqRef.current += 1
+    tokenLedgerRequestSeqRef.current.clear()
     tokenLedgerRef.current.clear()
-  }, [])
+  }, [nextAIConversationTokenLedgerSeq])
 
   // 全量重建账本: 进入任务/恢复备份/压缩后调用,对每个节点逐条重算 raw token 并持久化到内存账本
   const rebuildAIConversationTokenLedger = useCallback(async (snapshot: AIConversationSnapshot, targetPanelKey = panelInstanceKey) => {
     if (!snapshot?.id) {
       return 0
     }
-    const requestSeq = ++tokenLedgerRequestSeqRef.current
+    const requestSeq = nextAIConversationTokenLedgerSeq(snapshot.id)
+    const globalSeq = tokenLedgerGlobalSeqRef.current
+    // 重建期间旧账本立即失效，避免恢复备份扩大正文后继续复用旧的低计数。
+    tokenLedgerRef.current.delete(snapshot.id)
     try {
       const ledger = await buildAIConversationTokenLedger(terminalId, snapshot)
-      if (!ledger || requestSeq !== tokenLedgerRequestSeqRef.current) {
+      if (!ledger || !isAIConversationTokenLedgerSeqCurrent(snapshot.id, requestSeq, globalSeq)) {
         return 0
       }
       const entryMap = new Map<string, number>()
@@ -275,7 +292,7 @@ export function useAIPanelCoreState({ terminalId, sessionId, workspaceTabId, ini
     } catch {
       return 0
     }
-  }, [computeAITokenLedgerContextTokens, panelInstanceKey, setPanelState, terminalId])
+  }, [computeAITokenLedgerContextTokens, isAIConversationTokenLedgerSeqCurrent, nextAIConversationTokenLedgerSeq, panelInstanceKey, setPanelState, terminalId])
 
   // 增量刷新账本: 只对账本里尚未记录的新增节点算 raw token, 已删除节点从账本移除, 然后按剩余节点求和
   const refreshAIConversationContextTokens = useCallback(async (snapshot: AIConversationSnapshot, targetPanelKey = panelInstanceKey) => {
@@ -286,7 +303,8 @@ export function useAIPanelCoreState({ terminalId, sessionId, workspaceTabId, ini
     if (!existingLedger) {
       return rebuildAIConversationTokenLedger(snapshot, targetPanelKey)
     }
-    const requestSeq = ++tokenLedgerRequestSeqRef.current
+    const requestSeq = nextAIConversationTokenLedgerSeq(snapshot.id)
+    const globalSeq = tokenLedgerGlobalSeqRef.current
     const currentApiMessageIds = buildAIConversationCurrentApiMessageIds(snapshot)
     const currentIdSet = new Set(currentApiMessageIds)
     // 删除/编辑/重试导致的节点消失: 从账本移除
@@ -305,7 +323,7 @@ export function useAIPanelCoreState({ terminalId, sessionId, workspaceTabId, ini
     if (missingMessages.length > 0) {
       try {
         const entries = await countAIConversationAPIMessageRawTokens(terminalId, snapshot.id, missingMessages)
-        if (requestSeq !== tokenLedgerRequestSeqRef.current) {
+        if (!isAIConversationTokenLedgerSeqCurrent(snapshot.id, requestSeq, globalSeq)) {
           return 0
         }
         entries.forEach((entry) => {
@@ -314,7 +332,7 @@ export function useAIPanelCoreState({ terminalId, sessionId, workspaceTabId, ini
           }
         })
       } catch {
-        if (requestSeq !== tokenLedgerRequestSeqRef.current) {
+        if (!isAIConversationTokenLedgerSeqCurrent(snapshot.id, requestSeq, globalSeq)) {
           return 0
         }
         return rebuildAIConversationTokenLedger(snapshot, targetPanelKey)
@@ -340,7 +358,7 @@ export function useAIPanelCoreState({ terminalId, sessionId, workspaceTabId, ini
       }
     })
     return contextTokens
-  }, [buildAIConversationCurrentApiMessageIds, computeAITokenLedgerContextTokens, panelInstanceKey, rebuildAIConversationTokenLedger, setPanelState, terminalId])
+  }, [buildAIConversationCurrentApiMessageIds, computeAITokenLedgerContextTokens, isAIConversationTokenLedgerSeqCurrent, nextAIConversationTokenLedgerSeq, panelInstanceKey, rebuildAIConversationTokenLedger, setPanelState, terminalId])
 
   const saveConversationSnapshot = useCallback(async (snapshot: AIConversationSnapshot, targetPanelKey = panelInstanceKey, options: { hydrate?: boolean } = {}) => {
     const shouldHydrate = options?.hydrate === true

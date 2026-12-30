@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { buildAIChatContextProfileKey, resolveAIChatContextProfileKey, resolveAIChatContextTokensHint } from '../src/components/ai/aiChatContextTokensHint.ts'
+import { buildAIChatContextProfileKey, buildAIChatMCPPromptSignature, resolveAIChatContextProfileKey, resolveAIChatContextTokensHint } from '../src/components/ai/aiChatContextTokensHint.ts'
 
 const provider = {
   id: 'provider-1',
@@ -44,4 +44,28 @@ test('供应商配置键包含身份、协议、模型与系统提示配置', ()
   assert.notEqual(buildAIChatContextProfileKey({ ...provider, provider: 'Responses' }), profileKey)
   assert.notEqual(buildAIChatContextProfileKey({ ...provider, systemPromptAppend: 'extra' }), profileKey)
   assert.notEqual(buildAIChatContextProfileKey({ ...provider, systemPromptPresetId: 'preset-1' }), profileKey)
+  assert.notEqual(buildAIChatContextProfileKey({ ...provider, webSearchEnabled: true }), profileKey)
+})
+
+test('MCP 提示签名覆盖启停、连接、提示可见性与工具定义变化', () => {
+  const baseServer = {
+    name: 'fs',
+    source: 'global',
+    status: 'connected',
+    disabled: false,
+    disabledForPrompts: false,
+    instructions: 'read files',
+    resources: [],
+    resourceTemplates: [],
+    tools: [{ name: 'read', description: 'read file', inputSchema: { type: 'object' }, enabledForPrompt: true }],
+  }
+  const base = buildAIChatMCPPromptSignature([baseServer])
+  assert.equal(buildAIChatMCPPromptSignature([{ ...baseServer }]), base)
+  assert.notEqual(buildAIChatMCPPromptSignature([{ ...baseServer, disabled: true }]), base)
+  assert.notEqual(buildAIChatMCPPromptSignature([{ ...baseServer, status: 'disconnected' }]), base)
+  assert.notEqual(buildAIChatMCPPromptSignature([{ ...baseServer, disabledForPrompts: true }]), base)
+  assert.notEqual(buildAIChatMCPPromptSignature([{ ...baseServer, tools: [{ ...baseServer.tools[0], enabledForPrompt: false }] }]), base)
+  assert.notEqual(buildAIChatMCPPromptSignature([{ ...baseServer, tools: [{ ...baseServer.tools[0], description: 'changed' }] }]), base)
+  assert.notEqual(buildAIChatMCPPromptSignature([{ ...baseServer, tools: [{ ...baseServer.tools[0], inputSchema: { type: 'object', properties: {} } }] }]), base)
+  assert.notEqual(buildAIChatMCPPromptSignature([baseServer, { ...baseServer, name: 'git' }]), base)
 })

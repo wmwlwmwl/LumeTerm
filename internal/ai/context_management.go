@@ -321,12 +321,17 @@ func buildAIConversationAPIMessageTokenBlocks(message AIConversationAPIMessage, 
 }
 
 func buildAIProviderProfileKey(profile AIProviderProfile) string {
+	webSearchEnabled := "0"
+	if profile.WebSearchEnabled {
+		webSearchEnabled = "1"
+	}
 	return strings.Join([]string{
 		strings.TrimSpace(profile.ID),
 		strings.TrimSpace(profile.Provider),
 		strings.TrimSpace(profile.Model),
 		strings.TrimSpace(profile.SystemPromptAppend),
 		strings.TrimSpace(profile.SystemPromptPresetID),
+		webSearchEnabled,
 	}, "\x00")
 }
 

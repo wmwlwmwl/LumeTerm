@@ -9,11 +9,12 @@ import (
 )
 
 var (
-	aiDSMLInvokeOpenPattern     = regexp.MustCompile(`(?is)<` + regexp.QuoteMeta(aiToolProtocolDSMLSingleMarker) + `\s*invoke\b([^>]*)>`)
-	aiDSMLParameterOpenPattern  = regexp.MustCompile(`(?is)<` + regexp.QuoteMeta(aiToolProtocolDSMLSingleMarker) + `\s*parameter\b([^>]*?)(/?)>`)
-	aiDSMLParameterClosePattern = regexp.MustCompile(`(?is)</(?:` + regexp.QuoteMeta(aiToolProtocolDSMLSingleMarker) + `\s*)?parameter\s*>`)
-	aiDSMLInvokeClosePattern    = regexp.MustCompile(`(?is)</(?:` + regexp.QuoteMeta(aiToolProtocolDSMLSingleMarker) + `\s*)?invoke\s*>`)
-	aiDSMLEnvelopeClosePattern  = regexp.MustCompile(`(?is)</` + regexp.QuoteMeta(aiToolProtocolDSMLSingleMarker) + `\s*(?:calls|function_calls)\s*>`)
+	aiDSMLMarkerRegexFragment   = `(?:` + regexp.QuoteMeta(aiToolProtocolDSMLMarker) + `|` + regexp.QuoteMeta(aiToolProtocolDSMLSingleMarker) + `)`
+	aiDSMLInvokeOpenPattern     = regexp.MustCompile(`(?is)<` + aiDSMLMarkerRegexFragment + `\s*invoke\b([^>]*)>`)
+	aiDSMLParameterOpenPattern  = regexp.MustCompile(`(?is)<` + aiDSMLMarkerRegexFragment + `\s*parameter\b([^>]*?)(/?)>`)
+	aiDSMLParameterClosePattern = regexp.MustCompile(`(?is)</(?:` + aiDSMLMarkerRegexFragment + `\s*)?parameter\s*>`)
+	aiDSMLInvokeClosePattern    = regexp.MustCompile(`(?is)</(?:` + aiDSMLMarkerRegexFragment + `\s*)?invoke\s*>`)
+	aiDSMLEnvelopeClosePattern  = regexp.MustCompile(`(?is)</` + aiDSMLMarkerRegexFragment + `\s*(?:calls|function_calls)\s*>`)
 	aiDSMLNameAttrPattern       = regexp.MustCompile(`(?is)\bname\s*=\s*["']([^"']+)["']`)
 )
 
@@ -183,30 +184,30 @@ func parseAIDSMLInvoke(content string, bodyStart int, toolName string) ([]aiDSML
 // normalizeAIDeepSeekDSMLToolCalls 把 DeepSeek 原生 DSML 工具调用转换为宿主 XML 工具协议。
 // 只转换顶层且完整的 invoke/parameter；残缺或冲突时返回 false，由调用方丢弃标记进入协议重试。
 func normalizeAIDeepSeekDSMLToolCalls(content string) (string, bool) {
-	normalized := content
-	if strings.Contains(normalized, aiToolProtocolDSMLMarker) {
-		normalized = strings.ReplaceAll(normalized, aiToolProtocolDSMLMarker, aiToolProtocolDSMLSingleMarker)
-	}
-	markerIndex := findTopLevelAIDeepSeekDSMLMarkerIndex(normalized)
+	markerIndex := findTopLevelAIDeepSeekDSMLMarkerIndex(content)
 	if markerIndex < 0 {
 		return content, false
 	}
 	prefixEnd := markerIndex
-	if openIndex := strings.LastIndex(normalized[:markerIndex], "<"); openIndex >= 0 {
+	if openIndex := strings.LastIndex(content[:markerIndex], "<"); openIndex >= 0 {
 		prefixEnd = openIndex
 	}
-	prefix := strings.TrimSpace(normalized[:prefixEnd])
+	prefix := strings.TrimSpace(content[:prefixEnd])
 	var toolsXML []string
 	cursor := prefixEnd
-	for cursor < len(normalized) {
-		nextTag := strings.IndexByte(normalized[cursor:], '<')
+	for cursor < len(content) {
+		nextTag := strings.IndexByte(content[cursor:], '<')
 		if nextTag < 0 {
 			break
 		}
 		pos := cursor + nextTag
-		remaining := normalized[pos:]
-		if name, tagLen, ok := matchAIHostToolOpenTagAt(normalized, pos); ok {
-			cursor = findAIHostToolSpanEnd(normalized, pos, name, tagLen)
+		remaining := content[pos:]
+		if name, tagLen, ok := matchAIHostToolOpenTagAt(content, pos); ok {
+			spanEnd := findAIHostToolSpanEnd(content, pos, name, tagLen)
+			if span := strings.TrimSpace(content[pos:spanEnd]); span != "" {
+				toolsXML = append(toolsXML, span)
+			}
+			cursor = spanEnd
 			continue
 		}
 		if loc := aiDSMLInvokeOpenPattern.FindStringSubmatchIndex(remaining); loc != nil && loc[0] == 0 {
@@ -220,7 +221,7 @@ func normalizeAIDeepSeekDSMLToolCalls(content string) (string, bool) {
 			if name == "" {
 				return content, false
 			}
-			params, nextCursor, ok := parseAIDSMLInvoke(normalized, openEnd, name)
+			params, nextCursor, ok := parseAIDSMLInvoke(content, openEnd, name)
 			if !ok {
 				return content, false
 			}
@@ -274,6 +275,111 @@ func isRawPreserveToolParam(toolName string, paramName string) bool {
 	return (toolName == "write_to_file" && paramName == "content") ||
 		(toolName == "apply_diff" && (paramName == "diff" || paramName == "args")) ||
 		(toolName == "ask_followup_question" && paramName == "follow_up")
+}
+
+type aiProtectedRawParam struct {
+	token string
+	value string
+}
+
+func listAIRawPreserveParamNames(toolName string) []string {
+	candidates := []string{"content", "diff", "args", "follow_up"}
+	names := make([]string, 0, len(candidates))
+	for _, candidate := range candidates {
+		if isRawPreserveToolParam(toolName, candidate) {
+			names = append(names, candidate)
+		}
+	}
+	return names
+}
+
+// protectAIRawToolParamValues 把原始参数正文替换成占位符，避免全局协议清理误删正文中的字面标签。
+func protectAIRawToolParamValues(text string) (string, []aiProtectedRawParam) {
+	tokenPrefix := "\x00AI_RAW_PARAM_"
+	for strings.Contains(text, tokenPrefix) {
+		tokenPrefix += "_"
+	}
+	protected := make([]aiProtectedRawParam, 0)
+	var builder strings.Builder
+	writeProtected := func(value string) {
+		token := fmt.Sprintf("%s%d\x00", tokenPrefix, len(protected))
+		protected = append(protected, aiProtectedRawParam{token: token, value: value})
+		builder.WriteString(token)
+	}
+	cursor := 0
+	for cursor < len(text) {
+		hostIndex, hostName, hostTagLen := findNextAIHostToolOpenTag(text, cursor)
+		if hostIndex < 0 {
+			builder.WriteString(text[cursor:])
+			break
+		}
+		builder.WriteString(text[cursor:hostIndex])
+		toolEnd := findAIHostToolSpanEnd(text, hostIndex, hostName, hostTagLen)
+		rawParamNames := listAIRawPreserveParamNames(hostName)
+		if len(rawParamNames) == 0 {
+			builder.WriteString(text[hostIndex:toolEnd])
+			cursor = toolEnd
+			continue
+		}
+		if hostName == "ask_followup_question" {
+			bodyStart := hostIndex + hostTagLen
+			closeTag := "</" + hostName + ">"
+			bodyEnd := toolEnd
+			if strings.HasSuffix(text[hostIndex:toolEnd], closeTag) {
+				bodyEnd = toolEnd - len(closeTag)
+			}
+			builder.WriteString(text[hostIndex:bodyStart])
+			if bodyEnd > bodyStart {
+				writeProtected(text[bodyStart:bodyEnd])
+			}
+			builder.WriteString(text[bodyEnd:toolEnd])
+			cursor = toolEnd
+			continue
+		}
+		pos := hostIndex + hostTagLen
+		builder.WriteString(text[hostIndex:pos])
+		for pos < toolEnd {
+			nextIndex := -1
+			nextName := ""
+			nextOpenLen := 0
+			for _, paramName := range rawParamNames {
+				openTag := "<" + paramName + ">"
+				if idx := strings.Index(text[pos:toolEnd], openTag); idx >= 0 {
+					abs := pos + idx
+					if nextIndex < 0 || abs < nextIndex {
+						nextIndex = abs
+						nextName = paramName
+						nextOpenLen = len(openTag)
+					}
+				}
+			}
+			if nextIndex < 0 {
+				builder.WriteString(text[pos:toolEnd])
+				break
+			}
+			builder.WriteString(text[pos : nextIndex+nextOpenLen])
+			valueStart := nextIndex + nextOpenLen
+			closeTag := "</" + nextName + ">"
+			closeIndex := strings.Index(text[valueStart:toolEnd], closeTag)
+			if closeIndex < 0 {
+				builder.WriteString(text[valueStart:toolEnd])
+				break
+			}
+			valueEnd := valueStart + closeIndex
+			writeProtected(text[valueStart:valueEnd])
+			builder.WriteString(closeTag)
+			pos = valueEnd + len(closeTag)
+		}
+		cursor = toolEnd
+	}
+	return builder.String(), protected
+}
+
+func restoreAIRawToolParamValues(text string, protected []aiProtectedRawParam) string {
+	for _, item := range protected {
+		text = strings.ReplaceAll(text, item.token, item.value)
+	}
+	return text
 }
 
 func stripOuterToolParamNewlines(value string) string {
@@ -504,12 +610,13 @@ func sanitizeAIAssistantToolProtocolText(content string) string {
 			return ""
 		}
 	}
-	text = aiToolProtocolStreamJunkPattern.ReplaceAllString(text, "")
-	text = aiToolProtocolWrapperTagPattern.ReplaceAllString(text, "")
-	text = fixAIBareToolOpenTags(text)
-	text = aiToolProtocolWrapperTagPattern.ReplaceAllString(text, "")
-	text = aiToolProtocolStreamJunkPattern.ReplaceAllString(text, "")
-	return strings.TrimSpace(text)
+	protectedText, protectedRawParams := protectAIRawToolParamValues(text)
+	protectedText = aiToolProtocolStreamJunkPattern.ReplaceAllString(protectedText, "")
+	protectedText = aiToolProtocolWrapperTagPattern.ReplaceAllString(protectedText, "")
+	protectedText = fixAIBareToolOpenTags(protectedText)
+	protectedText = aiToolProtocolWrapperTagPattern.ReplaceAllString(protectedText, "")
+	protectedText = aiToolProtocolStreamJunkPattern.ReplaceAllString(protectedText, "")
+	return strings.TrimSpace(restoreAIRawToolParamValues(protectedText, protectedRawParams))
 }
 
 func containsAINonToolXMLMarkup(content string) bool {

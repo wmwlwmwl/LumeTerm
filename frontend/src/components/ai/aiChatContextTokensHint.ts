@@ -4,6 +4,7 @@ type AIChatContextProfileProvider = {
   model?: unknown
   systemPromptAppend?: unknown
   systemPromptPresetId?: unknown
+  webSearchEnabled?: unknown
 }
 
 type AIChatContextTokensHintLedger = {
@@ -33,7 +34,38 @@ export function buildAIChatContextProfileKey(provider: AIChatContextProfileProvi
   const model = typeof provider.model === 'string' ? provider.model.trim() : ''
   const systemPromptAppend = typeof provider.systemPromptAppend === 'string' ? provider.systemPromptAppend.trim() : ''
   const systemPromptPresetId = typeof provider.systemPromptPresetId === 'string' ? provider.systemPromptPresetId.trim() : ''
-  return [id, providerType, model, systemPromptAppend, systemPromptPresetId].join(AI_CONTEXT_PROFILE_KEY_SEPARATOR)
+  const webSearchEnabled = provider.webSearchEnabled === true ? '1' : '0'
+  return [id, providerType, model, systemPromptAppend, systemPromptPresetId, webSearchEnabled].join(AI_CONTEXT_PROFILE_KEY_SEPARATOR)
+}
+
+export function buildAIChatMCPPromptSignature(servers: unknown) {
+  if (!Array.isArray(servers)) {
+    return ''
+  }
+  const normalized = servers.map((rawServer) => {
+    const server = rawServer && typeof rawServer === 'object' ? rawServer as Record<string, unknown> : {}
+    const tools = (Array.isArray(server.tools) ? server.tools : []).map((rawTool) => {
+      const tool = rawTool && typeof rawTool === 'object' ? rawTool as Record<string, unknown> : {}
+      return {
+        name: typeof tool.name === 'string' ? tool.name.trim() : '',
+        description: typeof tool.description === 'string' ? tool.description : '',
+        inputSchema: tool.inputSchema ?? null,
+        enabledForPrompt: tool.enabledForPrompt !== false,
+      }
+    }).filter((tool) => tool.name).sort((left, right) => left.name.localeCompare(right.name))
+    return {
+      name: typeof server.name === 'string' ? server.name.trim() : '',
+      source: typeof server.source === 'string' ? server.source.trim() : '',
+      disabled: server.disabled === true,
+      disabledForPrompts: server.disabledForPrompts === true,
+      status: typeof server.status === 'string' ? server.status.trim() : '',
+      instructions: typeof server.instructions === 'string' ? server.instructions : '',
+      resources: Array.isArray(server.resources) ? server.resources : [],
+      resourceTemplates: Array.isArray(server.resourceTemplates) ? server.resourceTemplates : [],
+      tools,
+    }
+  }).sort((left, right) => `${left.name}${AI_CONTEXT_PROFILE_KEY_SEPARATOR}${left.source}`.localeCompare(`${right.name}${AI_CONTEXT_PROFILE_KEY_SEPARATOR}${right.source}`))
+  return JSON.stringify(normalized)
 }
 
 export function resolveAIChatContextProfileKey(
