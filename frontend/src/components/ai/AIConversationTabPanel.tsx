@@ -3,7 +3,7 @@ import { Loader2 } from 'lucide-react'
 import { useTranslation, getLanguage } from '../../i18n.ts'
 import { Z } from '../../constants/zIndex'
 import AIPanelHeader from './AIPanelHeader.tsx'
-import AIChatStatusMetrics from './AIChatStatusMetrics.tsx'
+import { AIChatSessionStatusBar, AIChatTurnRequestMetrics } from './AIChatStatusMetrics.tsx'
 import { collectAIChatModelIdentities, getAIChatModelIdentityKey, resolveAIChatMessageModelIdentity } from './aiChatStatusMetrics.ts'
 import { getAIModelContextWindow } from './aiProviderBridge.ts'
 import { normalizeAIConversationTaskSettings } from './aiConversationBridge.ts'
@@ -360,21 +360,19 @@ export function AIConversationTabPanel({ width, side, terminalId = 'global', ses
     }
     return modelContextWindows[getAIChatModelIdentityKey(identity)] ?? 0
   }, [contextWindow, modelContextWindows, requestModelName, requestProviderType])
+  const latestAssistantId = useMemo(() => {
+    const list = Array.isArray(panelState.messages) ? panelState.messages : []
+    for (let index = list.length - 1; index >= 0; index -= 1) {
+      if (list[index]?.kind === 'assistant') {
+        return list[index].id
+      }
+    }
+    return ''
+  }, [panelState.messages])
+  // 每条 assistant 消息下面只挂单请求指标（首字 / 耗时 / tok/s）；会话累计指标固定在面板底部
   const renderConversationStatusMetrics = useCallback((assistantId: string) => {
-    const latestPanelState = panelStateRef.current
-    return (
-      <AIChatStatusMetrics
-        assistantId={assistantId}
-        messages={latestPanelState.messages}
-        contextTokens={latestPanelState.contextTokens}
-        contextWindow={resolveMessageContextWindow(assistantId)}
-        upstreamInputTokens={latestPanelState.upstreamInputTokens}
-        upstreamOutputTokens={latestPanelState.upstreamOutputTokens}
-        providerType={requestProviderType}
-        contextTokenBreakdown={latestPanelState.contextTokenBreakdown}
-      />
-    )
-  }, [panelState.contextTokenBreakdown, panelState.contextTokens, panelState.upstreamInputTokens, panelState.upstreamOutputTokens, requestProviderType, resolveMessageContextWindow])
+    return <AIChatTurnRequestMetrics assistantId={assistantId} messages={panelStateRef.current.messages} />
+  }, [])
 
   const renderedConversationList = useMemo(() => renderAIHomeView({ t, side, conversationList, conversationOrganizer, conversationFilter, setConversationFilter, conversationSelectionMode, setConversationSelectionMode, selectedConversationIds, moveToGroupOpen, setMoveToGroupOpen, editingConversationGroupId, editingConversationGroupName, setEditingConversationGroupName, draggingConversationGroupId, dragOverConversationGroupId, setDraggingConversationGroupId, setDragOverConversationGroupId, panelState, globalSearchOpen, globalSearchQuery, setGlobalSearchQuery, normalizedGlobalSearchQuery, globalSearchLoading, globalSearchResults, globalSearchInputRef, conversationGroupRenameInputRef, resetGlobalSearchState, handleOpenGlobalSearch, handleSelectGlobalSearchResult, toggleConversationSelection, clearConversationSelection, handleOpenConversation, handleMakeConversationPermanent, handleOpenConversationFolder, handleRenameConversationTitle, handleDeleteConversation, handleCreateConversationGroup, beginRenameConversationGroup, cancelRenameConversationGroup, commitRenameConversationGroup, reorderConversationGroup, showSystemGroupRenameUnsupported, handleDeleteConversationGroup, handleMoveSelectedConversations, handleSetSelectedArchived, handleDeleteSelectedConversations }), [beginRenameConversationGroup, cancelRenameConversationGroup, clearConversationSelection, commitRenameConversationGroup, conversationFilter, conversationList, conversationOrganizer, conversationSelectionMode, dragOverConversationGroupId, draggingConversationGroupId, editingConversationGroupId, editingConversationGroupName, getLanguage, globalSearchLoading, globalSearchOpen, globalSearchQuery, globalSearchResults, handleCreateConversationGroup, handleDeleteConversation, handleDeleteConversationGroup, handleDeleteSelectedConversations, handleMakeConversationPermanent, handleMoveSelectedConversations, handleOpenConversation, handleOpenConversationFolder, handleOpenGlobalSearch, handleSelectGlobalSearchResult, handleSetSelectedArchived, moveToGroupOpen, normalizedGlobalSearchQuery, panelState.activeConversationId, reorderConversationGroup, resetGlobalSearchState, selectedConversationIds, showSystemGroupRenameUnsupported, side, t, toggleConversationSelection])
 
@@ -430,6 +428,17 @@ export function AIConversationTabPanel({ width, side, terminalId = 'global', ses
       <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
         {renderAIConversationStage({ t, side, sessionId, terminalId, workspaceTabId, isHomeView, activeConversation, isThemeTuningConversation, isConversationLoading, normalizedInitialConversationId, conversationSearchOpen, conversationSearchQuery, setConversationSearchQuery, conversationSearchInputRef, resetConversationSearchState, handleCycleConversationSearchResult, conversationSearchResults, conversationSearchIndex, panelState, handleConversationUserMessage, handleRetryUserMessage, handleRetryAssistantMessage, handleEditUserMessage, handleDeleteMessage, handlePreviewRestore, handlePreviewDiff, handleApplyRestore, handleRestoreToHere, handleReapplyRestore, collaborationFollowupInteractionLocked, messageNavEnabled, conversationScrollSignal, sendPerfMetricsRef, composerEditState, showAssistantCollaborationActiveImage, renderedConversationList, handleGoHome, renderConversationStatusMetrics: activeConversation && !isConversationLoading ? renderConversationStatusMetrics : undefined })}
         {renderAIComposerSection({ t, terminalId, showComposer, panelState, activeConversation, isStreaming, isQueueBlocked, isAwaitingToolApproval, isToolRunning, isAwaitingCommandAction, isAwaitingTerminalAssignment, collaborationLocked, collaborationActive, toolResumeAvailable, shouldPersistProviderSelection, composerInteractionLocked, composerInteractionLockedLabel, effectiveProviderId, effectiveAutoApprovalSettings, providerBalanceRefreshSignal, approvalButtonOrder, commandActionButtonOrder, composerEditState, composerInputValue, setComposerInputValue, composerImages, setComposerImages, temporarySessionEnabled, setTemporarySessionEnabled, normalizedGlobalAISettings, popupDismissVersion, handleComposerSendMessage, handleCancelMessage, handleStopAndResumeMessage, handleProviderChange, handleResumeTask, handleListCommandTerminalCandidates, handleAssignToolTerminal, handleCancelQueuedSubmission, handleToggleSkipNextAutomaticRequest, handlePatchAutoApprovalSettings, handleCollaborationExtraPromptChange, handleCollaborationPromptPresetsChange, handleInterruptCollaboration, handleApproveTools, handleRejectTools, handleContinueTool, handleTerminateTool, resetComposerEditState })}
+        {activeConversation && !isConversationLoading && !isHomeView ? (
+          <AIChatSessionStatusBar
+            messages={panelState.messages}
+            contextTokens={panelState.contextTokens}
+            contextWindow={resolveMessageContextWindow(latestAssistantId)}
+            upstreamInputTokens={panelState.upstreamInputTokens}
+            upstreamOutputTokens={panelState.upstreamOutputTokens}
+            providerType={requestProviderType}
+            contextTokenBreakdown={panelState.contextTokenBreakdown}
+          />
+        ) : null}
       </div>
       {renderAISettingsOverlaySection({ showSettingsPanel, setShowSettingsPanel, activeSettingsTab, setActiveSettingsTab, mcpInfo, configText, configRows, normalizedGlobalAISettings, activeConversation, panelState, runtimePhase, terminalOutputLineLimit, terminalOutputCharacterLimit, mcpClientServers, mcpClientGlobalConfigPath, mcpClientGlobalConfigText, mcpEmbeddedFirecrawlApiKey, handleSaveAIPanelGlobalSettings, handleToggleAiTerminalIsolation, handleToggleConfirmDelete, handleRestoreConversationBackup, handleTerminalOutputLineLimitChange, handleTerminalOutputCharacterLimitChange, handleSaveMCPGlobalServer, handleSaveMCPEmbeddedFirecrawlApiKey, handleReloadMCPGlobalServers, handleDeleteMCPGlobalServer, handleRestartMCPClientServer, handleToggleMCPClientServer, handleToggleMCPClientServerDisabledForPrompts, handleToggleMCPClientServerToolDisabledForPrompts, handleUpdateMCPClientServerTimeout, setTasksDirMigrating })}
       </div>
