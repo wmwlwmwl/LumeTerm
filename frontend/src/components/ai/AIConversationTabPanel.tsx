@@ -191,6 +191,7 @@ export function AIConversationTabPanel({ width, side, terminalId = 'global', ses
     isQueueBlocked, isArchivedAgentConversation, runtimePhase, effectiveProviderId,
     effectiveAutoApprovalEnabled, shouldLockAssistantCollaboration,
     collaborationFollowupInteractionLocked, terminalOutputLineLimit, terminalOutputCharacterLimit,
+    onWorkspaceTabStateChange,
   })
 
   useAIChatStreamEvents({

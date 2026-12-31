@@ -486,14 +486,11 @@ export function useAIConversationHome({ t, addToast, terminalId, sessionId, work
       || !normalizedConversationId
       || pendingConversationId === normalizedConversationId
       || panelState.activeConversationId === normalizedConversationId
-      // 请求进行中不强制切回标签旧会话：内部流程（如协同恢复的阶段会话）切换会话时
-      // 标签 conversationId 尚未同步，这里切回会取消请求并丢弃正在流式返回的结果。
-      || panelState.activeRequestId
     ) {
       return
     }
     void handleOpenConversation(normalizedConversationId, false)
-  }, [handleOpenConversation, initialConversationId, isWorkspaceTabActive, panelState.activeConversationId, panelState.activeRequestId, pendingConversationId])
+  }, [handleOpenConversation, initialConversationId, isWorkspaceTabActive, panelState.activeConversationId, pendingConversationId])
   const handleRestoreConversationBackup = useCallback(async (snapshot: unknown) => {
     const rawSnapshot = snapshot && typeof snapshot === 'object' ? snapshot as AIConversationSnapshot : null
     if (!rawSnapshot?.id) {

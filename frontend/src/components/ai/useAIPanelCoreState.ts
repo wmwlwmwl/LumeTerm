@@ -107,9 +107,7 @@ export function useAIPanelCoreState({ terminalId, sessionId, workspaceTabId, ini
       }
       isReturningHomeRef.current = false
     }
-    // 请求进行中时面板可能已由内部流程切到新会话（如协同恢复创建的阶段会话），
-    // 必须把标签的 conversationId 同步到实际会话，否则会被 initialConversationId 守卫拉回旧会话。
-    if (normalizedInitialConversationId && activeConversation?.id !== normalizedInitialConversationId && !panelState.activeRequestId) {
+    if (normalizedInitialConversationId && activeConversation?.id !== normalizedInitialConversationId) {
       return
     }
     onWorkspaceTabStateChange?.(normalizedTabId, {

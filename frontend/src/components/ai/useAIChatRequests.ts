@@ -7,7 +7,7 @@ import { useAIChatRetryEditFlow } from './useAIChatRetryEditFlow.ts'
 import { getAIProviderState } from './aiProviderBridge.ts'
 import { rejectAIChatToolsForQueuedSubmission, resolveAIChatFollowup, startAIChat } from './aiChatBridge.ts'
 import { buildAIFollowupAnswerPayload, buildAIQueuedSubmission, buildRequestMessages, createAPIHistoryMessage, findLatestAIFollowupMessageByRequestId, normalizeMessageImages, shouldUseAssistantFirstReplyForConversation, truncateConversationTitle, AI_FOLLOWUP_COMPLETED_STATUS_KEY } from './aiChatLogic.ts'
-import type { AIConversationSnapshot, AIMessage, PanelState } from './aiChatLogic.ts'
+import type { AIConversationSnapshot, AIMessage, AIPanelProps, PanelState } from './aiChatLogic.ts'
 import { createAIConversation, getAIAssistantFirstReply, normalizeAIConversationTaskSettings, preprocessAIConversationLongText, readAIConversationWrappedFile } from './aiConversationBridge.ts'
 import { buildExecutionContextDetails, getExecutionContextSnapshot } from './aiExecutionContext.ts'
 import { saveAIGlobalSettings, type AIGlobalSettings } from './aiGlobalSettingsBridge.ts'
@@ -27,7 +27,7 @@ type LooseT = (key: I18nKey, vars?: Record<string, unknown>) => string
 // followup 应答、用户消息重试/编辑/删除、助理消息重试、上下文压缩（快速/全量摘要子任务）、
 // 会话恢复请求与主题调色启动事件。
 // 从 AIConversationTabPanel 原样搬移，闭包依赖经参数同名注入，代码零改动。
-export function useAIChatRequests({ t, terminalId, sessionId, workspaceTabId, isWorkspaceTabActive, activeConversation, panelState, panelInstanceKey, terminalPanelsRef, sendPerfMetricsRef, setPanelState, setConversationList, setAIProviderState, setGlobalAISettings, setComposerEditState, setComposerInputValue, setComposerImages, resetComposerEditState, requestConversationSmoothScrollToBottom, clearRestorePreview, truncateConversationAfterMessage, saveConversationSnapshot, tokenLedgerRef, rebuildAIConversationTokenLedger, showAlert, requestDeleteConfirmation, resolveAvailableProviderId, buildConversationWithProviderId, resolveAIRequestModelMeta, setThemeToolPreview, globalAISettings, normalizedGlobalAISettings, aiProviderState, availableAIProviders, composerEditState, composerImages, temporarySessionEnabled, isQueueBlocked, isArchivedAgentConversation, runtimePhase, effectiveProviderId, effectiveAutoApprovalEnabled, shouldLockAssistantCollaboration, collaborationFollowupInteractionLocked, terminalOutputLineLimit, terminalOutputCharacterLimit }: {
+export function useAIChatRequests({ t, terminalId, sessionId, workspaceTabId, isWorkspaceTabActive, activeConversation, panelState, panelInstanceKey, terminalPanelsRef, sendPerfMetricsRef, setPanelState, setConversationList, setAIProviderState, setGlobalAISettings, setComposerEditState, setComposerInputValue, setComposerImages, resetComposerEditState, requestConversationSmoothScrollToBottom, clearRestorePreview, truncateConversationAfterMessage, saveConversationSnapshot, tokenLedgerRef, rebuildAIConversationTokenLedger, showAlert, requestDeleteConfirmation, resolveAvailableProviderId, buildConversationWithProviderId, resolveAIRequestModelMeta, setThemeToolPreview, globalAISettings, normalizedGlobalAISettings, aiProviderState, availableAIProviders, composerEditState, composerImages, temporarySessionEnabled, isQueueBlocked, isArchivedAgentConversation, runtimePhase, effectiveProviderId, effectiveAutoApprovalEnabled, shouldLockAssistantCollaboration, collaborationFollowupInteractionLocked, terminalOutputLineLimit, terminalOutputCharacterLimit, onWorkspaceTabStateChange }: {
   t: LooseT
   terminalId: string
   sessionId: string
@@ -74,6 +74,7 @@ export function useAIChatRequests({ t, terminalId, sessionId, workspaceTabId, is
   collaborationFollowupInteractionLocked: boolean
   terminalOutputLineLimit: number
   terminalOutputCharacterLimit: number
+  onWorkspaceTabStateChange?: AIPanelProps['onWorkspaceTabStateChange']
 }) {
   const showAPIHistoryTruncateUnsafeAlert = useCallback(async (conversationId: string, messageId: string) => {
     await showAlert(t('发生错误,当前任务记录需要开发者debug,请联系开发者解决 (任务: {conversationId}, 消息: {messageId})', {
@@ -363,6 +364,17 @@ export function useAIChatRequests({ t, terminalId, sessionId, workspaceTabId, is
     if (!targetConversation.transient) {
       setConversationList((prev) => upsertConversationSummary(prev, persistedConversation))
     }
+    // 面板内部切换会话（如协同恢复的阶段会话）时同步标签的 conversationId，
+    // 否则标签仍指向旧会话，initialConversationId 守卫会把面板拉回旧会话并丢弃本次流式结果。
+    const currentPanelConversationId = terminalPanelsRef.current?.[panelInstanceKey]?.activeConversationId || ''
+    if (workspaceTabId && targetConversation.id !== currentPanelConversationId) {
+      onWorkspaceTabStateChange?.(workspaceTabId, {
+        conversationId: targetConversation.id,
+        title: targetConversation.title || '',
+        activeRequestId: requestId,
+        transient: targetConversation.transient === true,
+      })
+    }
     setPanelState(panelInstanceKey, {
       activeConversationId: targetConversation.id,
       conversation: nextConversation,
@@ -469,7 +481,7 @@ export function useAIChatRequests({ t, terminalId, sessionId, workspaceTabId, is
       await saveConversationSnapshot(erroredConversation, panelInstanceKey)
       return false
     }
-  }, [activeConversation, aiProviderState, availableAIProviders, buildConversationWithProviderId, composerEditState, composerImages, effectiveAutoApprovalEnabled, getAIAssistantFirstReply, globalAISettings, isQueueBlocked, normalizedGlobalAISettings.slashCommands, panelInstanceKey, panelState.activeConversationId, panelState.activeRequestId, panelState.requestPhase, requestConversationSmoothScrollToBottom, resetComposerEditState, resolveAIRequestModelMeta, resolveAvailableProviderId, resolveRequestContextTokensHint, saveConversationSnapshot, setPanelState, shouldLockAssistantCollaboration, temporarySessionEnabled, terminalId, terminalOutputCharacterLimit, terminalOutputLineLimit, truncateConversationAfterMessage])
+  }, [activeConversation, aiProviderState, availableAIProviders, buildConversationWithProviderId, composerEditState, composerImages, effectiveAutoApprovalEnabled, getAIAssistantFirstReply, globalAISettings, isQueueBlocked, normalizedGlobalAISettings.slashCommands, onWorkspaceTabStateChange, panelInstanceKey, panelState.activeConversationId, panelState.activeRequestId, panelState.requestPhase, requestConversationSmoothScrollToBottom, resetComposerEditState, resolveAIRequestModelMeta, resolveAvailableProviderId, resolveRequestContextTokensHint, saveConversationSnapshot, setPanelState, shouldLockAssistantCollaboration, temporarySessionEnabled, terminalId, terminalOutputCharacterLimit, terminalOutputLineLimit, truncateConversationAfterMessage, workspaceTabId])
   const handleFollowupResponse = useCallback(async (payload: Record<string, unknown>) => {
     if (!payload || typeof payload !== 'object') {
       return false
