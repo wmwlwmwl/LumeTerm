@@ -22,8 +22,9 @@ const remoteTreeReadConcurrency = 8
 
 // validateRemoteEntryName 拒绝恶意 SFTP 服务返回的 "."/".." 及含路径分隔符的名称：
 // pkg/sftp 先用原始名称过滤 "."/".." 再做 path.Base，返回 "x/.." 时 child.Name() 会变成 ".."。
+// 反斜杠只在本地平台将其视为路径分隔符（Windows）时拒绝，Unix 上它是合法文件名字符。
 func validateRemoteEntryName(name string) error {
-	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, `/\`) {
+	if name == "" || name == "." || name == ".." || strings.Contains(name, "/") || strings.ContainsRune(name, os.PathSeparator) {
 		return fmt.Errorf("invalid remote entry name %q", name)
 	}
 	return nil

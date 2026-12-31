@@ -484,12 +484,36 @@ func (fs *maliciousNameFS) Filelist(request *sftp.Request) (sftp.ListerAt, error
 	return nil, os.ErrInvalid
 }
 
+func TestValidateRemoteEntryName(t *testing.T) {
+	for _, name := range []string{"", ".", "..", "a/b", "/"} {
+		if err := validateRemoteEntryName(name); err == nil {
+			t.Fatalf("expected %q to be rejected", name)
+		}
+	}
+	if err := validateRemoteEntryName("report-2026.txt"); err != nil {
+		t.Fatalf("valid name rejected: %v", err)
+	}
+	backslashErr := validateRemoteEntryName(`report\2026.txt`)
+	if (backslashErr != nil) != (os.PathSeparator == '\\') {
+		t.Fatalf("backslash handling mismatch on %s: err=%v", string(os.PathSeparator), backslashErr)
+	}
+}
+
 // 恶意 SFTP 服务返回 "x/.." 时 pkg/sftp 的 child.Name() 会变成 ".."，收集阶段必须拒绝。
+// 含反斜杠的名称只在 Windows 被拒绝，Unix 上是合法文件名。
 func TestCollectRemoteTreeRejectsTraversalEntryName(t *testing.T) {
-	for _, rawName := range []string{"x/..", `..\evil`} {
-		t.Run(rawName, func(t *testing.T) {
+	cases := []struct {
+		rawName string
+		wantErr bool
+	}{
+		{"x/..", true},
+		{`..\evil`, os.PathSeparator == '\\'},
+		{`report\2026.txt`, os.PathSeparator == '\\'},
+	}
+	for _, tc := range cases {
+		t.Run(tc.rawName, func(t *testing.T) {
 			serverConn, clientConn := net.Pipe()
-			fs := &maliciousNameFS{name: rawName}
+			fs := &maliciousNameFS{name: tc.rawName}
 			server := sftp.NewRequestServer(serverConn, sftp.Handlers{
 				FileGet:  fs,
 				FilePut:  fs,
@@ -508,8 +532,14 @@ func TestCollectRemoteTreeRejectsTraversalEntryName(t *testing.T) {
 				_ = serverConn.Close()
 			})
 			entries, err := collectRemoteTree(context.Background(), client, "/", nil)
-			if err == nil {
-				t.Fatalf("expected traversal entry %q to be rejected, got entries=%v", rawName, entries)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("expected entry %q to be rejected, got entries=%v", tc.rawName, entries)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("expected entry %q to be accepted: %v", tc.rawName, err)
 			}
 		})
 	}
