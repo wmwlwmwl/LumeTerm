@@ -2221,4 +2221,5 @@ export default {
   "更新已下载，是否立即重启？": "Aggiornamento scaricato. Riavviare ora?",
   "更新已就绪": "Aggiornamento pronto",
   "容器管理": "Gestione container",
+  "最后更新": "Ultimo aggiornamento",
 } satisfies I18nDict;

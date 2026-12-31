@@ -2221,4 +2221,5 @@ export default {
   "更新已下载，是否立即重启？": "Pembaruan telah diunduh. Mulai ulang sekarang?",
   "更新已就绪": "Pembaruan siap",
   "容器管理": "Manajemen Kontainer",
+  "最后更新": "Terakhir diperbarui",
 } satisfies I18nDict;

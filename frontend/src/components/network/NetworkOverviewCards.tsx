@@ -1,35 +1,18 @@
 import { ArrowDown, ArrowUp, Info } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { useTranslation } from '../../i18n.ts';
 import { cn } from '../../utils/cn.ts';
 import { formatRate, formatTransferTotal } from '../../utils/probeFormatting.ts';
+import { NetworkTrafficChart } from './NetworkTrafficChart.tsx';
 import { CARD_SHELL, type NetworkInterfaceInfo, type NetworkState } from './networkTypes.ts';
-
-interface SparklineProps {
-  data: number[];
-  color: string;
-}
-
-function Sparkline({ data, color }: SparklineProps) {
-  const points = data || [];
-  const path = useMemo(() => {
-    if (points.length < 2) return '';
-    const max = Math.max(...points, 1);
-    return points.map((v, i) => `${(i / (points.length - 1)) * 100},${34 - (v / max) * 32}`).join(' ');
-  }, [points]);
-  if (!path) return <div className="h-control" />;
-  return (
-    <svg viewBox="0 0 100 34" preserveAspectRatio="none" className="w-full h-control block">
-      <polyline points={path} fill="none" stroke={color} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
 
 export interface NetworkOverviewCardsProps {
   network: NetworkState | null;
   history: { up: number[]; down: number[] };
   interfaces: NetworkInterfaceInfo[];
   loading: boolean;
+  intervalSeconds: number;
+  updatedAt: number | null;
 }
 
 export function NetworkOverviewCards({
@@ -37,6 +20,8 @@ export function NetworkOverviewCards({
   history,
   interfaces,
   loading,
+  intervalSeconds,
+  updatedAt,
 }: NetworkOverviewCardsProps) {
   const { t } = useTranslation();
   const [showInstallTips, setShowInstallTips] = useState(false);
@@ -57,16 +42,12 @@ export function NetworkOverviewCards({
         ))}
       </div>
 
-      <div className="grid grid-cols-[repeat(auto-fit,minmax(260px,1fr))] gap-2.5">
-        <div className={`${CARD_SHELL} p-3`}>
-          <div className="text-sm text-tertiary mb-2">{t('上传速度')}</div>
-          <Sparkline data={history.up} color="var(--success)" />
-        </div>
-        <div className={`${CARD_SHELL} p-3`}>
-          <div className="text-sm text-tertiary mb-2">{t('下载速度')}</div>
-          <Sparkline data={history.down} color="var(--accent)" />
-        </div>
-      </div>
+      <NetworkTrafficChart
+        up={history.up}
+        down={history.down}
+        intervalSeconds={intervalSeconds}
+        updatedAt={updatedAt}
+      />
 
       <div className={cn(CARD_SHELL, 'flex items-start gap-2 px-3 py-2 text-tertiary text-sm leading-[1.6]')}>
         <Info size={14} className="mt-0.5 text-accent shrink-0" />

@@ -2221,4 +2221,5 @@ export default {
   "更新已下载，是否立即重启？": "Update gedownload. Nu opnieuw starten?",
   "更新已就绪": "Update is klaar",
   "容器管理": "Containerbeheer",
+  "最后更新": "Laatst bijgewerkt",
 } satisfies I18nDict;

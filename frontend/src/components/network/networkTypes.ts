@@ -16,6 +16,7 @@ export interface NetworkInterfaceInfo {
 export interface ConnectionPeer {
   ip?: string;
   port?: string | number;
+  proto?: string;
   location?: string;
   upload?: number;
   download?: number;
@@ -27,12 +28,17 @@ export interface NetworkConnection {
   name?: string;
   listenIP?: string;
   port?: string | number;
+  proto?: string;
   ipCount?: number;
   connCount?: number;
   upload?: number;
   download?: number;
   peers?: ConnectionPeer[];
 }
+
+/** 连接条目的稳定标识（后端按 proto|pid|name|listenIP|port 聚合，跨刷新不变） */
+export const getConnectionKey = (item: NetworkConnection): string =>
+  `${item.proto || 'tcp'}-${item.pid ?? '-'}-${item.name ?? '-'}-${item.listenIP ?? '*'}-${item.port ?? '-'}`;
 
 export interface NetworkState {
   uploadSpeed?: number;
@@ -46,6 +52,7 @@ export interface NetworkState {
 export const connectionSortFns: Record<string, (a: NetworkConnection, b: NetworkConnection) => number> = {
   pid: (a, b) => Number(a.pid || 0) - Number(b.pid || 0),
   name: (a, b) => (a.name || '').localeCompare(b.name || ''),
+  proto: (a, b) => (a.proto || 'tcp').localeCompare(b.proto || 'tcp'),
   listenIP: (a, b) => (a.listenIP || '').localeCompare(b.listenIP || ''),
   port: (a, b) => Number(a.port || 0) - Number(b.port || 0),
   ipCount: (a, b) => (a.ipCount || 0) - (b.ipCount || 0),
@@ -57,6 +64,7 @@ export const connectionSortFns: Record<string, (a: NetworkConnection, b: Network
 export const defaultConnectionColWidths: Record<string, number> = {
   pid: 70,
   name: 150,
+  proto: 64,
   listenIP: 150,
   port: 80,
   ipCount: 70,

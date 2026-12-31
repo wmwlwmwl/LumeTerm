@@ -281,6 +281,7 @@ type SSHManager struct {
 	probeDeployed    map[string]bool               // connKey -> probe.sh deployed
 	probeFailed      map[string]int                // connKey -> probe.sh deploy fail count (max 3)
 	probeRunFailed   map[string]int                // connKey -> probe script run fail count (reset on success)
+	probeInFlight    map[string]*probeCall         // connKey|mode -> 正在执行的探针, 并发请求共享结果
 	remoteFeatures   map[string]map[string]int     // connKey -> 远端能力探测结果: 1 是 / -1 否（busybox/openwrt）
 	pendingHostKeys  map[string]*PendingHostKey    // sessionId -> pending host key info
 	tempAcceptedKeys map[string]string             // sessionId -> fingerprint (accept this time only)
@@ -363,6 +364,7 @@ func NewSSHManager() *SSHManager {
 		probeDeployed:    make(map[string]bool),
 		probeFailed:      make(map[string]int),
 		probeRunFailed:   make(map[string]int),
+		probeInFlight:    make(map[string]*probeCall),
 		remoteFeatures:   make(map[string]map[string]int),
 		pendingHostKeys:  make(map[string]*PendingHostKey),
 		tempAcceptedKeys: make(map[string]string),
@@ -2001,21 +2003,21 @@ emit_procs_pass() {
   done < "$1"
 }
 
-cat /proc/uptime
+if [ "$1" != "network" ]; then cat /proc/uptime; fi
 echo ---LOAD---
-cat /proc/loadavg 2>/dev/null
+if [ "$1" != "network" ]; then cat /proc/loadavg 2>/dev/null; fi
 echo ---MEM---
-grep -E '^MemTotal:|^MemFree:|^MemAvailable:|^Buffers:|^Cached:|^SReclaimable:|^SwapTotal:|^SwapFree:' /proc/meminfo
+if [ "$1" != "network" ]; then grep -E '^MemTotal:|^MemFree:|^MemAvailable:|^Buffers:|^Cached:|^SReclaimable:|^SwapTotal:|^SwapFree:' /proc/meminfo; fi
 echo ---DF---
-LC_ALL=C df -k | grep -vE '^tmpfs|^udev|^devtmpfs|^Filesystem'
+if [ "$1" != "network" ]; then LC_ALL=C df -k | grep -vE '^tmpfs|^udev|^devtmpfs|^Filesystem'; fi
 echo ---CPU1---
-grep '^cpu' /proc/stat
+if [ "$1" != "network" ]; then grep '^cpu' /proc/stat; fi
 echo ---NET1---
 if [ -r /proc/net/dev ]; then cat /proc/net/dev; elif command -v ifconfig >/dev/null 2>&1; then ifconfig -a; elif command -v ip >/dev/null 2>&1; then ip -s link; fi
 echo ---NETCONN1---
-if [ "$1" = "network" ]; then if command -v ss >/dev/null 2>&1; then out=$(ss -H -tnapni 2>/dev/null); if [ -n "$out" ]; then printf '%s\n' "$out"; elif command -v netstat >/dev/null 2>&1; then netstat -tnapn 2>/dev/null | tail -n +3; fi; elif command -v netstat >/dev/null 2>&1; then netstat -tnapn 2>/dev/null | tail -n +3; fi; fi
+if [ "$1" = "network" ]; then out=""; if command -v ss >/dev/null 2>&1; then out=$(ss -H -tuanpi 2>/dev/null); fi; if [ -n "$out" ]; then printf '%s\n' "$out"; elif command -v netstat >/dev/null 2>&1; then out=$(netstat -tunapn 2>/dev/null); if [ -z "$out" ]; then out=$(netstat -tunan 2>/dev/null); fi; if [ -n "$out" ]; then printf '%s\n' "$out" | tail -n +3; fi; fi; fi
 echo ---DISKIO1---
-cat /proc/diskstats
+if [ "$1" != "network" ]; then cat /proc/diskstats; fi
 if [ "$1" = "procs" ]; then
 mkdir -p /tmp/.lumeterm 2>/dev/null
 proctmp=/tmp/.lumeterm/.ptop.$$
@@ -2024,13 +2026,13 @@ sample_procs > "$proctmp"
 fi
 sleep 1
 echo ---CPU2---
-grep '^cpu' /proc/stat
+if [ "$1" != "network" ]; then grep '^cpu' /proc/stat; fi
 echo ---NET2---
 if [ -r /proc/net/dev ]; then cat /proc/net/dev; elif command -v ifconfig >/dev/null 2>&1; then ifconfig -a; elif command -v ip >/dev/null 2>&1; then ip -s link; fi
 echo ---NETCONN2---
-if [ "$1" = "network" ]; then if command -v ss >/dev/null 2>&1; then out=$(ss -H -tnapni 2>/dev/null); if [ -n "$out" ]; then printf '%s\n' "$out"; elif command -v netstat >/dev/null 2>&1; then netstat -tnapn 2>/dev/null | tail -n +3; fi; elif command -v netstat >/dev/null 2>&1; then netstat -tnapn 2>/dev/null | tail -n +3; fi; fi
+if [ "$1" = "network" ]; then out=""; if command -v ss >/dev/null 2>&1; then out=$(ss -H -tuanpi 2>/dev/null); fi; if [ -n "$out" ]; then printf '%s\n' "$out"; elif command -v netstat >/dev/null 2>&1; then out=$(netstat -tunapn 2>/dev/null); if [ -z "$out" ]; then out=$(netstat -tunan 2>/dev/null); fi; if [ -n "$out" ]; then printf '%s\n' "$out" | tail -n +3; fi; fi; fi
 echo ---DISKIO2---
-cat /proc/diskstats
+if [ "$1" != "network" ]; then cat /proc/diskstats; fi
 if [ "$1" = "procs" ]; then
 ts2p=$(cut -d' ' -f1 /proc/uptime 2>/dev/null || date +%s)
 proctop=/tmp/.lumeterm/.ptop6.$$

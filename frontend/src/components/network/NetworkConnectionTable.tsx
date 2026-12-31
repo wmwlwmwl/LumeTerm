@@ -24,7 +24,7 @@ export interface NetworkConnectionTableProps {
   activeDetailKey: string | null;
   onOpenConnectionDetail: (item: NetworkConnection, key: string) => void;
   loading: boolean;
-  getConnectionKey: (item: NetworkConnection, index: number) => string;
+  getConnectionKey: (item: NetworkConnection) => string;
 }
 
 export function NetworkConnectionTable({
@@ -80,6 +80,7 @@ export function NetworkConnectionTable({
             }}
             placeholder={t('搜索PID、名称、IP或端口...')}
             aria-label={t('搜索网络连接')}
+            style={{ paddingLeft: 28, paddingRight: connectionSearchQuery ? 30 : 8 }}
           />
           {connectionSearchQuery ? (
             <button
@@ -109,7 +110,7 @@ export function NetworkConnectionTable({
       <div className="overflow-x-auto">
         <div style={{ gridTemplateColumns: connectionTableColumns, minWidth: connectionTableMinWidth }} className="grid gap-0 bg-sunken border-b border-line text-tertiary text-sm font-bold select-none">
           {[
-            ['pid', 'PID'], ['name', t('名称')], ['listenIP', t('监听IP')], ['port', t('端口')],
+            ['pid', 'PID'], ['name', t('名称')], ['proto', t('协议')], ['listenIP', t('监听IP')], ['port', t('端口')],
             ['ipCount', t('IP数')], ['connCount', t('连接数')], ['upload', t('上传')], ['download', t('下载')],
           ].map(([key, label]) => (
             <div
@@ -138,15 +139,15 @@ export function NetworkConnectionTable({
           ))}
         </div>
 
-        {visibleConnections.length > 0 ? visibleConnections.map((item, index) => {
-          const key = getConnectionKey(item, index);
+        {visibleConnections.length > 0 ? visibleConnections.map((item) => {
+          const key = getConnectionKey(item);
           const peers = Array.isArray(item.peers) ? item.peers : [];
           const active = activeDetailKey === key;
           return (
-            <Tiptop key={key} text={peers.length > 0 ? t('点击查看连接明细') : t('无连接可展开')}>
+            <Tiptop key={key} className="w-full" text={peers.length > 0 ? t('点击查看连接明细') : t('无连接可展开')}>
               <div
                 onClick={() => onOpenConnectionDetail(item, key)}
-                style={{ gridTemplateColumns: connectionTableColumns, minWidth: connectionTableMinWidth }}
+                style={{ gridTemplateColumns: connectionTableColumns, minWidth: connectionTableMinWidth, width: '100%' }}
                 className={cn(
                   'grid gap-0 border-b border-line-subtle items-center text-[12.5px] tabular-nums',
                   peers.length > 0 ? 'cursor-pointer' : 'cursor-not-allowed opacity-[0.72]',
@@ -155,6 +156,7 @@ export function NetworkConnectionTable({
               >
                 <span className="py-2 px-1.5 text-right border-r border-line-light text-tertiary font-mono">{item.pid || '-'}</span>
                 <span className="py-2 px-1.5 border-r border-line-light text-primary truncate" title={item.name || '-'}>{item.name || '-'}</span>
+                <span className="py-2 px-1.5 border-r border-line-light text-tertiary font-mono text-xs uppercase">{item.proto || 'tcp'}</span>
                 <span className="py-2 px-1.5 border-r border-line-light text-tertiary font-mono truncate" title={item.listenIP || '*'}>{item.listenIP || '*'}</span>
                 <span className="py-2 px-1.5 text-right border-r border-line-light text-accent font-mono font-bold">{item.port || '-'}</span>
                 <span className="py-2 px-1.5 text-right border-r border-line-light text-tertiary font-mono">{item.ipCount ?? 0}</span>

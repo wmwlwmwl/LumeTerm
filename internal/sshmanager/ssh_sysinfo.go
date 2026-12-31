@@ -241,6 +241,39 @@ func (m *SSHManager) getSystemInfoLite(sessionId string) (result map[string]inte
 	return m.getSystemInfoWithMode(sessionId, false, true)
 }
 
+type probeCall struct {
+	done chan struct{}
+	out  string
+	err  error
+}
+
+// acquireProbeCall 让同一 connKey+模式的并发探针请求共享一次远端执行。
+// leader 负责运行探针并调用 finishProbeCall；其余调用方等待 call.done。
+func (m *SSHManager) acquireProbeCall(key string) (*probeCall, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.probeInFlight == nil {
+		m.probeInFlight = make(map[string]*probeCall)
+	}
+	if call, ok := m.probeInFlight[key]; ok {
+		return call, false
+	}
+	call := &probeCall{done: make(chan struct{})}
+	m.probeInFlight[key] = call
+	return call, true
+}
+
+func (m *SSHManager) finishProbeCall(key string, call *probeCall, out string, err error) {
+	m.mu.Lock()
+	call.out = out
+	call.err = err
+	if m.probeInFlight[key] == call {
+		delete(m.probeInFlight, key)
+	}
+	m.mu.Unlock()
+	close(call.done)
+}
+
 func (m *SSHManager) getSystemInfoWithMode(sessionId string, includeNetworkConnections bool, lite bool) (result map[string]interface{}, err error) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -273,58 +306,82 @@ func (m *SSHManager) getSystemInfoWithMode(sessionId string, includeNetworkConne
 	connKey := s.ConnKey
 	m.mu.RUnlock()
 
-	// 一次采集（部署 + 运行 + 诊断）共享总预算：保证后端最坏耗时明显小于前端
-	// 等待上限（ProbePanel/BigScreen 90s），避免前端先放弃、后端还在空转。
-	probeCtx, cancelProbe := context.WithTimeout(context.Background(), probeTotalBudget)
-	defer cancelProbe()
-
-	if err := m.deployProbeScript(probeCtx, client, connKey); err != nil {
-		return nil, err
-	}
-
 	probeArg := ""
+	mode := "procs"
 	if lite {
 		probeArg = " lite"
+		mode = "lite"
 	} else if includeNetworkConnections {
 		probeArg = " network"
-	} else {
-		// GetSystemInfo 需要 top 进程；GetNetworkInfo(NetworkPage) 不需要进程列表
-		probeArg = " procs"
-	}
-	out, err := m.ExecuteCmdWithClientContextTimeout(probeCtx, client, buildProbeScriptRunCommand(probeArg), probeRunTimeout)
-	if err != nil || len(strings.TrimSpace(out)) == 0 {
-		if isChannelOpenUnavailableError(err) {
-			return nil, fmt.Errorf("PROBE_CHANNEL_BUSY|%v", err)
-		}
-		// ponytail: 偶发失败(服务器慢/运行超时)不立即删 probeDeployed 重走部署,
-		// 避免每次重试都重新 heredoc 传输探针脚本。连续失败 3 次才怀疑脚本损坏,强制重新部署。
-		m.mu.Lock()
-		m.probeRunFailed[connKey]++
-		if m.probeRunFailed[connKey] >= 3 {
-			delete(m.probeDeployed, connKey)
-			delete(m.probeRunFailed, connKey)
-		}
-		m.mu.Unlock()
-		detailParts := make([]string, 0, 3)
-		if err != nil {
-			detailParts = append(detailParts, err.Error())
-		}
-		if trimmedOut := strings.TrimSpace(out); trimmedOut != "" {
-			detailParts = append(detailParts, "stdout: "+trimmedOut)
-		}
-		if diagnostic := m.diagnoseProbeScriptFailure(probeCtx, client, probeArg); diagnostic != "" {
-			detailParts = append(detailParts, "diagnostics: "+diagnostic)
-		}
-		if len(detailParts) == 0 {
-			return nil, fmt.Errorf("PROBE_EXEC_FAILED")
-		}
-		return nil, fmt.Errorf("PROBE_EXEC_FAILED|%s", strings.Join(detailParts, " | "))
+		mode = "network"
 	}
 
-	// 成功:重置执行失败计数
-	m.mu.Lock()
-	delete(m.probeRunFailed, connKey)
-	m.mu.Unlock()
+	callKey := connKey + "|" + mode
+	call, leader := m.acquireProbeCall(callKey)
+	if !leader {
+		<-call.done
+		if call.err != nil {
+			return nil, call.err
+		}
+		return parseProbeOutput(call.out, includeNetworkConnections)
+	}
+
+	out, runErr := func() (res string, runErr error) {
+		defer func() {
+			if r := recover(); r != nil {
+				log.Printf("[GetSystemInfo] panic: %v\n%s", r, debug.Stack())
+				res, runErr = "", fmt.Errorf("panic in GetSystemInfo: %v", r)
+			}
+		}()
+		// 一次采集（部署 + 运行 + 诊断）共享总预算：保证后端最坏耗时明显小于前端
+		// 等待上限（ProbePanel/BigScreen 90s），避免前端先放弃、后端还在空转。
+		probeCtx, cancelProbe := context.WithTimeout(context.Background(), probeTotalBudget)
+		defer cancelProbe()
+
+		if err := m.deployProbeScript(probeCtx, client, connKey); err != nil {
+			return "", err
+		}
+
+		out, err := m.ExecuteCmdWithClientContextTimeout(probeCtx, client, buildProbeScriptRunCommand(probeArg), probeRunTimeout)
+		if err != nil || len(strings.TrimSpace(out)) == 0 {
+			if isChannelOpenUnavailableError(err) {
+				return "", fmt.Errorf("PROBE_CHANNEL_BUSY|%v", err)
+			}
+			// ponytail: 偶发失败(服务器慢/运行超时)不立即删 probeDeployed 重走部署,
+			// 避免每次重试都重新 heredoc 传输探针脚本。连续失败 3 次才怀疑脚本损坏,强制重新部署。
+			m.mu.Lock()
+			m.probeRunFailed[connKey]++
+			if m.probeRunFailed[connKey] >= 3 {
+				delete(m.probeDeployed, connKey)
+				delete(m.probeRunFailed, connKey)
+			}
+			m.mu.Unlock()
+			detailParts := make([]string, 0, 3)
+			if err != nil {
+				detailParts = append(detailParts, err.Error())
+			}
+			if trimmedOut := strings.TrimSpace(out); trimmedOut != "" {
+				detailParts = append(detailParts, "stdout: "+trimmedOut)
+			}
+			if diagnostic := m.diagnoseProbeScriptFailure(probeCtx, client, probeArg); diagnostic != "" {
+				detailParts = append(detailParts, "diagnostics: "+diagnostic)
+			}
+			if len(detailParts) == 0 {
+				return "", fmt.Errorf("PROBE_EXEC_FAILED")
+			}
+			return "", fmt.Errorf("PROBE_EXEC_FAILED|%s", strings.Join(detailParts, " | "))
+		}
+
+		// 成功:重置执行失败计数
+		m.mu.Lock()
+		delete(m.probeRunFailed, connKey)
+		m.mu.Unlock()
+		return out, nil
+	}()
+	m.finishProbeCall(callKey, call, out, runErr)
+	if runErr != nil {
+		return nil, runErr
+	}
 	return parseProbeOutput(out, includeNetworkConnections)
 }
 
@@ -536,11 +593,19 @@ func parseProbeOutput(out string, includeNetworkConnections bool) (map[string]in
 	// ── Parse Network ─────────────────────────────────────────────────
 	shouldIgnoreNetIf := func(name string) bool {
 		name = strings.TrimSpace(name)
-		return name == "" || name == "lo" || strings.HasPrefix(name, "lo:") ||
-			strings.HasPrefix(name, "docker") || strings.HasPrefix(name, "br-") ||
-			strings.HasPrefix(name, "veth") || strings.HasPrefix(name, "virbr") ||
-			strings.HasPrefix(name, "vmnet") || strings.HasPrefix(name, "tun") ||
-			strings.HasPrefix(name, "tap") || strings.HasPrefix(name, "wg")
+		if name == "" || name == "lo" || strings.HasPrefix(name, "lo:") {
+			return true
+		}
+		for _, prefix := range []string{
+			"docker", "br-", "veth", "virbr", "vmnet", "tun", "tap", "wg",
+			"tailscale", "zt", "cni", "flannel", "cali", "kube-", "lxc", "lxd",
+			"podman", "vnet", "dummy", "ifb",
+		} {
+			if strings.HasPrefix(name, prefix) {
+				return true
+			}
+		}
+		return false
 	}
 
 	parseNetworkStats := func(lines []string) map[string][]uint64 {
@@ -721,6 +786,7 @@ func parseProbeOutput(out string, includeNetworkConnections bool) (map[string]in
 		Name       string
 		ListenIP   string
 		Port       string
+		Proto      string
 		IPs        map[string]struct{}
 		ConnCount  int
 		UploadMB   float64
@@ -738,6 +804,17 @@ func parseProbeOutput(out string, includeNetworkConnections bool) (map[string]in
 				end = len(rest)
 			}
 			pid = strings.Trim(rest[:end], "\"")
+		}
+		if pid == "-" {
+			// netstat 回退输出形如 "1234/sshd"
+			for _, token := range strings.Fields(line) {
+				if slash := strings.Index(token, "/"); slash > 0 {
+					if _, err := strconv.Atoi(token[:slash]); err == nil {
+						pid = token[:slash]
+						break
+					}
+				}
+			}
 		}
 		if idx := strings.Index(line, "users:((\""); idx >= 0 {
 			rest := line[idx+9:]
@@ -795,15 +872,36 @@ func parseProbeOutput(out string, includeNetworkConnections bool) (map[string]in
 		}
 		return float64(sent) / (1024.0 * 1024.0), float64(received) / (1024.0 * 1024.0)
 	}
-	connByteKey := func(pid, name, local, peer string) string {
-		return pid + "|" + name + "|" + local + "|" + peer
+	connProto := func(fields []string) string {
+		proto := strings.ToLower(fields[0])
+		switch {
+		case strings.HasPrefix(proto, "tcp"):
+			return "tcp"
+		case strings.HasPrefix(proto, "udp"):
+			return "udp"
+		case proto == "unconn":
+			return "udp"
+		default:
+			return "tcp"
+		}
+	}
+	connAddrIndex := func(fields []string) int {
+		if len(fields) >= 6 {
+			if _, err := strconv.Atoi(fields[1]); err != nil {
+				return 4
+			}
+		}
+		return 3
+	}
+	connByteKey := func(proto, pid, name, local, peer string) string {
+		return proto + "|" + pid + "|" + name + "|" + local + "|" + peer
 	}
 	isConnHeader := func(fields []string) bool {
 		if len(fields) < 5 {
 			return false
 		}
 		proto := strings.ToLower(fields[0])
-		if strings.HasPrefix(proto, "tcp") {
+		if strings.HasPrefix(proto, "tcp") || strings.HasPrefix(proto, "udp") {
 			return true
 		}
 		_, err1 := strconv.Atoi(fields[1])
@@ -820,12 +918,7 @@ func parseProbeOutput(out string, includeNetworkConnections bool) (map[string]in
 			if !isConnHeader(fields) {
 				continue
 			}
-			localIdx := 3
-			if len(fields) >= 6 {
-				if _, err := strconv.Atoi(fields[1]); err != nil {
-					localIdx = 4
-				}
-			}
+			localIdx := connAddrIndex(fields)
 			peerIdx := localIdx + 1
 			if len(fields) <= peerIdx || i+1 >= len(lines) {
 				continue
@@ -836,7 +929,7 @@ func parseProbeOutput(out string, includeNetworkConnections bool) (map[string]in
 			}
 			sent, received := parseSSBytesMB(lines[i+1])
 			pid, name := extractPIDName(l)
-			res[connByteKey(pid, name, fields[localIdx], fields[peerIdx])] = [2]float64{sent, received}
+			res[connByteKey(connProto(fields), pid, name, fields[localIdx], fields[peerIdx])] = [2]float64{sent, received}
 		}
 		return res
 	}
@@ -847,16 +940,12 @@ func parseProbeOutput(out string, includeNetworkConnections bool) (map[string]in
 			continue
 		}
 		if isConnHeader(fields) {
-			localIdx := 3
-			if len(fields) >= 6 {
-				if _, err := strconv.Atoi(fields[1]); err != nil {
-					localIdx = 4
-				}
-			}
+			localIdx := connAddrIndex(fields)
 			peerIdx := localIdx + 1
 			if len(fields) <= peerIdx {
 				continue
 			}
+			proto := connProto(fields)
 			local := fields[localIdx]
 			peer := fields[peerIdx]
 			listenIP, port := splitHostPort(local)
@@ -867,7 +956,7 @@ func parseProbeOutput(out string, includeNetworkConnections bool) (map[string]in
 				nextFields := strings.Fields(connLines[i+1])
 				if !isConnHeader(nextFields) {
 					uploadNow, downloadNow := parseSSBytesMB(connLines[i+1])
-					if prev, ok := connBytes1[connByteKey(pid, name, local, peer)]; ok {
+					if prev, ok := connBytes1[connByteKey(proto, pid, name, local, peer)]; ok {
 						if uploadNow >= prev[0] {
 							uploadMB = uploadNow - prev[0]
 						}
@@ -877,10 +966,10 @@ func parseProbeOutput(out string, includeNetworkConnections bool) (map[string]in
 					}
 				}
 			}
-			key := pid + "|" + name + "|" + listenIP + "|" + port
+			key := proto + "|" + pid + "|" + name + "|" + listenIP + "|" + port
 			item := connAgg[key]
 			if item == nil {
-				item = &netConnAgg{PID: pid, Name: name, ListenIP: listenIP, Port: port, IPs: map[string]struct{}{}}
+				item = &netConnAgg{PID: pid, Name: name, ListenIP: listenIP, Port: port, Proto: proto, IPs: map[string]struct{}{}}
 				connAgg[key] = item
 			}
 			isRealPeer := peerIP != "" && peerIP != "*" && peerIP != "0.0.0.0" && peerIP != "::"
@@ -891,6 +980,7 @@ func parseProbeOutput(out string, includeNetworkConnections bool) (map[string]in
 					"location": peerLocation(peerIP),
 					"ip":       peerIP,
 					"port":     peerPort,
+					"proto":    proto,
 					"upload":   uploadMB,
 					"download": downloadMB,
 				})
@@ -905,11 +995,15 @@ func parseProbeOutput(out string, includeNetworkConnections bool) (map[string]in
 			continue
 		}
 		if item.ListenIP == "0.0.0.0" || item.ListenIP == "::" || item.ListenIP == "*" {
-			listenerByPortFamily[item.Port+"|"+addrFamily(item.ListenIP)] = item
+			listenerByPortFamily[item.Proto+"|"+item.Port+"|"+addrFamily(item.ListenIP)] = item
 		}
 	}
 	for key, item := range connAgg {
-		if target := listenerByPortFamily[item.Port+"|"+addrFamily(item.ListenIP)]; target != nil && target != item {
+		// 只合并有真实对端的已建立连接；具体 IP 绑定或空闲的监听行不得被通配监听吞掉
+		if item.ConnCount == 0 || item.ListenIP == "0.0.0.0" || item.ListenIP == "::" || item.ListenIP == "*" {
+			continue
+		}
+		if target := listenerByPortFamily[item.Proto+"|"+item.Port+"|"+addrFamily(item.ListenIP)]; target != nil && target != item {
 			for ip := range item.IPs {
 				target.IPs[ip] = struct{}{}
 			}
@@ -928,6 +1022,7 @@ func parseProbeOutput(out string, includeNetworkConnections bool) (map[string]in
 			"name":      item.Name,
 			"listenIP":  item.ListenIP,
 			"port":      item.Port,
+			"proto":     item.Proto,
 			"ipCount":   len(item.IPs),
 			"connCount": item.ConnCount,
 			"upload":    item.UploadMB,
@@ -939,7 +1034,10 @@ func parseProbeOutput(out string, includeNetworkConnections bool) (map[string]in
 		ci := networkConnections[i]["connCount"].(int)
 		cj := networkConnections[j]["connCount"].(int)
 		if ci == cj {
-			return fmt.Sprint(networkConnections[i]["port"]) < fmt.Sprint(networkConnections[j]["port"])
+			if pi, pj := fmt.Sprint(networkConnections[i]["port"]), fmt.Sprint(networkConnections[j]["port"]); pi != pj {
+				return pi < pj
+			}
+			return fmt.Sprint(networkConnections[i]["proto"]) < fmt.Sprint(networkConnections[j]["proto"])
 		}
 		return ci > cj
 	})
