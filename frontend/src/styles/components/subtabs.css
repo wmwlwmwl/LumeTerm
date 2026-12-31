@@ -230,6 +230,16 @@
   text-align: center;
 }
 
+.terminal-tab-list-create {
+  flex-shrink: 0;
+  border-top: 1px solid var(--border);
+}
+
+.terminal-tab-list-create:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+
 .terminal-create-btn {
   height: 28px;
   min-height: 28px;

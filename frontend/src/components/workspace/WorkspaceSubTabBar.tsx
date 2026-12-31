@@ -399,6 +399,18 @@ export default function WorkspaceSubTabBar({
               <div className="terminal-tab-list-empty">{t('无匹配结果')}</div>
             )}
           </div>
+          <button
+            type="button"
+            className="tab-context-menu-item terminal-tab-list-item terminal-tab-list-create"
+            disabled={isCreatingTerminal}
+            onClick={() => {
+              closeTerminalList(true);
+              void openNewTerminal(activeSession.id || '');
+            }}
+          >
+            {isCreatingTerminal ? <RefreshCw size={13} className="spin" /> : <Plus size={13} />}
+            <span>{t('新建终端')}</span>
+          </button>
         </div>
       )}
     </>
