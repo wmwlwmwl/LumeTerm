@@ -232,7 +232,7 @@ export default function GeneralTab({
       }
       return [(
         <SettingsField key={node.id} definition={node}>
-          <div className="grid grid-cols-[repeat(auto-fit,minmax(220px,1fr))] gap-2">
+          <div role="radiogroup" className="grid grid-cols-[repeat(auto-fit,minmax(220px,1fr))] gap-2">
             {(node.children || []).map((option: SettingsDefinitionNode) => (
               <RadioOption
                 key={option.id}

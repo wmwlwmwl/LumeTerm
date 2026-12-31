@@ -1,17 +1,17 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef, lazy, Suspense } from 'react';
 import { getAvailableLanguages, setLanguage as setGlobalLanguage, t as $t, type LanguageCode } from '../i18n.ts';
 import { monacoLanguageNeedsRestart } from '../utils/monacoNls.ts';
 import { APP_BUILD_TIME, APP_VERSION } from '../config.ts';
 import { formatUpdateError, useUpdateChecker, type UpdateCheckResult } from '../hooks/useUpdateChecker.ts';
 import { X } from 'lucide-react';
 import { Button, Modal } from './ui';
-import AppTab from './settings/AppTab';
-import GeneralTab from './settings/GeneralTab';
-import NetworkTab from './settings/NetworkTab';
-import AppearanceTabPane from './settings/appearance/AppearanceTabPane';
-import FileManagerTabPane from './settings/fileManager/FileManagerTabPane';
-import ShortcutsTab from './settings/ShortcutsTab';
-import SyncTabPane from './settings/sync/SyncTabPane';
+const AppTab = lazy(() => import('./settings/AppTab'));
+const GeneralTab = lazy(() => import('./settings/GeneralTab'));
+const NetworkTab = lazy(() => import('./settings/NetworkTab'));
+const AppearanceTabPane = lazy(() => import('./settings/appearance/AppearanceTabPane'));
+const FileManagerTabPane = lazy(() => import('./settings/fileManager/FileManagerTabPane'));
+const ShortcutsTab = lazy(() => import('./settings/ShortcutsTab'));
+const SyncTabPane = lazy(() => import('./settings/sync/SyncTabPane'));
 import SettingsSidebar from './settings/SettingsSidebar';
 import { useSettingsGeneralState } from './settings/useSettingsGeneralState';
 import { useSettingsSearch } from './settings/useSettingsSearch';
@@ -103,6 +103,21 @@ export default function SettingsModal({
   };
 
   const [activeTab, setActiveTab] = useState(initialTab || 'general');
+  // 页签首次访问后才挂载，避免打开设置就触发主题/字体/同步/文件管理器等 IO
+  const [visitedTabs, setVisitedTabs] = useState<Set<string>>(() => new Set([initialTab || 'general']));
+  useEffect(() => {
+    setVisitedTabs((prev) => (prev.has(activeTab) ? prev : new Set(prev).add(activeTab)));
+  }, [activeTab]);
+  const tabFallback = (
+    <div className="flex items-center justify-center py-12 text-sm text-tertiary">{$t('加载中...')}</div>
+  );
+  const contentPaneRef = useRef<HTMLDivElement | null>(null);
+  const handleTabSelect = useCallback((tab: string) => {
+    setActiveTab(tab);
+    if (contentPaneRef.current) {
+      contentPaneRef.current.scrollTop = 0;
+    }
+  }, []);
 
   // Recovery password (for cloud backup restore fallback)
   const [recoveryPasswordEditing, setRecoveryPasswordEditing] = useState(false);
@@ -196,6 +211,15 @@ export default function SettingsModal({
     setSyncProvider,
   });
 
+  // 搜索框有内容时 Esc 先清空搜索，再按一次才关闭设置弹窗（Modal 在捕获阶段拦截 Esc）
+  const handleRequestClose = useCallback(() => {
+    if (settingsSearchQuery) {
+      setSettingsSearchQuery('');
+      return;
+    }
+    handleClose();
+  }, [handleClose, settingsSearchQuery, setSettingsSearchQuery]);
+
   const handleLanguageChange = async (e: React.ChangeEvent<HTMLSelectElement>) => {
     const lang = e.target.value;
     setLanguage(lang);
@@ -241,7 +265,7 @@ export default function SettingsModal({
   return (
     <Modal
       open
-      onClose={handleClose}
+      onClose={handleRequestClose}
       hideClose
       closeOnOverlay={false}
       size="xl"
@@ -265,129 +289,150 @@ export default function SettingsModal({
             setSettingsSearchQuery={setSettingsSearchQuery}
             settingsSearchResults={settingsSearchResults}
             activeTab={activeTab}
-            setActiveTab={setActiveTab}
+            setActiveTab={handleTabSelect}
             handleSelectSettingsSearchResult={handleSelectSettingsSearchResult}
           />
 
           {/* Settings Content */}
           {/* 原 <style> 注入的 [data-settings-highlight] 高亮规则，改为作用域工具类（仅搜索跳转目标会带该属性，均在本面板内） */}
           <div
+            ref={contentPaneRef}
             className="settings-content-pane
               [&_[data-settings-highlight=true]]:outline [&_[data-settings-highlight=true]]:outline-2 [&_[data-settings-highlight=true]]:outline-accent [&_[data-settings-highlight=true]]:shadow-[0_0_0_3px_rgba(var(--accent-rgb),0.18)] [&_[data-settings-highlight=true]]:rounded-md"
           >
             
             {activeTab === 'app' && (
-              <AppTab
-                CURRENT_VERSION={CURRENT_VERSION}
-                BUILD_TIME={CURRENT_BUILD_TIME}
-                updateInfo={updateInfo}
-                checkingUpdate={checkingUpdate}
-                downloadProgress={downloadProgress}
-                pendingRestart={pendingRestart}
-                onCheckUpdate={handleCheckUpdate}
-                onApplyUpdate={handleApplyUpdate}
-              />
+              <Suspense fallback={tabFallback}>
+                <AppTab
+                  CURRENT_VERSION={CURRENT_VERSION}
+                  BUILD_TIME={CURRENT_BUILD_TIME}
+                  updateInfo={updateInfo}
+                  checkingUpdate={checkingUpdate}
+                  downloadProgress={downloadProgress}
+                  pendingRestart={pendingRestart}
+                  onCheckUpdate={handleCheckUpdate}
+                  onApplyUpdate={handleApplyUpdate}
+                />
+              </Suspense>
             )}
 
             {activeTab === 'general' && (
-              <GeneralTab
-                language={language}
-                onLanguageChange={handleLanguageChange}
-                availableLanguages={AVAILABLE_LANGUAGES}
-                confirmCloseSession={confirmCloseSession}
-                onToggleConfirmCloseSession={handleToggleConfirmCloseSession}
-                confirmCloseAll={confirmCloseAll}
-                onToggleConfirmCloseAll={handleToggleConfirmCloseAll}
-                confirmFileDelete={confirmFileDelete}
-                onToggleConfirmFileDelete={handleToggleConfirmFileDelete}
-                confirmProcessKill={confirmProcessKill}
-                onToggleConfirmProcessKill={handleToggleConfirmProcessKill}
-                confirmGitDiscard={confirmGitDiscard}
-                onToggleConfirmGitDiscard={handleToggleConfirmGitDiscard}
-                confirmGitForcePush={confirmGitForcePush}
-                onToggleConfirmGitForcePush={handleToggleConfirmGitForcePush}
-                confirmGitUntrack={confirmGitUntrack}
-                onToggleConfirmGitUntrack={handleToggleConfirmGitUntrack}
-                confirmTerminalSelectionPaste={confirmTerminalSelectionPaste}
-                onToggleConfirmTerminalSelectionPaste={handleToggleConfirmTerminalSelectionPaste}
-                confirmTerminalMultilinePaste={confirmTerminalMultilinePaste}
-                onToggleConfirmTerminalMultilinePaste={handleToggleConfirmTerminalMultilinePaste}
-                windowCloseAction={windowCloseAction}
-                onWindowCloseActionChange={handleWindowCloseActionChange}
-                updateUseProxy={updateUseProxy}
-                onToggleUpdateUseProxy={handleToggleUpdateUseProxy}
-                rememberWorkspace={rememberWorkspace}
-                onToggleRememberWorkspace={handleToggleRememberWorkspace}
-                workspacePersistenceLevel={workspacePersistenceLevel}
-                onWorkspacePersistenceLevelChange={handleWorkspacePersistenceLevelChange}
-                supportsWebviewGpuDisable={supportsWebviewGpuDisable}
-                webviewGpuDisabled={webviewGpuDisabled}
-                onToggleWebviewGpuDisabled={handleToggleWebviewGpuDisabled}
-                terminalRightClickPasteOnEmpty={terminalRightClickPasteOnEmpty}
-                onTerminalRightClickPasteOnEmptyChange={handleTerminalRightClickPasteOnEmptyChange}
-                terminalRightClickPasteMode={terminalRightClickPasteMode}
-                onTerminalRightClickPasteModeChange={handleTerminalRightClickPasteModeChange}
-                terminalLeftClickCopyOnSelection={terminalLeftClickCopyOnSelection}
-                onTerminalLeftClickCopyOnSelectionChange={handleTerminalLeftClickCopyOnSelectionChange}
-                terminalLeftClickCopyOnSelectionMode={terminalLeftClickCopyOnSelectionMode}
-                onTerminalLeftClickCopyOnSelectionModeChange={handleTerminalLeftClickCopyOnSelectionModeChange}
-                terminalTabDoubleClickActionEnabled={terminalTabDoubleClickActionEnabled}
-                onTerminalTabDoubleClickActionEnabledChange={handleTerminalTabDoubleClickActionEnabledChange}
-                terminalTabDoubleClickAction={terminalTabDoubleClickAction}
-                onTerminalTabDoubleClickActionChange={handleTerminalTabDoubleClickActionChange}
-              />
+              <Suspense fallback={tabFallback}>
+                <GeneralTab
+                  language={language}
+                  onLanguageChange={handleLanguageChange}
+                  availableLanguages={AVAILABLE_LANGUAGES}
+                  confirmCloseSession={confirmCloseSession}
+                  onToggleConfirmCloseSession={handleToggleConfirmCloseSession}
+                  confirmCloseAll={confirmCloseAll}
+                  onToggleConfirmCloseAll={handleToggleConfirmCloseAll}
+                  confirmFileDelete={confirmFileDelete}
+                  onToggleConfirmFileDelete={handleToggleConfirmFileDelete}
+                  confirmProcessKill={confirmProcessKill}
+                  onToggleConfirmProcessKill={handleToggleConfirmProcessKill}
+                  confirmGitDiscard={confirmGitDiscard}
+                  onToggleConfirmGitDiscard={handleToggleConfirmGitDiscard}
+                  confirmGitForcePush={confirmGitForcePush}
+                  onToggleConfirmGitForcePush={handleToggleConfirmGitForcePush}
+                  confirmGitUntrack={confirmGitUntrack}
+                  onToggleConfirmGitUntrack={handleToggleConfirmGitUntrack}
+                  confirmTerminalSelectionPaste={confirmTerminalSelectionPaste}
+                  onToggleConfirmTerminalSelectionPaste={handleToggleConfirmTerminalSelectionPaste}
+                  confirmTerminalMultilinePaste={confirmTerminalMultilinePaste}
+                  onToggleConfirmTerminalMultilinePaste={handleToggleConfirmTerminalMultilinePaste}
+                  windowCloseAction={windowCloseAction}
+                  onWindowCloseActionChange={handleWindowCloseActionChange}
+                  updateUseProxy={updateUseProxy}
+                  onToggleUpdateUseProxy={handleToggleUpdateUseProxy}
+                  rememberWorkspace={rememberWorkspace}
+                  onToggleRememberWorkspace={handleToggleRememberWorkspace}
+                  workspacePersistenceLevel={workspacePersistenceLevel}
+                  onWorkspacePersistenceLevelChange={handleWorkspacePersistenceLevelChange}
+                  supportsWebviewGpuDisable={supportsWebviewGpuDisable}
+                  webviewGpuDisabled={webviewGpuDisabled}
+                  onToggleWebviewGpuDisabled={handleToggleWebviewGpuDisabled}
+                  terminalRightClickPasteOnEmpty={terminalRightClickPasteOnEmpty}
+                  onTerminalRightClickPasteOnEmptyChange={handleTerminalRightClickPasteOnEmptyChange}
+                  terminalRightClickPasteMode={terminalRightClickPasteMode}
+                  onTerminalRightClickPasteModeChange={handleTerminalRightClickPasteModeChange}
+                  terminalLeftClickCopyOnSelection={terminalLeftClickCopyOnSelection}
+                  onTerminalLeftClickCopyOnSelectionChange={handleTerminalLeftClickCopyOnSelectionChange}
+                  terminalLeftClickCopyOnSelectionMode={terminalLeftClickCopyOnSelectionMode}
+                  onTerminalLeftClickCopyOnSelectionModeChange={handleTerminalLeftClickCopyOnSelectionModeChange}
+                  terminalTabDoubleClickActionEnabled={terminalTabDoubleClickActionEnabled}
+                  onTerminalTabDoubleClickActionEnabledChange={handleTerminalTabDoubleClickActionEnabledChange}
+                  terminalTabDoubleClickAction={terminalTabDoubleClickAction}
+                  onTerminalTabDoubleClickActionChange={handleTerminalTabDoubleClickActionChange}
+                />
+              </Suspense>
             )}
 
             {activeTab === 'network' && (
-              <NetworkTab
-                pingEnabled={pingEnabled}
-                onTogglePingEnabled={handleTogglePingEnabled}
-                pingMode={pingMode}
-                onPingModeChange={handlePingModeChange}
-                probeInterval={probeInterval}
-                onProbeIntervalChange={handleProbeIntervalChange}
-                pingInterval={pingInterval}
-                onPingIntervalChange={handlePingIntervalChange}
-              />
+              <Suspense fallback={tabFallback}>
+                <NetworkTab
+                  pingEnabled={pingEnabled}
+                  onTogglePingEnabled={handleTogglePingEnabled}
+                  pingMode={pingMode}
+                  onPingModeChange={handlePingModeChange}
+                  probeInterval={probeInterval}
+                  onProbeIntervalChange={handleProbeIntervalChange}
+                  pingInterval={pingInterval}
+                  onPingIntervalChange={handlePingIntervalChange}
+                />
+              </Suspense>
             )}
 
-            <FileManagerTabPane
-              activeTab={activeTab}
-              addToast={addToast}
-            />
-            <AppearanceTabPane
-              activeTab={activeTab}
-              addToast={addToast}
-              forceDarkTheme={forceDarkTheme}
-              handleClose={handleClose}
-              probePanelPosition={probePanelPosition}
-              onProbePanelPositionChange={onProbePanelPositionChange}
-            />
+            {visitedTabs.has('fileManager') && (
+              <Suspense fallback={tabFallback}>
+                <FileManagerTabPane
+                  activeTab={activeTab}
+                  addToast={addToast}
+                />
+              </Suspense>
+            )}
+            {visitedTabs.has('appearance') && (
+              <Suspense fallback={tabFallback}>
+                <AppearanceTabPane
+                  activeTab={activeTab}
+                  addToast={addToast}
+                  forceDarkTheme={forceDarkTheme}
+                  handleClose={handleClose}
+                  probePanelPosition={probePanelPosition}
+                  onProbePanelPositionChange={onProbePanelPositionChange}
+                />
+              </Suspense>
+            )}
 
             {activeTab === 'shortcuts' && (
-              <ShortcutsTab
-                shortcuts={shortcuts}
-                listeningKey={listeningKey}
-                onSetListeningKey={setListeningKey}
-                onResetShortcuts={handleResetShortcuts}
-              />
+              <Suspense fallback={tabFallback}>
+                <ShortcutsTab
+                  shortcuts={shortcuts}
+                  listeningKey={listeningKey}
+                  onSetListeningKey={setListeningKey}
+                  onResetShortcuts={handleResetShortcuts}
+                />
+              </Suspense>
             )}
 
-            <SyncTabPane
-              activeTab={activeTab}
-              addToast={addToast}
-              onRestored={onRestored}
-              syncProvider={syncProvider}
-              setSyncProvider={setSyncProvider}
-              recoveryPasswordEditing={recoveryPasswordEditing}
-              setRecoveryPasswordEditing={setRecoveryPasswordEditing}
-              recoveryPasswordInput={recoveryPasswordInput}
-              setRecoveryPasswordInput={setRecoveryPasswordInput}
-              restoreWithPassword={restoreWithPassword}
-              setRestoreWithPassword={setRestoreWithPassword}
-              restorePasswordInput={restorePasswordInput}
-              setRestorePasswordInput={setRestorePasswordInput}
-            />
+            {visitedTabs.has('sync') && (
+              <Suspense fallback={tabFallback}>
+                <SyncTabPane
+                  activeTab={activeTab}
+                  addToast={addToast}
+                  onRestored={onRestored}
+                  syncProvider={syncProvider}
+                  setSyncProvider={setSyncProvider}
+                  recoveryPasswordEditing={recoveryPasswordEditing}
+                  setRecoveryPasswordEditing={setRecoveryPasswordEditing}
+                  recoveryPasswordInput={recoveryPasswordInput}
+                  setRecoveryPasswordInput={setRecoveryPasswordInput}
+                  restoreWithPassword={restoreWithPassword}
+                  setRestoreWithPassword={setRestoreWithPassword}
+                  restorePasswordInput={restorePasswordInput}
+                  setRestorePasswordInput={setRestorePasswordInput}
+                />
+              </Suspense>
+            )}
 
           </div>
         </div>

@@ -154,6 +154,7 @@ export default function AppearanceTab({
         <SettingsSectionTitle definition={appearanceSettings.sections.topbar} />
         <SettingsPanel>
           <SettingRow
+            definition={appearanceSettings.fields.topbarBigScreen}
             title={(
               <span className="inline-flex items-center gap-2">
                 <span className="inline-flex items-center justify-center w-7 h-7 text-secondary shrink-0">
@@ -167,6 +168,7 @@ export default function AppearanceTab({
           />
           <SettingsDivider />
           <SettingRow
+            definition={appearanceSettings.fields.topbarTheme}
             title={(
               <span className="inline-flex items-center gap-2">
                 <span className="inline-flex items-center justify-center w-7 h-7 text-secondary shrink-0">
@@ -180,6 +182,7 @@ export default function AppearanceTab({
           />
           <SettingsDivider />
           <SettingRow
+            definition={appearanceSettings.fields.topbarAI}
             title={(
               <span className="inline-flex items-center gap-2">
                 <span className="inline-flex items-center justify-center w-7 h-7 text-secondary shrink-0">

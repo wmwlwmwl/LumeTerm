@@ -82,7 +82,7 @@ export default function FileManagerPreferencesSection({
         <div data-settings-field-id={fmSettings.fields.layoutMode.id} className="flex flex-col gap-2">
           <div className="text-base text-primary">{$t('文件资源管理器视图')}</div>
           <div className="text-xs text-tertiary">{$t('选择顶部标签单栏,或左侧标签双面板视图')}</div>
-          <div className="grid grid-cols-[repeat(auto-fit,minmax(220px,1fr))] gap-2">
+          <div role="radiogroup" className="grid grid-cols-[repeat(auto-fit,minmax(220px,1fr))] gap-2">
             <RadioOption
               definition={fmSettings.fields.classicLayout}
               selected={fileManagerLayoutMode === 'classic'}
@@ -149,7 +149,7 @@ export default function FileManagerPreferencesSection({
         <div data-settings-field-id={fmSettings.fields.uncompressConflict.id} className="flex flex-col gap-2">
           <div className="text-base text-primary">{$t('智能解压遇到同名文件夹时')}</div>
           <div className="text-xs text-tertiary">{$t('如果准备解压到“压缩包同名文件夹”,但这个文件夹已经存在,就按这里处理')}</div>
-          <div className="grid grid-cols-[repeat(auto-fit,minmax(220px,1fr))] gap-2">
+          <div role="radiogroup" className="grid grid-cols-[repeat(auto-fit,minmax(220px,1fr))] gap-2">
             <RadioOption
               definition={fmSettings.fields.uncompressOverwrite}
               selected={fileManagerSmartUncompressConflictStrategy === 'overwrite'}
@@ -177,7 +177,7 @@ export default function FileManagerPreferencesSection({
         <div data-settings-field-id={fmSettings.fields.defaultOpenMode.id} className="flex flex-col gap-2">
           <div className="text-base text-primary">{$t('打开文件默认方式')}</div>
           <div className="text-xs text-tertiary">{$t('双击或点“编辑”时的默认打开方式；编辑器内仍可随时切换到系统/指定编辑器')}</div>
-          <div className="grid grid-cols-[repeat(auto-fit,minmax(220px,1fr))] gap-2">
+          <div role="radiogroup" className="grid grid-cols-[repeat(auto-fit,minmax(220px,1fr))] gap-2">
             <RadioOption
               definition={fmSettings.fields.builtinEditor}
               selected={fileManagerDefaultOpenMode === 'builtin'}
@@ -222,7 +222,7 @@ export default function FileManagerPreferencesSection({
         <div data-settings-field-id={fmSettings.fields.initialPath.id} className="flex flex-col gap-2">
           <div className="text-base text-primary">{$t('进入服务器默认路径')}</div>
           <div className="text-xs text-tertiary">{$t('首次打开文件管理器时的初始目录来源；优先使用配置中的文件管理器初始目录，未填写时使用当前终端启动目录，最后回退到 /root 和根目录')}</div>
-          <div className="grid grid-cols-[repeat(auto-fit,minmax(220px,1fr))] gap-2">
+          <div role="radiogroup" className="grid grid-cols-[repeat(auto-fit,minmax(220px,1fr))] gap-2">
             <RadioOption
               definition={fmSettings.fields.sessionInitialPath}
               selected={fileManagerInitialPathMode === 'session_initial_path'}
@@ -250,7 +250,7 @@ export default function FileManagerPreferencesSection({
         <div data-settings-field-id={fmSettings.fields.newTabPath.id} className="flex flex-col gap-2">
           <div className="text-base text-primary">{$t('新建标签默认路径')}</div>
           <div className="text-xs text-tertiary">{$t('手动新建文件管理器标签时的初始目录来源；如果首选路径不可用，会依次回退到当前标签目录和根目录')}</div>
-          <div className="grid grid-cols-[repeat(auto-fit,minmax(220px,1fr))] gap-2">
+          <div role="radiogroup" className="grid grid-cols-[repeat(auto-fit,minmax(220px,1fr))] gap-2">
             <RadioOption
               definition={fmSettings.fields.inheritCurrentPath}
               selected={fileManagerNewTabPathMode === 'inherit_current'}

@@ -52,7 +52,7 @@ export default function FileManagerDownloadSection({
         <SettingsDivider />
         <div data-settings-field-id={fmSettings.fields.downloadConflict.id} className="flex flex-col gap-2">
           <div className="text-base text-primary">{$t('下载遇到同名时')}</div>
-          <div className="grid grid-cols-[repeat(auto-fit,minmax(220px,1fr))] gap-2">
+          <div role="radiogroup" className="grid grid-cols-[repeat(auto-fit,minmax(220px,1fr))] gap-2">
             <RadioOption
               definition={fmSettings.fields.diffOverwrite}
               selected={fileManagerDownloadConflictStrategy === 'diff_overwrite'}
@@ -105,7 +105,7 @@ export default function FileManagerDownloadSection({
             <SettingsDivider />
             <div data-settings-field-id={fmSettings.fields.renameSuffix.id} className="flex flex-col gap-2">
               <div className="text-base text-primary">{$t('自动重命名后缀')}</div>
-              <div className="grid grid-cols-[repeat(auto-fit,minmax(220px,1fr))] gap-2">
+              <div role="radiogroup" className="grid grid-cols-[repeat(auto-fit,minmax(220px,1fr))] gap-2">
                 <RadioOption
                   definition={fmSettings.fields.timestampSuffix}
                   selected={fileManagerDownloadRenameSuffixMode === DOWNLOAD_RENAME_SUFFIX_TIMESTAMP}

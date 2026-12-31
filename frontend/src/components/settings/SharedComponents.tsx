@@ -139,11 +139,14 @@ interface RadioOptionProps {
 
 export function RadioOption({ selected, label, description, onClick, definition }: RadioOptionProps) {
   return (
-    <div
+    <button
+      type="button"
+      role="radio"
+      aria-checked={selected}
       data-settings-field-id={definition?.id}
       onClick={onClick}
       className={cn(
-        'px-2.5 py-2 rounded-[var(--radius-sm)] cursor-pointer transition-all duration-[120ms] border',
+        'w-full text-left px-2.5 py-2 rounded-[var(--radius-sm)] cursor-pointer transition-all duration-[120ms] border',
         selected
           ? 'bg-accent-dim border-accent-border shadow-[inset_0_0_0_1px_var(--accent-border)]'
           : 'bg-overlay border-line hover:bg-hover hover:border-line',
@@ -153,7 +156,7 @@ export function RadioOption({ selected, label, description, onClick, definition 
         <div className={cn('text-base font-semibold mb-0.5', selected ? 'text-primary' : 'text-secondary')}>{label}</div>
         {description ? <div className="text-xs text-tertiary [overflow-wrap:break-word]">{description}</div> : null}
       </div>
-    </div>
+    </button>
   );
 }
 
@@ -166,15 +169,16 @@ interface AboutLinkProps {
 
 export function AboutLink({ icon, title, url, definition }: AboutLinkProps) {
   return (
-    <div
+    <button
+      type="button"
       data-settings-field-id={definition?.id}
       onClick={() => { void openExternalUrl(url); }}
-      className="flex flex-col items-center justify-center gap-2.5 px-3 py-4 min-h-24 rounded-[var(--radius-md)] cursor-pointer transition-all duration-[200ms] text-center border border-line hover:border-accent-border hover:bg-sunken shadow-sm hover:shadow-md"
+      className="flex flex-col items-center justify-center gap-2.5 w-full px-3 py-4 min-h-24 rounded-[var(--radius-md)] cursor-pointer transition-all duration-[200ms] text-center border border-line hover:border-accent-border hover:bg-sunken shadow-sm hover:shadow-md"
     >
       <div className="flex items-center justify-center w-10 h-10 text-secondary">
         {icon}
       </div>
       <span className="text-sm font-semibold text-secondary leading-[1.4]">{title}</span>
-    </div>
+    </button>
   );
 }
