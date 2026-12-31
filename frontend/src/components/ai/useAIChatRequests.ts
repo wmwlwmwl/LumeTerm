@@ -27,7 +27,7 @@ type LooseT = (key: I18nKey, vars?: Record<string, unknown>) => string
 // followup 应答、用户消息重试/编辑/删除、助理消息重试、上下文压缩（快速/全量摘要子任务）、
 // 会话恢复请求与主题调色启动事件。
 // 从 AIConversationTabPanel 原样搬移，闭包依赖经参数同名注入，代码零改动。
-export function useAIChatRequests({ t, terminalId, sessionId, workspaceTabId, isWorkspaceTabActive, activeConversation, panelState, panelInstanceKey, terminalPanelsRef, sendPerfMetricsRef, setPanelState, setConversationList, setAIProviderState, setGlobalAISettings, setComposerEditState, setComposerInputValue, setComposerImages, resetComposerEditState, requestConversationSmoothScrollToBottom, clearRestorePreview, truncateConversationAfterMessage, saveConversationSnapshot, tokenLedgerRef, rebuildAIConversationTokenLedger, showAlert, requestDeleteConfirmation, resolveAvailableProviderId, buildConversationWithProviderId, resolveAIRequestModelMeta, setThemeToolPreview, globalAISettings, normalizedGlobalAISettings, aiProviderState, availableAIProviders, composerEditState, composerImages, temporarySessionEnabled, isQueueBlocked, isArchivedAgentConversation, runtimePhase, effectiveProviderId, effectiveAutoApprovalEnabled, shouldLockAssistantCollaboration, collaborationFollowupInteractionLocked, terminalOutputLineLimit, terminalOutputCharacterLimit, onWorkspaceTabStateChange }: {
+export function useAIChatRequests({ t, terminalId, sessionId, workspaceTabId, isWorkspaceTabActive, activeConversation, panelState, panelInstanceKey, terminalPanelsRef, sendPerfMetricsRef, setPanelState, setConversationList, setAIProviderState, setGlobalAISettings, setComposerEditState, setComposerInputValue, setComposerImages, resetComposerEditState, requestConversationSmoothScrollToBottom, clearRestorePreview, truncateConversationAfterMessage, saveConversationSnapshot, tokenLedgerRef, rebuildAIConversationTokenLedger, showAlert, requestDeleteConfirmation, resolveAvailableProviderId, buildConversationWithProviderId, resolveAIRequestModelMeta, setThemeToolPreview, globalAISettings, normalizedGlobalAISettings, aiProviderState, availableAIProviders, composerEditState, composerImages, temporarySessionEnabled, isQueueBlocked, isArchivedAgentConversation, runtimePhase, effectiveProviderId, effectiveAutoApprovalEnabled, shouldLockAssistantCollaboration, collaborationFollowupInteractionLocked, terminalOutputLineLimit, terminalOutputCharacterLimit, onWorkspaceTabStateChange, conversationLoadRequestRef }: {
   t: LooseT
   terminalId: string
   sessionId: string
@@ -75,6 +75,7 @@ export function useAIChatRequests({ t, terminalId, sessionId, workspaceTabId, is
   terminalOutputLineLimit: number
   terminalOutputCharacterLimit: number
   onWorkspaceTabStateChange?: AIPanelProps['onWorkspaceTabStateChange']
+  conversationLoadRequestRef: React.RefObject<number>
 }) {
   const showAPIHistoryTruncateUnsafeAlert = useCallback(async (conversationId: string, messageId: string) => {
     await showAlert(t('发生错误,当前任务记录需要开发者debug,请联系开发者解决 (任务: {conversationId}, 消息: {messageId})', {
@@ -131,6 +132,7 @@ export function useAIChatRequests({ t, terminalId, sessionId, workspaceTabId, is
       return false
     }
     clearRestorePreview()
+    const sendNavigationToken = conversationLoadRequestRef.current
 
     const targetConversationFromOptions = normalizedRuntimeOptions?.targetConversationSnapshot && typeof normalizedRuntimeOptions.targetConversationSnapshot === 'object'
       ? normalizedRuntimeOptions.targetConversationSnapshot as AIConversationSnapshot
@@ -358,6 +360,10 @@ export function useAIChatRequests({ t, terminalId, sessionId, workspaceTabId, is
       assistantFirstReplyText = (await getAIAssistantFirstReply(getLanguage())).trim()
     }
     recordPerfStage('首字预取')
+    // 发送期间发生显式导航（切换会话/返回首页）时放弃本次旧发送，避免把标签和面板拉回旧会话。
+    if (conversationLoadRequestRef.current !== sendNavigationToken) {
+      return false
+    }
 
     resetComposerEditState()
     requestConversationSmoothScrollToBottom()
@@ -481,7 +487,7 @@ export function useAIChatRequests({ t, terminalId, sessionId, workspaceTabId, is
       await saveConversationSnapshot(erroredConversation, panelInstanceKey)
       return false
     }
-  }, [activeConversation, aiProviderState, availableAIProviders, buildConversationWithProviderId, composerEditState, composerImages, effectiveAutoApprovalEnabled, getAIAssistantFirstReply, globalAISettings, isQueueBlocked, normalizedGlobalAISettings.slashCommands, onWorkspaceTabStateChange, panelInstanceKey, panelState.activeConversationId, panelState.activeRequestId, panelState.requestPhase, requestConversationSmoothScrollToBottom, resetComposerEditState, resolveAIRequestModelMeta, resolveAvailableProviderId, resolveRequestContextTokensHint, saveConversationSnapshot, setPanelState, shouldLockAssistantCollaboration, temporarySessionEnabled, terminalId, terminalOutputCharacterLimit, terminalOutputLineLimit, truncateConversationAfterMessage, workspaceTabId])
+  }, [activeConversation, aiProviderState, availableAIProviders, buildConversationWithProviderId, composerEditState, composerImages, conversationLoadRequestRef, effectiveAutoApprovalEnabled, getAIAssistantFirstReply, globalAISettings, isQueueBlocked, normalizedGlobalAISettings.slashCommands, onWorkspaceTabStateChange, panelInstanceKey, panelState.activeConversationId, panelState.activeRequestId, panelState.requestPhase, requestConversationSmoothScrollToBottom, resetComposerEditState, resolveAIRequestModelMeta, resolveAvailableProviderId, resolveRequestContextTokensHint, saveConversationSnapshot, setPanelState, shouldLockAssistantCollaboration, temporarySessionEnabled, terminalId, terminalOutputCharacterLimit, terminalOutputLineLimit, truncateConversationAfterMessage, workspaceTabId])
   const handleFollowupResponse = useCallback(async (payload: Record<string, unknown>) => {
     if (!payload || typeof payload !== 'object') {
       return false
