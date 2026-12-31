@@ -8,6 +8,7 @@ function entry(overrides: Partial<SettingsSearchEntry> & { title: string; keywor
     id: entryFields.id || entryFields.title,
     type: entryFields.type || 'field',
     tab: entryFields.tab || 'general',
+    section: entryFields.section || '',
     providerId: entryFields.providerId || '',
     targetId: entryFields.targetId || entryFields.id || entryFields.title,
     title: entryFields.title,

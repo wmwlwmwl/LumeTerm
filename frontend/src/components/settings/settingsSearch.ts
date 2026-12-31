@@ -2,6 +2,7 @@ export interface SettingsSearchEntry {
   id: string;
   type: string;
   tab: string;
+  section: string;
   providerId: string;
   targetId: string;
   title: string;

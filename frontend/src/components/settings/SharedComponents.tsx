@@ -138,13 +138,44 @@ interface RadioOptionProps {
 }
 
 export function RadioOption({ selected, label, description, onClick, definition }: RadioOptionProps) {
+  const buttonRef = React.useRef<HTMLButtonElement | null>(null);
+  // 同组单选按钮共用 roving tabIndex：Tab 只停在当前选中项（无选中时停第一项）
+  React.useEffect(() => {
+    const button = buttonRef.current;
+    const group = button?.closest('[role="radiogroup"]');
+    if (!button || !group) return;
+    const radios = Array.from(group.querySelectorAll<HTMLElement>('[role="radio"]'));
+    const target = radios.find((radio) => radio.getAttribute('aria-checked') === 'true') || radios[0];
+    radios.forEach((radio) => { radio.tabIndex = radio === target ? 0 : -1; });
+  }, [selected]);
+  const handleKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>) => {
+    const group = event.currentTarget.closest('[role="radiogroup"]');
+    if (!group) return;
+    const radios = Array.from(group.querySelectorAll<HTMLElement>('[role="radio"]'));
+    const index = radios.indexOf(event.currentTarget);
+    if (index < 0) return;
+    let nextIndex = index;
+    if (event.key === 'ArrowRight' || event.key === 'ArrowDown') nextIndex = (index + 1) % radios.length;
+    else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') nextIndex = (index - 1 + radios.length) % radios.length;
+    else if (event.key === 'Home') nextIndex = 0;
+    else if (event.key === 'End') nextIndex = radios.length - 1;
+    else return;
+    event.preventDefault();
+    const next = radios[nextIndex];
+    if (next && next !== event.currentTarget) {
+      next.focus();
+      next.click();
+    }
+  };
   return (
     <button
+      ref={buttonRef}
       type="button"
       role="radio"
       aria-checked={selected}
       data-settings-field-id={definition?.id}
       onClick={onClick}
+      onKeyDown={handleKeyDown}
       className={cn(
         'w-full text-left px-2.5 py-2 rounded-[var(--radius-sm)] cursor-pointer transition-all duration-[120ms] border',
         selected

@@ -136,6 +136,13 @@ export default function SettingsModal({
 
   // Sync provider selection
   const [syncProvider, setSyncProvider] = useState('webdav');
+  // 用户已通过搜索或页签明确选择同步服务后，配置加载完成的自动选择不再覆盖
+  const syncProviderExplicitRef = useRef(false);
+  const setSyncProviderExplicit = useCallback((next: React.SetStateAction<string>) => {
+    syncProviderExplicitRef.current = true;
+    setSyncProvider(next);
+  }, []);
+  const shouldSkipSyncProviderAutoSelect = useCallback(() => syncProviderExplicitRef.current, []);
 
   // Network/Ping state
   const [pingEnabled, setPingEnabled] = useState(localStorage.getItem('pingEnabled') !== 'false');
@@ -203,12 +210,11 @@ export default function SettingsModal({
     settingsSearchResults,
     handleSelectSettingsSearchResult,
   } = useSettingsSearch({
-    language,
     supportsWebviewGpuDisable,
     activeTab,
     syncProvider,
     setActiveTab,
-    setSyncProvider,
+    setSyncProvider: setSyncProviderExplicit,
   });
 
   // 搜索框有内容时 Esc 先清空搜索，再按一次才关闭设置弹窗（Modal 在捕获阶段拦截 Esc）
@@ -421,7 +427,8 @@ export default function SettingsModal({
                   addToast={addToast}
                   onRestored={onRestored}
                   syncProvider={syncProvider}
-                  setSyncProvider={setSyncProvider}
+                  setSyncProvider={setSyncProviderExplicit}
+                  shouldSkipProviderAutoSelect={shouldSkipSyncProviderAutoSelect}
                   recoveryPasswordEditing={recoveryPasswordEditing}
                   setRecoveryPasswordEditing={setRecoveryPasswordEditing}
                   recoveryPasswordInput={recoveryPasswordInput}

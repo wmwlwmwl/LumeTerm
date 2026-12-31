@@ -14,6 +14,7 @@ interface SyncTabPaneProps {
   onRestored?: () => void;
   syncProvider: string;
   setSyncProvider: React.Dispatch<React.SetStateAction<string>>;
+  shouldSkipProviderAutoSelect?: () => boolean;
   recoveryPasswordEditing: boolean;
   setRecoveryPasswordEditing: React.Dispatch<React.SetStateAction<boolean>>;
   recoveryPasswordInput: string;
@@ -31,6 +32,7 @@ export default function SyncTabPane({
   onRestored,
   syncProvider,
   setSyncProvider,
+  shouldSkipProviderAutoSelect,
   recoveryPasswordEditing,
   setRecoveryPasswordEditing,
   recoveryPasswordInput,
@@ -52,7 +54,7 @@ export default function SyncTabPane({
     ftpForm, ftpConfigured, ftpEditing, setFtpEditing, ftpLoading, ftpTesting, ftpTestResult, setFTP, handleTestFTP, handleSaveFTP,
     sftpForm, sftpConfigured, sftpEditing, setSftpEditing, sftpLoading, sftpTesting, sftpTestResult, setSFTP, handleTestSFTP, handleSaveSFTP, setSftpForm,
     providerState, configuredProviderIds, confirmSecureProviders,
-  } = useSyncProviders({ addToast, onRestored, refreshSyncMeta, setSyncProvider });
+  } = useSyncProviders({ addToast, onRestored, refreshSyncMeta, setSyncProvider, shouldSkipAutoSelect: shouldSkipProviderAutoSelect });
 
   const {
     syncing, loadingBackups, restoring,

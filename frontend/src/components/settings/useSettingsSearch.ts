@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
-import { t as $t, type I18nKey } from '../../i18n.ts';
+import { t as $t, useTranslation, type I18nKey } from '../../i18n.ts';
 import { PROVIDER_LIST } from './sync/syncProviders.ts';
 import { SETTINGS_SEARCH_DEFINITIONS, SETTINGS_SECTIONS } from './settingDefinitions';
 import { buildSettingsSearchText, filterSettingsSearch } from './settingsSearch';
@@ -7,7 +7,6 @@ import { buildSettingsSearchText, filterSettingsSearch } from './settingsSearch'
 const TAB_LABELS: Record<string, I18nKey> = { general: '通用', network: '网络', fileManager: '文件管理器', appearance: '外观', shortcuts: '快捷键', sync: '同步与云', app: '关于' };
 
 export interface SettingsSearchOptions {
-  language: string;
   supportsWebviewGpuDisable: boolean;
   activeTab: string;
   syncProvider: string;
@@ -15,28 +14,33 @@ export interface SettingsSearchOptions {
   setSyncProvider: (provider: string) => void;
 }
 
+interface PendingSettingsJump {
+  targetId: string;
+  sectionId: string;
+}
+
 export function useSettingsSearch({
-  language,
   supportsWebviewGpuDisable,
   activeTab,
   syncProvider,
   setActiveTab,
   setSyncProvider,
 }: SettingsSearchOptions) {
+  const { lang } = useTranslation();
   const [settingsSearchQuery, setSettingsSearchQuery] = useState('');
-  const [pendingSettingsScrollTargetId, setPendingSettingsScrollTargetId] = useState('');
+  const [pendingSettingsJump, setPendingSettingsJump] = useState<PendingSettingsJump | null>(null);
 
   // settingDefinitions.ts 已类型化，直接使用导出定义
   const settingsSectionTitleMap = useMemo(() => Object.fromEntries(
     SETTINGS_SECTIONS.map((item): [string, string] => [item.id || '', item.titleKey ? $t(item.titleKey) : '']),
-  ), [language]);
+  ), [lang]);
   const availableSettingsSearchDefinitions = useMemo(() => SETTINGS_SEARCH_DEFINITIONS.filter((item) => {
     if (supportsWebviewGpuDisable) {
       return true;
     }
     return item.id !== 'general.section.rendering' && item.id !== 'general.webview-gpu';
   }), [supportsWebviewGpuDisable]);
-  // 标题/描述/面包屑/关键词的翻译与拼接只在语言变化时做一次，输入时仅做过滤排序
+  // 标题/描述/面包屑/关键词的翻译与拼接只在生效语言变化时做一次，输入时仅做过滤排序
   const settingsSearchIndex = useMemo(() => availableSettingsSearchDefinitions.map((item) => {
     const title = item.titleKey ? $t(item.titleKey) : '';
     const description = item.descriptionKey ? $t(item.descriptionKey) : '';
@@ -54,7 +58,7 @@ export function useSettingsSearch({
       breadcrumbLabels,
       searchText: buildSettingsSearchText({ breadcrumbLabels, title, description, keywords: item.keywords }),
     };
-  }), [availableSettingsSearchDefinitions, language, settingsSectionTitleMap]);
+  }), [availableSettingsSearchDefinitions, lang, settingsSectionTitleMap]);
   const settingsSearchResults = useMemo(
     () => filterSettingsSearch(settingsSearchIndex, settingsSearchQuery),
     [settingsSearchIndex, settingsSearchQuery],
@@ -71,32 +75,28 @@ export function useSettingsSearch({
       }
     }
     setActiveTab(result.tab);
-    setPendingSettingsScrollTargetId(result.targetId ?? '');
+    setPendingSettingsJump({ targetId: result.targetId ?? '', sectionId: result.section ?? '' });
   }, []);
   useEffect(() => {
-    if (!pendingSettingsScrollTargetId) {
+    if (!pendingSettingsJump) {
       return undefined;
     }
+    const { targetId, sectionId } = pendingSettingsJump;
+    const targetSelector = `[data-settings-field-id="${targetId}"],[data-settings-section-id="${targetId}"]`;
+    const sectionSelector = sectionId ? `[data-settings-section-id="${sectionId}"]` : '';
     let cancelled = false;
     let frameId = 0;
-    let attempts = 0;
-    // 目标页签可能按需懒加载，元素出现前逐帧重试（约 1 秒后放弃）
-    const revealTarget = () => {
-      if (cancelled) {
-        return;
-      }
+    let timeoutId = 0;
+    let observer: MutationObserver | null = null;
+    const clearHighlights = () => {
       document.querySelectorAll('[data-settings-highlight="true"]').forEach((node) => node.removeAttribute('data-settings-highlight'));
-      const target = document.querySelector(`[data-settings-field-id="${pendingSettingsScrollTargetId}"],[data-settings-section-id="${pendingSettingsScrollTargetId}"]`);
-      if (!target) {
-        attempts += 1;
-        if (attempts < 60) {
-          frameId = window.requestAnimationFrame(revealTarget);
-        } else {
-          setPendingSettingsScrollTargetId('');
-        }
-        return;
-      }
-      setPendingSettingsScrollTargetId('');
+    };
+    const reveal = (target: Element) => {
+      cancelled = true;
+      observer?.disconnect();
+      window.clearTimeout(timeoutId);
+      setPendingSettingsJump(null);
+      clearHighlights();
       target.scrollIntoView({ block: 'center', behavior: 'smooth' });
       target.setAttribute('data-settings-highlight', 'true');
       window.setTimeout(() => {
@@ -105,12 +105,41 @@ export function useSettingsSearch({
         }
       }, 1800);
     };
-    frameId = window.requestAnimationFrame(revealTarget);
+    const tryReveal = () => {
+      if (cancelled) {
+        return;
+      }
+      const target = document.querySelector(targetSelector);
+      if (target) {
+        reveal(target);
+        return;
+      }
+      // 目标控件可能因前置条件未满足而未渲染（如未上传背景图时的可见度滑块），回退到所属分区标题
+      const section = sectionSelector ? document.querySelector(sectionSelector) : null;
+      if (section) {
+        reveal(section);
+      }
+    };
+    frameId = window.requestAnimationFrame(() => {
+      if (cancelled) {
+        return;
+      }
+      observer = new MutationObserver(tryReveal);
+      observer.observe(document.body, { childList: true, subtree: true });
+      timeoutId = window.setTimeout(() => {
+        if (!cancelled) {
+          setPendingSettingsJump(null);
+        }
+      }, 5000);
+      tryReveal();
+    });
     return () => {
       cancelled = true;
       window.cancelAnimationFrame(frameId);
+      window.clearTimeout(timeoutId);
+      observer?.disconnect();
     };
-  }, [activeTab, pendingSettingsScrollTargetId, syncProvider]);
+  }, [activeTab, pendingSettingsJump, syncProvider]);
 
   return {
     settingsSearchQuery,
