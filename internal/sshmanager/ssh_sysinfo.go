@@ -7,6 +7,7 @@ import (
 	"log"
 	"net"
 	"path/filepath"
+	"regexp"
 	"runtime/debug"
 	"sort"
 	"strconv"
@@ -1152,49 +1153,57 @@ func fullProcListCmdFor(isBusybox bool) string {
 	if isBusybox {
 		return wrapShCmd(fullProcListScript)
 	}
-	return `ps -eo pid,pcpu,rss,user,comm,stat,nlwp,etime,args --sort=-pcpu 2>/dev/null`
+	// 只固定数字/日期格式，保留原字符集以免中文进程名变问号；LC_ALL 优先级最高必须清空。
+	// 远端登录 shell 可能是 fish/csh，参数展开需经 wrapShCmd 交给 POSIX sh。
+	return wrapShCmd(`LC_CTYPE="${LC_ALL:-${LC_CTYPE:-${LANG:-C}}}" LC_NUMERIC=C LC_TIME=C LC_ALL= ps -eo pid,pcpu,rss,user,comm,stat,nlwp,etime,lstart,args --sort=-pcpu 2>/dev/null`)
 }
+
+// procpsLineRe 匹配 ps -eo pid,pcpu,rss,user,comm,stat,nlwp,etime,lstart,args 的一行。
+// comm 可能含空格与括号，不能按空白切列：前 4 列固定无空格，comm 非贪婪匹配到
+// stat 列，再取 nlwp、etime、lstart（LC_ALL=C 下形如 "Wed Dec 31 17:00:00 2026"），
+// 剩余整段为 args。cpu 兼容逗号小数点。
+var procpsLineRe = regexp.MustCompile(`^\s*(\d+)\s+([\d.,]+)\s+(\d+)\s+(\S+)\s+(.+?)\s+([A-Za-z<+]+)\s+(\d+)\s+(\d+(?:-\d+)?:\d{2}(?::\d{2})?)\s+([A-Z][a-z]{2}\s+[A-Z][a-z]{2}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}\s+\d{4})(?:\s+(.*))?$`)
 
 // parseFullProcessListOutput parses ps output into structured process maps.
 func parseFullProcessListOutput(out string) ([]map[string]interface{}, error) {
 	lines := strings.Split(strings.TrimSpace(out), "\n")
 	var processes []map[string]interface{}
 	for _, l := range lines {
-		fields := strings.Fields(l)
-		if len(fields) < 9 {
+		m := procpsLineRe.FindStringSubmatch(strings.TrimRight(l, "\r"))
+		if m == nil {
 			continue
 		}
-		if fields[0] == "PID" {
-			continue
-		}
-		cpu, _ := strconv.ParseFloat(fields[1], 64)
-		rss, _ := strconv.ParseUint(fields[2], 10, 64)
-		nlwp, _ := strconv.ParseUint(fields[6], 10, 64)
+		cpu, _ := strconv.ParseFloat(strings.ReplaceAll(m[2], ",", "."), 64)
+		rss, _ := strconv.ParseUint(m[3], 10, 64)
+		nlwp, _ := strconv.ParseUint(m[7], 10, 64)
 
-		name := fields[4]
-		stat := fields[5]
-		etime := fields[7]
-		args := strings.Join(fields[8:], " ")
+		name := strings.TrimSpace(m[5])
+		stat := m[6]
+		etime := m[8]
+		start := strings.Join(strings.Fields(m[9]), " ")
+		args := strings.TrimSpace(m[10])
+		if args == "" {
+			args = name
+		}
 
 		// "位置" 取 args 的第一个词（可执行路径）
-		var loc string
+		loc := args
 		if idx := strings.Index(args, " "); idx > 0 {
 			loc = args[:idx]
-		} else {
-			loc = args
 		}
 
 		processes = append(processes, map[string]interface{}{
-			"pid":   fields[0],
+			"pid":   m[1],
 			"cpu":   cpu,
 			"mem":   float64(rss) / 1024.0,
-			"user":  fields[3],
+			"user":  m[4],
 			"name":  name,
 			"cmd":   args,
 			"loc":   loc,
 			"stat":  stat,
 			"nlwp":  nlwp,
 			"etime": etime,
+			"start": start,
 		})
 	}
 	return processes, nil
@@ -1242,7 +1251,8 @@ func (m *SSHManager) GetProcessEnv(sessionId string, pid string) ([]string, erro
 	if err != nil {
 		return nil, err
 	}
-	out, err := m.executeCmdWithClient(client, "cat /proc/"+pid+"/environ 2>/dev/null | tr '\\0' '\\n'")
+	// 限制 256 KiB，避免超大 environ 一次传回阻塞 IPC 与渲染
+	out, err := m.executeCmdWithClient(client, "dd if=/proc/"+pid+"/environ bs=262144 count=1 2>/dev/null | tr '\\0' '\\n'")
 	if err != nil {
 		return nil, err
 	}

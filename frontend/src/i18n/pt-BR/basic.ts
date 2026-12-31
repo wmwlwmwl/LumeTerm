@@ -385,6 +385,7 @@ export default {
   " 个进程吗？": "Um processo?",
   "已终止 ": "encerrado",
   " 个进程": "processos",
+  "已退出": "Encerrado",
   "进程": "processo",
   "暂无热点进程": "Nenhum processo de ponto de acesso ainda",
   "查看全部": "Ver tudo",

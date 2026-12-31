@@ -385,6 +385,7 @@ export default {
   " 个进程吗？": "Một quá trình?",
   "已终止 ": "chấm dứt",
   " 个进程": "quy trình",
+  "已退出": "Đã thoát",
   "进程": "quá trình",
   "暂无热点进程": "Chưa có quy trình điểm phát sóng nào",
   "查看全部": "Xem tất cả",

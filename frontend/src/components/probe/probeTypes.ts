@@ -72,6 +72,7 @@ export interface ProbePanelProps {
   onSnapshot: (snapshot: ProbeSnapshot) => void;
   onEnable: () => void;
   onShowAllProcesses: () => void;
+  onOpenProcess?: (pid: string) => void;
   onShowNetworkDetails: () => void;
   onOpenPortForward: () => void;
 }

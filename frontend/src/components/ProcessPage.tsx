@@ -153,14 +153,14 @@ export default function ProcessPage({ sessionId, addToast, active }: ProcessPage
                 copyText(p?.cmd || p?.name, t('命令已复制到剪贴板'));
               },
             },
-            ...(contextMenu.hasEnv ? [{
+            {
               label: t('复制环境变量'),
               icon: <Copy size={14} />,
               onSelect: () => {
                 const p = contextMenu.process;
                 void copyEnv(p);
               },
-            }] : []),
+            },
           ] as MenuItem[]}
         />
       )}

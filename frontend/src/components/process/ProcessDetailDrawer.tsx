@@ -103,6 +103,9 @@ export function ProcessDetailDrawer({
                   )}>
                     {p.name}
                   </span>
+                  {p.exited && (
+                    <span className="text-[10px] text-warning shrink-0">{t('已退出')}</span>
+                  )}
                   <Tiptop text={t('关闭')} placement="bottom">
                     <span
                       onClick={(e) => {
@@ -141,7 +144,7 @@ export function ProcessDetailDrawer({
         <div className="p-3 overflow-auto flex-1" key={activeProcess?.pid}>
           <div className="grid grid-cols-2 gap-x-6 gap-y-1.5 text-base">
             <DetailRow label="PID" value={<span className="font-mono">{activeProcess?.pid}</span>} />
-            <DetailRow label={t('状态')} value={activeProcess?.stat || '-'} />
+            <DetailRow label={t('状态')} value={activeProcess?.exited ? t('已退出') : (activeProcess?.stat || '-')} />
             <DetailRow label={t('进程名')} value={activeProcess?.name} />
             <DetailRow label={t('线程数')} value={activeProcess?.nlwp != null ? String(activeProcess.nlwp) : '-'} />
             <DetailRow

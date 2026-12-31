@@ -228,6 +228,55 @@ func (m *SSHManager) pipeLocalOutput(sessionId string, session *SessionData, cpt
 }
 
 // getClientEntry 查找 session 对应的共享客户端
+type terminalCwdCall struct {
+	done    chan struct{}
+	session *SessionData
+	cwd     string
+	err     error
+}
+
+// terminalCwdScript 通过 /proc 定位当前 SSH 连接对应的交互 shell 并读取 cwd。
+// 只做一次 /proc/*/status 全量扫描(单 awk),避免每个进程 fork 一次 awk;
+// 连接瞬间多个前端组件会并发调用 GetTerminalCwd,逐进程 fork 会把 2 核服务器打满。
+const terminalCwdScript = `gp(){ [ -r "/proc/$1/status" ] || return 0; while read -r k v _; do case "$k" in PPid:) printf '%s' "$v"; return;; esac; done < "/proc/$1/status"; }
+gn(){ [ -r "/proc/$1/comm" ] || return 0; IFS= read -r c < "/proc/$1/comm"; printf '%s' "$c"; }
+gc(){ cat /proc/[0-9]*/status 2>/dev/null | awk -v t="$1" '/^Pid:/{p=$2} /^PPid:/{if($2==t) print p}'; }
+gs(){ cat /proc/[0-9]*/status 2>/dev/null | awk -v u="$1" '
+  function flush(){ if (pid != "" && ok && name ~ /^Name:[ \t]*(sh|bash|zsh|dash|ash|ksh)[ \t]*$/) print pid }
+  /^Name:/ { flush(); name=$0; pid=""; ok=0 }
+  /^Pid:/ { pid=$2 }
+  /^Uid:/ { if ($2==u) ok=1 }
+  END { flush() }
+'; }
+CUR_PID=$$; SSHD_PID=""
+while [ -n "$CUR_PID" ] && [ "$CUR_PID" -gt 1 ]; do
+  CUR_PID=$(gp "$CUR_PID")
+  [ -z "$CUR_PID" ] && break
+  case "$(gn "$CUR_PID")" in sshd*) SSHD_PID=$CUR_PID; break;; esac
+done
+SHELL_PID=""
+MY_MNT=$(readlink /proc/$$/ns/mnt 2>/dev/null)
+ISS(){ case "$(gn "$1")" in sh|bash|zsh|dash|ash|ksh) return 0;; esac; return 1; }
+FCS(){ for child in $(gc "$1"); do [ "$child" = "$$" ] || [ "$child" = "$PPID" ] && continue; ISS "$child" || continue; PID_MNT=$(readlink /proc/$child/ns/mnt 2>/dev/null); if [ -z "$MY_MNT" ] || [ -z "$PID_MNT" ] || [ "$MY_MNT" = "$PID_MNT" ]; then echo "$child"; return; fi; done; }
+if [ -n "$SSHD_PID" ]; then SHELL_PID=$(FCS "$SSHD_PID"); fi
+if [ -z "$SHELL_PID" ]; then
+  PORT={{PORT}}
+  SSHD_PID_PORT=$(ss -ntp 2>/dev/null | grep ":$PORT " | grep -oE 'pid=[0-9]+' | cut -d= -f2 | head -n1)
+  [ -z "$SSHD_PID_PORT" ] && SSHD_PID_PORT=$(netstat -ntp 2>/dev/null | grep ":$PORT " | grep -oE '[0-9]+/sshd' | cut -d/ -f1 | head -n1)
+  if [ -n "$SSHD_PID_PORT" ]; then SHELL_PID=$(FCS "$SSHD_PID_PORT"); fi
+fi
+if [ -z "$SHELL_PID" ]; then
+  MY_UID=$(id -u 2>/dev/null)
+  CAND=$(gs "$MY_UID")
+  for p in $CAND; do
+    [ -d "/proc/$p" ] || continue
+    [ "$p" = "$$" ] || [ "$p" = "$PPID" ] && continue
+    PID_MNT=$(readlink /proc/$p/ns/mnt 2>/dev/null)
+    if [ -z "$MY_MNT" ] || [ -z "$PID_MNT" ] || [ "$MY_MNT" = "$PID_MNT" ]; then SHELL_PID=$p; fi
+  done
+fi
+if [ -n "$SHELL_PID" ]; then readlink /proc/$SHELL_PID/cwd 2>/dev/null || echo "/"; else echo "/"; fi`
+
 func (m *SSHManager) GetTerminalCwd(sessionId string) (string, error) {
 	m.mu.RLock()
 	sessionData, ok := m.sessions[sessionId]
@@ -247,6 +296,31 @@ func (m *SSHManager) GetTerminalCwd(sessionId string) (string, error) {
 	}
 	m.mu.RUnlock()
 
+	m.mu.Lock()
+	if m.terminalCwdInFlight == nil {
+		m.terminalCwdInFlight = make(map[string]*terminalCwdCall)
+	}
+	if call, ok := m.terminalCwdInFlight[sessionId]; ok && call.session == sessionData {
+		m.mu.Unlock()
+		<-call.done
+		return call.cwd, call.err
+	}
+	call := &terminalCwdCall{done: make(chan struct{}), session: sessionData}
+	m.terminalCwdInFlight[sessionId] = call
+	m.mu.Unlock()
+
+	cwd, err := m.resolveRemoteTerminalCwd(sessionId)
+	m.mu.Lock()
+	call.cwd, call.err = cwd, err
+	if m.terminalCwdInFlight[sessionId] == call {
+		delete(m.terminalCwdInFlight, sessionId)
+	}
+	m.mu.Unlock()
+	close(call.done)
+	return cwd, err
+}
+
+func (m *SSHManager) resolveRemoteTerminalCwd(sessionId string) (string, error) {
 	client, _, err := m.GetClientEntry(sessionId)
 	if err != nil {
 		return "", err
@@ -261,8 +335,7 @@ func (m *SSHManager) GetTerminalCwd(sessionId string) (string, error) {
 		return "", fmt.Errorf("invalid local port: %s", portStr)
 	}
 
-	cmd := fmt.Sprintf(`gp(){ awk '/^PPid:/{print $2}' /proc/$1/status 2>/dev/null; }; gn(){ cat /proc/$1/comm 2>/dev/null | tr -d '\n'; }; gc(){ for f in /proc/[0-9]*/status; do p=${f#/proc/}; p=${p%%/*}; awk -v t="$1" '/^PPid:/{if($2==t)f=1} END{exit f?0:1}' "$f" 2>/dev/null && echo "$p"; done; }; CUR_PID=$$; SSHD_PID=""; while [ -n "$CUR_PID" ] && [ "$CUR_PID" -gt 1 ]; do CUR_PID=$(gp $CUR_PID); [ -z "$CUR_PID" ] && break; [ "$(gn $CUR_PID)" = "sshd" ] && SSHD_PID=$CUR_PID && break; done; SHELL_PID=""; MY_MNT=$(readlink /proc/$$/ns/mnt 2>/dev/null); ISS(){ echo "$1" | grep -qE '^(sh|bash|zsh|dash|ash|ksh)$'; }; FCS(){ for child in $(gc "$1"); do [ "$child" = "$$" ] || [ "$child" = "$PPID" ] && continue; ISS "$(gn $child)" || continue; PID_MNT=$(readlink /proc/$child/ns/mnt 2>/dev/null); if [ -z "$MY_MNT" ] || [ -z "$PID_MNT" ] || [ "$MY_MNT" = "$PID_MNT" ]; then echo "$child"; return; fi; done; }; if [ -n "$SSHD_PID" ]; then SHELL_PID=$(FCS "$SSHD_PID"); fi; if [ -z "$SHELL_PID" ]; then PORT=%s; SSHD_PID_PORT=$(ss -ntp 2>/dev/null | grep ":$PORT " | grep -oE 'pid=[0-9]+' | cut -d= -f2 | head -n1); [ -z "$SSHD_PID_PORT" ] && SSHD_PID_PORT=$(netstat -ntp 2>/dev/null | grep ":$PORT " | grep -oE '[0-9]+/sshd' | cut -d/ -f1 | head -n1); if [ -n "$SSHD_PID_PORT" ]; then SHELL_PID=$(FCS "$SSHD_PID_PORT"); fi; fi; if [ -z "$SHELL_PID" ]; then MY_UID=$(id -u 2>/dev/null); SHELL_PID=$(for f in /proc/[0-9]*/status; do p=${f#/proc/}; p=${p%%/*}; [ "$p" = "$$" ] || [ "$p" = "$PPID" ] && continue; awk -v u="$MY_UID" '/^Uid:/{if($2==u)f=1} END{exit f?0:1}' "$f" 2>/dev/null || continue; ISS "$(gn $p)" || continue; PID_MNT=$(readlink /proc/$p/ns/mnt 2>/dev/null); if [ -z "$MY_MNT" ] || [ -z "$PID_MNT" ] || [ "$MY_MNT" = "$PID_MNT" ]; then echo "$p"; fi; done | tail -n1); fi; if [ -n "$SHELL_PID" ]; then readlink /proc/$SHELL_PID/cwd 2>/dev/null || echo "/"; else echo "/"; fi`, portStr)
-
+	cmd := strings.ReplaceAll(terminalCwdScript, "{{PORT}}", portStr)
 	out, err := m.executeCmdWithClient(client, cmd)
 	if err != nil {
 		return "", err

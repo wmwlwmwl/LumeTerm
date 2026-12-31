@@ -385,6 +385,7 @@ export default {
   " 个进程吗？": " processes?",
   "已终止 ": "Terminated ",
   " 个进程": " processes",
+  "已退出": "Exited",
   "进程": "Process",
   "暂无热点进程": "No top processes",
   "查看全部": "View All",

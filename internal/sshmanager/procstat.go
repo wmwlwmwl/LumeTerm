@@ -122,6 +122,9 @@ func parseProcSection(lines []string) (procSection, bool) {
 // cpu% = (Δutime+Δstime) / Δ秒(CLK_TCK=100,即每秒 100 tick,满核=100%)。
 // 只出现在单侧采样的进程(采样窗口内创建/退出)直接丢弃;远端已按
 // CPU Top6 + RSS Top6 并集预选,这里分别按 CPU / 内存降序取前 6 返回。
+// 探针脚本会把窗口内新建/复用 PID 的进程补成双侧同值(delta=0),使它们能
+// 进入 RSS Top6;CPU 榜候选只从配对进程里选,仅当配对进程不足 6 个时这些
+// 0% 记录才会补入 CPU 榜。
 func parseProbeProcSections(proc1Lines, proc2Lines []string) ([]map[string]interface{}, []map[string]interface{}, error) {
 	sec1, ok1 := parseProcSection(proc1Lines)
 	sec2, ok2 := parseProcSection(proc2Lines)
@@ -392,6 +395,7 @@ func parseFullProcListOutput(out string) ([]map[string]interface{}, error) {
 			"stat":  p2.State,
 			"nlwp":  p2.Threads,
 			"etime": formatProcEtime(uptime - float64(p2.Start)/100.0),
+			"start": strconv.FormatUint(p2.Start, 10), // 启动时间 ticks，用于识别 PID 复用
 		})
 	}
 	sort.Slice(procs, func(i, j int) bool {

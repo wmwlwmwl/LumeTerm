@@ -272,22 +272,23 @@ type SSHAppBackend interface {
 }
 
 type SSHManager struct {
-	ctx              context.Context
-	app              SSHAppBackend                 // reference to App for WebSocket output delivery
-	configManager    *config.ConfigManager         // 端口转发持久化等配置管理
-	sessions         map[string]*SessionData       // terminalId -> terminal session
-	clients          map[string]*sshClientEntry    // connKey -> shared client+SFTP
-	connTerminals    map[string][]string           // connKey -> terminal sessionIds
-	probeDeployed    map[string]bool               // connKey -> probe.sh deployed
-	probeFailed      map[string]int                // connKey -> probe.sh deploy fail count (max 3)
-	probeRunFailed   map[string]int                // connKey -> probe script run fail count (reset on success)
-	probeInFlight    map[string]*probeCall         // connKey|mode|client -> 正在执行的探针, 并发请求共享结果
-	remoteFeatures   map[string]map[string]int     // connKey -> 远端能力探测结果: 1 是 / -1 否（busybox/openwrt）
-	pendingHostKeys  map[string]*PendingHostKey    // sessionId -> pending host key info
-	tempAcceptedKeys map[string]string             // sessionId -> fingerprint (accept this time only)
-	pendingCancels   map[string]context.CancelFunc // sessionId -> cancel func for in-progress Connect
-	transferService  *transfer.Service
-	portForwards     map[string]*managedPortForward
+	ctx                 context.Context
+	app                 SSHAppBackend                 // reference to App for WebSocket output delivery
+	configManager       *config.ConfigManager         // 端口转发持久化等配置管理
+	sessions            map[string]*SessionData       // terminalId -> terminal session
+	clients             map[string]*sshClientEntry    // connKey -> shared client+SFTP
+	connTerminals       map[string][]string           // connKey -> terminal sessionIds
+	probeDeployed       map[string]bool               // connKey -> probe.sh deployed
+	probeFailed         map[string]int                // connKey -> probe.sh deploy fail count (max 3)
+	probeRunFailed      map[string]int                // connKey -> probe script run fail count (reset on success)
+	probeInFlight       map[string]*probeCall         // connKey|mode|client -> 正在执行的探针, 并发请求共享结果
+	terminalCwdInFlight map[string]*terminalCwdCall   // sessionId -> 正在解析的终端 cwd, 并发调用共享结果
+	remoteFeatures      map[string]map[string]int     // connKey -> 远端能力探测结果: 1 是 / -1 否（busybox/openwrt）
+	pendingHostKeys     map[string]*PendingHostKey    // sessionId -> pending host key info
+	tempAcceptedKeys    map[string]string             // sessionId -> fingerprint (accept this time only)
+	pendingCancels      map[string]context.CancelFunc // sessionId -> cancel func for in-progress Connect
+	transferService     *transfer.Service
+	portForwards        map[string]*managedPortForward
 	// recentDisconnects 整机断开(transport/keepalive)现场记录,parentSessionId 为键,
 	// 供 MCP reconnect_server 定位并重连;mcpReconnectFailures 记录同一会话连续重连
 	// 失败次数,每达阈值提醒用户。均由 mu 保护,详见 ssh_reconnect.go。
@@ -358,22 +359,23 @@ func NewCommandExecutionToken() string { return newCommandExecutionToken() }
 
 func NewSSHManager() *SSHManager {
 	manager := &SSHManager{
-		sessions:         make(map[string]*SessionData),
-		clients:          make(map[string]*sshClientEntry),
-		connTerminals:    make(map[string][]string),
-		probeDeployed:    make(map[string]bool),
-		probeFailed:      make(map[string]int),
-		probeRunFailed:   make(map[string]int),
-		probeInFlight:    make(map[string]*probeCall),
-		remoteFeatures:   make(map[string]map[string]int),
-		pendingHostKeys:  make(map[string]*PendingHostKey),
-		tempAcceptedKeys: make(map[string]string),
-		pendingCancels:   make(map[string]context.CancelFunc),
-		connectLocks:     make(map[string]*sync.Mutex),
-		reconnectLocks:   make(map[string]*sync.Mutex),
-		portForwards:     make(map[string]*managedPortForward),
-		recentClosed:     make(map[string]closedTerminalRecord),
-		fileOps:          newFileOperationRegistry(),
+		sessions:            make(map[string]*SessionData),
+		clients:             make(map[string]*sshClientEntry),
+		connTerminals:       make(map[string][]string),
+		probeDeployed:       make(map[string]bool),
+		probeFailed:         make(map[string]int),
+		probeRunFailed:      make(map[string]int),
+		probeInFlight:       make(map[string]*probeCall),
+		terminalCwdInFlight: make(map[string]*terminalCwdCall),
+		remoteFeatures:      make(map[string]map[string]int),
+		pendingHostKeys:     make(map[string]*PendingHostKey),
+		tempAcceptedKeys:    make(map[string]string),
+		pendingCancels:      make(map[string]context.CancelFunc),
+		connectLocks:        make(map[string]*sync.Mutex),
+		reconnectLocks:      make(map[string]*sync.Mutex),
+		portForwards:        make(map[string]*managedPortForward),
+		recentClosed:        make(map[string]closedTerminalRecord),
+		fileOps:             newFileOperationRegistry(),
 		bufPool: sync.Pool{
 			New: func() any {
 				buf := make([]byte, 32768)
@@ -1934,8 +1936,10 @@ sample_procs() {
 # pid 配对,算 CPU delta,在 awk 内同时维护 CPU Top6 与 RSS Top6 两个有序数组。
 # 出参(stdout): 至多 12 行,CPU Top6 在前、仅内存 Top6 的进程在后(按 pid 去重),
 # 每行 10 个 \x1f 字段: delta pid comm ut1 st1 start1 ut2 st2 start2 rss2
-# 仅双侧均有的 pid 配对(等价丢弃单侧样本,即采样窗口内创建/退出);
-# starttime 不一致(PID 复用)剔除。
+# CPU Top6 候选只从双侧均有的 pid 且 starttime 一致的进程里选(PID 复用剔除);
+# RSS Top6 额外纳入只出现在 pass2 的新进程/复用 PID(delta 记 0,两段用同一组
+# pass2 数值),避免采样窗口内启动的大内存进程漏出内存榜。仅内存榜记录在
+# Go 端重排时若配对进程不足 6 个,可能以 0% 补入 CPU 榜(不挤占有 delta 的进程)。
 # ponytail: 配对用 BusyBox awk(OpenWrt 默认编入,BUSYBOX_DEFAULT_AWK=y),
 # 不得依赖 join——OpenWrt 官方 BusyBox 配置树(main/24.10/23.05)不含 join
 # applet,stock OpenWrt 上 join 缺失会让进程段静默为空(系统监控
@@ -1952,14 +1956,18 @@ sample_procs_select() {
       }
       close(F1)
     }
-    ($1 in ut1) && start1[$1] == $5 {
-      d = $3 + $4 - ut1[$1] - st1[$1]
-      if (d < 0) d = 0
-      line = d SEP $1 SEP $2 SEP ut1[$1] SEP st1[$1] SEP start1[$1] SEP $3 SEP $4 SEP $5 SEP $6
-      if (cn < 6) { cn++; i = cn } else if (d > cv[6]) { i = 6 } else { i = 0 }
-      if (i > 0) {
-        while (i > 1 && d > cv[i-1]) { cv[i] = cv[i-1]; cl[i] = cl[i-1]; cpid[i] = cpid[i-1]; i-- }
-        cv[i] = d; cl[i] = line; cpid[i] = $1
+    {
+      if (($1 in ut1) && start1[$1] == $5) {
+        d = $3 + $4 - ut1[$1] - st1[$1]
+        if (d < 0) d = 0
+        line = d SEP $1 SEP $2 SEP ut1[$1] SEP st1[$1] SEP start1[$1] SEP $3 SEP $4 SEP $5 SEP $6
+        if (cn < 6) { cn++; i = cn } else if (d > cv[6]) { i = 6 } else { i = 0 }
+        if (i > 0) {
+          while (i > 1 && d > cv[i-1]) { cv[i] = cv[i-1]; cl[i] = cl[i-1]; cpid[i] = cpid[i-1]; i-- }
+          cv[i] = d; cl[i] = line; cpid[i] = $1
+        }
+      } else {
+        line = 0 SEP $1 SEP $2 SEP $3 SEP $4 SEP $5 SEP $3 SEP $4 SEP $5 SEP $6
       }
       r = $6 + 0
       if (mn < 6) { mn++; i = mn } else if (r > mv[6]) { i = 6 } else { i = 0 }
@@ -1978,8 +1986,9 @@ sample_procs_select() {
 # emit_procs_pass: 将 sample_procs_select 输出($1 文件)按采样($2=1|2)转成
 # Go 端 parseProcStatSample 的 6 字段格式: pid comm utime stime starttime rss。
 # pass1 的 comm/rss Go 端不取(parseProbeProcSections 只用 p2 的 comm/rss),
-# 借 pass2 的值保证 6 字段齐全;utime/stime/starttime 用各自采样值
-# (Go 端 delta + PID 复用检测依赖这两项,必须正确)。
+# 借 pass2 的值保证 6 字段齐全;配对进程 utime/stime/starttime 用各自采样值
+# (Go 端 delta + PID 复用检测依赖这两项,必须正确);窗口内新建/复用 PID 的
+# 进程在 select 输出里两段已是同一组 pass2 值,delta=0 且 starttime 一致。
 # pass2 的 comm 字段替换为 argv[0] basename:Linux 内核 comm 截断为 15 字符
 # (TASK_COMM_LEN=16 含 \0),/proc/$pid/cmdline 含完整 argv[0] 及参数,取其
 # argv[0](第一个空格前)再取 basename(最后 / 后),既不截断(ps、openclaw-gateway)

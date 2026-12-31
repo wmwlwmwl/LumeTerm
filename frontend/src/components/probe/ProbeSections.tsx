@@ -387,11 +387,13 @@ export function ProcessSection({
   t,
   info,
   onShowAllProcesses,
+  onOpenProcess,
   dragHandleProps,
 }: {
   t: (key: I18nKey) => string;
   info: ProbeInfo;
   onShowAllProcesses: () => void;
+  onOpenProcess?: (pid: string) => void;
   dragHandleProps?: DragHandleProps | null;
 }) {
   return (
@@ -409,7 +411,7 @@ export function ProcessSection({
       </div>
       {Array.isArray(info.processes) && info.processes.length > 0 ? (
         info.processes.slice(0, 5).map((p, i) => (
-          <ProcessHotRow key={`${p.pid || i}-${p.cmd || ''}`} process={p} />
+          <ProcessHotRow key={`${p.pid || i}-${p.cmd || ''}`} process={p} onSelect={onOpenProcess} />
         ))
       ) : (
         <div className="probe-empty-row">{t('暂无热点进程')}</div>

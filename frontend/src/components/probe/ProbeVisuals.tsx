@@ -134,19 +134,35 @@ export const PartRow = React.memo(function PartRow({
 
 export const ProcessHotRow = React.memo(function ProcessHotRow({
   process,
+  onSelect,
 }: {
-  process: { cpu?: number; mem?: number; cmd?: string };
+  process: { pid?: number | string; cpu?: number; mem?: number; cmd?: string };
+  onSelect?: (pid: string) => void;
 }) {
   const pct = clampPct(process.cpu || 0);
-  return (
-    <div className="probe-process-row">
+  const pid = process.pid != null && process.pid !== '' ? String(process.pid) : '';
+  const title = pid ? `${process.cmd} · PID ${pid}` : process.cmd;
+  const content = (
+    <>
       <div className="probe-process-cpu-cell">
         <span className="probe-process-cpu">{(process.cpu || 0).toFixed(1)}%</span>
         <CpuBar val={pct} />
       </div>
       <span className="probe-process-mem">{formatCapacity(process.mem || 0, 1)}</span>
-      <span className="probe-process-cmd" title={process.cmd}>{process.cmd}</span>
-    </div>
+      <span className="probe-process-cmd" title={title}>{process.cmd}</span>
+    </>
+  );
+  if (!onSelect || !pid) {
+    return <div className="probe-process-row">{content}</div>;
+  }
+  return (
+    <button
+      type="button"
+      className="probe-process-row w-full text-left cursor-pointer hover:bg-active rounded-[var(--radius-sm)]"
+      onClick={() => onSelect(pid)}
+    >
+      {content}
+    </button>
   );
 });
 

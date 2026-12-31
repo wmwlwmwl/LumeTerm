@@ -1,11 +1,15 @@
-import { useCallback, useEffect, useReducer, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import * as AppGo from '../../../bindings/lumeterm/internal/wailsapp/app';
 import { useTranslation } from '../../i18n.ts';
 import {
   OVERSCAN,
   ROW_H,
+  canConsumeProcessFocus,
+  consumeProcessFocus,
+  detailReducer,
+  runKillBatch,
   sortFns,
-  type DetailAction,
+  subscribeProcessFocus,
   type ProcessContextMenu,
   type ProcessInfo,
 } from './processTypes.ts';
@@ -27,35 +31,7 @@ export function useProcessPage({ sessionId, addToast, active }: UseProcessPageOp
   const [selectedPids, setSelectedPids] = useState<Set<string>>(new Set());
   const [killing, setKilling] = useState(false);
   const [contextMenu, setContextMenu] = useState<ProcessContextMenu | null>(null);
-  const [detailState, detailDispatch] = useReducer((state: { processes: ProcessInfo[]; activePid: string | null }, action: DetailAction) => {
-    switch (action.type) {
-      case 'toggle': {
-        const idx = state.processes.findIndex((p) => p.pid === action.process.pid);
-        if (idx >= 0) {
-          if (state.activePid === action.process.pid) {
-            const next = state.processes.filter((p) => p.pid !== action.process.pid);
-            const ni = next.length ? Math.min(idx, next.length - 1) : -1;
-            return { processes: next, activePid: ni >= 0 ? next[ni].pid : null };
-          }
-          return { ...state, activePid: action.process.pid };
-        }
-        return { processes: [...state.processes, action.process], activePid: action.process.pid };
-      }
-      case 'close': {
-        const next = state.processes.filter((p) => p.pid !== action.pid);
-        return {
-          processes: next,
-          activePid: state.activePid === action.pid
-            ? (next.length ? next[Math.min(state.processes.findIndex((p) => p.pid === action.pid), next.length - 1)].pid : null)
-            : state.activePid,
-        };
-      }
-      case 'closeAll':
-        return { processes: [], activePid: null };
-      default:
-        return state;
-    }
-  }, { processes: [], activePid: null });
+  const [detailState, detailDispatch] = useReducer(detailReducer, { processes: [], activePid: null });
 
   const activeProcess = detailState.processes.find((p) => p.pid === detailState.activePid) || null;
   const [detailHeight, setDetailHeight] = useState(() => {
@@ -63,6 +39,7 @@ export function useProcessPage({ sessionId, addToast, active }: UseProcessPageOp
     return saved ? parseFloat(saved) : 200;
   });
   const [envVars, setEnvVars] = useState<string[] | null>(null);
+  const [envKey, setEnvKey] = useState<string | null>(null);
   const [envLoading, setEnvLoading] = useState(false);
   const [showEnv, setShowEnv] = useState(false);
   const [colWidths, setColWidths] = useState<Record<string, number>>(() => {
@@ -76,9 +53,15 @@ export function useProcessPage({ sessionId, addToast, active }: UseProcessPageOp
   });
 
   const mountedRef = useRef(true);
+  const inFlightRef = useRef(false);
+  const pendingReloadRef = useRef<{ silent: boolean } | null>(null);
+  const focusMinSeqRef = useRef<number | null>(null);
+  const loadRef = useRef<(opts?: { silent?: boolean }) => Promise<void>>(() => Promise.resolve());
+  const requestSeqRef = useRef(0);
   const timerRef = useRef<number | null>(null);
   const colDragging = useRef(false);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const processesRef = useRef<ProcessInfo[] | null>(null);
   const tableColumns = `32px ${colWidths.pid}px ${colWidths.cpu}px ${colWidths.mem}px ${colWidths.user}px minmax(${colWidths.name}px, 1fr) minmax(180px, 28%)`;
   const [visibleRange, setVisibleRange] = useState({ start: 0, end: 50 });
 
@@ -90,90 +73,184 @@ export function useProcessPage({ sessionId, addToast, active }: UseProcessPageOp
     };
   }, []);
 
-  const load = useCallback(async () => {
+  useEffect(() => {
+    processesRef.current = processes;
+  }, [processes]);
+
+  const openFocusProcess = useCallback((fresh: ProcessInfo[], seq: number) => {
+    // 点击前已发出的旧请求不能消费焦点；点击后发起的请求即使有静默轮询排队也应消费
+    if (!canConsumeProcessFocus(seq, focusMinSeqRef.current)) return;
+    const focusPid = consumeProcessFocus(sessionId);
+    if (!focusPid) {
+      focusMinSeqRef.current = null;
+      return;
+    }
+    focusMinSeqRef.current = null;
+    const target = fresh.find((p) => p.pid === focusPid);
+    if (target) detailDispatch({ type: 'open', process: target });
+  }, [sessionId]);
+
+  const load = useCallback(async (opts?: { silent?: boolean }) => {
     if (!sessionId) return;
-    setLoading(true);
+    if (inFlightRef.current) {
+      // 合并并发刷新：保留非静默优先级，当前请求结束后补发一次
+      if (!pendingReloadRef.current) pendingReloadRef.current = { silent: !!opts?.silent };
+      else if (!opts?.silent) pendingReloadRef.current.silent = false;
+      return;
+    }
+    inFlightRef.current = true;
+    const seq = ++requestSeqRef.current;
+    if (!opts?.silent) setLoading(true);
     setError(null);
     try {
       const list = await AppGo.GetFullProcessList(sessionId);
-      if (mountedRef.current) {
-        setProcesses((list || []) as ProcessInfo[]);
+      if (mountedRef.current && requestSeqRef.current === seq) {
+        const fresh = (list || []) as ProcessInfo[];
+        setProcesses(fresh);
+        detailDispatch({ type: 'sync', processes: fresh });
+        openFocusProcess(fresh, seq);
       }
     } catch (e) {
-      if (mountedRef.current) {
+      if (mountedRef.current && requestSeqRef.current === seq) {
         setError(e instanceof Error ? e.message : String(e));
         setProcesses([]);
       }
     } finally {
-      if (mountedRef.current) setLoading(false);
+      if (requestSeqRef.current === seq) inFlightRef.current = false;
+      if (mountedRef.current && !opts?.silent) setLoading(false);
+      const pending = pendingReloadRef.current;
+      if (pending && mountedRef.current && requestSeqRef.current === seq) {
+        pendingReloadRef.current = null;
+        void loadRef.current(pending);
+      }
     }
-  }, [sessionId]);
+  }, [sessionId, openFocusProcess]);
+
+  useEffect(() => {
+    loadRef.current = load;
+  }, [load]);
 
   useEffect(() => {
     if (!active) return;
     let stopped = false;
+    inFlightRef.current = false;
+    pendingReloadRef.current = null;
+    focusMinSeqRef.current = null;
+
+    const clearTimer = () => {
+      if (timerRef.current) {
+        clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+    };
 
     const scheduleNext = () => {
-      if (timerRef.current) clearTimeout(timerRef.current);
+      clearTimer();
+      if (stopped || document.hidden) return;
       const interval = parseInt(localStorage.getItem('probeInterval') || '3', 10);
       timerRef.current = setTimeout(async () => {
-        await load();
+        if (!stopped && !document.hidden) await load({ silent: true });
         if (!stopped) scheduleNext();
       }, Math.max(interval, 1) * 1000);
     };
 
     const run = async () => {
+      if (document.hidden) return;
       await load();
       if (!stopped) scheduleNext();
     };
 
-    run();
     const onIntervalChange = () => scheduleNext();
+    const onVisibility = () => {
+      clearTimer();
+      if (document.hidden) return;
+      void load().then(() => {
+        if (!stopped) scheduleNext();
+      });
+    };
+
+    run();
     window.addEventListener('probeIntervalChanged', onIntervalChange);
+    document.addEventListener('visibilitychange', onVisibility);
     return () => {
       stopped = true;
-      if (timerRef.current) clearTimeout(timerRef.current);
+      pendingReloadRef.current = null;
+      focusMinSeqRef.current = null;
+      clearTimer();
       window.removeEventListener('probeIntervalChanged', onIntervalChange);
+      document.removeEventListener('visibilitychange', onVisibility);
     };
   }, [load, active]);
 
   useEffect(() => {
-    if (!activeProcess) {
+    if (!active) return;
+    return subscribeProcessFocus((targetSession, pid) => {
+      if (targetSession !== sessionId) return;
+      const target = processesRef.current?.find((p) => p.pid === pid);
+      if (target) {
+        consumeProcessFocus(sessionId);
+        detailDispatch({ type: 'open', process: target });
+      } else {
+        focusMinSeqRef.current = requestSeqRef.current + 1;
+        void load();
+      }
+    });
+  }, [active, sessionId, load]);
+
+  const activePid = activeProcess?.pid ?? null;
+  const activeExited = !!activeProcess?.exited;
+  const activeEnvKey = activePid ? `${activePid}|${activeProcess?.start ?? ''}` : null;
+  useEffect(() => {
+    if (!activePid || !activeEnvKey) {
       setEnvVars(null);
+      setEnvKey(null);
       setShowEnv(false);
+      setEnvLoading(false);
       return;
     }
+    if (activeExited) {
+      setEnvLoading(false);
+      return;
+    }
+    let cancelled = false;
     setEnvLoading(true);
     setEnvVars(null);
+    setEnvKey(activeEnvKey);
     setShowEnv(false);
-    AppGo.GetProcessEnv(sessionId, activeProcess.pid)
+    AppGo.GetProcessEnv(sessionId, activePid)
       .then((vars) => {
-        if (mountedRef.current) {
+        if (!cancelled && mountedRef.current) {
           setEnvVars(vars || []);
           setEnvLoading(false);
         }
       })
       .catch(() => {
-        if (mountedRef.current) {
+        if (!cancelled && mountedRef.current) {
           setEnvVars([]);
           setEnvLoading(false);
         }
       });
-  }, [activeProcess, sessionId]);
+    return () => {
+      cancelled = true;
+    };
+  }, [activePid, activeEnvKey, activeExited, sessionId]);
 
-  const sorted = !processes ? [] : [...processes].sort((a, b) => {
+  const sorted = useMemo(() => {
+    if (!processes) return [];
     const fn = sortFns[sortKey] || sortFns.cpu;
-    return sortAsc ? fn(a, b) : fn(b, a);
-  });
+    return [...processes].sort((a, b) => (sortAsc ? fn(a, b) : fn(b, a)));
+  }, [processes, sortKey, sortAsc]);
 
-  const filtered = searchQuery
-    ? sorted.filter((p) => (
-        String(p.pid).includes(searchQuery)
-        || (p.name || '').toLowerCase().includes(searchQuery.toLowerCase())
-        || (p.user || '').toLowerCase().includes(searchQuery.toLowerCase())
-        || (p.cmd || '').toLowerCase().includes(searchQuery.toLowerCase())
-      ))
-    : sorted;
+  const filtered = useMemo(() => {
+    if (!searchQuery) return sorted;
+    const q = searchQuery.toLowerCase();
+    return sorted.filter((p) => (
+      String(p.pid).includes(searchQuery)
+      || (p.name || '').toLowerCase().includes(q)
+      || (p.user || '').toLowerCase().includes(q)
+      || (p.cmd || '').toLowerCase().includes(q)
+    ));
+  }, [sorted, searchQuery]);
 
   const handleSort = (key: string) => {
     if (colDragging.current) {
@@ -221,21 +298,19 @@ export function useProcessPage({ sessionId, addToast, active }: UseProcessPageOp
     if (!(await confirmKill(selectedPids.size))) return;
 
     setKilling(true);
-    let killed = 0;
-    for (const pid of selectedPids) {
-      try {
-        await AppGo.KillProcess(sessionId, pid);
-        killed++;
-      } catch (_) {}
-    }
+    const { succeeded, failed } = await runKillBatch(
+      Array.from(selectedPids),
+      (pid) => AppGo.KillProcess(sessionId, pid),
+    );
     setKilling(false);
-    if (killed > 0) {
-      addToast?.(t('已终止 ') + killed + t(' 个进程'), 'success');
-      setSelectedPids(new Set());
-      void load();
-    } else {
+    if (succeeded.length > 0) {
+      addToast?.(t('已终止 ') + succeeded.length + t(' 个进程'), 'success');
+      void load({ silent: true });
+    }
+    if (failed.length > 0) {
       addToast?.(t('无法终止进程，请检查权限'), 'error');
     }
+    setSelectedPids(failed.length > 0 ? new Set(failed) : new Set());
   };
 
   const killOne = async (p: ProcessInfo | undefined) => {
@@ -251,7 +326,7 @@ export function useProcessPage({ sessionId, addToast, active }: UseProcessPageOp
         next.delete(p.pid);
         return next;
       });
-      void load();
+      void load({ silent: true });
     } catch (_) {
       addToast?.(t('无法终止进程，请检查权限'), 'error');
     } finally {
@@ -295,27 +370,7 @@ export function useProcessPage({ sessionId, addToast, active }: UseProcessPageOp
   const handleRowContextMenu = (e: ReactMouseEvent, p: ProcessInfo) => {
     e.preventDefault();
     e.stopPropagation();
-    const known = (activeProcess?.pid === p.pid && envVars !== null)
-      ? envVars.length > 0
-      : null;
-    setContextMenu({ x: e.clientX, y: e.clientY, process: p, hasEnv: known });
-    if (known !== null) return;
-    const pid = p.pid;
-    AppGo.GetProcessEnv(sessionId, pid)
-      .then((vars) => {
-        if (!mountedRef.current) return;
-        setContextMenu((prev) => {
-          if (!prev || prev.process?.pid !== pid) return prev;
-          return { ...prev, hasEnv: Array.isArray(vars) && vars.length > 0 };
-        });
-      })
-      .catch(() => {
-        if (!mountedRef.current) return;
-        setContextMenu((prev) => {
-          if (!prev || prev.process?.pid !== pid) return prev;
-          return { ...prev, hasEnv: false };
-        });
-      });
+    setContextMenu({ x: e.clientX, y: e.clientY, process: p });
   };
 
   const startDetailDrag = useCallback((e: ReactMouseEvent) => {
@@ -376,6 +431,14 @@ export function useProcessPage({ sessionId, addToast, active }: UseProcessPageOp
     if (scrollRef.current) scrollRef.current.scrollTop = 0;
   }, [sortKey, sortAsc, searchQuery]);
 
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const maxTop = Math.max(0, el.scrollHeight - el.clientHeight);
+    if (el.scrollTop > maxTop) el.scrollTop = maxTop;
+    handleScroll();
+  }, [filtered.length, handleScroll]);
+
   return {
     processes,
     filtered,
@@ -393,8 +456,8 @@ export function useProcessPage({ sessionId, addToast, active }: UseProcessPageOp
     detailDispatch,
     activeProcess,
     detailHeight,
-    envVars,
-    envLoading,
+    envVars: envKey === activeEnvKey ? envVars : null,
+    envLoading: envKey === activeEnvKey ? envLoading : false,
     showEnv,
     setShowEnv,
     tableColumns,

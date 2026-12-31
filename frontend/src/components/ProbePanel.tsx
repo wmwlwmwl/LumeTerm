@@ -40,6 +40,7 @@ export default function ProbePanel(props: ProbePanelProps) {
     enabled,
     active,
     onOpenPortForward,
+    onOpenProcess,
     serverId,
     isConnected,
     channelUsage,
@@ -181,7 +182,7 @@ export default function ProbePanel(props: ProbePanelProps) {
       memory: <MemorySection t={t} info={info} memPct={memPct} dragHandleProps={getSectionDragHandleProps('memory')} />,
       network: <NetworkSection t={t} info={info} hist={hist} onShowNetworkDetails={handleShowNetworkDetails} dragHandleProps={getSectionDragHandleProps('network')} />,
       disk: <DiskSection t={t} info={info} diskPartitions={diskPartitions} visibleDiskPartitions={visibleDiskPartitions} diskExpanded={diskExpanded} setDiskExpanded={setDiskExpanded} dragHandleProps={getSectionDragHandleProps('disk')} />,
-      process: <ProcessSection t={t} info={info} onShowAllProcesses={handleShowAllProcesses} dragHandleProps={getSectionDragHandleProps('process')} />,
+      process: <ProcessSection t={t} info={info} onShowAllProcesses={handleShowAllProcesses} onOpenProcess={onOpenProcess} dragHandleProps={getSectionDragHandleProps('process')} />,
       portforward: <PortForwardSection t={t} sessionId={sessionId} forwards={portForwards} refresh={refreshPortForwards} onOpenPortForward={onOpenPortForward} dragHandleProps={getSectionDragHandleProps('portforward')} />,
     };
     // 端口映射是操作卡：无映射时只保留 Header 入口，不占监控卡片位

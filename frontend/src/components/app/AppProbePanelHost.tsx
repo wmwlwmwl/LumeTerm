@@ -2,6 +2,7 @@ import { memo, useCallback, useMemo, useSyncExternalStore, type Dispatch, type S
 import ProbePanel, { type ProbeSnapshot } from '../ProbePanel.tsx';
 import { isUnsupportedMonitorSession, resolveSessionLiveTerminalId, type SessionLike, type WorkspaceContentTab } from '../../utils/sessionWorkspace.ts';
 import type { SshChannelUsage } from '../../hooks/useSessionConnections.ts';
+import { requestProcessFocus } from '../process/processTypes.ts';
 
 // 快照存于模块级：监控面板换边会卸载宿主组件，放组件 state 会丢历史；
 // 放在这里既不随宿主卸载丢失，又只驱动订阅本组件的重渲染，不触发整个工作区。
@@ -65,7 +66,13 @@ const ProbePanelItem = memo(function ProbePanelItem({
   const handleEnable = useCallback(() => {
     setMonitoringEnabled((prev) => ({ ...prev, [sessionId]: true }));
   }, [sessionId, setMonitoringEnabled]);
+  const connected = session.status === 'connected';
   const handleShowProcesses = useCallback(() => setContentTab('process'), [setContentTab]);
+  const handleOpenProcess = useCallback((pid: string) => {
+    if (!connected) return;
+    requestProcessFocus(liveTerminalId, pid);
+    setContentTab('process');
+  }, [connected, liveTerminalId, setContentTab]);
   const handleShowNetwork = useCallback(() => setContentTab('network'), [setContentTab]);
   const handleOpenPortForward = useCallback(() => {
     openPortForwardDialog(liveTerminalId, null, 'new');
@@ -85,6 +92,7 @@ const ProbePanelItem = memo(function ProbePanelItem({
       onSnapshot={handleSnapshot}
       onEnable={handleEnable}
       onShowAllProcesses={handleShowProcesses}
+      onOpenProcess={connected ? handleOpenProcess : undefined}
       onShowNetworkDetails={handleShowNetwork}
       onOpenPortForward={handleOpenPortForward}
     />

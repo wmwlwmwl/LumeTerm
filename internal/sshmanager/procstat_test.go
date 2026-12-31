@@ -319,6 +319,9 @@ func TestParseFullProcListOutput(t *testing.T) {
 	if p1["etime"] != "2:45:10" {
 		t.Fatalf("etime 换算错误: %v", p1["etime"])
 	}
+	if p1["start"] != "9000" {
+		t.Fatalf("start 应为 starttime ticks: %v", p1["start"])
+	}
 	// 内核线程:cmd 回退 comm
 	p2 := procs[1]
 	if p2["cmd"] != "kworker/0:0" || p2["loc"] != "kworker/0:0" {
@@ -810,8 +813,13 @@ func TestFullProcListCmdRouting(t *testing.T) {
 	}
 
 	regular := fullProcListCmdFor(false)
-	if !strings.Contains(regular, "ps -eo") || strings.Contains(regular, "sh -c") {
-		t.Fatalf("常规 Linux 路径应保持原 ps 命令: %s", regular)
+	if !strings.HasPrefix(regular, "sh -c '") || !strings.HasSuffix(regular, "'") {
+		t.Fatalf("常规 Linux 路径也必须经 POSIX sh 包裹: %s", regular)
+	}
+	if !strings.Contains(regular, `LC_CTYPE="${LC_ALL:-${LC_CTYPE:-${LANG:-C}}}"`) ||
+		!strings.Contains(regular, "LC_NUMERIC=C LC_TIME=C LC_ALL= ps -eo") ||
+		strings.Contains(regular, "LC_ALL=C ps") {
+		t.Fatalf("常规 Linux 路径应保留字符集并只固定数字/日期格式: %s", regular)
 	}
 }
 
