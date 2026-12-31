@@ -1934,9 +1934,10 @@ sample_procs() {
 # pid 配对,算 CPU delta,在 awk 内同时维护 CPU Top6 与 RSS Top6 两个有序数组。
 # 出参(stdout): 至多 12 行,CPU Top6 在前、仅内存 Top6 的进程在后(按 pid 去重),
 # 每行 10 个 \x1f 字段: delta pid comm ut1 st1 start1 ut2 st2 start2 rss2
-# CPU Top6 仅取双侧均有的 pid 且 starttime 一致(PID 复用剔除);
+# CPU Top6 候选只从双侧均有的 pid 且 starttime 一致的进程里选(PID 复用剔除);
 # RSS Top6 额外纳入只出现在 pass2 的新进程/复用 PID(delta 记 0,两段用同一组
-# pass2 数值),避免采样窗口内启动的大内存进程漏出内存榜。
+# pass2 数值),避免采样窗口内启动的大内存进程漏出内存榜。仅内存榜记录在
+# Go 端重排时若配对进程不足 6 个,可能以 0% 补入 CPU 榜(不挤占有 delta 的进程)。
 # ponytail: 配对用 BusyBox awk(OpenWrt 默认编入,BUSYBOX_DEFAULT_AWK=y),
 # 不得依赖 join——OpenWrt 官方 BusyBox 配置树(main/24.10/23.05)不含 join
 # applet,stock OpenWrt 上 join 缺失会让进程段静默为空(系统监控

@@ -5,6 +5,7 @@ import {
   detailReducer,
   requestProcessFocus,
   runKillBatch,
+  subscribeProcessFocus,
   syncDetailProcesses,
   type DetailState,
   type ProcessInfo,
@@ -74,6 +75,16 @@ test('process focus 只被目标会话消费一次，后请求覆盖前请求', 
   requestProcessFocus('s1', '11');
   requestProcessFocus('s1', '12');
   assert.equal(consumeProcessFocus('s1'), '12');
+});
+
+test('process focus 订阅在请求时立即通知并可退订', () => {
+  const events: Array<[string, string]> = [];
+  const unsubscribe = subscribeProcessFocus((session, pid) => events.push([session, pid]));
+  requestProcessFocus('s1', '21');
+  unsubscribe();
+  requestProcessFocus('s1', '22');
+  assert.deepEqual(events, [['s1', '21']]);
+  assert.equal(consumeProcessFocus('s1'), '22');
 });
 
 test('runKillBatch 全部成功', async () => {

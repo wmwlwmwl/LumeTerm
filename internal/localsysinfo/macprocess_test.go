@@ -1,0 +1,54 @@
+package localsysinfo
+
+import "testing"
+
+func TestParseMacProcessListOutput(t *testing.T) {
+	out := "  PID  %CPU    RSS USER    COMMAND                   STATE     ELAPSED COMMAND\n" +
+		"  123   1.5   2048 root    sshd                      S        01:02:03 /usr/sbin/sshd -D\r\n" +
+		" 4321   2.5  10240 alice   Google Chrome             S+       1-02:03:04 /Applications/Google Chrome.app/Contents/MacOS/Google Chrome --flag\n" +
+		" 4322   0.0   1024 alice   (sd-pam)                  Ss       00:05 /usr/lib/systemd/systemd --user\n"
+	procs, err := parseMacProcessListOutput(out)
+	if err != nil {
+		t.Fatalf("解析失败: %v", err)
+	}
+	if len(procs) != 3 {
+		t.Fatalf("应有 3 个进程, 得到 %d: %#v", len(procs), procs)
+	}
+	p := procs[0]
+	if p["pid"] != "123" || p["cpu"].(float64) != 1.5 || p["mem"].(float64) != 2.0 {
+		t.Fatalf("pid/cpu/mem 错误: %#v", p)
+	}
+	if p["user"] != "root" || p["name"] != "sshd" || p["stat"] != "S" || p["etime"] != "01:02:03" {
+		t.Fatalf("user/name/stat/etime 错误: %#v", p)
+	}
+	if p["cmd"] != "/usr/sbin/sshd -D" || p["loc"] != "/usr/sbin/sshd" || p["nlwp"].(int) != 1 {
+		t.Fatalf("cmd/loc/nlwp 错误: %#v", p)
+	}
+	chrome := procs[1]
+	if chrome["name"] != "Google Chrome" || chrome["stat"] != "S+" || chrome["etime"] != "1-02:03:04" {
+		t.Fatalf("comm 含空格解析错位: %#v", chrome)
+	}
+	if chrome["cmd"] != "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome --flag" {
+		t.Fatalf("command 错误: %#v", chrome)
+	}
+	if chrome["loc"] != "/Applications/Google" {
+		t.Fatalf("loc 应取 command 第一个词: %#v", chrome)
+	}
+	paren := procs[2]
+	if paren["name"] != "(sd-pam)" || paren["stat"] != "Ss" || paren["etime"] != "00:05" {
+		t.Fatalf("comm 含括号解析错位: %#v", paren)
+	}
+}
+
+func TestParseMacProcessListOutputSkipsMalformed(t *testing.T) {
+	out := "PID %CPU RSS USER COMMAND STATE ELAPSED COMMAND\n" +
+		"not a process line\n" +
+		" 99 0.1 100 root partial S 1\n"
+	procs, err := parseMacProcessListOutput(out)
+	if err != nil {
+		t.Fatalf("解析失败: %v", err)
+	}
+	if len(procs) != 0 {
+		t.Fatalf("畸形行应全部跳过: %#v", procs)
+	}
+}

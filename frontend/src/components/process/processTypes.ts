@@ -77,11 +77,14 @@ export function detailReducer(state: DetailState, action: DetailAction): DetailS
   }
 }
 
+type ProcessFocusListener = (sessionId: string, pid: string) => void;
 let pendingProcessFocus: { sessionId: string; pid: string } | null = null;
+const processFocusListeners = new Set<ProcessFocusListener>();
 
 /** 请求进程页打开指定 PID 的详情（探针热点行点击后调用，加载完成时消费） */
 export function requestProcessFocus(sessionId: string, pid: string) {
   pendingProcessFocus = { sessionId, pid };
+  processFocusListeners.forEach((listener) => listener(sessionId, pid));
 }
 
 export function consumeProcessFocus(sessionId: string): string | null {
@@ -89,6 +92,14 @@ export function consumeProcessFocus(sessionId: string): string | null {
   const pid = pendingProcessFocus.pid;
   pendingProcessFocus = null;
   return pid;
+}
+
+/** 订阅焦点请求：页面已激活时立即响应，不必等下一轮轮询 */
+export function subscribeProcessFocus(listener: ProcessFocusListener): () => void {
+  processFocusListeners.add(listener);
+  return () => {
+    processFocusListeners.delete(listener);
+  };
 }
 
 function sameProcess(a: ProcessInfo, b: ProcessInfo) {

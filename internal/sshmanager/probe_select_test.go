@@ -63,8 +63,31 @@ func TestProbeSelectIncludesNewProcessInMemoryTop(t *testing.T) {
 	}
 	topPath := filepath.Join(dir, "top")
 
-	script := extractProbeFunction(t, "sample_procs_select") + "\n" +
-		extractProbeFunction(t, "emit_procs_pass") + "\n" +
+	// 用受控的伪 /proc 提供 cmdline，避免读取宿主机真实 PID 的 cmdline 覆盖夹具名称
+	procDir := filepath.Join(dir, "proc")
+	cmdlines := map[string]string{
+		"101": "/usr/bin/p101\x00",
+		"102": "/usr/bin/p102\x00",
+		"103": "/usr/bin/p103\x00",
+		"104": "/usr/bin/p104\x00",
+		"105": "/usr/bin/p105\x00",
+		"106": "/usr/bin/p106\x00",
+		"200": "/opt/newproc\x00",
+		"300": "/usr/local/sbin/reused\x00",
+	}
+	for pid, cmdline := range cmdlines {
+		if err := os.MkdirAll(filepath.Join(procDir, pid), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(procDir, pid, "cmdline"), []byte(cmdline), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	probeFuncs := extractProbeFunction(t, "sample_procs_select") + "\n" +
+		extractProbeFunction(t, "emit_procs_pass")
+	probeFuncs = strings.ReplaceAll(probeFuncs, "/proc/", filepath.ToSlash(procDir)+"/")
+	script := probeFuncs + "\n" +
 		`sample_procs_select "$1" > "$2"
 echo ---PROC1---
 echo 1000
@@ -75,9 +98,9 @@ emit_procs_pass "$2" 2
 `
 	cmd := exec.Command(sh, "-c", script, "sh", filepath.ToSlash(pass1Path), filepath.ToSlash(topPath))
 	cmd.Stdin = strings.NewReader(strings.Join(pass2Lines, "\n") + "\n")
-	outBytes, err := cmd.CombinedOutput()
+	outBytes, err := cmd.Output()
 	if err != nil {
-		t.Fatalf("探针选择脚本执行失败: %v\n%s", err, outBytes)
+		t.Fatalf("探针选择脚本执行失败: %v", err)
 	}
 
 	lines := strings.Split(strings.TrimSpace(string(outBytes)), "\n")

@@ -66,11 +66,13 @@ const ProbePanelItem = memo(function ProbePanelItem({
   const handleEnable = useCallback(() => {
     setMonitoringEnabled((prev) => ({ ...prev, [sessionId]: true }));
   }, [sessionId, setMonitoringEnabled]);
+  const connected = session.status === 'connected';
   const handleShowProcesses = useCallback(() => setContentTab('process'), [setContentTab]);
   const handleOpenProcess = useCallback((pid: string) => {
+    if (!connected) return;
     requestProcessFocus(liveTerminalId, pid);
     setContentTab('process');
-  }, [liveTerminalId, setContentTab]);
+  }, [connected, liveTerminalId, setContentTab]);
   const handleShowNetwork = useCallback(() => setContentTab('network'), [setContentTab]);
   const handleOpenPortForward = useCallback(() => {
     openPortForwardDialog(liveTerminalId, null, 'new');
@@ -90,7 +92,7 @@ const ProbePanelItem = memo(function ProbePanelItem({
       onSnapshot={handleSnapshot}
       onEnable={handleEnable}
       onShowAllProcesses={handleShowProcesses}
-      onOpenProcess={handleOpenProcess}
+      onOpenProcess={connected ? handleOpenProcess : undefined}
       onShowNetworkDetails={handleShowNetwork}
       onOpenPortForward={handleOpenPortForward}
     />

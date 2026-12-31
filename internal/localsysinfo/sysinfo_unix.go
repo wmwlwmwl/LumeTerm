@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os/exec"
 	"runtime"
-	"strconv"
 	"strings"
 )
 
@@ -55,30 +54,6 @@ func FullProcessList(session Session, dependencies Dependencies) ([]map[string]i
 		return parseMacProcessListOutput(string(output))
 	}
 	return dependencies.ParseProcessList(string(output))
-}
-
-func parseMacProcessListOutput(output string) ([]map[string]interface{}, error) {
-	lines := strings.Split(strings.TrimSpace(output), "\n")
-	processes := make([]map[string]interface{}, 0, len(lines))
-	for _, line := range lines {
-		fields := strings.Fields(line)
-		if len(fields) < 8 || fields[0] == "PID" {
-			continue
-		}
-		cpu, _ := strconv.ParseFloat(fields[1], 64)
-		rss, _ := strconv.ParseUint(fields[2], 10, 64)
-		args := strings.Join(fields[7:], " ")
-		location := args
-		if index := strings.Index(args, " "); index > 0 {
-			location = args[:index]
-		}
-		processes = append(processes, map[string]interface{}{
-			"pid": fields[0], "cpu": cpu, "mem": float64(rss) / 1024.0,
-			"user": fields[3], "name": fields[4], "cmd": args, "loc": location,
-			"stat": fields[5], "nlwp": 1, "etime": fields[6],
-		})
-	}
-	return processes, nil
 }
 
 func StaticInfo(session Session, dependencies Dependencies) (map[string]interface{}, error) {
