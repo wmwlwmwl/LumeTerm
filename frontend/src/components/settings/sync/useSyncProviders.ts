@@ -26,10 +26,11 @@ interface UseSyncProvidersOptions {
   onRestored?: () => void;
   refreshSyncMeta: () => Promise<void>;
   setSyncProvider: React.Dispatch<React.SetStateAction<string>>;
+  shouldSkipAutoSelect?: () => boolean;
 }
 
 /** 四个云同步提供方（WebDAV/R2/FTP/SFTP）的表单状态、连接测试与保存逻辑 */
-export function useSyncProviders({ addToast, onRestored, refreshSyncMeta, setSyncProvider }: UseSyncProvidersOptions) {
+export function useSyncProviders({ addToast, onRestored, refreshSyncMeta, setSyncProvider, shouldSkipAutoSelect }: UseSyncProvidersOptions) {
   // WebDAV state
   const [webdavForm, setWebdavForm] = useState(defaultWebdavForm);
   const [isConfigured, setIsConfigured] = useState(false);
@@ -103,7 +104,7 @@ export function useSyncProviders({ addToast, onRestored, refreshSyncMeta, setSyn
     ]).then(() => {
       if (cancelled) return;
       // Auto-select provider: R2 if only R2 configured, else WebDAV
-      if (hasR2 && !hasWebdav) {
+      if (hasR2 && !hasWebdav && !shouldSkipAutoSelect?.()) {
         setSyncProvider('r2');
       }
     });

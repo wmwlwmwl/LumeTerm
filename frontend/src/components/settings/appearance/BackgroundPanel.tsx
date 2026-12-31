@@ -3,6 +3,9 @@ import { t as $t } from '../../../i18n.ts';
 import { Button } from '../../ui';
 import { Switch } from '../../ui/Switch';
 import { ResetDefaultButton, SettingsDivider } from '../SharedComponents';
+import { settings } from '../settingDefinitions';
+
+const appearanceFields = settings.appearance.fields;
 
 export interface BackgroundPanelProps {
   termBgImage: string;
@@ -18,7 +21,7 @@ export interface BackgroundPanelProps {
   onGlobalIconOpacityChange: (e: React.ChangeEvent<HTMLInputElement>) => void;
 }
 
-function OpacityRow({ label, value, min, max, step, defaultValue, onChange }: {
+function OpacityRow({ label, value, min, max, step, defaultValue, onChange, fieldId }: {
   label: string;
   value: number;
   min: string;
@@ -27,11 +30,12 @@ function OpacityRow({ label, value, min, max, step, defaultValue, onChange }: {
   /** 出厂默认值：偏离时显示一键重置徽标 */
   defaultValue?: number;
   onChange: (e: React.ChangeEvent<HTMLInputElement>) => void;
+  fieldId?: string;
 }) {
   const inputId = React.useId();
   const deviates = defaultValue !== undefined && Math.round(value * 100) !== Math.round(defaultValue * 100);
   return (
-    <div className="flex justify-between items-center">
+    <div data-settings-field-id={fieldId} className="flex justify-between items-center">
       <div className="text-base text-primary">{label}</div>
       <div className="flex items-center gap-3">
         <input id={inputId} type="range" min={min} max={max} step={step} value={value} onChange={onChange} />
@@ -62,14 +66,14 @@ export default function BackgroundPanel({
   globalIconOpacity,
   onGlobalIconOpacityChange,
 }: BackgroundPanelProps) {
-  const renderHeader = (target: 'global' | 'terminal', hasImage: boolean, title: string, desc: string, extra?: React.ReactNode) => (
-      <div className="flex items-center gap-3 flex-1 min-w-0">
+  const renderHeader = (target: 'global' | 'terminal', hasImage: boolean, title: string, desc: string, options: { extra?: React.ReactNode; fieldId?: string } = {}) => (
+      <div data-settings-field-id={options.fieldId} className="flex items-center gap-3 flex-1 min-w-0">
       <div className="min-w-0 flex-1">
         <div className="text-base text-primary">{title}</div>
         <div className="text-xs text-tertiary">{desc}</div>
       </div>
       <div className="flex items-center gap-3 shrink-0">
-        {extra}
+        {options.extra}
         {hasImage && (
           <Button size="sm" onClick={() => onBgReset(target)}>{$t('恢复默认')}</Button>
         )}
@@ -84,11 +88,11 @@ export default function BackgroundPanel({
   return (
     <>
       {/* ── 终端背景 ── */}
-      {renderHeader('terminal', Boolean(termBgImage), $t('终端背景'), $t('设置终端显示区域的背景图片'))}
+      {renderHeader('terminal', Boolean(termBgImage), $t('终端背景'), $t('设置终端显示区域的背景图片'), { fieldId: appearanceFields.terminalWallpaper.id })}
       {termBgImage ? (
         <>
           <SettingsDivider />
-          <OpacityRow label={$t('终端背景可见度')} value={termBgOpacity} min="0" max="1" step="0.05" defaultValue={0.15} onChange={(e) => onBgOpacityChange('terminal', e)} />
+          <OpacityRow label={$t('终端背景可见度')} value={termBgOpacity} min="0" max="1" step="0.05" defaultValue={0.15} onChange={(e) => onBgOpacityChange('terminal', e)} fieldId={appearanceFields.wallpaperOpacity.id} />
         </>
       ) : null}
       <SettingsDivider />
@@ -99,21 +103,24 @@ export default function BackgroundPanel({
         Boolean(globalBgImage),
         $t('全局背景'),
         $t('作用于整个应用界面；开启覆盖终端后也应用于终端'),
-        globalBgImage ? (
-          <label className="flex items-center gap-2 cursor-pointer">
-            <span className="text-sm text-secondary">{$t('覆盖终端')}</span>
-            <Switch checked={globalCoverTerminal} onChange={onGlobalCoverTerminalChange} size="sm" />
-          </label>
-        ) : undefined,
+        {
+          fieldId: appearanceFields.globalWallpaper.id,
+          extra: globalBgImage ? (
+            <label data-settings-field-id={appearanceFields.globalCoverTerminal.id} className="flex items-center gap-2 cursor-pointer">
+              <span className="text-sm text-secondary">{$t('覆盖终端')}</span>
+              <Switch checked={globalCoverTerminal} onChange={onGlobalCoverTerminalChange} size="sm" />
+            </label>
+          ) : undefined,
+        },
       )}
       {globalBgImage ? (
         <>
           <SettingsDivider />
-          <OpacityRow label={$t('全局背景可见度')} value={globalBgOpacity} min="0" max="0.5" step="0.02" defaultValue={0.12} onChange={(e) => onBgOpacityChange('global', e)} />
+          <OpacityRow label={$t('全局背景可见度')} value={globalBgOpacity} min="0" max="0.5" step="0.02" defaultValue={0.12} onChange={(e) => onBgOpacityChange('global', e)} fieldId={appearanceFields.globalWallpaperOpacity.id} />
         </>
       ) : null}
       <SettingsDivider />
-      <OpacityRow label={$t('图标透明度')} value={globalIconOpacity} min="0.4" max="1" step="0.05" defaultValue={1} onChange={onGlobalIconOpacityChange} />
+      <OpacityRow label={$t('图标透明度')} value={globalIconOpacity} min="0.4" max="1" step="0.05" defaultValue={1} onChange={onGlobalIconOpacityChange} fieldId={appearanceFields.globalIconOpacity.id} />
     </>
   );
 }

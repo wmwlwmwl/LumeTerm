@@ -138,12 +138,46 @@ interface RadioOptionProps {
 }
 
 export function RadioOption({ selected, label, description, onClick, definition }: RadioOptionProps) {
+  const buttonRef = React.useRef<HTMLButtonElement | null>(null);
+  // 同组单选按钮共用 roving tabIndex：Tab 只停在当前选中项（无选中时停第一项）
+  React.useEffect(() => {
+    const button = buttonRef.current;
+    const group = button?.closest('[role="radiogroup"]');
+    if (!button || !group) return;
+    const radios = Array.from(group.querySelectorAll<HTMLElement>('[role="radio"]'));
+    const target = radios.find((radio) => radio.getAttribute('aria-checked') === 'true') || radios[0];
+    radios.forEach((radio) => { radio.tabIndex = radio === target ? 0 : -1; });
+  }, [selected]);
+  const handleKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>) => {
+    const group = event.currentTarget.closest('[role="radiogroup"]');
+    if (!group) return;
+    const radios = Array.from(group.querySelectorAll<HTMLElement>('[role="radio"]'));
+    const index = radios.indexOf(event.currentTarget);
+    if (index < 0) return;
+    let nextIndex = index;
+    if (event.key === 'ArrowRight' || event.key === 'ArrowDown') nextIndex = (index + 1) % radios.length;
+    else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') nextIndex = (index - 1 + radios.length) % radios.length;
+    else if (event.key === 'Home') nextIndex = 0;
+    else if (event.key === 'End') nextIndex = radios.length - 1;
+    else return;
+    event.preventDefault();
+    const next = radios[nextIndex];
+    if (next && next !== event.currentTarget) {
+      next.focus();
+      next.click();
+    }
+  };
   return (
-    <div
+    <button
+      ref={buttonRef}
+      type="button"
+      role="radio"
+      aria-checked={selected}
       data-settings-field-id={definition?.id}
       onClick={onClick}
+      onKeyDown={handleKeyDown}
       className={cn(
-        'px-2.5 py-2 rounded-[var(--radius-sm)] cursor-pointer transition-all duration-[120ms] border',
+        'w-full text-left px-2.5 py-2 rounded-[var(--radius-sm)] cursor-pointer transition-all duration-[120ms] border',
         selected
           ? 'bg-accent-dim border-accent-border shadow-[inset_0_0_0_1px_var(--accent-border)]'
           : 'bg-overlay border-line hover:bg-hover hover:border-line',
@@ -153,7 +187,7 @@ export function RadioOption({ selected, label, description, onClick, definition 
         <div className={cn('text-base font-semibold mb-0.5', selected ? 'text-primary' : 'text-secondary')}>{label}</div>
         {description ? <div className="text-xs text-tertiary [overflow-wrap:break-word]">{description}</div> : null}
       </div>
-    </div>
+    </button>
   );
 }
 
@@ -166,15 +200,16 @@ interface AboutLinkProps {
 
 export function AboutLink({ icon, title, url, definition }: AboutLinkProps) {
   return (
-    <div
+    <button
+      type="button"
       data-settings-field-id={definition?.id}
       onClick={() => { void openExternalUrl(url); }}
-      className="flex flex-col items-center justify-center gap-2.5 px-3 py-4 min-h-24 rounded-[var(--radius-md)] cursor-pointer transition-all duration-[200ms] text-center border border-line hover:border-accent-border hover:bg-sunken shadow-sm hover:shadow-md"
+      className="flex flex-col items-center justify-center gap-2.5 w-full px-3 py-4 min-h-24 rounded-[var(--radius-md)] cursor-pointer transition-all duration-[200ms] text-center border border-line hover:border-accent-border hover:bg-sunken shadow-sm hover:shadow-md"
     >
       <div className="flex items-center justify-center w-10 h-10 text-secondary">
         {icon}
       </div>
       <span className="text-sm font-semibold text-secondary leading-[1.4]">{title}</span>
-    </div>
+    </button>
   );
 }
