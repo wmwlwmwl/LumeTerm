@@ -470,3 +470,21 @@ select option {
   border-color: var(--border);
 }
 
+/* ── AI 对话状态栏：点击式统计浮层 ──────────────────────────── */
+/* 触发器是包裹指标文本的 div，颜色落在子 span 上，hover / 展开时提到主文字色 */
+.ai-chat-status-trigger > span {
+  transition: color var(--transition-fast);
+}
+.ai-chat-status-trigger:hover > span,
+.ai-chat-status-trigger[aria-expanded="true"] > span {
+  color: var(--text-primary);
+}
+.ai-chat-status-trigger:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 1px;
+}
+/* 面板走 body 门户 + fixed 定位，与 .tiptop-bubble 同层以盖过顶栏 */
+.ai-chat-status-popover {
+  z-index: 30001;
+}
+

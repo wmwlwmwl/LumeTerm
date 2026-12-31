@@ -66,6 +66,7 @@ export function useAIChatCondenseFlow({
         conversation: nextSnapshot,
         messages: nextSnapshot.messages,
         apiMessages: nextSnapshot.apiMessages,
+        contextTokenBreakdown: undefined,
         isCondensingContext: false,
       }))
       // 压缩改写了历史节点: 全量重建账本 (对每个节点重算并重新持久化压缩后的 Token)

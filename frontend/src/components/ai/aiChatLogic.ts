@@ -5,6 +5,7 @@ import type { AIProviderLike } from './AIProviderSelector.tsx';
 import { getAIProviderDefinition } from './providers/index.ts';
 import type { ConversationSummary } from './aiConversationSummary.ts';
 import { ASSISTANT_TURN_CHILD_KINDS } from './chat/aiChatMessageTopology.ts';
+import type { AIChatContextTokenBreakdown } from './aiChatStatusMetrics.ts';
 // 来自 Go 桥或事件 payload 的外部数据形状：字段均以 typeof 守卫读取，
 
 // 无索引签名（字段名拼错编译期报错）；新增字段时在此补充。
@@ -212,6 +213,8 @@ export interface PanelState {
   lastAssistantTurnId: string
   lastTurnBusinessMessageKind: string
   contextTokens: number
+  /** 上下文 token 分项（账本估算），随账本重建/增量刷新一起更新，供状态栏弹层展示 */
+  contextTokenBreakdown?: AIChatContextTokenBreakdown
   upstreamInputTokens: number
   upstreamOutputTokens: number
   isCondensingContext: boolean
