@@ -105,7 +105,7 @@ func KillProcess(session Session, pid string) error {
 
 func ProcessEnvironment(session Session, pid string) ([]string, error) {
 	_ = session
-	output, err := exec.Command("sh", "-c", "cat /proc/"+pid+"/environ 2>/dev/null | tr '\\0' '\\n'").Output()
+	output, err := exec.Command("sh", "-c", "dd if=/proc/"+pid+"/environ bs=262144 count=1 2>/dev/null | tr '\\0' '\\n'").Output()
 	if err != nil {
 		return nil, err
 	}

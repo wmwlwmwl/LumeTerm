@@ -385,6 +385,7 @@ export default {
   " 个进程吗？": "Bir süreç mi?",
   "已终止 ": "sonlandırıldı",
   " 个进程": "süreçler",
+  "已退出": "Çıkış yaptı",
   "进程": "işlem",
   "暂无热点进程": "Henüz sıcak nokta işlemi yok",
   "查看全部": "Tümünü görüntüle",

@@ -102,7 +102,7 @@ func ProcessEnvironment(session Session, pid string) ([]string, error) {
 	if session.WSLDistro == "" {
 		return nil, fmt.Errorf("process env not supported on Windows native sessions")
 	}
-	command := exec.Command("wsl.exe", "-d", session.WSLDistro, "--", "sh", "-c", "cat /proc/"+pid+"/environ 2>/dev/null | tr '\\0' '\\n'")
+	command := exec.Command("wsl.exe", "-d", session.WSLDistro, "--", "sh", "-c", "dd if=/proc/"+pid+"/environ bs=262144 count=1 2>/dev/null | tr '\\0' '\\n'")
 	command.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 	output, err := command.Output()
 	if err != nil {

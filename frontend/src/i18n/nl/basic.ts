@@ -385,6 +385,7 @@ export default {
   " 个进程吗？": "Een proces?",
   "已终止 ": "beëindigd",
   " 个进程": "processen",
+  "已退出": "Afgesloten",
   "进程": "proces",
   "暂无热点进程": "Nog geen hotspot-proces",
   "查看全部": "Bekijk alles",

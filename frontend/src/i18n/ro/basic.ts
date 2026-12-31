@@ -385,6 +385,7 @@ export default {
   " 个进程吗？": "Un proces?",
   "已终止 ": "terminat",
   " 个进程": "proceselor",
+  "已退出": "Încheiat",
   "进程": "proces",
   "暂无热点进程": "Nu există încă un proces hotspot",
   "查看全部": "Vezi toate",

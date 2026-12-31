@@ -385,6 +385,7 @@ export default {
   " 个进程吗？": "Sebuah proses?",
   "已终止 ": "dihentikan",
   " 个进程": "proses",
+  "已退出": "Berakhir",
   "进程": "proses",
   "暂无热点进程": "Belum ada proses hotspot",
   "查看全部": "Lihat semua",
