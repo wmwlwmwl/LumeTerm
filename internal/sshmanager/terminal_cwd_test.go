@@ -47,7 +47,16 @@ func TestTerminalCwdScanFunctionsSkipMissingStatus(t *testing.T) {
 		}
 	}
 	write("100", "sshd-session", "1", "0")
-	// 200 故意缺失,模拟 glob 展开后进程退出导致 status 打不开
+	// 200 模拟 glob 展开后进程退出：status 仍在参数里但读取失败
+	linkPath := filepath.Join(dir, "proc", "200", "status")
+	if err := os.MkdirAll(filepath.Dir(linkPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(dir, "proc", "200", "missing-target"), linkPath); err != nil {
+		if err := os.Mkdir(linkPath, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
 	write("300", "bash", "100", "4242")
 	write("400", "sh", "100", "4242")
 	write("500", "nginx", "100", "4242")
