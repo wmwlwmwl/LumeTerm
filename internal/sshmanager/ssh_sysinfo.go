@@ -1153,8 +1153,9 @@ func fullProcListCmdFor(isBusybox bool) string {
 	if isBusybox {
 		return wrapShCmd(fullProcListScript)
 	}
-	// LC_ALL=C 固定 lstart 格式与小数点，避免 de_DE 等区域输出 "1,5" 导致整行被丢弃
-	return `LC_ALL=C ps -eo pid,pcpu,rss,user,comm,stat,nlwp,etime,lstart,args --sort=-pcpu 2>/dev/null`
+	// 只固定数字/日期格式，保留原字符集以免中文进程名变问号；LC_ALL 优先级最高必须清空。
+	// 远端登录 shell 可能是 fish/csh，参数展开需经 wrapShCmd 交给 POSIX sh。
+	return wrapShCmd(`LC_CTYPE="${LC_ALL:-${LC_CTYPE:-${LANG:-C}}}" LC_NUMERIC=C LC_TIME=C LC_ALL= ps -eo pid,pcpu,rss,user,comm,stat,nlwp,etime,lstart,args --sort=-pcpu 2>/dev/null`)
 }
 
 // procpsLineRe 匹配 ps -eo pid,pcpu,rss,user,comm,stat,nlwp,etime,lstart,args 的一行。

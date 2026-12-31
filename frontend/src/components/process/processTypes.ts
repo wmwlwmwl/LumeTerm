@@ -96,6 +96,11 @@ export function consumeProcessFocus(sessionId: string): string | null {
   return pid;
 }
 
+/** 点击前已发出的旧请求不能消费焦点；点击后发起的请求可以消费。 */
+export function canConsumeProcessFocus(requestSeq: number, minSeq: number | null): boolean {
+  return minSeq === null || requestSeq >= minSeq;
+}
+
 /** 订阅焦点请求：页面已激活时立即响应，不必等下一轮轮询 */
 export function subscribeProcessFocus(listener: ProcessFocusListener): () => void {
   processFocusListeners.add(listener);

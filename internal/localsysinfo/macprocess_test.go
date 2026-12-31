@@ -1,6 +1,42 @@
 package localsysinfo
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
+
+func TestPsLocaleEnvPreservesCharset(t *testing.T) {
+	cases := []struct {
+		name string
+		base []string
+		want string
+	}{
+		{"LC_ALL wins", []string{"LC_ALL=zh_CN.UTF-8", "LC_CTYPE=en_US.UTF-8", "LANG=C"}, "zh_CN.UTF-8"},
+		{"LC_CTYPE fallback", []string{"LC_CTYPE=zh_CN.UTF-8", "LANG=en_US.UTF-8"}, "zh_CN.UTF-8"},
+		{"LANG fallback", []string{"LANG=zh_CN.UTF-8"}, "zh_CN.UTF-8"},
+		{"default C", []string{"PATH=/usr/bin"}, "C"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			env := psLocaleEnv(tc.base)
+			got := map[string]string{}
+			for _, kv := range env {
+				if idx := strings.Index(kv, "="); idx >= 0 {
+					got[kv[:idx]] = kv[idx+1:]
+				}
+			}
+			if got["LC_CTYPE"] != tc.want {
+				t.Fatalf("LC_CTYPE=%q, want %q", got["LC_CTYPE"], tc.want)
+			}
+			if got["LC_NUMERIC"] != "C" || got["LC_TIME"] != "C" {
+				t.Fatalf("LC_NUMERIC/LC_TIME 应固定为 C: %#v", got)
+			}
+			if _, ok := got["LC_ALL"]; ok {
+				t.Fatalf("应移除 LC_ALL 避免覆盖 LC_CTYPE: %#v", got)
+			}
+		})
+	}
+}
 
 func TestParseMacProcessListOutput(t *testing.T) {
 	out := "  PID  %CPU    RSS USER    COMMAND                   STATE     ELAPSED STARTED                  COMMAND\n" +

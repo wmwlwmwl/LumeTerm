@@ -229,9 +229,10 @@ func (m *SSHManager) pipeLocalOutput(sessionId string, session *SessionData, cpt
 
 // getClientEntry 查找 session 对应的共享客户端
 type terminalCwdCall struct {
-	done chan struct{}
-	cwd  string
-	err  error
+	done    chan struct{}
+	session *SessionData
+	cwd     string
+	err     error
 }
 
 // terminalCwdScript 通过 /proc 定位当前 SSH 连接对应的交互 shell 并读取 cwd。
@@ -239,7 +240,14 @@ type terminalCwdCall struct {
 // 连接瞬间多个前端组件会并发调用 GetTerminalCwd,逐进程 fork 会把 2 核服务器打满。
 const terminalCwdScript = `gp(){ [ -r "/proc/$1/status" ] || return 0; while read -r k v _; do case "$k" in PPid:) printf '%s' "$v"; return;; esac; done < "/proc/$1/status"; }
 gn(){ [ -r "/proc/$1/comm" ] || return 0; IFS= read -r c < "/proc/$1/comm"; printf '%s' "$c"; }
-gc(){ awk -v t="$1" 'FNR==1{p=FILENAME; sub(/^.*\//,"",p); sub(/\/status$/,"",p)} /^PPid:/{if($2==t) print p}' /proc/[0-9]*/status 2>/dev/null; }
+gc(){ cat /proc/[0-9]*/status 2>/dev/null | awk -v t="$1" '/^Pid:/{p=$2} /^PPid:/{if($2==t) print p}'; }
+gs(){ cat /proc/[0-9]*/status 2>/dev/null | awk -v u="$1" '
+  function flush(){ if (pid != "" && ok && name ~ /^(sh|bash|zsh|dash|ash|ksh)$/) print pid }
+  /^Name:/ { flush(); name=$2; pid=""; ok=0 }
+  /^Pid:/ { pid=$2 }
+  /^Uid:/ { if ($2==u) ok=1 }
+  END { flush() }
+'; }
 CUR_PID=$$; SSHD_PID=""
 while [ -n "$CUR_PID" ] && [ "$CUR_PID" -gt 1 ]; do
   CUR_PID=$(gp "$CUR_PID")
@@ -259,14 +267,9 @@ if [ -z "$SHELL_PID" ]; then
 fi
 if [ -z "$SHELL_PID" ]; then
   MY_UID=$(id -u 2>/dev/null)
-  CAND=$(awk -v u="$MY_UID" '
-    function flush(){ if (p != "" && ok && name ~ /^(sh|bash|zsh|dash|ash|ksh)$/) print p }
-    FNR==1 { flush(); p=FILENAME; sub(/^.*\//,"",p); sub(/\/status$/,"",p); ok=0; name="" }
-    /^Name:/ { name=$2 }
-    /^Uid:/ { if ($2==u) ok=1 }
-    END { flush() }
-  ' /proc/[0-9]*/status 2>/dev/null)
+  CAND=$(gs "$MY_UID")
   for p in $CAND; do
+    [ -d "/proc/$p" ] || continue
     [ "$p" = "$$" ] || [ "$p" = "$PPID" ] && continue
     PID_MNT=$(readlink /proc/$p/ns/mnt 2>/dev/null)
     if [ -z "$MY_MNT" ] || [ -z "$PID_MNT" ] || [ "$MY_MNT" = "$PID_MNT" ]; then SHELL_PID=$p; fi
@@ -297,12 +300,12 @@ func (m *SSHManager) GetTerminalCwd(sessionId string) (string, error) {
 	if m.terminalCwdInFlight == nil {
 		m.terminalCwdInFlight = make(map[string]*terminalCwdCall)
 	}
-	if call, ok := m.terminalCwdInFlight[sessionId]; ok {
+	if call, ok := m.terminalCwdInFlight[sessionId]; ok && call.session == sessionData {
 		m.mu.Unlock()
 		<-call.done
 		return call.cwd, call.err
 	}
-	call := &terminalCwdCall{done: make(chan struct{})}
+	call := &terminalCwdCall{done: make(chan struct{}), session: sessionData}
 	m.terminalCwdInFlight[sessionId] = call
 	m.mu.Unlock()
 

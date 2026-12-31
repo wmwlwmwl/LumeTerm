@@ -54,7 +54,7 @@ func FullProcessList(session Session, dependencies Dependencies) ([]map[string]i
 	if session.WSLDistro == "" {
 		return nil, fmt.Errorf("process list not supported for Windows native sessions")
 	}
-	command := exec.Command("wsl.exe", "-d", session.WSLDistro, "--", "sh", "-c", "LC_ALL=C ps -eo pid,pcpu,rss,user,comm,stat,nlwp,etime,lstart,args --sort=-pcpu 2>/dev/null")
+	command := exec.Command("wsl.exe", "-d", session.WSLDistro, "--", "sh", "-c", psLocaleShellPrefix+"ps -eo pid,pcpu,rss,user,comm,stat,nlwp,etime,lstart,args --sort=-pcpu 2>/dev/null")
 	command.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 	output, err := command.Output()
 	if err != nil {

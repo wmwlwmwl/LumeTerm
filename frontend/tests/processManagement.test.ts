@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  canConsumeProcessFocus,
   consumeProcessFocus,
   detailReducer,
   requestProcessFocus,
@@ -75,6 +76,13 @@ test('detailReducer open 只激活/更新标签，不关闭已激活标签', () 
   const closed = detailReducer(state, { type: 'toggle', process: proc('6') });
   assert.equal(closed.activePid, '5');
   assert.deepEqual(closed.processes.map((p) => p.pid), ['5']);
+});
+
+test('process focus 按点击时请求序号判断是否消费', () => {
+  assert.equal(canConsumeProcessFocus(5, 6), false);
+  assert.equal(canConsumeProcessFocus(6, 6), true);
+  assert.equal(canConsumeProcessFocus(7, 6), true);
+  assert.equal(canConsumeProcessFocus(1, null), true);
 });
 
 test('process focus 只被目标会话消费一次，后请求覆盖前请求', () => {

@@ -4,6 +4,7 @@ import { useTranslation } from '../../i18n.ts';
 import {
   OVERSCAN,
   ROW_H,
+  canConsumeProcessFocus,
   consumeProcessFocus,
   detailReducer,
   runKillBatch,
@@ -54,6 +55,7 @@ export function useProcessPage({ sessionId, addToast, active }: UseProcessPageOp
   const mountedRef = useRef(true);
   const inFlightRef = useRef(false);
   const pendingReloadRef = useRef<{ silent: boolean } | null>(null);
+  const focusMinSeqRef = useRef<number | null>(null);
   const loadRef = useRef<(opts?: { silent?: boolean }) => Promise<void>>(() => Promise.resolve());
   const requestSeqRef = useRef(0);
   const timerRef = useRef<number | null>(null);
@@ -75,11 +77,15 @@ export function useProcessPage({ sessionId, addToast, active }: UseProcessPageOp
     processesRef.current = processes;
   }, [processes]);
 
-  const openFocusProcess = useCallback((fresh: ProcessInfo[]) => {
-    // 有待补发的点击刷新时，旧响应不得消费焦点，交给补发请求处理
-    if (pendingReloadRef.current) return;
+  const openFocusProcess = useCallback((fresh: ProcessInfo[], seq: number) => {
+    // 点击前已发出的旧请求不能消费焦点；点击后发起的请求即使有静默轮询排队也应消费
+    if (!canConsumeProcessFocus(seq, focusMinSeqRef.current)) return;
     const focusPid = consumeProcessFocus(sessionId);
-    if (!focusPid) return;
+    if (!focusPid) {
+      focusMinSeqRef.current = null;
+      return;
+    }
+    focusMinSeqRef.current = null;
     const target = fresh.find((p) => p.pid === focusPid);
     if (target) detailDispatch({ type: 'open', process: target });
   }, [sessionId]);
@@ -102,7 +108,7 @@ export function useProcessPage({ sessionId, addToast, active }: UseProcessPageOp
         const fresh = (list || []) as ProcessInfo[];
         setProcesses(fresh);
         detailDispatch({ type: 'sync', processes: fresh });
-        openFocusProcess(fresh);
+        openFocusProcess(fresh, seq);
       }
     } catch (e) {
       if (mountedRef.current && requestSeqRef.current === seq) {
@@ -129,6 +135,7 @@ export function useProcessPage({ sessionId, addToast, active }: UseProcessPageOp
     let stopped = false;
     inFlightRef.current = false;
     pendingReloadRef.current = null;
+    focusMinSeqRef.current = null;
 
     const clearTimer = () => {
       if (timerRef.current) {
@@ -168,6 +175,7 @@ export function useProcessPage({ sessionId, addToast, active }: UseProcessPageOp
     return () => {
       stopped = true;
       pendingReloadRef.current = null;
+      focusMinSeqRef.current = null;
       clearTimer();
       window.removeEventListener('probeIntervalChanged', onIntervalChange);
       document.removeEventListener('visibilitychange', onVisibility);
@@ -183,6 +191,7 @@ export function useProcessPage({ sessionId, addToast, active }: UseProcessPageOp
         consumeProcessFocus(sessionId);
         detailDispatch({ type: 'open', process: target });
       } else {
+        focusMinSeqRef.current = requestSeqRef.current + 1;
         void load();
       }
     });
