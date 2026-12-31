@@ -1,7 +1,7 @@
 import { getLanguage } from '../i18n.ts';
 import { formatDateTime } from './fileManagerDateTime.ts';
 
-export { fileListMeasureCanvas, measureFileListTextWidth, clampFileListColumnWidth } from './fileListMeasure.ts';
+export { measureFileListTextWidth, clampFileListColumnWidth } from './fileListMeasure.ts';
 
 // 文件列表列宽 / 格式化辅助（无 React 状态依赖）
 export const FILE_LIST_ACTIONS_COLUMN_WIDTH = 110;

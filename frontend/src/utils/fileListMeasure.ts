@@ -1,5 +1,5 @@
 // 文件列表列宽测量（无 React / i18n 依赖，可独立单测）
-export const fileListMeasureCanvas = typeof document !== 'undefined' ? document.createElement('canvas') : null;
+const fileListMeasureCanvas = typeof document !== 'undefined' ? document.createElement('canvas') : null;
 
 const measureCache = new Map<string, number>();
 const MEASURE_CACHE_LIMIT = 4096;
