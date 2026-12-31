@@ -272,22 +272,23 @@ type SSHAppBackend interface {
 }
 
 type SSHManager struct {
-	ctx              context.Context
-	app              SSHAppBackend                 // reference to App for WebSocket output delivery
-	configManager    *config.ConfigManager         // 端口转发持久化等配置管理
-	sessions         map[string]*SessionData       // terminalId -> terminal session
-	clients          map[string]*sshClientEntry    // connKey -> shared client+SFTP
-	connTerminals    map[string][]string           // connKey -> terminal sessionIds
-	probeDeployed    map[string]bool               // connKey -> probe.sh deployed
-	probeFailed      map[string]int                // connKey -> probe.sh deploy fail count (max 3)
-	probeRunFailed   map[string]int                // connKey -> probe script run fail count (reset on success)
-	probeInFlight    map[string]*probeCall         // connKey|mode|client -> 正在执行的探针, 并发请求共享结果
-	remoteFeatures   map[string]map[string]int     // connKey -> 远端能力探测结果: 1 是 / -1 否（busybox/openwrt）
-	pendingHostKeys  map[string]*PendingHostKey    // sessionId -> pending host key info
-	tempAcceptedKeys map[string]string             // sessionId -> fingerprint (accept this time only)
-	pendingCancels   map[string]context.CancelFunc // sessionId -> cancel func for in-progress Connect
-	transferService  *transfer.Service
-	portForwards     map[string]*managedPortForward
+	ctx                 context.Context
+	app                 SSHAppBackend                 // reference to App for WebSocket output delivery
+	configManager       *config.ConfigManager         // 端口转发持久化等配置管理
+	sessions            map[string]*SessionData       // terminalId -> terminal session
+	clients             map[string]*sshClientEntry    // connKey -> shared client+SFTP
+	connTerminals       map[string][]string           // connKey -> terminal sessionIds
+	probeDeployed       map[string]bool               // connKey -> probe.sh deployed
+	probeFailed         map[string]int                // connKey -> probe.sh deploy fail count (max 3)
+	probeRunFailed      map[string]int                // connKey -> probe script run fail count (reset on success)
+	probeInFlight       map[string]*probeCall         // connKey|mode|client -> 正在执行的探针, 并发请求共享结果
+	terminalCwdInFlight map[string]*terminalCwdCall   // sessionId -> 正在解析的终端 cwd, 并发调用共享结果
+	remoteFeatures      map[string]map[string]int     // connKey -> 远端能力探测结果: 1 是 / -1 否（busybox/openwrt）
+	pendingHostKeys     map[string]*PendingHostKey    // sessionId -> pending host key info
+	tempAcceptedKeys    map[string]string             // sessionId -> fingerprint (accept this time only)
+	pendingCancels      map[string]context.CancelFunc // sessionId -> cancel func for in-progress Connect
+	transferService     *transfer.Service
+	portForwards        map[string]*managedPortForward
 	// recentDisconnects 整机断开(transport/keepalive)现场记录,parentSessionId 为键,
 	// 供 MCP reconnect_server 定位并重连;mcpReconnectFailures 记录同一会话连续重连
 	// 失败次数,每达阈值提醒用户。均由 mu 保护,详见 ssh_reconnect.go。
@@ -358,22 +359,23 @@ func NewCommandExecutionToken() string { return newCommandExecutionToken() }
 
 func NewSSHManager() *SSHManager {
 	manager := &SSHManager{
-		sessions:         make(map[string]*SessionData),
-		clients:          make(map[string]*sshClientEntry),
-		connTerminals:    make(map[string][]string),
-		probeDeployed:    make(map[string]bool),
-		probeFailed:      make(map[string]int),
-		probeRunFailed:   make(map[string]int),
-		probeInFlight:    make(map[string]*probeCall),
-		remoteFeatures:   make(map[string]map[string]int),
-		pendingHostKeys:  make(map[string]*PendingHostKey),
-		tempAcceptedKeys: make(map[string]string),
-		pendingCancels:   make(map[string]context.CancelFunc),
-		connectLocks:     make(map[string]*sync.Mutex),
-		reconnectLocks:   make(map[string]*sync.Mutex),
-		portForwards:     make(map[string]*managedPortForward),
-		recentClosed:     make(map[string]closedTerminalRecord),
-		fileOps:          newFileOperationRegistry(),
+		sessions:            make(map[string]*SessionData),
+		clients:             make(map[string]*sshClientEntry),
+		connTerminals:       make(map[string][]string),
+		probeDeployed:       make(map[string]bool),
+		probeFailed:         make(map[string]int),
+		probeRunFailed:      make(map[string]int),
+		probeInFlight:       make(map[string]*probeCall),
+		terminalCwdInFlight: make(map[string]*terminalCwdCall),
+		remoteFeatures:      make(map[string]map[string]int),
+		pendingHostKeys:     make(map[string]*PendingHostKey),
+		tempAcceptedKeys:    make(map[string]string),
+		pendingCancels:      make(map[string]context.CancelFunc),
+		connectLocks:        make(map[string]*sync.Mutex),
+		reconnectLocks:      make(map[string]*sync.Mutex),
+		portForwards:        make(map[string]*managedPortForward),
+		recentClosed:        make(map[string]closedTerminalRecord),
+		fileOps:             newFileOperationRegistry(),
 		bufPool: sync.Pool{
 			New: func() any {
 				buf := make([]byte, 32768)
