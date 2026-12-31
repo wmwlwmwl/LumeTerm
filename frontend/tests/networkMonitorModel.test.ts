@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  appendTrafficHistory,
   connectionSortFns,
+  createTrafficHistory,
   defaultConnectionColWidths,
   getConnectionKey,
+  HISTORY_SIZE,
   type NetworkConnection,
 } from '../src/components/network/networkTypes.ts';
 
@@ -28,4 +31,22 @@ test('连接排序支持协议列，默认列宽包含协议列', () => {
   assert.ok(connectionSortFns.proto(tcp, udp) < 0);
   assert.ok(connectionSortFns.proto(udp, tcp) > 0);
   assert.equal(defaultConnectionColWidths.proto, 64);
+});
+
+test('流量历史为每个样本保存时间戳，追加与裁剪保持时间对齐', () => {
+  const now = 1_700_000_000_000;
+  const history = createTrafficHistory(now, 30);
+  assert.equal(history.times.length, HISTORY_SIZE);
+  assert.equal(history.times[0], now - (HISTORY_SIZE - 1) * 30_000);
+  assert.equal(history.times[HISTORY_SIZE - 1], now);
+
+  const next = appendTrafficHistory(history, 10, 20, now + 31_000);
+  assert.equal(next.up.length, HISTORY_SIZE);
+  assert.equal(next.down.length, HISTORY_SIZE);
+  assert.equal(next.times.length, HISTORY_SIZE);
+  assert.equal(next.times[0], history.times[1]);
+  assert.equal(next.times[HISTORY_SIZE - 2], history.times[HISTORY_SIZE - 1]);
+  assert.equal(next.times[HISTORY_SIZE - 1], now + 31_000);
+  assert.equal(next.up[HISTORY_SIZE - 1], 10);
+  assert.equal(next.down[HISTORY_SIZE - 1], 20);
 });

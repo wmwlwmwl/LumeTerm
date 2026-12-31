@@ -8,12 +8,14 @@ import { NetworkOverviewCards } from './network/NetworkOverviewCards.tsx';
 import { NetworkConnectionTable } from './network/NetworkConnectionTable.tsx';
 import { NetworkDetailDrawer } from './network/NetworkDetailDrawer.tsx';
 import {
+  appendTrafficHistory,
   connectionSortFns,
+  createTrafficHistory,
   defaultConnectionColWidths,
   getConnectionKey,
-  HISTORY_SIZE,
   type NetworkConnection,
   type NetworkState,
+  type TrafficHistory,
 } from './network/networkTypes.ts';
 
 export interface NetworkPageProps {
@@ -29,10 +31,7 @@ function readProbeInterval(): number {
 export default function NetworkPage({ sessionId, active }: NetworkPageProps) {
   const { t } = useTranslation();
   const [network, setNetwork] = useState<NetworkState | null>(null);
-  const [history, setHistory] = useState<{ up: number[]; down: number[] }>({
-    up: Array(HISTORY_SIZE).fill(0),
-    down: Array(HISTORY_SIZE).fill(0),
-  });
+  const [history, setHistory] = useState<TrafficHistory>(() => createTrafficHistory(Date.now(), readProbeInterval()));
   const [initialLoading, setInitialLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -73,8 +72,9 @@ export default function NetworkPage({ sessionId, active }: NetworkPageProps) {
     requestSeqRef.current += 1;
     inFlightRef.current = null;
     hasDataRef.current = false;
+    const interval = readProbeInterval();
     setNetwork(null);
-    setHistory({ up: Array(HISTORY_SIZE).fill(0), down: Array(HISTORY_SIZE).fill(0) });
+    setHistory(createTrafficHistory(Date.now(), interval));
     setError(null);
     setLastUpdated(null);
     setInitialLoading(false);
@@ -82,7 +82,7 @@ export default function NetworkPage({ sessionId, active }: NetworkPageProps) {
     setDetailConnections([]);
     setActiveDetailKey(null);
     setConnectionSearchQuery('');
-    setProbeInterval(readProbeInterval());
+    setProbeInterval(interval);
   }, [sessionId]);
 
   const load = useCallback(async (manual: boolean) => {
@@ -107,14 +107,12 @@ export default function NetworkPage({ sessionId, active }: NetworkPageProps) {
         const data = await AppGo.NetworkInfo(sessionId);
         if (!mountedRef.current || seq !== requestSeqRef.current) return;
         const next = data?.network || {};
+        const sampleTime = Date.now();
         hasDataRef.current = true;
         setNetwork(next);
-        setLastUpdated(Date.now());
+        setLastUpdated(sampleTime);
         setError(null);
-        setHistory((prev) => ({
-          up: [...prev.up, next.uploadSpeed || 0].slice(-HISTORY_SIZE),
-          down: [...prev.down, next.downloadSpeed || 0].slice(-HISTORY_SIZE),
-        }));
+        setHistory((prev) => appendTrafficHistory(prev, next.uploadSpeed || 0, next.downloadSpeed || 0, sampleTime));
       } catch (e) {
         if (!mountedRef.current || seq !== requestSeqRef.current) return;
         setError(e instanceof Error ? e.message : String(e));

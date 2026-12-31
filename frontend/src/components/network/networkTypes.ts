@@ -1,5 +1,28 @@
 export const HISTORY_SIZE = 60;
 
+export interface TrafficHistory {
+  up: number[];
+  down: number[];
+  times: number[];
+}
+
+export function createTrafficHistory(now: number, intervalSeconds: number): TrafficHistory {
+  const interval = Number.isFinite(intervalSeconds) && intervalSeconds > 0 ? intervalSeconds : 3;
+  return {
+    up: Array(HISTORY_SIZE).fill(0),
+    down: Array(HISTORY_SIZE).fill(0),
+    times: Array.from({ length: HISTORY_SIZE }, (_, index) => now - (HISTORY_SIZE - 1 - index) * interval * 1000),
+  };
+}
+
+export function appendTrafficHistory(prev: TrafficHistory, up: number, down: number, time: number): TrafficHistory {
+  return {
+    up: [...prev.up, up].slice(-HISTORY_SIZE),
+    down: [...prev.down, down].slice(-HISTORY_SIZE),
+    times: [...prev.times, time].slice(-HISTORY_SIZE),
+  };
+}
+
 /** 文件内复用卡片基底（surface-raised + border + r8），等价于原先重复手写的卡片内联样式 */
 export const CARD_SHELL = 'bg-raised border border-line rounded-[var(--radius-md)]';
 

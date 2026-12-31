@@ -64,11 +64,12 @@ function formatDateTime(timestamp: number): string {
 export interface NetworkTrafficChartProps {
   up: number[];
   down: number[];
+  times: number[];
   intervalSeconds: number;
   updatedAt: number | null;
 }
 
-export function NetworkTrafficChart({ up, down, intervalSeconds, updatedAt }: NetworkTrafficChartProps) {
+export function NetworkTrafficChart({ up, down, times, intervalSeconds, updatedAt }: NetworkTrafficChartProps) {
   const { t } = useTranslation();
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
@@ -92,6 +93,20 @@ export function NetworkTrafficChart({ up, down, intervalSeconds, updatedAt }: Ne
   const plotHeight = CHART_HEIGHT - PAD.top - PAD.bottom;
   const anchorTime = updatedAt ?? Date.now();
 
+  const sampleTimes = useMemo(() => {
+    const resolved: number[] = [];
+    for (let i = 0; i < count; i += 1) {
+      const time = times[i];
+      resolved.push(Number.isFinite(time) && time > 0 ? time : anchorTime - (count - 1 - i) * interval * 1000);
+    }
+    return resolved;
+  }, [anchorTime, count, interval, times]);
+  const endTime = count > 0 ? sampleTimes[count - 1] : anchorTime;
+  const startTime = count > 1 && sampleTimes[0] < endTime
+    ? sampleTimes[0]
+    : endTime - (HISTORY_SIZE - 1) * interval * 1000;
+  const timeSpan = Math.max(1, endTime - startTime);
+
   const scale = useMemo(() => {
     let max = 0;
     for (const value of up) max = Math.max(max, value || 0);
@@ -100,10 +115,11 @@ export function NetworkTrafficChart({ up, down, intervalSeconds, updatedAt }: Ne
   }, [up, down]);
   const formatAxis = useMemo(() => buildAxisFormatter(scale.max, scale.step), [scale]);
 
-  const xFor = (index: number) => {
-    if (count <= 1) return PAD.left + plotWidth;
-    return PAD.left + ((HISTORY_SIZE - count + index) / (HISTORY_SIZE - 1)) * plotWidth;
+  const xForTime = (time: number) => {
+    const ratio = Math.max(0, Math.min(1, (time - startTime) / timeSpan));
+    return PAD.left + ratio * plotWidth;
   };
+  const xFor = (index: number) => xForTime(sampleTimes[index]);
   const yFor = (value: number) => PAD.top + plotHeight - (Math.max(0, value || 0) / scale.max) * plotHeight;
 
   const pointsFor = (data: number[]) => {
@@ -118,7 +134,7 @@ export function NetworkTrafficChart({ up, down, intervalSeconds, updatedAt }: Ne
   const withSeconds = interval <= 1;
   const xTicks = tickFractions.map((fraction) => ({
     x: PAD.left + fraction * plotWidth,
-    label: formatClock(anchorTime - (1 - fraction) * HISTORY_SIZE * interval * 1000, withSeconds),
+    label: formatClock(startTime + fraction * timeSpan, withSeconds),
   }));
 
   const handleMouseMove = (event: ReactMouseEvent<SVGSVGElement>) => {
@@ -131,14 +147,23 @@ export function NetworkTrafficChart({ up, down, intervalSeconds, updatedAt }: Ne
       setHoverIndex(null);
       return;
     }
-    const slot = Math.round(Math.max(0, Math.min(1, ratio)) * (HISTORY_SIZE - 1));
-    const index = Math.max(0, Math.min(count - 1, slot - (HISTORY_SIZE - count)));
-    setHoverIndex(index);
+    const targetTime = startTime + Math.max(0, Math.min(1, ratio)) * timeSpan;
+    let nearest = 0;
+    let nearestDiff = Infinity;
+    for (let i = 0; i < count; i += 1) {
+      const diff = Math.abs(sampleTimes[i] - targetTime);
+      if (diff < nearestDiff) {
+        nearestDiff = diff;
+        nearest = i;
+      }
+    }
+    setHoverIndex(nearest);
   };
 
-  const hoverUp = hoverIndex != null ? (up[hoverIndex] || 0) : 0;
-  const hoverDown = hoverIndex != null ? (down[hoverIndex] || 0) : 0;
-  const hoverTime = hoverIndex != null ? anchorTime - (count - 1 - hoverIndex) * interval * 1000 : anchorTime;
+  const activeHover = hoverIndex != null && hoverIndex < count ? hoverIndex : null;
+  const hoverUp = activeHover != null ? (up[activeHover] || 0) : 0;
+  const hoverDown = activeHover != null ? (down[activeHover] || 0) : 0;
+  const hoverTime = activeHover != null ? sampleTimes[activeHover] : endTime;
 
   return (
     <div className={`${CARD_SHELL} p-3`}>
@@ -192,18 +217,18 @@ export function NetworkTrafficChart({ up, down, intervalSeconds, updatedAt }: Ne
               <circle cx={xFor(count - 1)} cy={yFor(down[count - 1] || 0)} r={3} fill="var(--accent)" />
             </>
           ) : null}
-          {hoverIndex != null && count > 0 ? (
+          {activeHover != null ? (
             <g>
-              <line x1={xFor(hoverIndex)} x2={xFor(hoverIndex)} y1={PAD.top} y2={PAD.top + plotHeight} stroke="var(--border)" strokeWidth={1} strokeDasharray="3 3" />
-              <circle cx={xFor(hoverIndex)} cy={yFor(hoverUp)} r={3.5} fill="var(--success)" stroke="var(--surface-raised)" strokeWidth={1.5} />
-              <circle cx={xFor(hoverIndex)} cy={yFor(hoverDown)} r={3.5} fill="var(--accent)" stroke="var(--surface-raised)" strokeWidth={1.5} />
+              <line x1={xFor(activeHover)} x2={xFor(activeHover)} y1={PAD.top} y2={PAD.top + plotHeight} stroke="var(--border)" strokeWidth={1} strokeDasharray="3 3" />
+              <circle cx={xFor(activeHover)} cy={yFor(hoverUp)} r={3.5} fill="var(--success)" stroke="var(--surface-raised)" strokeWidth={1.5} />
+              <circle cx={xFor(activeHover)} cy={yFor(hoverDown)} r={3.5} fill="var(--accent)" stroke="var(--surface-raised)" strokeWidth={1.5} />
             </g>
           ) : null}
         </svg>
-        {hoverIndex != null && count > 0 ? (
+        {activeHover != null ? (
           <div
             className="pointer-events-none absolute top-2 z-10 min-w-[190px] rounded-[var(--radius-sm)] border border-line bg-raised px-3 py-2 text-xs shadow-md"
-            style={{ left: Math.max(110, Math.min(width - 110, xFor(hoverIndex))), transform: 'translateX(-50%)' }}
+            style={{ left: Math.max(110, Math.min(width - 110, xFor(activeHover))), transform: 'translateX(-50%)' }}
           >
             <div className="text-primary font-bold font-mono mb-1.5">{formatDateTime(hoverTime)}</div>
             <div className="flex items-center gap-2 text-tertiary mb-1">

@@ -274,6 +274,17 @@ func (m *SSHManager) finishProbeCall(key string, call *probeCall, out string, er
 	close(call.done)
 }
 
+func probeModeFor(lite, includeNetworkConnections bool) (mode, probeArg string) {
+	switch {
+	case lite:
+		return "lite", " lite"
+	case includeNetworkConnections:
+		return "network", " network"
+	default:
+		return "procs", " procs"
+	}
+}
+
 func (m *SSHManager) getSystemInfoWithMode(sessionId string, includeNetworkConnections bool, lite bool) (result map[string]interface{}, err error) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -306,15 +317,7 @@ func (m *SSHManager) getSystemInfoWithMode(sessionId string, includeNetworkConne
 	connKey := s.ConnKey
 	m.mu.RUnlock()
 
-	probeArg := ""
-	mode := "procs"
-	if lite {
-		probeArg = " lite"
-		mode = "lite"
-	} else if includeNetworkConnections {
-		probeArg = " network"
-		mode = "network"
-	}
+	mode, probeArg := probeModeFor(lite, includeNetworkConnections)
 
 	callKey := connKey + "|" + mode
 	call, leader := m.acquireProbeCall(callKey)

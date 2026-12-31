@@ -351,3 +351,24 @@ func TestProbeCallDedupeSharesConcurrentCallsByMode(t *testing.T) {
 		t.Fatalf("错误应记录在共享调用上: %v", call3.err)
 	}
 }
+
+func TestProbeModeForMapsToScriptArgument(t *testing.T) {
+	cases := []struct {
+		lite, includeNetworkConnections bool
+		wantMode, wantArg               string
+	}{
+		{false, false, "procs", " procs"},
+		{true, false, "lite", " lite"},
+		{false, true, "network", " network"},
+	}
+	for _, tc := range cases {
+		mode, arg := probeModeFor(tc.lite, tc.includeNetworkConnections)
+		if mode != tc.wantMode || arg != tc.wantArg {
+			t.Fatalf("probeModeFor(%v, %v) = (%q, %q), want (%q, %q)", tc.lite, tc.includeNetworkConnections, mode, arg, tc.wantMode, tc.wantArg)
+		}
+		cmd := buildProbeScriptRunCommand(arg)
+		if !strings.Contains(cmd, "sh \"$f\""+tc.wantArg) && !strings.Contains(cmd, "sh /tmp/.lumeterm/probe.sh"+tc.wantArg) {
+			t.Fatalf("采集模式 %q 的命令参数未传入脚本: %s", tc.wantMode, cmd)
+		}
+	}
+}

@@ -4,11 +4,11 @@ import { useTranslation } from '../../i18n.ts';
 import { cn } from '../../utils/cn.ts';
 import { formatRate, formatTransferTotal } from '../../utils/probeFormatting.ts';
 import { NetworkTrafficChart } from './NetworkTrafficChart.tsx';
-import { CARD_SHELL, type NetworkInterfaceInfo, type NetworkState } from './networkTypes.ts';
+import { CARD_SHELL, type NetworkInterfaceInfo, type NetworkState, type TrafficHistory } from './networkTypes.ts';
 
 export interface NetworkOverviewCardsProps {
   network: NetworkState | null;
-  history: { up: number[]; down: number[] };
+  history: TrafficHistory;
   interfaces: NetworkInterfaceInfo[];
   loading: boolean;
   intervalSeconds: number;
@@ -45,6 +45,7 @@ export function NetworkOverviewCards({
       <NetworkTrafficChart
         up={history.up}
         down={history.down}
+        times={history.times}
         intervalSeconds={intervalSeconds}
         updatedAt={updatedAt}
       />
