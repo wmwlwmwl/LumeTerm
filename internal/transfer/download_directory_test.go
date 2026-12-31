@@ -253,6 +253,30 @@ func TestDownloadDirectoryToLocalMissingRemoteRoot(t *testing.T) {
 	}
 }
 
+func TestParseDownloadConflictOptionsConcurrency(t *testing.T) {
+	cases := []struct {
+		name string
+		json string
+		want int
+	}{
+		{name: "default", json: "", want: defaultDownloadMaxConcurrentFiles},
+		{name: "empty object", json: "{}", want: defaultDownloadMaxConcurrentFiles},
+		{name: "configured", json: `{"maxConcurrentFiles":6}`, want: 6},
+		{name: "zero falls back", json: `{"maxConcurrentFiles":0}`, want: defaultDownloadMaxConcurrentFiles},
+		{name: "negative falls back", json: `{"maxConcurrentFiles":-2}`, want: defaultDownloadMaxConcurrentFiles},
+		{name: "clamped to max", json: `{"maxConcurrentFiles":999}`, want: maxDownloadMaxConcurrentFiles},
+		{name: "one allowed", json: `{"maxConcurrentFiles":1}`, want: 1},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := ParseDownloadConflictOptions(tc.json)
+			if got.MaxConcurrentFiles != tc.want {
+				t.Fatalf("MaxConcurrentFiles = %d, want %d", got.MaxConcurrentFiles, tc.want)
+			}
+		})
+	}
+}
+
 func TestPreviewDownloadConflictsWithTreeWalk(t *testing.T) {
 	remoteBase := t.TempDir()
 	remoteRoot := filepath.Join(remoteBase, "tree")

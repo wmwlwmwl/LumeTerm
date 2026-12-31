@@ -613,7 +613,10 @@ func (s *Service) DownloadDirectoryToLocal(sessionId string, downloadID string, 
 			cancelDownloads()
 		})
 	}
-	const maxConcurrentFileDownloads = 4
+	maxConcurrentFileDownloads := options.MaxConcurrentFiles
+	if maxConcurrentFileDownloads <= 0 {
+		maxConcurrentFileDownloads = defaultDownloadMaxConcurrentFiles
+	}
 	sem := make(chan struct{}, maxConcurrentFileDownloads)
 	var wg sync.WaitGroup
 downloadLoop:

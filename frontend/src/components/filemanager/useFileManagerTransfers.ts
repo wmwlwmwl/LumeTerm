@@ -79,7 +79,10 @@ export function useFileManagerTransfers(deps: ReturnType<typeof useFileManagerCo
   const getDefaultDownloadDir = useCallback(() => (
     localStorage.getItem('fileManagerDownloadDefaultDir') || DEFAULT_FILE_MANAGER_DOWNLOAD_DIR
   ).trim() || DEFAULT_FILE_MANAGER_DOWNLOAD_DIR, []);
-  const getDownloadConflictSettings = useCallback(() => getDownloadConflictSettingsFromStorage(), []);
+  const getDownloadConflictSettings = useCallback(() => ({
+    ...getDownloadConflictSettingsFromStorage(),
+    maxConcurrentFiles: getUploadSettings().maxTransferTasks,
+  }), [getUploadSettings]);
   const buildDownloadConflictMessage = useCallback((conflict: FileManagerDownloadConflict, fallbackName: unknown) => {
     const relativePath = String(conflict?.relativePath || '').trim() || fallbackName || t('当前文件');
     const localSize = conflict?.localSize === undefined || conflict?.localSize === null ? '-' : fmtSize(Number(conflict.localSize) || 0);

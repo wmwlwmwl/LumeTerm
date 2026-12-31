@@ -30,12 +30,19 @@ const (
 )
 
 type DownloadConflictOptions struct {
-	Strategy         string            `json:"strategy"`
-	DiffBySize       bool              `json:"diffBySize"`
-	DiffByMtime      bool              `json:"diffByMtime"`
-	RenameSuffixMode string            `json:"renameSuffixMode"`
-	PathStrategies   map[string]string `json:"pathStrategies"`
+	Strategy           string            `json:"strategy"`
+	DiffBySize         bool              `json:"diffBySize"`
+	DiffByMtime        bool              `json:"diffByMtime"`
+	RenameSuffixMode   string            `json:"renameSuffixMode"`
+	PathStrategies     map[string]string `json:"pathStrategies"`
+	MaxConcurrentFiles int               `json:"maxConcurrentFiles"`
 }
+
+const (
+	defaultDownloadMaxConcurrentFiles = 4
+	minDownloadMaxConcurrentFiles     = 1
+	maxDownloadMaxConcurrentFiles     = 32
+)
 
 func ParseDownloadConflictOptions(optionsJSON string) DownloadConflictOptions {
 	options := DownloadConflictOptions{
@@ -53,6 +60,14 @@ func ParseDownloadConflictOptions(optionsJSON string) DownloadConflictOptions {
 	options.RenameSuffixMode = normalizeDownloadRenameSuffixMode(options.RenameSuffixMode)
 	if options.PathStrategies == nil {
 		options.PathStrategies = map[string]string{}
+	}
+	switch {
+	case options.MaxConcurrentFiles <= 0:
+		options.MaxConcurrentFiles = defaultDownloadMaxConcurrentFiles
+	case options.MaxConcurrentFiles < minDownloadMaxConcurrentFiles:
+		options.MaxConcurrentFiles = minDownloadMaxConcurrentFiles
+	case options.MaxConcurrentFiles > maxDownloadMaxConcurrentFiles:
+		options.MaxConcurrentFiles = maxDownloadMaxConcurrentFiles
 	}
 	return options
 }

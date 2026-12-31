@@ -15,6 +15,7 @@ export interface FileManagerDownloadConflictSettings {
   diffByMtime?: unknown
   renameSuffixMode?: unknown
   pathStrategies?: unknown
+  maxConcurrentFiles?: unknown
 }
 
 // 文件编辑大小上限默认值（MB）；实际值由用户配置，组件内 maxEditSizeMB state 持有
@@ -50,12 +51,14 @@ export function getDownloadConflictSettingsFromStorage(): DownloadConflictSettin
 
 export function buildDownloadConflictOptionsPayload(settings: FileManagerDownloadConflictSettings, overrides: FileManagerDownloadConflictSettings = {}) {
   const next = { ...settings, ...overrides };
+  const maxConcurrentFiles = Math.floor(Number(next.maxConcurrentFiles) || 0);
   return JSON.stringify({
     strategy: next.strategy || DOWNLOAD_CONFLICT_STRATEGY_AUTO_RENAME,
     diffBySize: next.diffBySize !== false,
     diffByMtime: next.diffByMtime !== false,
     renameSuffixMode: next.renameSuffixMode || DOWNLOAD_RENAME_SUFFIX_SEQUENCE,
     pathStrategies: next.pathStrategies || {},
+    ...(maxConcurrentFiles > 0 ? { maxConcurrentFiles } : {}),
   });
 }
 
