@@ -118,9 +118,10 @@ export function NetworkDetailDrawer({
           <div className="text-tertiary text-sm mb-2">
             {activeDetailConnection?.item?.listenIP || '*'}:{activeDetailConnection?.item?.port || '-'} {t('连接明细')}
           </div>
-          <div className="min-w-[640px]">
-            <div style={{ gridTemplateColumns: 'minmax(180px,1.4fr) minmax(130px,1fr) 80px 90px 90px' }} className="grid gap-2.5 px-2.5 py-[7px] text-tertiary text-sm font-bold rounded-t-md border border-line-subtle border-b-0">
+          <div className="min-w-[700px]">
+            <div style={{ gridTemplateColumns: 'minmax(180px,1.4fr) 60px minmax(130px,1fr) 80px 90px 90px' }} className="grid gap-2.5 px-2.5 py-[7px] text-tertiary text-sm font-bold rounded-t-md border border-line-subtle border-b-0">
               <span>{t('位置')}</span>
+              <span>{t('协议')}</span>
               <span>IP</span>
               <span>{t('端口')}</span>
               <span>{t('上传')}</span>
@@ -130,10 +131,11 @@ export function NetworkDetailDrawer({
               activeDetailConnection.item.peers.map((peer, peerIndex) => (
                 <div
                   key={`${activeDetailConnection.key}-peer-${peerIndex}`}
-                  style={{ gridTemplateColumns: 'minmax(180px,1.4fr) minmax(130px,1fr) 80px 90px 90px' }}
+                  style={{ gridTemplateColumns: 'minmax(180px,1.4fr) 60px minmax(130px,1fr) 80px 90px 90px' }}
                   className="grid gap-2.5 px-2.5 py-[7px] text-primary text-[12.5px] border border-line-subtle border-t-0"
                 >
                   <span className="text-tertiary truncate" title={formatLocation(peer.location)}>{formatLocation(peer.location)}</span>
+                  <span className="font-mono text-xs text-tertiary uppercase">{peer.proto || activeDetailConnection.item.proto || 'tcp'}</span>
                   <span className="font-mono">{peer.ip || '-'}</span>
                   <span className="font-mono text-accent">{peer.port || '-'}</span>
                   <span className="font-mono text-success">{formatOptionalTransfer(peer.upload)}</span>

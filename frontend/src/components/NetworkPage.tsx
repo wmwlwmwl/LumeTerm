@@ -8,11 +8,14 @@ import { NetworkOverviewCards } from './network/NetworkOverviewCards.tsx';
 import { NetworkConnectionTable } from './network/NetworkConnectionTable.tsx';
 import { NetworkDetailDrawer } from './network/NetworkDetailDrawer.tsx';
 import {
+  appendTrafficHistory,
   connectionSortFns,
+  createTrafficHistory,
   defaultConnectionColWidths,
-  HISTORY_SIZE,
+  getConnectionKey,
   type NetworkConnection,
   type NetworkState,
+  type TrafficHistory,
 } from './network/networkTypes.ts';
 
 export interface NetworkPageProps {
@@ -20,15 +23,20 @@ export interface NetworkPageProps {
   active: boolean;
 }
 
+function readProbeInterval(): number {
+  const parsed = parseInt(localStorage.getItem('probeInterval') || '3', 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 3;
+}
+
 export default function NetworkPage({ sessionId, active }: NetworkPageProps) {
   const { t } = useTranslation();
   const [network, setNetwork] = useState<NetworkState | null>(null);
-  const [history, setHistory] = useState<{ up: number[]; down: number[] }>({
-    up: Array(HISTORY_SIZE).fill(0),
-    down: Array(HISTORY_SIZE).fill(0),
-  });
-  const [loading, setLoading] = useState(false);
+  const [history, setHistory] = useState<TrafficHistory>(() => createTrafficHistory(Date.now(), readProbeInterval()));
+  const [initialLoading, setInitialLoading] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [lastUpdated, setLastUpdated] = useState<number | null>(null);
+  const [probeInterval, setProbeInterval] = useState(readProbeInterval);
   const [showAllListeners, setShowAllListeners] = useState(() => localStorage.getItem('networkShowAllListeners') === 'true');
   const [connectionSearchQuery, setConnectionSearchQuery] = useState('');
   const [detailConnections, setDetailConnections] = useState<Array<{ key: string; item: NetworkConnection }>>([]);
@@ -48,6 +56,9 @@ export default function NetworkPage({ sessionId, active }: NetworkPageProps) {
   const timerRef = useRef<number | null>(null);
   const colDragging = useRef(false);
   const mountedRef = useRef(true);
+  const requestSeqRef = useRef(0);
+  const inFlightRef = useRef<{ sessionId: string; promise: Promise<void> } | null>(null);
+  const hasDataRef = useRef(false);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -57,25 +68,66 @@ export default function NetworkPage({ sessionId, active }: NetworkPageProps) {
     };
   }, []);
 
-  const load = useCallback(async () => {
-    if (!sessionId) return;
-    setLoading(true);
+  useEffect(() => {
+    requestSeqRef.current += 1;
+    inFlightRef.current = null;
+    hasDataRef.current = false;
+    const interval = readProbeInterval();
+    setNetwork(null);
+    setHistory(createTrafficHistory(Date.now(), interval));
     setError(null);
+    setLastUpdated(null);
+    setInitialLoading(false);
+    setRefreshing(false);
+    setDetailConnections([]);
+    setActiveDetailKey(null);
+    setConnectionSearchQuery('');
+    setProbeInterval(interval);
+  }, [sessionId]);
+
+  const load = useCallback(async (manual: boolean) => {
+    if (!sessionId) return;
+    const existing = inFlightRef.current;
+    if (existing && existing.sessionId === sessionId) {
+      if (manual) {
+        const seqAtStart = requestSeqRef.current;
+        setRefreshing(true);
+        await existing.promise;
+        if (mountedRef.current && seqAtStart === requestSeqRef.current) setRefreshing(false);
+      } else {
+        await existing.promise;
+      }
+      return;
+    }
+    const seq = ++requestSeqRef.current;
+    if (manual) setRefreshing(true);
+    else if (!hasDataRef.current) setInitialLoading(true);
+    const promise = (async () => {
+      try {
+        const data = await AppGo.NetworkInfo(sessionId);
+        if (!mountedRef.current || seq !== requestSeqRef.current) return;
+        const next = data?.network || {};
+        const sampleTime = Date.now();
+        hasDataRef.current = true;
+        setNetwork(next);
+        setLastUpdated(sampleTime);
+        setError(null);
+        setHistory((prev) => appendTrafficHistory(prev, next.uploadSpeed || 0, next.downloadSpeed || 0, sampleTime));
+      } catch (e) {
+        if (!mountedRef.current || seq !== requestSeqRef.current) return;
+        setError(e instanceof Error ? e.message : String(e));
+      } finally {
+        if (mountedRef.current && seq === requestSeqRef.current) {
+          setInitialLoading(false);
+          setRefreshing(false);
+        }
+      }
+    })();
+    inFlightRef.current = { sessionId, promise };
     try {
-      const data = await AppGo.NetworkInfo(sessionId);
-      const next = data?.network || {};
-      if (!mountedRef.current) return;
-      setNetwork(next);
-      setHistory((prev) => ({
-        up: [...prev.up, next.uploadSpeed || 0].slice(-HISTORY_SIZE),
-        down: [...prev.down, next.downloadSpeed || 0].slice(-HISTORY_SIZE),
-      }));
-    } catch (e) {
-      if (!mountedRef.current) return;
-      setError(e instanceof Error ? e.message : String(e));
-      setNetwork(null);
+      await promise;
     } finally {
-      if (mountedRef.current) setLoading(false);
+      if (inFlightRef.current?.promise === promise) inFlightRef.current = null;
     }
   }, [sessionId]);
 
@@ -84,18 +136,21 @@ export default function NetworkPage({ sessionId, active }: NetworkPageProps) {
     let stopped = false;
     const scheduleNext = () => {
       if (timerRef.current) clearTimeout(timerRef.current);
-      const interval = parseInt(localStorage.getItem('probeInterval') || '3', 10);
-      timerRef.current = setTimeout(async () => {
-        await load();
+      const interval = readProbeInterval();
+      timerRef.current = window.setTimeout(async () => {
+        await load(false);
         if (!stopped) scheduleNext();
-      }, Math.max(interval, 1) * 1000);
+      }, interval * 1000);
     };
     const run = async () => {
-      await load();
+      await load(false);
       if (!stopped) scheduleNext();
     };
-    run();
-    const onIntervalChange = () => scheduleNext();
+    void run();
+    const onIntervalChange = () => {
+      setProbeInterval(readProbeInterval());
+      scheduleNext();
+    };
     window.addEventListener('probeIntervalChanged', onIntervalChange);
     return () => {
       stopped = true;
@@ -104,8 +159,8 @@ export default function NetworkPage({ sessionId, active }: NetworkPageProps) {
     };
   }, [active, load]);
 
-  const interfaces = Array.isArray(network?.interfaces) ? network.interfaces : [];
-  const connections = Array.isArray(network?.connections) ? network.connections : [];
+  const interfaces = useMemo(() => (Array.isArray(network?.interfaces) ? network.interfaces : []), [network]);
+  const connections = useMemo(() => (Array.isArray(network?.connections) ? network.connections : []), [network]);
   const filteredConnections = showAllListeners
     ? connections
     : connections.filter((item) => (item.connCount || 0) > 0 || (item.upload || 0) > 0 || (item.download || 0) > 0);
@@ -122,11 +177,12 @@ export default function NetworkPage({ sessionId, active }: NetworkPageProps) {
       const searchableText = [
         item.pid,
         item.name,
+        item.proto,
         item.listenIP,
         item.port,
         item.ipCount,
         item.connCount,
-        ...peers.flatMap((peer) => [peer.ip, peer.port, peer.location]),
+        ...peers.flatMap((peer) => [peer.ip, peer.port, peer.proto, peer.location]),
       ].filter((value) => value != null).join(' ').toLowerCase();
       return connectionSearchTokens.every((token) => searchableText.includes(token));
     });
@@ -139,9 +195,27 @@ export default function NetworkPage({ sessionId, active }: NetworkPageProps) {
     })
   ), [connectionSortAsc, connectionSortKey, searchedConnections]);
 
+  useEffect(() => {
+    if (detailConnections.length === 0) return;
+    setDetailConnections((prev) => {
+      let changed = false;
+      const next = prev.map((detail) => {
+        const fresh = connections.find((item) => getConnectionKey(item) === detail.key);
+        if (fresh && fresh !== detail.item) {
+          changed = true;
+          return { ...detail, item: fresh };
+        }
+        return detail;
+      });
+      return changed ? next : prev;
+    });
+  }, [connections]);
+
   const hiddenConnectionCount = connections.length - filteredConnections.length;
-  const connectionTableColumns = `${connectionColWidths.pid}px ${connectionColWidths.name}px ${connectionColWidths.listenIP}px ${connectionColWidths.port}px ${connectionColWidths.ipCount}px ${connectionColWidths.connCount}px ${connectionColWidths.upload}px minmax(${connectionColWidths.download}px, 1fr)`;
-  const connectionTableMinWidth = Math.max(840, Object.values(connectionColWidths).reduce((sum, width) => sum + width, 0));
+  const connectionTableColumns = ['pid', 'name', 'proto', 'listenIP', 'port', 'ipCount', 'connCount', 'upload', 'download']
+    .map((key) => `minmax(${connectionColWidths[key]}px, ${connectionColWidths[key]}fr)`)
+    .join(' ');
+  const connectionTableMinWidth = Math.max(900, Object.values(connectionColWidths).reduce((sum, width) => sum + width, 0));
 
   const handleShowAllListenersChange = (checked: boolean) => {
     setShowAllListeners(checked);
@@ -206,8 +280,6 @@ export default function NetworkPage({ sessionId, active }: NetworkPageProps) {
     document.addEventListener('mouseup', onUp);
   }, [connectionColWidths]);
 
-  const getConnectionKey = (item: NetworkConnection, index: number) => `${item.pid}-${item.name}-${item.listenIP}-${item.port}-${index}`;
-
   const openConnectionDetail = (item: NetworkConnection, key: string) => {
     if (!Array.isArray(item.peers) || item.peers.length === 0) return;
     setDetailConnections((prev) => {
@@ -233,26 +305,44 @@ export default function NetworkPage({ sessionId, active }: NetworkPageProps) {
     setActiveDetailKey(null);
   };
 
+  const busy = refreshing || initialLoading;
+
   return (
     <div className="h-full w-full flex-1 min-w-0 flex flex-col bg-canvas overflow-hidden">
       <div className="h-11 flex items-center gap-2.5 px-3.5 border-b border-line bg-raised shrink-0">
         <Globe size={16} className="text-tertiary" />
         <div className="text-md font-bold text-primary flex-1">{t('网络监控')}</div>
-        <Button variant="ghost" size="sm" onClick={() => void load()} disabled={loading}>
-          <RefreshCw size={14} className={cn(loading && 'animate-spin')} /> {t('刷新')}
+        {lastUpdated ? (
+          <span className="text-xs text-tertiary whitespace-nowrap font-mono">
+            {t('最后更新')} {new Date(lastUpdated).toLocaleTimeString()}
+          </span>
+        ) : null}
+        <Button variant="ghost" size="sm" onClick={() => void load(true)} disabled={refreshing}>
+          <RefreshCw size={14} className={cn(busy && 'animate-spin')} /> {t('刷新')}
         </Button>
       </div>
 
       <div className="flex-1 min-w-0 overflow-auto p-3.5">
-        {error ? (
-          <div className="text-danger text-base">{t('加载失败')}: {error}</div>
+        {error && network ? (
+          <div className="mb-3 flex items-center gap-2 px-3 py-2 rounded-[var(--radius-md)] border border-[rgba(var(--danger-rgb),0.28)] bg-[rgba(var(--danger-rgb),0.08)] text-danger text-sm">
+            <span className="flex-1 min-w-0 truncate" title={error}>{t('加载失败')}: {error}</span>
+            <Button variant="ghost" size="sm" onClick={() => void load(true)} disabled={refreshing}>{t('重试')}</Button>
+          </div>
+        ) : null}
+        {error && !network ? (
+          <div className="flex flex-col items-center gap-2 py-10 text-danger text-base">
+            <div className="break-all text-center">{t('加载失败')}: {error}</div>
+            <Button variant="ghost" size="sm" onClick={() => void load(true)} disabled={refreshing}>{t('重试')}</Button>
+          </div>
         ) : (
           <div className="w-full min-w-0 flex flex-col gap-3">
             <NetworkOverviewCards
               network={network}
               history={history}
               interfaces={interfaces}
-              loading={loading}
+              loading={initialLoading}
+              intervalSeconds={probeInterval}
+              updatedAt={lastUpdated}
             />
 
             <NetworkConnectionTable
@@ -271,7 +361,7 @@ export default function NetworkPage({ sessionId, active }: NetworkPageProps) {
               onStartConnectionColResize={startConnectionColResize}
               activeDetailKey={activeDetailKey}
               onOpenConnectionDetail={openConnectionDetail}
-              loading={loading}
+              loading={initialLoading}
               getConnectionKey={getConnectionKey}
             />
           </div>
