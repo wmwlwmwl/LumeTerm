@@ -162,6 +162,7 @@
   display: flex;
   flex-direction: column;
   padding: 0;
+  overflow: hidden;
 }
 
 .terminal-tab-list-search {
@@ -233,6 +234,7 @@
 .terminal-tab-list-create {
   flex-shrink: 0;
   border-top: 1px solid var(--border);
+  border-radius: 0 0 calc(var(--radius-md) - 1px) calc(var(--radius-md) - 1px);
 }
 
 .terminal-tab-list-create:disabled {
