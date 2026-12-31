@@ -157,7 +157,7 @@ export function AIChatSessionStatusBar({
 
   const rowRef = useRef<HTMLDivElement | null>(null)
   const contentRef = useRef<HTMLDivElement | null>(null)
-  const [fit, setFit] = useState<{ scale: number; wrap: boolean }>({ scale: 1, wrap: false })
+  const [fit, setFit] = useState<{ scale: number; wrap: boolean; itemScales: number[] }>({ scale: 1, wrap: false, itemScales: [] })
 
   // 单行放不下时优先等比缩小字号，缩到下限仍放不下才换行，保证内容完整显示
   useLayoutEffect(() => {
@@ -171,15 +171,24 @@ export function AIChatSessionStatusBar({
       if (!available || children.length === 0) return
       const gap = parseFloat(getComputedStyle(content).columnGap) || 0
       // 用 scrollWidth 量自然宽度：换行态下触发器可能被 max-w-full 压缩，offsetWidth 会随布局态变化导致缩放/换行反复切换
-      const natural = children.reduce((sum, child) => sum + Math.max(child.offsetWidth, child.scrollWidth), 0) + gap * (children.length - 1)
+      const naturalWidths = children.map((child) => Math.max(child.offsetWidth, child.scrollWidth))
+      const natural = naturalWidths.reduce((sum, width) => sum + width, 0) + gap * (children.length - 1)
       if (natural <= 0) return
       const ratio = available / natural
       const next = ratio >= 1
-        ? { scale: 1, wrap: false }
+        ? { scale: 1, wrap: false, itemScales: [] }
         : ratio >= STATUS_BAR_MIN_SCALE
-          ? { scale: ratio, wrap: false }
-          : { scale: 1, wrap: true }
-      setFit((prev) => (prev.scale === next.scale && prev.wrap === next.wrap ? prev : next))
+          ? { scale: ratio, wrap: false, itemScales: [] }
+          // 换行后单个指标仍可能宽于面板，按项再缩小；transform 不影响 offsetWidth，测量保持稳定
+          : { scale: 1, wrap: true, itemScales: naturalWidths.map((width) => Math.min(1, available / width)) }
+      setFit((prev) => (
+        prev.scale === next.scale
+        && prev.wrap === next.wrap
+        && prev.itemScales.length === next.itemScales.length
+        && prev.itemScales.every((value, index) => value === next.itemScales[index])
+          ? prev
+          : next
+      ))
     }
     update()
     const observer = new ResizeObserver(update)
@@ -291,9 +300,17 @@ export function AIChatSessionStatusBar({
         ref={contentRef}
         className={`inline-flex items-center gap-x-3 ${fit.wrap ? 'w-full flex-wrap gap-y-0.5' : 'whitespace-nowrap'}`}
         style={fit.scale < 1 ? { transform: `scale(${fit.scale})`, transformOrigin: 'left center' } : undefined}>
-        {items.map((item) => (
-          <Fragment key={item.key}>{item.node}</Fragment>
-        ))}
+        {items.map((item, index) => {
+          const itemScale = fit.wrap ? fit.itemScales[index] ?? 1 : 1
+          return (
+            <div
+              key={item.key}
+              className="shrink-0"
+              style={itemScale < 1 ? { transform: `scale(${itemScale})`, transformOrigin: 'left center' } : undefined}>
+              {item.node}
+            </div>
+          )
+        })}
       </div>
     </div>
   )
