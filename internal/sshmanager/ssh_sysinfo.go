@@ -813,11 +813,15 @@ func parseProbeOutput(out string, includeNetworkConnections bool) (map[string]in
 			pid = strings.Trim(rest[:end], "\"")
 		}
 		if pid == "-" {
-			// netstat 回退输出形如 "1234/sshd"
+			// netstat 回退输出形如 "1234/sshd" 或 "1234/avahi-daemon: r"
 			for _, token := range strings.Fields(line) {
 				if slash := strings.Index(token, "/"); slash > 0 {
 					if _, err := strconv.Atoi(token[:slash]); err == nil {
 						pid = token[:slash]
+						name = token[slash+1:]
+						if colon := strings.Index(name, ":"); colon >= 0 {
+							name = name[:colon]
+						}
 						break
 					}
 				}
@@ -828,10 +832,12 @@ func parseProbeOutput(out string, includeNetworkConnections bool) (map[string]in
 			if end := strings.Index(rest, "\""); end >= 0 {
 				name = rest[:end]
 			}
-		} else if idx := strings.LastIndex(line, "/"); idx >= 0 {
-			rest := strings.TrimSpace(line[idx+1:])
-			if rest != "" && !strings.Contains(rest, ":") {
-				name = strings.Fields(rest)[0]
+		} else if name == "-" {
+			if idx := strings.LastIndex(line, "/"); idx >= 0 {
+				rest := strings.TrimSpace(line[idx+1:])
+				if rest != "" && !strings.Contains(rest, ":") {
+					name = strings.Fields(rest)[0]
+				}
 			}
 		}
 		return pid, name

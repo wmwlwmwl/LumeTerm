@@ -385,3 +385,38 @@ func TestProbeCallKeySeparatesClients(t *testing.T) {
 		t.Fatal("同一 client 的并发探针应共享 in-flight 调用")
 	}
 }
+
+func TestParseProbeOutputNetworkNetstatProcessNames(t *testing.T) {
+	conn := strings.Join([]string{
+		"udp 0 0 0.0.0.0:5353 0.0.0.0:* 900/avahi-daemon: r",
+		"udp 0 0 0.0.0.0:5354 0.0.0.0:* 901/service: /usr/bin",
+		"tcp 0 0 0.0.0.0:22 0.0.0.0:* LISTEN 100/sshd",
+		"udp 0 0 0.0.0.0:68 0.0.0.0:*",
+	}, "\n")
+	result, err := parseProbeOutput(networkProbeFixture(conn, conn), true)
+	if err != nil {
+		t.Fatalf("解析 netstat 进程名失败: %v", err)
+	}
+	connections := result["network"].(map[string]interface{})["connections"].([]map[string]interface{})
+	got := map[string]map[string]interface{}{}
+	for _, conn := range connections {
+		got[conn["proto"].(string)+":"+conn["port"].(string)] = conn
+	}
+	cases := []struct {
+		key, pid, name string
+	}{
+		{"udp:5353", "900", "avahi-daemon"},
+		{"udp:5354", "901", "service"},
+		{"tcp:22", "100", "sshd"},
+		{"udp:68", "-", "-"},
+	}
+	for _, tc := range cases {
+		item := got[tc.key]
+		if item == nil {
+			t.Fatalf("缺少连接 %s: %#v", tc.key, connections)
+		}
+		if item["pid"] != tc.pid || item["name"] != tc.name {
+			t.Fatalf("连接 %s 解析为 pid=%v name=%v，期望 pid=%s name=%s", tc.key, item["pid"], item["name"], tc.pid, tc.name)
+		}
+	}
+}
