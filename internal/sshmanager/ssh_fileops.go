@@ -305,6 +305,7 @@ func normalizeOwnershipCandidateEntries(entries []OwnershipCandidateEntry) []Own
 }
 
 type ownershipCacheEntry struct {
+	session    *SessionData
 	candidates OwnershipCandidates
 	fetchedAt  time.Time
 }
@@ -321,44 +322,47 @@ func cloneOwnershipCandidates(source OwnershipCandidates) OwnershipCandidates {
 	}
 }
 
-func (m *SSHManager) getCachedOwnershipCandidates(sessionId string, now time.Time) (OwnershipCandidates, bool) {
+// currentSessionInstance 返回当前 sessionId 对应的会话实例指针；断连或同 ID 重连后指针会变化。
+func (m *SSHManager) currentSessionInstance(sessionId string) *SessionData {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.sessions[sessionId]
+}
+
+func (m *SSHManager) getCachedOwnershipCandidates(sessionId string, session *SessionData, now time.Time) (OwnershipCandidates, bool) {
+	if session == nil {
+		return OwnershipCandidates{}, false
+	}
 	m.ownershipCacheMu.Lock()
 	cached, ok := m.ownershipCache[sessionId]
 	m.ownershipCacheMu.Unlock()
-	if !ok || now.Sub(cached.fetchedAt) >= ownershipCandidatesCacheTTL {
+	if !ok || cached.session != session || now.Sub(cached.fetchedAt) >= ownershipCandidatesCacheTTL {
 		return OwnershipCandidates{}, false
 	}
 	return cloneOwnershipCandidates(cached.candidates), true
 }
 
-func (m *SSHManager) setCachedOwnershipCandidates(sessionId string, candidates OwnershipCandidates, now time.Time) {
+func (m *SSHManager) setCachedOwnershipCandidates(sessionId string, session *SessionData, candidates OwnershipCandidates, now time.Time) {
+	if session == nil {
+		return
+	}
 	m.ownershipCacheMu.Lock()
 	defer m.ownershipCacheMu.Unlock()
 	if m.ownershipCache == nil || len(m.ownershipCache) >= ownershipCandidatesCacheMaxSize {
 		m.ownershipCache = make(map[string]ownershipCacheEntry)
 	}
 	m.ownershipCache[sessionId] = ownershipCacheEntry{
+		session:    session,
 		candidates: cloneOwnershipCandidates(candidates),
 		fetchedAt:  now,
 	}
 }
 
-func (m *SSHManager) ListOwnershipCandidates(sessionId string) (OwnershipCandidates, error) {
-	now := time.Now()
-	if cached, ok := m.getCachedOwnershipCandidates(sessionId, now); ok {
-		return cached, nil
-	}
-
-	client, _, err := m.GetClientEntry(sessionId)
-	if err != nil {
-		return OwnershipCandidates{}, err
-	}
-	out, err := m.executeCmdWithClient(client, `printf '__LUMETERM_USERS__\n'; (getent passwd 2>/dev/null || cat /etc/passwd 2>/dev/null || true); printf '__LUMETERM_GROUPS__\n'; (getent group 2>/dev/null || cat /etc/group 2>/dev/null || true)`)
-	if err != nil {
-		return OwnershipCandidates{}, err
-	}
+func parseOwnershipCandidatesOutput(out string) (OwnershipCandidates, bool) {
 	result := OwnershipCandidates{}
 	currentSection := ""
+	usersOK := false
+	groupsOK := false
 	for _, line := range strings.Split(out, "\n") {
 		trimmed := strings.TrimSpace(line)
 		switch trimmed {
@@ -367,6 +371,22 @@ func (m *SSHManager) ListOwnershipCandidates(sessionId string) (OwnershipCandida
 			continue
 		case "__LUMETERM_GROUPS__":
 			currentSection = "groups"
+			continue
+		case "__LUMETERM_USERS_OK__":
+			usersOK = true
+			currentSection = ""
+			continue
+		case "__LUMETERM_USERS_FAIL__":
+			usersOK = false
+			currentSection = ""
+			continue
+		case "__LUMETERM_GROUPS_OK__":
+			groupsOK = true
+			currentSection = ""
+			continue
+		case "__LUMETERM_GROUPS_FAIL__":
+			groupsOK = false
+			currentSection = ""
 			continue
 		}
 		if trimmed == "" {
@@ -389,7 +409,29 @@ func (m *SSHManager) ListOwnershipCandidates(sessionId string) (OwnershipCandida
 	}
 	result.Users = normalizeOwnershipCandidateEntries(result.Users)
 	result.Groups = normalizeOwnershipCandidateEntries(result.Groups)
-	m.setCachedOwnershipCandidates(sessionId, result, now)
+	return result, usersOK && groupsOK
+}
+
+func (m *SSHManager) ListOwnershipCandidates(sessionId string) (OwnershipCandidates, error) {
+	now := time.Now()
+	session := m.currentSessionInstance(sessionId)
+	if cached, ok := m.getCachedOwnershipCandidates(sessionId, session, now); ok {
+		return cached, nil
+	}
+
+	client, _, err := m.GetClientEntry(sessionId)
+	if err != nil {
+		return OwnershipCandidates{}, err
+	}
+	out, err := m.executeCmdWithClient(client, `printf '__LUMETERM_USERS__\n'; if (getent passwd 2>/dev/null || cat /etc/passwd 2>/dev/null); then printf '__LUMETERM_USERS_OK__\n'; else printf '__LUMETERM_USERS_FAIL__\n'; fi; printf '__LUMETERM_GROUPS__\n'; if (getent group 2>/dev/null || cat /etc/group 2>/dev/null); then printf '__LUMETERM_GROUPS_OK__\n'; else printf '__LUMETERM_GROUPS_FAIL__\n'; fi`)
+	if err != nil {
+		return OwnershipCandidates{}, err
+	}
+	result, sectionsOK := parseOwnershipCandidatesOutput(out)
+	// 仅在两个区段都成功、且会话实例未变（未断连/重连）时写缓存；失败结果留给下次重试
+	if sectionsOK && session != nil && m.currentSessionInstance(sessionId) == session {
+		m.setCachedOwnershipCandidates(sessionId, session, result, now)
+	}
 	return result, nil
 }
 

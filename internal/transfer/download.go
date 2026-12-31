@@ -598,10 +598,13 @@ func (s *Service) DownloadDirectoryToLocal(sessionId string, downloadID string, 
 		fileEntries = append(fileEntries, entry)
 	}
 
-	// 文件并发下载：专用/共享 SFTP client 均支持并发 Open/Read；进度按原子字节数汇总。
+	// 文件并发下载：专用 SFTP 通道上并发 Open/Read，进度按原子字节数汇总。
+	// 共享 client 回退时无法安全关闭通道来打断阻塞中的 Open/Read，退回串行以保持
+	// 旧实现“首错立即返回”的行为；专用通道首错时主动关闭通道解除在途请求阻塞。
 	downloadCtx, cancelDownloads := context.WithCancel(ctx)
 	defer cancelDownloads()
 	var downloaded atomic.Int64
+	var progressMu sync.Mutex
 	var firstErr error
 	var errOnce sync.Once
 	setErr := func(err error) {
@@ -611,11 +614,17 @@ func (s *Service) DownloadDirectoryToLocal(sessionId string, downloadID string, 
 		errOnce.Do(func() {
 			firstErr = err
 			cancelDownloads()
+			if dedicated && closeSFTP != nil {
+				closeSFTP()
+			}
 		})
 	}
 	maxConcurrentFileDownloads := options.MaxConcurrentFiles
 	if maxConcurrentFileDownloads <= 0 {
 		maxConcurrentFileDownloads = defaultDownloadMaxConcurrentFiles
+	}
+	if !dedicated {
+		maxConcurrentFileDownloads = 1
 	}
 	sem := make(chan struct{}, maxConcurrentFileDownloads)
 	var wg sync.WaitGroup
@@ -656,12 +665,15 @@ downloadLoop:
 				touchDownloadStall(stall)
 				delta := done - lastReported
 				lastReported = done
+				// Add 与事件发送放在同一把锁内，保证并发回调的进度事件按累计值单调不减
+				progressMu.Lock()
 				current := downloaded.Add(delta)
 				progress := float64(100)
 				if totalBytes > 0 {
 					progress = float64(current) / float64(totalBytes) * 100
 				}
 				s.emitDownloadTransferProgress(sessionId, downloadID, "download-directory", "downloading", "uploading", progress, current, totalBytes, entry.remotePath, "")
+				progressMu.Unlock()
 			})
 			closeDstErr := dst.Close()
 			closeSrcErr := src.Close()

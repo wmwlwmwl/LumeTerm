@@ -4,6 +4,10 @@ const fileListMeasureCanvas = typeof document !== 'undefined' ? document.createE
 const measureCache = new Map<string, number>();
 const MEASURE_CACHE_LIMIT = 4096;
 
+export function clearFileListMeasureCache() {
+  measureCache.clear();
+}
+
 export function measureFileListTextWidth(text: unknown, font: unknown) {
   const cacheKey = `${String(font || '')}\u0000${String(text || '')}`;
   const cached = measureCache.get(cacheKey);

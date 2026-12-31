@@ -10,21 +10,25 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/pkg/sftp"
 	"golang.org/x/crypto/ssh"
+
+	"lumeterm/internal/localsftp"
 )
 
 // 目录下载回归测试：单次遍历 + 并发下载后，内容、空目录、时间戳与进度事件都应与旧行为一致。
 
 type downloadTestBackend struct {
-	client *sftp.Client
+	sshClient *ssh.Client
+	client    *sftp.Client
 }
 
 func (b downloadTestBackend) ClientEntry(string) (*ssh.Client, *sftp.Client, error) {
-	return nil, b.client, nil
+	return b.sshClient, b.client, nil
 }
 
 func (b downloadTestBackend) SFTPClient(string) (*sftp.Client, error) { return b.client, nil }
@@ -155,6 +159,27 @@ func newLocalTestSFTPClient(t *testing.T, root string) *sftp.Client {
 	return client
 }
 
+// newLocalSSHSFTP 启动真实 SSH + SFTP 服务（localsftp），让下载走专用 SFTP 通道与并发路径。
+func newLocalSSHSFTP(t *testing.T, root string) (*ssh.Client, *sftp.Client) {
+	t.Helper()
+	server, sshClient, sftpClient, err := localsftp.Start(
+		func(requestPath string) string {
+			cleaned := pathpkg.Clean("/" + requestPath)
+			return filepath.Join(root, filepath.FromSlash(strings.TrimPrefix(cleaned, "/")))
+		},
+		nil,
+	)
+	if err != nil {
+		t.Fatalf("localsftp.Start: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = sftpClient.Close()
+		_ = sshClient.Close()
+		_ = server.Close()
+	})
+	return sshClient, sftpClient
+}
+
 func writeTestFile(t *testing.T, path string, content []byte, modTime time.Time) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -191,11 +216,11 @@ func TestDownloadDirectoryToLocalConcurrent(t *testing.T) {
 		}
 	}
 
-	client := newLocalTestSFTPClient(t, remoteBase)
+	sshClient, sftpClient := newLocalSSHSFTP(t, remoteBase)
 	sink := &downloadCaptureSink{}
-	service := NewService(downloadTestBackend{client: client}, sink)
+	service := NewService(downloadTestBackend{sshClient: sshClient, client: sftpClient}, sink)
 	localTarget := filepath.Join(t.TempDir(), "tree")
-	if err := service.DownloadDirectoryToLocal("s1", "dl-1", "/tree", localTarget, "{}"); err != nil {
+	if err := service.DownloadDirectoryToLocal("s1", "dl-1", "/tree", localTarget, `{"maxConcurrentFiles":4}`); err != nil {
 		t.Fatalf("DownloadDirectoryToLocal: %v", err)
 	}
 
@@ -237,6 +262,12 @@ func TestDownloadDirectoryToLocalConcurrent(t *testing.T) {
 	}
 	if last.BytesTotal != wantTotal || last.BytesDone != wantTotal {
 		t.Fatalf("progress bytes = %d/%d, want %d", last.BytesDone, last.BytesTotal, wantTotal)
+	}
+	// 并发下载的进度事件必须单调不减
+	for i := 1; i < len(events); i++ {
+		if events[i].BytesDone < events[i-1].BytesDone {
+			t.Fatalf("progress regressed: event %d bytesDone=%d < previous %d", i, events[i].BytesDone, events[i-1].BytesDone)
+		}
 	}
 }
 
@@ -327,6 +358,104 @@ func TestPreviewDownloadConflictsWithTreeWalk(t *testing.T) {
 	want := []string{".", "a.txt", "sub", "sub/b.txt"}
 	if strings.Join(keys, ",") != strings.Join(want, ",") {
 		t.Fatalf("conflict keys = %v, want %v", keys, want)
+	}
+}
+
+type fakeTreeDirInfo struct {
+	name string
+}
+
+func (f fakeTreeDirInfo) Name() string       { return f.name }
+func (f fakeTreeDirInfo) Size() int64        { return 0 }
+func (f fakeTreeDirInfo) Mode() os.FileMode  { return os.ModeDir | 0o755 }
+func (f fakeTreeDirInfo) ModTime() time.Time { return time.Unix(0, 0).UTC() }
+func (f fakeTreeDirInfo) IsDir() bool        { return true }
+func (f fakeTreeDirInfo) Sys() any           { return nil }
+
+type blockingDirFS struct {
+	hangEntered chan struct{}
+	hangRelease chan struct{}
+	enteredOnce sync.Once
+}
+
+func (fs *blockingDirFS) Fileread(*sftp.Request) (io.ReaderAt, error)  { return nil, os.ErrInvalid }
+func (fs *blockingDirFS) Filewrite(*sftp.Request) (io.WriterAt, error) { return nil, os.ErrInvalid }
+func (fs *blockingDirFS) Filecmd(*sftp.Request) error                  { return nil }
+func (fs *blockingDirFS) Filelist(request *sftp.Request) (sftp.ListerAt, error) {
+	switch request.Method {
+	case "List":
+		switch request.Filepath {
+		case "/":
+			return localTestListerAt{fakeTreeDirInfo{name: "slow"}}, nil
+		case "/slow":
+			fs.enteredOnce.Do(func() { close(fs.hangEntered) })
+			<-fs.hangRelease
+			return localTestListerAt{}, nil
+		}
+		return nil, os.ErrNotExist
+	case "Stat", "Lstat":
+		switch request.Filepath {
+		case "/":
+			return localTestListerAt{fakeTreeDirInfo{name: "/"}}, nil
+		case "/slow":
+			return localTestListerAt{fakeTreeDirInfo{name: "slow"}}, nil
+		}
+		return nil, os.ErrNotExist
+	}
+	return nil, os.ErrInvalid
+}
+
+// 取消时仍在等待响应的目录读取必须随 walkCtx 一起退出，不能遗留阻塞的读取任务。
+func TestCollectRemoteTreeCancelStopsPendingReadDir(t *testing.T) {
+	serverConn, clientConn := net.Pipe()
+	fs := &blockingDirFS{hangEntered: make(chan struct{}), hangRelease: make(chan struct{})}
+	server := sftp.NewRequestServer(serverConn, sftp.Handlers{
+		FileGet:  fs,
+		FilePut:  fs,
+		FileCmd:  fs,
+		FileList: fs,
+	})
+	go func() { _ = server.Serve() }()
+	client, err := sftp.NewClientPipe(clientConn, clientConn)
+	if err != nil {
+		t.Fatalf("sftp.NewClientPipe: %v", err)
+	}
+	t.Cleanup(func() {
+		close(fs.hangRelease)
+		_ = client.Close()
+		_ = server.Close()
+		_ = clientConn.Close()
+		_ = serverConn.Close()
+	})
+
+	var touches atomic.Int32
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, walkErr := collectRemoteTree(ctx, client, "/", func() { touches.Add(1) })
+		done <- walkErr
+	}()
+	select {
+	case <-fs.hangEntered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("slow directory ReadDir never started")
+	}
+	cancel()
+	select {
+	case walkErr := <-done:
+		if walkErr == nil {
+			t.Fatal("expected error after context cancel")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("collectRemoteTree did not return after context cancel")
+	}
+	deadline := time.Now().Add(time.Second)
+	for touches.Load() < 3 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := touches.Load(); got < 3 {
+		t.Fatalf("pending ReadDir worker did not exit after cancel: touches=%d", got)
 	}
 }
 

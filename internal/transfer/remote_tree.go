@@ -55,7 +55,7 @@ func collectRemoteTree(ctx context.Context, client *sftp.Client, root string, to
 			queue = queue[1:]
 			pending++
 			go func(task dirTask) {
-				list, err := client.ReadDir(task.dir)
+				list, err := client.ReadDirContext(walkCtx, task.dir)
 				if touch != nil {
 					touch()
 				}

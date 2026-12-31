@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { sortFileManagerItems } from '../src/utils/fileManagerItems.ts';
 import type { FileManagerFileItem } from '../src/utils/fileManagerItems.ts';
 import { formatDateTime } from '../src/utils/fileManagerDateTime.ts';
-import { measureFileListTextWidth } from '../src/utils/fileListMeasure.ts';
+import { clearFileListMeasureCache, measureFileListTextWidth } from '../src/utils/fileListMeasure.ts';
 import { getFileManagerPathCacheRevision, setSessionCachedFileManagerPathItems } from '../src/utils/fileWorkbench.ts';
 
 function legacySortFileManagerItems(items: FileManagerFileItem[], sortField = 'name', sortDir = 'asc'): FileManagerFileItem[] {
@@ -60,6 +60,36 @@ test('formatDateTime 缓存输出与直接 toLocaleString 一致', () => {
     }
     assert.equal(formatDateTime('not-a-date', locale), new Date('not-a-date').toLocaleString(locale, options));
   }
+});
+
+test('formatDateTime 在系统时区变化后使用新时区格式器', () => {
+  const originalTZ = process.env.TZ;
+  const options: Intl.DateTimeFormatOptions = { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' };
+  try {
+    process.env.TZ = 'UTC';
+    const utcFormatted = formatDateTime(1700000000000, 'en-US');
+    process.env.TZ = 'America/New_York';
+    const nyFormatted = formatDateTime(1700000000000, 'en-US');
+    assert.notEqual(nyFormatted, utcFormatted);
+    assert.equal(nyFormatted, new Date(1700000000000).toLocaleString('en-US', options));
+  } finally {
+    if (originalTZ === undefined) {
+      delete process.env.TZ;
+    } else {
+      process.env.TZ = originalTZ;
+    }
+  }
+});
+
+test('clearFileListMeasureCache 后相同文本会重新测量', () => {
+  const before = getMeasureCalls();
+  const first = measureFileListTextWidth('cache-clear.txt', '12px monospace');
+  const afterFirst = getMeasureCalls();
+  assert.equal(afterFirst, before + 1);
+  clearFileListMeasureCache();
+  const second = measureFileListTextWidth('cache-clear.txt', '12px monospace');
+  assert.equal(second, first);
+  assert.equal(getMeasureCalls(), afterFirst + 1);
 });
 
 test('measureFileListTextWidth 相同 font+text 命中缓存，不重复测量', () => {
