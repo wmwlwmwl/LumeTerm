@@ -1,4 +1,7 @@
 import { getLanguage } from '../i18n.ts';
+import { formatDateTime } from './fileManagerDateTime.ts';
+
+export { fileListMeasureCanvas, measureFileListTextWidth, clampFileListColumnWidth } from './fileListMeasure.ts';
 
 // 文件列表列宽 / 格式化辅助（无 React 状态依赖）
 export const FILE_LIST_ACTIONS_COLUMN_WIDTH = 110;
@@ -9,24 +12,6 @@ export const FILE_LIST_MODIFIED_MIN_WIDTH = 110;
 export const FILE_LIST_SIZE_MAX_WIDTH = 160;
 export const FILE_LIST_PERMISSION_MAX_WIDTH = 420;
 export const FILE_LIST_MODIFIED_MAX_WIDTH = 210;
-
-export const fileListMeasureCanvas = typeof document !== 'undefined' ? document.createElement('canvas') : null;
-
-export function measureFileListTextWidth(text: unknown, font: unknown) {
-  if (!fileListMeasureCanvas) {
-    return String(text || '').length * 8;
-  }
-  const ctx = fileListMeasureCanvas.getContext('2d');
-  if (!ctx) {
-    return String(text || '').length * 8;
-  }
-  ctx.font = String(font || '');
-  return ctx.measureText(String(text || '')).width;
-}
-
-export function clampFileListColumnWidth(width: number, min: number, max: number) {
-  return Math.max(min, Math.min(max, Math.ceil(width)));
-}
 
 export function fmtSize(bytes: unknown) {
   const normalizedBytes = Number(bytes) || 0;
@@ -42,11 +27,7 @@ export function fmtDate(ts: unknown) {
   if (!ts) return '-';
   const lang = getLanguage();
   const locale = typeof lang === 'string' && lang.trim() ? lang : 'zh-CN';
-  const date = new Date(typeof ts === 'string' || typeof ts === 'number' ? ts : Number(ts) || 0);
-  return date.toLocaleString(locale, {
-    year: 'numeric', month: '2-digit', day: '2-digit',
-    hour: '2-digit', minute: '2-digit',
-  });
+  return formatDateTime(ts, locale);
 }
 
 export function isMissingUnzipError(error: unknown) {

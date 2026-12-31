@@ -374,6 +374,12 @@ export function subscribeSessionUploadPanelState(
   return () => root.removeEventListener(eventName, handler);
 }
 
+let fileManagerPathCacheRevision = 0;
+
+export function getFileManagerPathCacheRevision() {
+  return fileManagerPathCacheRevision;
+}
+
 function getSessionFileManagerPathCache(sessionGroupId: unknown): Record<string, unknown> {
   const store = ensureFileManagerPathCacheStore();
   const key = normalizeSessionGroupId(sessionGroupId);
@@ -401,6 +407,7 @@ export function setSessionCachedFileManagerPathItems(
     [pathKey]: cloneFileManagerPathItems(items),
   };
   store[key] = next;
+  fileManagerPathCacheRevision += 1;
   return next;
 }
 

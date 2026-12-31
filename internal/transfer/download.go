@@ -14,8 +14,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/pkg/sftp"
-
 	"lumeterm/internal/stallguard"
 )
 
@@ -286,27 +284,6 @@ func sanitizeDownloadArchiveName(name string) string {
 		return "download"
 	}
 	return cleaned
-}
-
-func collectRemoteDownloadStats(sftpClient *sftp.Client, remotePath string, touch func()) (int64, int64, error) {
-	var totalBytes int64
-	var fileCount int64
-	walker := sftpClient.Walk(remotePath)
-	for walker.Step() {
-		if touch != nil {
-			touch()
-		}
-		if err := walker.Err(); err != nil {
-			return 0, 0, err
-		}
-		stat := walker.Stat()
-		if stat == nil || stat.IsDir() {
-			continue
-		}
-		totalBytes += stat.Size()
-		fileCount++
-	}
-	return totalBytes, fileCount, nil
 }
 
 // wrapSFTPStallError 把「看门狗已触发」的上下文补进底层 IO 错误，便于用户理解
@@ -583,79 +560,136 @@ func (s *Service) DownloadDirectoryToLocal(sessionId string, downloadID string, 
 		defer stall.Stop()
 	}
 
-	totalBytes, fileCount, err := collectRemoteDownloadStats(sftpClient, normalizedRemotePath, func() { touchDownloadStall(stall) })
+	treeEntries, err := collectRemoteTree(ctx, sftpClient, normalizedRemotePath, func() { touchDownloadStall(stall) })
 	if err != nil {
 		return wrapSFTPStallError(stall, err)
+	}
+	var totalBytes int64
+	var fileCount int64
+	for _, entry := range treeEntries {
+		if entry.info != nil && !entry.info.IsDir() {
+			totalBytes += entry.info.Size()
+			fileCount++
+		}
 	}
 	s.emitDownloadTransferProgress(sessionId, downloadID, "download-directory", "downloading", "uploading", 0, 0, totalBytes, "", fmt.Sprintf("%d files", fileCount))
 
 	tempRoot := filepath.Join(tempDir, RemoteDownloadBaseName(normalizedRemotePath))
-	walker := sftpClient.Walk(normalizedRemotePath)
-	var downloaded int64
-	for walker.Step() {
-		touchDownloadStall(stall)
-		if err := ensureContextActive(ctx); err != nil {
-			return err
+	resolveLocalPath := func(relativePath string) string {
+		if relativePath == "" {
+			return tempRoot
 		}
-		if err := walker.Err(); err != nil {
-			return wrapSFTPStallError(stall, err)
-		}
-		currentRemotePath := filepath.ToSlash(walker.Path())
-		stat := walker.Stat()
-		if stat == nil {
-			continue
-		}
-		relativePath := strings.TrimPrefix(currentRemotePath, normalizedRemotePath)
-		relativePath = strings.TrimPrefix(relativePath, "/")
-		localPath := tempRoot
-		if relativePath != "" {
-			localPath = filepath.Join(tempRoot, filepath.FromSlash(relativePath))
-		}
-		if stat.IsDir() {
+		return filepath.Join(tempRoot, filepath.FromSlash(relativePath))
+	}
+	dirEntries := make([]remoteTreeEntry, 0, len(treeEntries))
+	fileEntries := make([]remoteTreeEntry, 0, len(treeEntries))
+	for _, entry := range treeEntries {
+		localPath := resolveLocalPath(entry.relativePath)
+		if entry.info.IsDir() {
 			if err := os.MkdirAll(localPath, 0o755); err != nil {
 				return err
 			}
-			if err := SyncPathTimestamps(localPath, stat.ModTime()); err != nil {
-				return err
-			}
+			dirEntries = append(dirEntries, entry)
 			continue
 		}
 		if err := os.MkdirAll(filepath.Dir(localPath), 0o755); err != nil {
 			return err
 		}
-		src, err := sftpClient.Open(currentRemotePath)
-		if err != nil {
-			return err
+		fileEntries = append(fileEntries, entry)
+	}
+
+	// 文件并发下载：专用/共享 SFTP client 均支持并发 Open/Read；进度按原子字节数汇总。
+	downloadCtx, cancelDownloads := context.WithCancel(ctx)
+	defer cancelDownloads()
+	var downloaded atomic.Int64
+	var firstErr error
+	var errOnce sync.Once
+	setErr := func(err error) {
+		if err == nil {
+			return
 		}
-		dst, err := os.Create(localPath)
-		if err != nil {
-			src.Close()
-			return err
-		}
-		totalSize := stat.Size()
-		copyErr := copyReaderWithProgressContext(ctx, dst, src, totalSize, func(done int64, total int64) {
-			touchDownloadStall(stall)
-			progress := float64(100)
-			if totalBytes > 0 {
-				progress = float64(downloaded+done) / float64(totalBytes) * 100
-			}
-			s.emitDownloadTransferProgress(sessionId, downloadID, "download-directory", "downloading", "uploading", progress, downloaded+done, totalBytes, currentRemotePath, "")
+		errOnce.Do(func() {
+			firstErr = err
+			cancelDownloads()
 		})
-		closeDstErr := dst.Close()
-		closeSrcErr := src.Close()
-		if copyErr != nil {
-			return wrapSFTPStallError(stall, copyErr)
+	}
+	const maxConcurrentFileDownloads = 4
+	sem := make(chan struct{}, maxConcurrentFileDownloads)
+	var wg sync.WaitGroup
+downloadLoop:
+	for _, entry := range fileEntries {
+		if err := ensureContextActive(downloadCtx); err != nil {
+			setErr(err)
+			break
 		}
-		if closeDstErr != nil {
-			return closeDstErr
+		select {
+		case sem <- struct{}{}:
+		case <-downloadCtx.Done():
+			setErr(downloadCtx.Err())
+			break downloadLoop
 		}
-		if closeSrcErr != nil {
-			return closeSrcErr
-		}
-		if err := SyncPathTimestamps(localPath, stat.ModTime()); err != nil {
+		wg.Add(1)
+		go func(entry remoteTreeEntry) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			if err := ensureContextActive(downloadCtx); err != nil {
+				setErr(err)
+				return
+			}
+			localPath := resolveLocalPath(entry.relativePath)
+			src, err := sftpClient.Open(entry.remotePath)
+			if err != nil {
+				setErr(err)
+				return
+			}
+			dst, err := os.Create(localPath)
+			if err != nil {
+				_ = src.Close()
+				setErr(err)
+				return
+			}
+			var lastReported int64
+			copyErr := copyReaderWithProgressContext(downloadCtx, dst, src, entry.info.Size(), func(done int64, total int64) {
+				touchDownloadStall(stall)
+				delta := done - lastReported
+				lastReported = done
+				current := downloaded.Add(delta)
+				progress := float64(100)
+				if totalBytes > 0 {
+					progress = float64(current) / float64(totalBytes) * 100
+				}
+				s.emitDownloadTransferProgress(sessionId, downloadID, "download-directory", "downloading", "uploading", progress, current, totalBytes, entry.remotePath, "")
+			})
+			closeDstErr := dst.Close()
+			closeSrcErr := src.Close()
+			if copyErr != nil {
+				setErr(copyErr)
+				return
+			}
+			if closeDstErr != nil {
+				setErr(closeDstErr)
+				return
+			}
+			if closeSrcErr != nil {
+				setErr(closeSrcErr)
+				return
+			}
+			if err := SyncPathTimestamps(localPath, entry.info.ModTime()); err != nil {
+				setErr(err)
+				return
+			}
+		}(entry)
+	}
+	wg.Wait()
+	if firstErr != nil {
+		return wrapSFTPStallError(stall, firstErr)
+	}
+	// 目录时间戳最后按子→父顺序回填，避免创建子项时把父目录 mtime 覆盖成当前时间。
+	for i := len(dirEntries) - 1; i >= 0; i-- {
+		entry := dirEntries[i]
+		if err := SyncPathTimestamps(resolveLocalPath(entry.relativePath), entry.info.ModTime()); err != nil {
 			return err
 		}
-		downloaded += totalSize
 	}
 	// 远端遍历/读取已结束，后面是本地应用目录（可能很慢）：停掉看门狗，
 	// 避免本地耗时被误判成 SFTP 无进展。

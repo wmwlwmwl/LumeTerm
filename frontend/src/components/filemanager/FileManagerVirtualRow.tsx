@@ -86,7 +86,10 @@ export function renderFileManagerVirtualRow(fm: FileManagerController, row: VRow
     const itemPath = row.logicalPath || joinPath(normalizedBasePath, item.name);
     const rowKey = row.rowKey || item.__rowKey || itemPath;
     const isDeletedPlaceholder = isDeletedPlaceholderItem(item);
-    const isSelected = Array.isArray(paneState?.selectedPaths) && paneState.selectedPaths.includes(itemPath);
+    const selectedPathSet = paneState?.selectedPathSet;
+    const isSelected = selectedPathSet instanceof Set
+      ? selectedPathSet.has(itemPath)
+      : Array.isArray(paneState?.selectedPaths) && paneState.selectedPaths.includes(itemPath);
     const isContextMenuAnchor = contextMenuTargetPath === itemPath;
     const isLocatorActive = rowKey === effectiveLocatorActiveRowKey;
     const clipboardMode = isDeletedPlaceholder ? '' : (clipboard?.paths?.includes(itemPath) ? clipboard.mode : '');

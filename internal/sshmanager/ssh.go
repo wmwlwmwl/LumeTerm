@@ -300,6 +300,10 @@ type SSHManager struct {
 	// uploadGateMu 串行化上传通道额度的检查与扣减，保证并发上传池不会一起越过预留水位。
 	uploadGateMu sync.Mutex
 	pendingMu    sync.Mutex
+	// ownershipCache 缓存 chmod 弹窗的账号/属组候选（sessionId → 结果 + 抓取时间），
+	// 避免每次打开弹窗都远程执行 getent passwd/group。由 ownershipCacheMu 保护。
+	ownershipCacheMu sync.Mutex
+	ownershipCache   map[string]ownershipCacheEntry
 	// connectLocks 按 connKey 串行化 Connect 的拨号流程:防止前端手动/自动重连与
 	// MCP reconnect_server 并发对同一服务器各建一条 transport(重复连接泄漏)。
 	// connectLocksMu 保护 connectLocks 表本身;表随服务器数量增长,量级很小(数百以内)。

@@ -27,6 +27,7 @@ export interface FileManagerWorkspace {
 /** 文件管理面板状态（paneState：虚拟滚动面板形状，见 renderFileManagerVirtualViewport 字面量） */
 export interface FileManagerPaneStateLike {
   rows: FileManagerVirtualRow[]
+  selectedPathSet?: Set<string>
   [key: string]: unknown
 }
 
