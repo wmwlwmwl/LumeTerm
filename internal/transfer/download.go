@@ -497,6 +497,19 @@ func (s *Service) DownloadFileToLocal(sessionId string, downloadID string, remot
 	return nil
 }
 
+// resolveLocalDownloadPath 将远端相对路径映射到下载临时根目录内，并校验结果不逃出该目录。
+func resolveLocalDownloadPath(tempRoot string, relativePath string) (string, error) {
+	if relativePath == "" {
+		return tempRoot, nil
+	}
+	localPath := filepath.Join(tempRoot, filepath.FromSlash(relativePath))
+	rel, err := filepath.Rel(tempRoot, localPath)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return "", fmt.Errorf("invalid download path %q", relativePath)
+	}
+	return localPath, nil
+}
+
 func (s *Service) DownloadDirectoryToLocal(sessionId string, downloadID string, remotePath string, localRoot string, optionsJSON string) error {
 	options := ParseDownloadConflictOptions(optionsJSON)
 	normalizedRemotePath := NormalizeRemoteDownloadPath(remotePath)
@@ -575,16 +588,17 @@ func (s *Service) DownloadDirectoryToLocal(sessionId string, downloadID string, 
 	s.emitDownloadTransferProgress(sessionId, downloadID, "download-directory", "downloading", "uploading", 0, 0, totalBytes, "", fmt.Sprintf("%d files", fileCount))
 
 	tempRoot := filepath.Join(tempDir, RemoteDownloadBaseName(normalizedRemotePath))
-	resolveLocalPath := func(relativePath string) string {
-		if relativePath == "" {
-			return tempRoot
-		}
-		return filepath.Join(tempRoot, filepath.FromSlash(relativePath))
-	}
 	dirEntries := make([]remoteTreeEntry, 0, len(treeEntries))
 	fileEntries := make([]remoteTreeEntry, 0, len(treeEntries))
 	for _, entry := range treeEntries {
-		localPath := resolveLocalPath(entry.relativePath)
+		if err := ensureContextActive(ctx); err != nil {
+			_ = os.RemoveAll(tempDir)
+			return err
+		}
+		localPath, err := resolveLocalDownloadPath(tempRoot, entry.relativePath)
+		if err != nil {
+			return err
+		}
 		if entry.info.IsDir() {
 			if err := os.MkdirAll(localPath, 0o755); err != nil {
 				return err
@@ -648,7 +662,11 @@ downloadLoop:
 				setErr(err)
 				return
 			}
-			localPath := resolveLocalPath(entry.relativePath)
+			localPath, err := resolveLocalDownloadPath(tempRoot, entry.relativePath)
+			if err != nil {
+				setErr(err)
+				return
+			}
 			src, err := sftpClient.Open(entry.remotePath)
 			if err != nil {
 				setErr(err)
@@ -702,7 +720,11 @@ downloadLoop:
 	// 目录时间戳最后按子→父顺序回填，避免创建子项时把父目录 mtime 覆盖成当前时间。
 	for i := len(dirEntries) - 1; i >= 0; i-- {
 		entry := dirEntries[i]
-		if err := SyncPathTimestamps(resolveLocalPath(entry.relativePath), entry.info.ModTime()); err != nil {
+		localPath, err := resolveLocalDownloadPath(tempRoot, entry.relativePath)
+		if err != nil {
+			return err
+		}
+		if err := SyncPathTimestamps(localPath, entry.info.ModTime()); err != nil {
 			return err
 		}
 	}
@@ -710,6 +732,10 @@ downloadLoop:
 	// 避免本地耗时被误判成 SFTP 无进展。
 	if stall != nil {
 		stall.Stop()
+	}
+	if err := ensureContextActive(ctx); err != nil {
+		_ = os.RemoveAll(tempDir)
+		return err
 	}
 	finalPath, err := ApplyDownloadedDirectoryFromSource(tempRoot, localRoot, options)
 	if err != nil {

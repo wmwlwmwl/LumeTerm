@@ -2,9 +2,11 @@ package transfer
 
 import (
 	"context"
+	"fmt"
 	"os"
 	pathpkg "path"
 	"sort"
+	"strings"
 
 	"github.com/pkg/sftp"
 )
@@ -17,6 +19,15 @@ type remoteTreeEntry struct {
 }
 
 const remoteTreeReadConcurrency = 8
+
+// validateRemoteEntryName 拒绝恶意 SFTP 服务返回的 "."/".." 及含路径分隔符的名称：
+// pkg/sftp 先用原始名称过滤 "."/".." 再做 path.Base，返回 "x/.." 时 child.Name() 会变成 ".."。
+func validateRemoteEntryName(name string) error {
+	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, `/\`) {
+		return fmt.Errorf("invalid remote entry name %q", name)
+	}
+	return nil
+}
 
 // collectRemoteTree 与 sftp.Client.Walk 语义一致（Lstat 根 + ReadDir 逐层展开，
 // 不跟随符号链接），但目录读取并发执行，降低高延迟链路下多目录遍历的往返耗时。
@@ -72,11 +83,15 @@ func collectRemoteTree(ctx context.Context, client *sftp.Client, root string, to
 				return nil, res.err
 			}
 			for _, child := range res.list {
-				rel := child.Name()
-				if res.task.rel != "" {
-					rel = res.task.rel + "/" + child.Name()
+				name := child.Name()
+				if err := validateRemoteEntryName(name); err != nil {
+					return nil, err
 				}
-				childPath := pathpkg.Join(res.task.dir, child.Name())
+				rel := name
+				if res.task.rel != "" {
+					rel = res.task.rel + "/" + name
+				}
+				childPath := pathpkg.Join(res.task.dir, name)
 				entries = append(entries, remoteTreeEntry{
 					remotePath:   childPath,
 					relativePath: rel,

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { sortFileManagerItems } from '../src/utils/fileManagerItems.ts';
 import type { FileManagerFileItem } from '../src/utils/fileManagerItems.ts';
 import { formatDateTime } from '../src/utils/fileManagerDateTime.ts';
-import { clearFileListMeasureCache, measureFileListTextWidth } from '../src/utils/fileListMeasure.ts';
+import { clearFileListMeasureCache, measureFileListTextWidth, subscribeFileListMeasureCacheReset } from '../src/utils/fileListMeasure.ts';
 import { getFileManagerPathCacheRevision, setSessionCachedFileManagerPathItems } from '../src/utils/fileWorkbench.ts';
 
 function legacySortFileManagerItems(items: FileManagerFileItem[], sortField = 'name', sortDir = 'asc'): FileManagerFileItem[] {
@@ -90,6 +90,18 @@ test('clearFileListMeasureCache 后相同文本会重新测量', () => {
   const second = measureFileListTextWidth('cache-clear.txt', '12px monospace');
   assert.equal(second, first);
   assert.equal(getMeasureCalls(), afterFirst + 1);
+});
+
+test('缓存清空会通知订阅者，取消订阅后不再通知', () => {
+  let notified = 0;
+  const unsubscribe = subscribeFileListMeasureCacheReset(() => {
+    notified += 1;
+  });
+  clearFileListMeasureCache();
+  assert.equal(notified, 1);
+  unsubscribe();
+  clearFileListMeasureCache();
+  assert.equal(notified, 1);
 });
 
 test('measureFileListTextWidth 相同 font+text 命中缓存，不重复测量', () => {

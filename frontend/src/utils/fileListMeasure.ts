@@ -3,9 +3,30 @@ const fileListMeasureCanvas = typeof document !== 'undefined' ? document.createE
 
 const measureCache = new Map<string, number>();
 const MEASURE_CACHE_LIMIT = 4096;
+const measureResetListeners = new Set<() => void>();
 
 export function clearFileListMeasureCache() {
   measureCache.clear();
+  measureResetListeners.forEach((listener) => listener());
+}
+
+export function subscribeFileListMeasureCacheReset(listener: () => void) {
+  measureResetListeners.add(listener);
+  return () => {
+    measureResetListeners.delete(listener);
+  };
+}
+
+// 字体采用 font-display: swap，加载完成后字宽会变化：清空测宽缓存并通知使用方重算列宽
+if (typeof document !== 'undefined' && document.fonts) {
+  const fonts = document.fonts;
+  const handleFontsLoaded = () => {
+    clearFileListMeasureCache();
+  };
+  fonts.addEventListener?.('loadingdone', handleFontsLoaded);
+  if (fonts.ready && typeof fonts.ready.then === 'function') {
+    fonts.ready.then(handleFontsLoaded).catch(() => {});
+  }
 }
 
 export function measureFileListTextWidth(text: unknown, font: unknown) {

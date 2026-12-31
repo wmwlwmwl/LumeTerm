@@ -284,34 +284,6 @@ func TestDownloadDirectoryToLocalMissingRemoteRoot(t *testing.T) {
 	}
 }
 
-func TestApplyDownloadedDirectoryFromSourceMovesWhenTargetMissing(t *testing.T) {
-	base := t.TempDir()
-	source := filepath.Join(base, "src", "tree")
-	modTime := time.Date(2024, 5, 6, 7, 8, 9, 0, time.UTC)
-	writeTestFile(t, filepath.Join(source, "sub", "a.txt"), []byte("hello"), modTime)
-	if err := os.MkdirAll(filepath.Join(source, "empty"), 0o755); err != nil {
-		t.Fatalf("mkdir empty: %v", err)
-	}
-	target := filepath.Join(base, "dst", "tree")
-	finalPath, err := ApplyDownloadedDirectoryFromSource(source, target, ParseDownloadConflictOptions(""))
-	if err != nil {
-		t.Fatalf("ApplyDownloadedDirectoryFromSource: %v", err)
-	}
-	if finalPath != target {
-		t.Fatalf("finalPath = %q, want %q", finalPath, target)
-	}
-	got, err := os.ReadFile(filepath.Join(target, "sub", "a.txt"))
-	if err != nil || string(got) != "hello" {
-		t.Fatalf("downloaded content = %q err=%v", got, err)
-	}
-	if info, err := os.Stat(filepath.Join(target, "empty")); err != nil || !info.IsDir() {
-		t.Fatalf("expected empty dir at target: info=%v err=%v", info, err)
-	}
-	if _, err := os.Stat(source); !os.IsNotExist(err) {
-		t.Fatalf("source should be moved away when same volume, stat err = %v", err)
-	}
-}
-
 func TestParseDownloadConflictOptionsConcurrency(t *testing.T) {
 	cases := []struct {
 		name string
@@ -492,5 +464,140 @@ func TestCollectRemoteTreeConcurrentReads(t *testing.T) {
 	}
 	if indexOf("dir") > indexOf("dir/a") || indexOf("dir/a") > indexOf("dir/a/file.txt") {
 		t.Fatalf("parent must precede children: %v", relative)
+	}
+}
+
+type maliciousNameFS struct {
+	name string
+}
+
+func (fs *maliciousNameFS) Fileread(*sftp.Request) (io.ReaderAt, error)  { return nil, os.ErrInvalid }
+func (fs *maliciousNameFS) Filewrite(*sftp.Request) (io.WriterAt, error) { return nil, os.ErrInvalid }
+func (fs *maliciousNameFS) Filecmd(*sftp.Request) error                  { return os.ErrInvalid }
+func (fs *maliciousNameFS) Filelist(request *sftp.Request) (sftp.ListerAt, error) {
+	switch request.Method {
+	case "List":
+		return localTestListerAt{fakeTreeDirInfo{name: fs.name}}, nil
+	case "Stat", "Lstat":
+		return localTestListerAt{fakeTreeDirInfo{name: "/"}}, nil
+	}
+	return nil, os.ErrInvalid
+}
+
+// 恶意 SFTP 服务返回 "x/.." 时 pkg/sftp 的 child.Name() 会变成 ".."，收集阶段必须拒绝。
+func TestCollectRemoteTreeRejectsTraversalEntryName(t *testing.T) {
+	for _, rawName := range []string{"x/..", `..\evil`} {
+		t.Run(rawName, func(t *testing.T) {
+			serverConn, clientConn := net.Pipe()
+			fs := &maliciousNameFS{name: rawName}
+			server := sftp.NewRequestServer(serverConn, sftp.Handlers{
+				FileGet:  fs,
+				FilePut:  fs,
+				FileCmd:  fs,
+				FileList: fs,
+			})
+			go func() { _ = server.Serve() }()
+			client, err := sftp.NewClientPipe(clientConn, clientConn)
+			if err != nil {
+				t.Fatalf("sftp.NewClientPipe: %v", err)
+			}
+			t.Cleanup(func() {
+				_ = client.Close()
+				_ = server.Close()
+				_ = clientConn.Close()
+				_ = serverConn.Close()
+			})
+			entries, err := collectRemoteTree(context.Background(), client, "/", nil)
+			if err == nil {
+				t.Fatalf("expected traversal entry %q to be rejected, got entries=%v", rawName, entries)
+			}
+		})
+	}
+}
+
+func TestResolveLocalDownloadPathRejectsEscape(t *testing.T) {
+	tempRoot := filepath.Join(t.TempDir(), "tree")
+	for _, relativePath := range []string{filepath.Join("..", "evil"), filepath.Join("sub", "..", "..", "evil")} {
+		if _, err := resolveLocalDownloadPath(tempRoot, relativePath); err == nil {
+			t.Fatalf("expected %q to be rejected", relativePath)
+		}
+	}
+	if got, err := resolveLocalDownloadPath(tempRoot, ""); err != nil || got != tempRoot {
+		t.Fatalf("empty path = %q err=%v, want %q", got, err, tempRoot)
+	}
+	got, err := resolveLocalDownloadPath(tempRoot, "sub/ok.txt")
+	if err != nil {
+		t.Fatalf("valid path rejected: %v", err)
+	}
+	if want := filepath.Join(tempRoot, "sub", "ok.txt"); got != want {
+		t.Fatalf("path = %q, want %q", got, want)
+	}
+}
+
+type abortOnDownloadingSink struct {
+	service    *Service
+	downloadID string
+	mu         sync.Mutex
+	events     []DownloadProgress
+	aborted    bool
+}
+
+func (s *abortOnDownloadingSink) Emit(_ string, payload any) {
+	progress, ok := payload.(DownloadProgress)
+	if !ok {
+		return
+	}
+	s.mu.Lock()
+	s.events = append(s.events, progress)
+	shouldAbort := !s.aborted && progress.Phase == "downloading"
+	if shouldAbort {
+		s.aborted = true
+	}
+	s.mu.Unlock()
+	if shouldAbort {
+		_ = s.service.AbortDownloadTransfer(s.downloadID)
+	}
+}
+
+func (s *abortOnDownloadingSink) snapshot() []DownloadProgress {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]DownloadProgress(nil), s.events...)
+}
+
+// 取消后只含目录的下载不能重建临时目录、移动目标目录或发送 completed。
+func TestDownloadDirectoryToLocalCancelStopsDirectoryOnlyDownload(t *testing.T) {
+	remoteBase := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(remoteBase, "tree"), 0o755); err != nil {
+		t.Fatalf("mkdir tree: %v", err)
+	}
+	isolatedTemp := t.TempDir()
+	t.Setenv("TMPDIR", isolatedTemp)
+	t.Setenv("TMP", isolatedTemp)
+	t.Setenv("TEMP", isolatedTemp)
+
+	client := newLocalTestSFTPClient(t, remoteBase)
+	sink := &abortOnDownloadingSink{downloadID: "dl-cancel"}
+	service := NewService(downloadTestBackend{client: client}, sink)
+	sink.service = service
+	localTarget := filepath.Join(t.TempDir(), "tree")
+	err := service.DownloadDirectoryToLocal("s1", "dl-cancel", "/tree", localTarget, "{}")
+	if err == nil {
+		t.Fatal("expected cancellation error for directory-only download")
+	}
+	if _, statErr := os.Stat(localTarget); !os.IsNotExist(statErr) {
+		t.Fatalf("cancelled download must not create target, stat err = %v", statErr)
+	}
+	for _, event := range sink.snapshot() {
+		if event.Phase == "completed" || event.Status == "completed" {
+			t.Fatalf("cancelled download must not emit completed event: %+v", event)
+		}
+	}
+	leftovers, readErr := os.ReadDir(isolatedTemp)
+	if readErr != nil {
+		t.Fatalf("read isolated temp dir: %v", readErr)
+	}
+	if len(leftovers) != 0 {
+		t.Fatalf("cancelled download leaked temp dir: %v", leftovers)
 	}
 }

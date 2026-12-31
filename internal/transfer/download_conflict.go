@@ -444,11 +444,6 @@ func ApplyDownloadedDirectoryFromSource(sourceRoot string, targetRoot string, op
 
 	targetInfo, err := os.Stat(targetRoot)
 	if os.IsNotExist(err) {
-		// 目标不存在时优先直接移动（同卷零拷贝），跨卷或移动失败再退回逐文件复制
-		// codeql[go/path-injection] targetRoot 是用户在下载对话框选择的本地目标路径（或默认下载目录），落盘位置由用户决定，与同函数既有复制逻辑同一信任边界
-		if renameErr := os.Rename(sourceRoot, targetRoot); renameErr == nil {
-			return targetRoot, nil
-		}
 		if err := copyLocalDirectoryTree(sourceRoot, targetRoot); err != nil {
 			return "", err
 		}

@@ -38,7 +38,7 @@ import {
   setSessionCachedFileManagerPathItems,
   subscribeSessionFileManagerWorkspace,
 } from '../../utils/fileWorkbench.ts';
-import { clearFileListMeasureCache } from '../../utils/fileListMeasure.ts';
+import { subscribeFileListMeasureCacheReset } from '../../utils/fileListMeasure.ts';
 import type {
   FileManagerFileItem,
   LooseT,
@@ -289,27 +289,11 @@ export function useFileManagerCore({ sessionId, sessionGroupId, isActive, t }: {
       : [...inactiveItems, ...activeItems];
   }, [activePaneKey, fileManagerLayoutMode, inactivePanePath, items, normalizePath, pathCacheRevision, sessionId]);
 
-  // 字体采用 font-display: swap，加载完成后宽度会变化：清空测宽缓存并触发列宽重算
+  // 字体加载完成时测宽模块会清空缓存并通知，这里递增修订号触发列宽重算
   const [fileListMeasureRevision, setFileListMeasureRevision] = useState(0);
-  useEffect(() => {
-    if (typeof document === 'undefined') return undefined;
-    const fonts = document.fonts;
-    if (!fonts) return undefined;
-    let cancelled = false;
-    const handleFontsLoaded = () => {
-      if (cancelled) return;
-      clearFileListMeasureCache();
-      setFileListMeasureRevision((current) => current + 1);
-    };
-    fonts.addEventListener?.('loadingdone', handleFontsLoaded);
-    if (fonts.ready && typeof fonts.ready.then === 'function') {
-      fonts.ready.then(handleFontsLoaded).catch(() => {});
-    }
-    return () => {
-      cancelled = true;
-      fonts.removeEventListener?.('loadingdone', handleFontsLoaded);
-    };
-  }, []);
+  useEffect(() => subscribeFileListMeasureCacheReset(() => {
+    setFileListMeasureRevision((current) => current + 1);
+  }), []);
 
   const fileListColumnWidths = useMemo(() => {
     const headerFont = '600 12px Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
