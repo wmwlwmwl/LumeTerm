@@ -2220,4 +2220,5 @@ export default {
   "稍后": "Mai târziu",
   "更新已下载，是否立即重启？": "Actualizarea a fost descărcată. Reporniți acum?",
   "更新已就绪": "Actualizarea este gata",
+  "容器管理": "Gestionare containere",
 } satisfies I18nDict;

@@ -119,7 +119,7 @@ export default function AIChatAssistantTurn({ assistant, reasoning = [], tools =
       <div className="flow-root min-w-0 text-xs leading-5">
         {conversationStatusMetrics ?? <AIChatRequestStatusRow assistant={assistant} reasoning={reasoning} />}
         {time || !assistant?.streaming ? (
-          <span className="float-right ml-1.5 inline-flex items-center gap-2">
+          <span className="float-right -my-1 ml-1.5 inline-flex items-center gap-2">
             {time ? <span className="text-tertiary">{time}</span> : null}
             {assistant?.streaming ? null : <AIChatMessageActions actions={messageActions} />}
           </span>

@@ -104,11 +104,22 @@
   display: flex;
   align-items: center;
   gap: 2px;
-  flex-shrink: 0;
+  flex-shrink: 1;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
   margin-left: auto;
   padding-left: 2px;
   height: var(--tab-h);
   align-self: center;
+}
+
+.terminal-sub-tab-actions::-webkit-scrollbar {
+  display: none;
+}
+
+.terminal-sub-tab-actions > * {
+  flex-shrink: 0;
 }
 
 .terminal-tab-list-trigger {
@@ -151,6 +162,7 @@
   display: flex;
   flex-direction: column;
   padding: 0;
+  overflow: hidden;
 }
 
 .terminal-tab-list-search {
@@ -217,6 +229,17 @@
   font-size: 12px;
   color: var(--text-tertiary);
   text-align: center;
+}
+
+.terminal-tab-list-create {
+  flex-shrink: 0;
+  border-top: 1px solid var(--border);
+  border-radius: 0 0 calc(var(--radius-md) - 1px) calc(var(--radius-md) - 1px);
+}
+
+.terminal-tab-list-create:disabled {
+  opacity: 0.55;
+  cursor: wait;
 }
 
 .terminal-create-btn {

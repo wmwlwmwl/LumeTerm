@@ -2220,4 +2220,5 @@ export default {
   "稍后": "Později",
   "更新已下载，是否立即重启？": "Aktualizace byla stažena. Restartovat nyní?",
   "更新已就绪": "Aktualizace je připravena",
+  "容器管理": "Správa kontejnerů",
 } satisfies I18nDict;

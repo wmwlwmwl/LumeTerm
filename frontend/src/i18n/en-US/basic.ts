@@ -2220,4 +2220,5 @@ export default {
   "稍后": "Later",
   "更新已下载，是否立即重启？": "Update downloaded. Restart now?",
   "更新已就绪": "Update ready",
+  "容器管理": "Container Management",
 } satisfies I18nDict;

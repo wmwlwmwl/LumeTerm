@@ -2220,4 +2220,5 @@ export default {
   "稍后": "Sau",
   "更新已下载，是否立即重启？": "Đã tải xuống bản cập nhật. Khởi động lại ngay?",
   "更新已就绪": "Bản cập nhật đã sẵn sàng",
+  "容器管理": "Quản lý container",
 } satisfies I18nDict;
