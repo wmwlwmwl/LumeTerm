@@ -157,54 +157,64 @@ func (m *SSHManager) ListDirContext(ctx context.Context, sessionId string, path 
 		return nil, err
 	}
 
-	var results []map[string]interface{}
+	type dirListEntry struct {
+		name        string
+		isDirectory bool
+		payload     map[string]interface{}
+	}
+	entries := make([]dirListEntry, 0, len(files))
 	// 目录型符号链接目标解析任务: 先收集, 再并发补判. 密集符号链接目录(如 busybox/Alpine
 	// 的 /bin /sbin, 可能数百个指向 busybox 的链接)若串行 Stat 会造成成倍往返延迟.
 	type symlinkDirResolveTarget struct {
 		index    int
 		fullPath string
 	}
-	var pendingSymlinkTargets []symlinkDirResolveTarget
+	pendingSymlinkTargets := make([]symlinkDirResolveTarget, 0, 4)
 	for _, f := range files {
 		if err := ensureContextActive(ctx); err != nil {
 			return nil, err
 		}
-		permStr := f.Mode().String()
-		modeNumeric := fmt.Sprintf("%o", f.Mode().Perm())
+		mode := f.Mode()
+		permStr := mode.String()
+		modeNumeric := strconv.FormatUint(uint64(mode.Perm()), 8)
 
 		uid := "-"
 		gid := "-"
 		if stat, ok := f.Sys().(interface{ GetUID() uint32 }); ok {
-			uid = fmt.Sprintf("%d", stat.GetUID())
+			uid = strconv.FormatUint(uint64(stat.GetUID()), 10)
 		}
 		if stat, ok := f.Sys().(interface{ GetGID() uint32 }); ok {
-			gid = fmt.Sprintf("%d", stat.GetGID())
+			gid = strconv.FormatUint(uint64(stat.GetGID()), 10)
 		}
 
-		isSymlink := f.Mode()&os.ModeSymlink != 0
-		results = append(results, map[string]interface{}{
-			"name":        f.Name(),
-			"isDirectory": f.IsDir(),
-			"isSymlink":   isSymlink,
-			"size":        f.Size(),
-			"modifyTime":  f.ModTime().Format(time.RFC3339),
-			"permission":  permStr,
-			"mode":        modeNumeric,
-			"uid":         uid,
-			"gid":         gid,
+		isSymlink := mode&os.ModeSymlink != 0
+		payload := make(map[string]interface{}, 9)
+		payload["name"] = f.Name()
+		payload["isDirectory"] = f.IsDir()
+		payload["isSymlink"] = isSymlink
+		payload["size"] = f.Size()
+		payload["modifyTime"] = f.ModTime().Format(time.RFC3339)
+		payload["permission"] = permStr
+		payload["mode"] = modeNumeric
+		payload["uid"] = uid
+		payload["gid"] = gid
+		entries = append(entries, dirListEntry{
+			name:        f.Name(),
+			isDirectory: f.IsDir(),
+			payload:     payload,
 		})
 		// 符号链接先入列表, isDirectory 暂用链接自身类型(恒为 false), 稍后并发跟随链接补判.
 		// permission/mode 保留链接原值, 前端据此显示链接图标.
 		if isSymlink && !f.IsDir() {
 			pendingSymlinkTargets = append(pendingSymlinkTargets, symlinkDirResolveTarget{
-				index:    len(results) - 1,
+				index:    len(entries) - 1,
 				fullPath: pathpkg.Join(path, f.Name()),
 			})
 		}
 	}
 	// 并发补判目录型符号链接: sftp.Client 支持并发调用, 用带上限的信号量控制并发度, 把 N 次
-	// 串行往返压成 N/并发 批次. 每个 worker 只写各自 results[index] 这一个独立 map, 无共享
-	// map 竞态. 目标是目录才改 isDirectory; broken/无权限链接 Stat 失败保持非目录. 纯 SFTP,
+	// 串行往返压成 N/并发 批次. 每个 worker 只写各自 entries[index] 这一个独立元素, 无共享
+	// 写竞态. 目标是目录才改 isDirectory; broken/无权限链接 Stat 失败保持非目录. 纯 SFTP,
 	// 不依赖 shell, 跨所有 Unix SSH 系统语义一致, 未来 SFTP-only 模式同样兼容.
 	if len(pendingSymlinkTargets) > 0 {
 		const maxConcurrentSymlinkResolves = 8
@@ -224,20 +234,23 @@ func (m *SSHManager) ListDirContext(ctx context.Context, sessionId string, path 
 				defer wg.Done()
 				defer func() { <-semaphore }()
 				if info, statErr := sftpClient.Stat(resolveTarget.fullPath); statErr == nil && info != nil && info.IsDir() {
-					results[resolveTarget.index]["isDirectory"] = true
+					entries[resolveTarget.index].isDirectory = true
+					entries[resolveTarget.index].payload["isDirectory"] = true
 				}
 			}(target)
 		}
 		wg.Wait()
 	}
-	sort.Slice(results, func(i, j int) bool {
-		iDir := results[i]["isDirectory"].(bool)
-		jDir := results[j]["isDirectory"].(bool)
-		if iDir != jDir {
-			return iDir
+	sort.Slice(entries, func(i, j int) bool {
+		if entries[i].isDirectory != entries[j].isDirectory {
+			return entries[i].isDirectory
 		}
-		return results[i]["name"].(string) < results[j]["name"].(string)
+		return entries[i].name < entries[j].name
 	})
+	results := make([]map[string]interface{}, len(entries))
+	for i := range entries {
+		results[i] = entries[i].payload
+	}
 	return results, nil
 }
 
@@ -291,17 +304,65 @@ func normalizeOwnershipCandidateEntries(entries []OwnershipCandidateEntry) []Own
 	return result
 }
 
-func (m *SSHManager) ListOwnershipCandidates(sessionId string) (OwnershipCandidates, error) {
-	client, _, err := m.GetClientEntry(sessionId)
-	if err != nil {
-		return OwnershipCandidates{}, err
+type ownershipCacheEntry struct {
+	session    *SessionData
+	candidates OwnershipCandidates
+	fetchedAt  time.Time
+}
+
+const (
+	ownershipCandidatesCacheTTL     = 60 * time.Second
+	ownershipCandidatesCacheMaxSize = 128
+)
+
+func cloneOwnershipCandidates(source OwnershipCandidates) OwnershipCandidates {
+	return OwnershipCandidates{
+		Users:  append([]OwnershipCandidateEntry(nil), source.Users...),
+		Groups: append([]OwnershipCandidateEntry(nil), source.Groups...),
 	}
-	out, err := m.executeCmdWithClient(client, `printf '__LUMETERM_USERS__\n'; (getent passwd 2>/dev/null || cat /etc/passwd 2>/dev/null || true); printf '__LUMETERM_GROUPS__\n'; (getent group 2>/dev/null || cat /etc/group 2>/dev/null || true)`)
-	if err != nil {
-		return OwnershipCandidates{}, err
+}
+
+// currentSessionInstance 返回当前 sessionId 对应的会话实例指针；断连或同 ID 重连后指针会变化。
+func (m *SSHManager) currentSessionInstance(sessionId string) *SessionData {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.sessions[sessionId]
+}
+
+func (m *SSHManager) getCachedOwnershipCandidates(sessionId string, session *SessionData, now time.Time) (OwnershipCandidates, bool) {
+	if session == nil {
+		return OwnershipCandidates{}, false
 	}
+	m.ownershipCacheMu.Lock()
+	cached, ok := m.ownershipCache[sessionId]
+	m.ownershipCacheMu.Unlock()
+	if !ok || cached.session != session || now.Sub(cached.fetchedAt) >= ownershipCandidatesCacheTTL {
+		return OwnershipCandidates{}, false
+	}
+	return cloneOwnershipCandidates(cached.candidates), true
+}
+
+func (m *SSHManager) setCachedOwnershipCandidates(sessionId string, session *SessionData, candidates OwnershipCandidates, now time.Time) {
+	if session == nil {
+		return
+	}
+	m.ownershipCacheMu.Lock()
+	defer m.ownershipCacheMu.Unlock()
+	if m.ownershipCache == nil || len(m.ownershipCache) >= ownershipCandidatesCacheMaxSize {
+		m.ownershipCache = make(map[string]ownershipCacheEntry)
+	}
+	m.ownershipCache[sessionId] = ownershipCacheEntry{
+		session:    session,
+		candidates: cloneOwnershipCandidates(candidates),
+		fetchedAt:  now,
+	}
+}
+
+func parseOwnershipCandidatesOutput(out string) (OwnershipCandidates, bool) {
 	result := OwnershipCandidates{}
 	currentSection := ""
+	usersOK := false
+	groupsOK := false
 	for _, line := range strings.Split(out, "\n") {
 		trimmed := strings.TrimSpace(line)
 		switch trimmed {
@@ -310,6 +371,22 @@ func (m *SSHManager) ListOwnershipCandidates(sessionId string) (OwnershipCandida
 			continue
 		case "__LUMETERM_GROUPS__":
 			currentSection = "groups"
+			continue
+		case "__LUMETERM_USERS_OK__":
+			usersOK = true
+			currentSection = ""
+			continue
+		case "__LUMETERM_USERS_FAIL__":
+			usersOK = false
+			currentSection = ""
+			continue
+		case "__LUMETERM_GROUPS_OK__":
+			groupsOK = true
+			currentSection = ""
+			continue
+		case "__LUMETERM_GROUPS_FAIL__":
+			groupsOK = false
+			currentSection = ""
 			continue
 		}
 		if trimmed == "" {
@@ -332,6 +409,29 @@ func (m *SSHManager) ListOwnershipCandidates(sessionId string) (OwnershipCandida
 	}
 	result.Users = normalizeOwnershipCandidateEntries(result.Users)
 	result.Groups = normalizeOwnershipCandidateEntries(result.Groups)
+	return result, usersOK && groupsOK
+}
+
+func (m *SSHManager) ListOwnershipCandidates(sessionId string) (OwnershipCandidates, error) {
+	now := time.Now()
+	session := m.currentSessionInstance(sessionId)
+	if cached, ok := m.getCachedOwnershipCandidates(sessionId, session, now); ok {
+		return cached, nil
+	}
+
+	client, _, err := m.GetClientEntry(sessionId)
+	if err != nil {
+		return OwnershipCandidates{}, err
+	}
+	out, err := m.executeCmdWithClient(client, `printf '__LUMETERM_USERS__\n'; if (getent passwd 2>/dev/null || cat /etc/passwd 2>/dev/null); then printf '__LUMETERM_USERS_OK__\n'; else printf '__LUMETERM_USERS_FAIL__\n'; fi; printf '__LUMETERM_GROUPS__\n'; if (getent group 2>/dev/null || cat /etc/group 2>/dev/null); then printf '__LUMETERM_GROUPS_OK__\n'; else printf '__LUMETERM_GROUPS_FAIL__\n'; fi`)
+	if err != nil {
+		return OwnershipCandidates{}, err
+	}
+	result, sectionsOK := parseOwnershipCandidatesOutput(out)
+	// 仅在两个区段都成功、且会话实例未变（未断连/重连）时写缓存；失败结果留给下次重试
+	if sectionsOK && session != nil && m.currentSessionInstance(sessionId) == session {
+		m.setCachedOwnershipCandidates(sessionId, session, result, now)
+	}
 	return result, nil
 }
 

@@ -32,11 +32,13 @@ import {
   globalOpeningListeners,
 } from '../../utils/fileManagerHelpers.tsx';
 import {
+  getFileManagerPathCacheRevision,
   getSessionCachedFileManagerPathItems,
   getSessionFileManagerWorkspace,
   setSessionCachedFileManagerPathItems,
   subscribeSessionFileManagerWorkspace,
 } from '../../utils/fileWorkbench.ts';
+import { subscribeFileListMeasureCacheReset } from '../../utils/fileListMeasure.ts';
 import type {
   FileManagerFileItem,
   LooseT,
@@ -271,24 +273,27 @@ export function useFileManagerCore({ sessionId, sessionGroupId, isActive, t }: {
   const fileListTypeaheadTimerRef = useRef(0);
   const fileListTypeaheadLastInputAtRef = useRef(0);
   const fileListTypeaheadBufferRef = useRef('');
+  // 只依赖影响条目集合的字段，避免选中/滚动等 workspace 更新触发全量重测
+  const inactivePanePath = activePaneKey === 'left'
+    ? (fileManagerWorkspace?.panes?.right?.path || '')
+    : (fileManagerWorkspace?.panes?.left?.path || '');
+  const pathCacheRevision = getFileManagerPathCacheRevision();
   const dualPaneColumnMeasureItems = useMemo(() => {
     if (fileManagerLayoutMode !== FILE_MANAGER_LAYOUT_MODE_SIDEBAR_DUAL) {
       return items;
     }
-    const collectPaneItems = (paneKey: string) => {
-      const normalizedPaneKey = paneKey === 'right' ? 'right' : 'left';
-      if (normalizedPaneKey === activePaneKey) {
-        return Array.isArray(items) ? items : [];
-      }
-      const paneSnapshot = fileManagerWorkspace?.panes?.[normalizedPaneKey] || {};
-      const panePath = normalizePath(paneSnapshot.path) || '/';
-      return getSessionCachedFileManagerPathItems(sessionId, panePath) || [];
-    };
-    return [
-      ...collectPaneItems('left'),
-      ...collectPaneItems('right'),
-    ];
-  }, [activePaneKey, fileManagerLayoutMode, fileManagerWorkspace, items, normalizePath, sessionId]);
+    const activeItems = Array.isArray(items) ? items : [];
+    const inactiveItems = getSessionCachedFileManagerPathItems(sessionId, normalizePath(inactivePanePath) || '/') || [];
+    return activePaneKey === 'left'
+      ? [...activeItems, ...inactiveItems]
+      : [...inactiveItems, ...activeItems];
+  }, [activePaneKey, fileManagerLayoutMode, inactivePanePath, items, normalizePath, pathCacheRevision, sessionId]);
+
+  // 字体加载完成时测宽模块会清空缓存并通知，这里递增修订号触发列宽重算
+  const [fileListMeasureRevision, setFileListMeasureRevision] = useState(0);
+  useEffect(() => subscribeFileListMeasureCacheReset(() => {
+    setFileListMeasureRevision((current) => current + 1);
+  }), []);
 
   const fileListColumnWidths = useMemo(() => {
     const headerFont = '600 12px Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
@@ -297,27 +302,34 @@ export function useFileManagerCore({ sessionId, sessionGroupId, isActive, t }: {
     const isDual = fileManagerLayoutMode === FILE_MANAGER_LAYOUT_MODE_SIDEBAR_DUAL;
     const actionsColumnWidth = isDual ? 0 : FILE_LIST_ACTIONS_COLUMN_WIDTH;
     const measureItems = Array.isArray(dualPaneColumnMeasureItems) ? dualPaneColumnMeasureItems : [];
-    const sizeTexts = [t('大小'), ...measureItems.map((item) => (item.isDirectory ? '-' : fmtSize(item.size)))];
-    const permissionTexts = [t('权限'), ...measureItems.map((item) => formatPermissionDisplay(item.permission || '-'))];
-    const modifiedTexts = [t('修改时间'), ...measureItems.map((item) => fmtDate(item.modifyTime))];
+    const sizeTexts = new Set<string>();
+    const permissionTexts = new Set<string>();
+    const modifiedTexts = new Set<string>();
+    for (const item of measureItems) {
+      sizeTexts.add(item.isDirectory ? '-' : fmtSize(item.size));
+      permissionTexts.add(formatPermissionDisplay(item.permission || '-'));
+      modifiedTexts.add(fmtDate(item.modifyTime));
+    }
+    const measureMaxWidth = (texts: Set<string>, headerText: string, bodyFont: string) => {
+      let maxWidth = measureFileListTextWidth(headerText, headerFont);
+      texts.forEach((text) => {
+        const width = measureFileListTextWidth(text, bodyFont);
+        if (width > maxWidth) maxWidth = width;
+      });
+      return maxWidth;
+    };
     const sizeWidth = clampFileListColumnWidth(
-      Math.max(
-        ...sizeTexts.map((text, index) => measureFileListTextWidth(text, index === 0 ? headerFont : monoFont))
-      ) + 24,
+      measureMaxWidth(sizeTexts, t('大小'), monoFont) + 24,
       FILE_LIST_SIZE_MIN_WIDTH,
       FILE_LIST_SIZE_MAX_WIDTH,
     );
     const permissionWidth = clampFileListColumnWidth(
-      Math.max(
-        ...permissionTexts.map((text, index) => measureFileListTextWidth(text, index === 0 ? headerFont : monoFont))
-      ) + 28,
+      measureMaxWidth(permissionTexts, t('权限'), monoFont) + 28,
       FILE_LIST_PERMISSION_MIN_WIDTH,
       FILE_LIST_PERMISSION_MAX_WIDTH,
     );
     const modifiedWidth = clampFileListColumnWidth(
-      Math.max(
-        ...modifiedTexts.map((text, index) => measureFileListTextWidth(text, index === 0 ? headerFont : cellFont))
-      ) + 28,
+      measureMaxWidth(modifiedTexts, t('修改时间'), cellFont) + 28,
       FILE_LIST_MODIFIED_MIN_WIDTH,
       FILE_LIST_MODIFIED_MAX_WIDTH,
     );
@@ -328,7 +340,7 @@ export function useFileManagerCore({ sessionId, sessionGroupId, isActive, t }: {
       actions: actionsColumnWidth,
       minWidth: `${FILE_LIST_NAME_MIN_WIDTH + sizeWidth + permissionWidth + modifiedWidth + actionsColumnWidth}px`,
     };
-  }, [dualPaneColumnMeasureItems, fileManagerLayoutMode, t]);
+  }, [dualPaneColumnMeasureItems, fileListMeasureRevision, fileManagerLayoutMode, t]);
 
   const sortedItems = useMemo(() => sortFileManagerItems(items, sortField, sortDir), [items, sortField, sortDir]);
   const activeVirtualRows = useMemo(() => buildFileManagerVirtualRows(sortedItems, currentPath), [currentPath, sortedItems]);

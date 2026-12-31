@@ -135,19 +135,35 @@ export function buildDirectoryItemFromPath(path: unknown): FileManagerFileItem {
   };
 }
 
+const fileManagerTextCollator = new Intl.Collator();
+
 export function sortFileManagerItems(items: FileManagerFileItem[], sortField = 'name', sortDir = 'asc'): FileManagerFileItem[] {
-  return [...(Array.isArray(items) ? items : [])].sort((a, b) => {
-    if (a.isDirectory !== b.isDirectory) return a.isDirectory ? -1 : 1;
-    let cmp = 0;
+  const list = Array.isArray(items) ? items : [];
+  const dir = sortDir === 'asc' ? 1 : -1;
+  const keyed = list.map((item) => {
+    let key: string | number = 0;
     switch (sortField) {
-      case 'name': cmp = a.name.localeCompare(b.name); break;
-      case 'size': cmp = (a.size || 0) - (b.size || 0); break;
-      case 'permissions': cmp = formatPermissionDisplay(a.permission || '-').localeCompare(formatPermissionDisplay(b.permission || '-')); break;
-      case 'modified': cmp = new Date(a.modifyTime || 0).getTime() - new Date(b.modifyTime || 0).getTime(); break;
-      default: cmp = 0;
+      case 'name': key = String(item.name ?? ''); break;
+      case 'size': key = Number(item.size || 0); break;
+      case 'permissions': key = formatPermissionDisplay(item.permission || '-'); break;
+      case 'modified': key = new Date(item.modifyTime || 0).getTime(); break;
+      default: key = 0;
     }
-    return sortDir === 'asc' ? cmp : -cmp;
+    return { item, key };
   });
+  keyed.sort((a, b) => {
+    if (a.item.isDirectory !== b.item.isDirectory) return a.item.isDirectory ? -1 : 1;
+    let cmp: number;
+    if (typeof a.key === 'string' && typeof b.key === 'string') {
+      cmp = fileManagerTextCollator.compare(a.key, b.key);
+    } else {
+      const left = Number(a.key);
+      const right = Number(b.key);
+      cmp = left < right ? -1 : left > right ? 1 : 0;
+    }
+    return dir === 1 ? cmp : -cmp;
+  });
+  return keyed.map((entry) => entry.item);
 }
 
 export const FILE_MANAGER_VIRTUAL_ROW_PARENT = 'parent';

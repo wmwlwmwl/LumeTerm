@@ -1,6 +1,7 @@
 package transfer
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -29,12 +30,19 @@ const (
 )
 
 type DownloadConflictOptions struct {
-	Strategy         string            `json:"strategy"`
-	DiffBySize       bool              `json:"diffBySize"`
-	DiffByMtime      bool              `json:"diffByMtime"`
-	RenameSuffixMode string            `json:"renameSuffixMode"`
-	PathStrategies   map[string]string `json:"pathStrategies"`
+	Strategy           string            `json:"strategy"`
+	DiffBySize         bool              `json:"diffBySize"`
+	DiffByMtime        bool              `json:"diffByMtime"`
+	RenameSuffixMode   string            `json:"renameSuffixMode"`
+	PathStrategies     map[string]string `json:"pathStrategies"`
+	MaxConcurrentFiles int               `json:"maxConcurrentFiles"`
 }
+
+const (
+	defaultDownloadMaxConcurrentFiles = 4
+	minDownloadMaxConcurrentFiles     = 1
+	maxDownloadMaxConcurrentFiles     = 32
+)
 
 func ParseDownloadConflictOptions(optionsJSON string) DownloadConflictOptions {
 	options := DownloadConflictOptions{
@@ -52,6 +60,14 @@ func ParseDownloadConflictOptions(optionsJSON string) DownloadConflictOptions {
 	options.RenameSuffixMode = normalizeDownloadRenameSuffixMode(options.RenameSuffixMode)
 	if options.PathStrategies == nil {
 		options.PathStrategies = map[string]string{}
+	}
+	switch {
+	case options.MaxConcurrentFiles <= 0:
+		options.MaxConcurrentFiles = defaultDownloadMaxConcurrentFiles
+	case options.MaxConcurrentFiles < minDownloadMaxConcurrentFiles:
+		options.MaxConcurrentFiles = minDownloadMaxConcurrentFiles
+	case options.MaxConcurrentFiles > maxDownloadMaxConcurrentFiles:
+		options.MaxConcurrentFiles = maxDownloadMaxConcurrentFiles
 	}
 	return options
 }
@@ -578,21 +594,15 @@ func PreviewDownloadConflicts(sftpClient *sftp.Client, remotePath string, localP
 		return conflicts, nil
 	}
 
-	walker := sftpClient.Walk(normalizedRemotePath)
-	for walker.Step() {
-		if err := walker.Err(); err != nil {
-			return nil, err
-		}
-		currentRemotePath := filepath.ToSlash(walker.Path())
-		if currentRemotePath == normalizedRemotePath {
+	treeEntries, err := collectRemoteTree(context.Background(), sftpClient, normalizedRemotePath, nil)
+	if err != nil {
+		return nil, err
+	}
+	for _, entry := range treeEntries {
+		if entry.relativePath == "" {
 			continue
 		}
-		relativePath := strings.TrimPrefix(currentRemotePath, normalizedRemotePath)
-		relativePath = strings.TrimPrefix(relativePath, "/")
-		if relativePath == "" {
-			continue
-		}
-		localCandidate := filepath.Join(localPath, filepath.FromSlash(relativePath))
+		localCandidate := filepath.Join(localPath, filepath.FromSlash(entry.relativePath))
 		localInfo, err := os.Stat(localCandidate)
 		if os.IsNotExist(err) {
 			continue
@@ -601,10 +611,10 @@ func PreviewDownloadConflicts(sftpClient *sftp.Client, remotePath string, localP
 			return nil, err
 		}
 		conflicts = append(conflicts, buildDownloadConflictDescriptor(
-			filepath.ToSlash(relativePath),
-			relativePath,
+			entry.relativePath,
+			entry.relativePath,
 			localCandidate,
-			walker.Stat(),
+			entry.info,
 			localInfo,
 		))
 	}

@@ -5,6 +5,7 @@ import {
   buildFileManagerVirtualRows,
   sortFileManagerItems,
 } from '../../utils/fileManagerHelpers.tsx';
+import { getFileManagerPathCacheRevision } from '../../utils/fileWorkbench.ts';
 import type { useFileManagerCore } from './useFileManagerCore.ts';
 import type { useFileManagerWorkspaceSync } from './useFileManagerWorkspaceSync.ts';
 import type { useFileManagerPaneView } from './useFileManagerPaneView.ts';
@@ -16,7 +17,7 @@ export function useFileManagerLocator(deps: ReturnType<typeof useFileManagerCore
   const {
     t, fileManagerLayoutMode,
     fileManagerWorkspace, activeFileManagerTab, activePaneKey,
-    currentPath, items, sortField, sortDir,
+    currentPath, sortField, sortDir, sortedItems, activeVirtualRows,
     getCachedTabItems, getCachedPathItems, normalizePath, fileListRef,
     selectedPaths, selectedPathsRef,
     fileLocatorQuery, fileLocatorActiveIndex, fileLocatorActiveRowKey,
@@ -27,58 +28,81 @@ export function useFileManagerLocator(deps: ReturnType<typeof useFileManagerCore
     isDeletedPlaceholderItem, revealRowInViewport,
   } = deps;
   const isDualPaneLayout = fileManagerLayoutMode === FILE_MANAGER_LAYOUT_MODE_SIDEBAR_DUAL;
+  const activePaneSnapshot = fileManagerWorkspace?.panes?.[activePaneKey] || {};
+  const activePaneSnapshotTabId = String(activePaneSnapshot.tabId || '').trim();
+  const activePaneTabIdInTabs = Boolean(
+    activePaneSnapshotTabId
+    && Array.isArray(fileManagerWorkspace?.tabs)
+    && fileManagerWorkspace.tabs.some((tab) => tab.id === activePaneSnapshotTabId),
+  );
   const currentPaneTabId = useMemo(() => {
-    const paneTabId = String(fileManagerWorkspace?.panes?.[activePaneKey]?.tabId || '').trim();
-    if (paneTabId && Array.isArray(fileManagerWorkspace?.tabs) && fileManagerWorkspace.tabs.some((tab) => tab.id === paneTabId)) {
-      return paneTabId;
+    if (activePaneTabIdInTabs) {
+      return activePaneSnapshotTabId;
     }
     return String(activeFileManagerTab?.id || '').trim();
-  }, [activeFileManagerTab?.id, activePaneKey, fileManagerWorkspace]);
+  }, [activeFileManagerTab?.id, activePaneSnapshotTabId, activePaneTabIdInTabs]);
   const activePaneLabel = activePaneKey === 'right' ? t('右侧') : t('左侧');
-  const buildFileManagerPaneState = useCallback((paneKey: unknown) => {
-    const normalizedPaneKey = paneKey === 'right' ? 'right' : 'left';
-    const paneSnapshot = fileManagerWorkspace?.panes?.[normalizedPaneKey] || {};
-    const panePath = normalizedPaneKey === activePaneKey
-      ? currentPath
-      : (normalizePath(paneSnapshot.path) || '/');
-    const paneTabId = normalizedPaneKey === activePaneKey
-      ? String(activeFileManagerTab?.id || paneSnapshot.tabId || '').trim()
-      : String(paneSnapshot.tabId || '').trim();
-    const paneSortField = normalizedPaneKey === activePaneKey
-      ? sortField
-      : (typeof paneSnapshot.sortField === 'string' ? paneSnapshot.sortField : 'name');
-    const paneSortDir = normalizedPaneKey === activePaneKey
-      ? sortDir
-      : (paneSnapshot.sortDir === 'desc' ? 'desc' : 'asc');
-    const paneItems = normalizedPaneKey === activePaneKey
-      ? items
-      : (getCachedTabItems(paneTabId, panePath) || getCachedPathItems(panePath) || []);
-    const sortedPaneItems = sortFileManagerItems(paneItems, paneSortField, paneSortDir);
-    return {
-      key: normalizedPaneKey,
-      label: normalizedPaneKey === 'right' ? t('右侧') : t('左侧'),
-      path: panePath || '/',
-      tabId: paneTabId,
-      sortField: paneSortField,
-      sortDir: paneSortDir,
-      scrollTop: normalizedPaneKey === activePaneKey
-        ? (fileListRef.current?.scrollTop || Number(paneSnapshot.scrollTop) || 0)
-        : (Number(paneSnapshot.scrollTop) || 0),
-      selectedPaths: normalizedPaneKey === activePaneKey
-        ? selectedPaths
-        : (Array.isArray(paneSnapshot.selectedPaths) ? paneSnapshot.selectedPaths : []),
-      items: sortedPaneItems,
-      rows: buildFileManagerVirtualRows(sortedPaneItems, panePath || '/'),
+  const activePaneSnapshotScrollTop = Number(activePaneSnapshot.scrollTop) || 0;
+  // 激活面板直接复用 core 已排序的条目与虚拟行，避免重复排序/建行
+  const activePaneState = useMemo(() => ({
+    key: activePaneKey,
+    label: activePaneKey === 'right' ? t('右侧') : t('左侧'),
+    path: currentPath || '/',
+    tabId: String(activeFileManagerTab?.id || activePaneSnapshotTabId || '').trim(),
+    sortField,
+    sortDir,
+    scrollTop: fileListRef.current?.scrollTop || activePaneSnapshotScrollTop,
+    selectedPaths,
+    selectedPathSet: new Set(selectedPaths),
+    items: sortedItems,
+    rows: activeVirtualRows,
+  }), [activeFileManagerTab?.id, activePaneKey, activePaneSnapshotScrollTop, activePaneSnapshotTabId, activeVirtualRows, currentPath, fileListRef, selectedPaths, sortDir, sortField, sortedItems, t]);
+
+  const inactivePaneKey = activePaneKey === 'right' ? 'left' : 'right';
+  const inactivePaneSnapshot = fileManagerWorkspace?.panes?.[inactivePaneKey] || {};
+  const inactivePanePath = normalizePath(inactivePaneSnapshot.path) || '/';
+  const inactivePaneTabId = String(inactivePaneSnapshot.tabId || '').trim();
+  const inactivePaneSortField = typeof inactivePaneSnapshot.sortField === 'string' ? inactivePaneSnapshot.sortField : 'name';
+  const inactivePaneSortDir = inactivePaneSnapshot.sortDir === 'desc' ? 'desc' : 'asc';
+  const inactivePaneScrollTop = Number(inactivePaneSnapshot.scrollTop) || 0;
+  const inactiveSelectedKey = (Array.isArray(inactivePaneSnapshot.selectedPaths) ? inactivePaneSnapshot.selectedPaths : []).join('\u0000');
+  const pathCacheRevision = getFileManagerPathCacheRevision();
+  // 非激活面板按影响条目集合的字段缓存，避免激活面板选中/滚动触发重复排序与建行
+  const inactivePaneState = useMemo(() => {
+    const selected = inactiveSelectedKey ? inactiveSelectedKey.split('\u0000') : [];
+    const base = {
+      key: inactivePaneKey,
+      label: inactivePaneKey === 'right' ? t('右侧') : t('左侧'),
+      path: inactivePanePath || '/',
+      tabId: inactivePaneTabId,
+      sortField: inactivePaneSortField,
+      sortDir: inactivePaneSortDir,
+      scrollTop: inactivePaneScrollTop,
+      selectedPaths: selected,
+      selectedPathSet: new Set(selected),
     };
-  }, [activeFileManagerTab, activePaneKey, currentPath, fileManagerWorkspace, getCachedPathItems, getCachedTabItems, items, normalizePath, selectedPaths, sortDir, sortField, t]);
-  const leftFileManagerPane = useMemo(() => buildFileManagerPaneState('left'), [buildFileManagerPaneState]);
-  const rightFileManagerPane = useMemo(() => buildFileManagerPaneState('right'), [buildFileManagerPaneState]);
-  const currentFileManagerPane = activePaneKey === 'right' ? rightFileManagerPane : leftFileManagerPane;
+    if (!isDualPaneLayout) {
+      return { ...base, items: [], rows: [] };
+    }
+    const paneItems = getCachedTabItems(inactivePaneTabId, inactivePanePath) || getCachedPathItems(inactivePanePath) || [];
+    const sortedPaneItems = sortFileManagerItems(paneItems, inactivePaneSortField, inactivePaneSortDir);
+    return {
+      ...base,
+      items: sortedPaneItems,
+      rows: buildFileManagerVirtualRows(sortedPaneItems, inactivePanePath || '/'),
+    };
+  }, [getCachedPathItems, getCachedTabItems, inactivePaneKey, inactivePanePath, inactivePaneScrollTop, inactivePaneSortDir, inactivePaneSortField, inactivePaneTabId, inactiveSelectedKey, isDualPaneLayout, pathCacheRevision, t]);
+  const leftFileManagerPane = activePaneKey === 'left' ? activePaneState : inactivePaneState;
+  const rightFileManagerPane = activePaneKey === 'right' ? activePaneState : inactivePaneState;
+  const currentFileManagerPane = activePaneState;
+  const buildFileManagerPaneState = useCallback((paneKey: unknown) => (
+    paneKey === 'right' ? rightFileManagerPane : leftFileManagerPane
+  ), [leftFileManagerPane, rightFileManagerPane]);
   const activePaneLocatorRows = useMemo(() => (
     Array.isArray(currentFileManagerPane?.rows)
       ? currentFileManagerPane.rows.filter((row) => row?.rowType === FILE_MANAGER_VIRTUAL_ROW_ITEM && !isDeletedPlaceholderItem(row?.item))
       : []
-  ), [currentFileManagerPane, isDeletedPlaceholderItem]);
+  ), [currentFileManagerPane.rows, isDeletedPlaceholderItem]);
   const fileLocatorMatches = useMemo(() => {
     const normalizedQuery = String(fileLocatorQuery || '').trim().toLowerCase();
     if (!normalizedQuery) {
