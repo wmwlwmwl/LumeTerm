@@ -52,6 +52,7 @@ func TestTerminalCwdScanFunctionsSkipMissingStatus(t *testing.T) {
 	write("400", "sh", "100", "4242")
 	write("500", "nginx", "100", "4242")
 	write("600", "zsh", "1", "9999")
+	write("700", "bash worker", "1", "4242")
 
 	start := strings.Index(terminalCwdScript, "gc(){")
 	end := strings.Index(terminalCwdScript, "\nCUR_PID=")

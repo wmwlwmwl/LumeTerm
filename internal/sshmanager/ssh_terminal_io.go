@@ -242,8 +242,8 @@ const terminalCwdScript = `gp(){ [ -r "/proc/$1/status" ] || return 0; while rea
 gn(){ [ -r "/proc/$1/comm" ] || return 0; IFS= read -r c < "/proc/$1/comm"; printf '%s' "$c"; }
 gc(){ cat /proc/[0-9]*/status 2>/dev/null | awk -v t="$1" '/^Pid:/{p=$2} /^PPid:/{if($2==t) print p}'; }
 gs(){ cat /proc/[0-9]*/status 2>/dev/null | awk -v u="$1" '
-  function flush(){ if (pid != "" && ok && name ~ /^(sh|bash|zsh|dash|ash|ksh)$/) print pid }
-  /^Name:/ { flush(); name=$2; pid=""; ok=0 }
+  function flush(){ if (pid != "" && ok && name ~ /^Name:[ \t]*(sh|bash|zsh|dash|ash|ksh)[ \t]*$/) print pid }
+  /^Name:/ { flush(); name=$0; pid=""; ok=0 }
   /^Pid:/ { pid=$2 }
   /^Uid:/ { if ($2==u) ok=1 }
   END { flush() }
