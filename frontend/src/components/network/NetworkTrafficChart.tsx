@@ -1,50 +1,10 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import { useTranslation } from '../../i18n.ts';
 import { formatRate } from '../../utils/probeFormatting.ts';
-import { CARD_SHELL, HISTORY_SIZE } from './networkTypes.ts';
+import { buildTrafficAxisScale, CARD_SHELL, HISTORY_SIZE } from './networkTypes.ts';
 
 const CHART_HEIGHT = 170;
-const PAD = { left: 76, right: 14, top: 12, bottom: 24 };
-
-function niceStep(rawStep: number): number {
-  if (!Number.isFinite(rawStep) || rawStep <= 0) return 1;
-  const exponent = Math.floor(Math.log10(rawStep));
-  const base = 10 ** exponent;
-  const fraction = rawStep / base;
-  const niceFraction = fraction <= 1 ? 1 : fraction <= 2 ? 2 : fraction <= 2.5 ? 2.5 : fraction <= 3 ? 3 : fraction <= 4 ? 4 : fraction <= 5 ? 5 : 10;
-  return niceFraction * base;
-}
-
-function buildScale(maxValue: number): { max: number; step: number; ticks: number[] } {
-  const safeMax = Number.isFinite(maxValue) && maxValue > 0 ? maxValue : 1;
-  const step = niceStep(safeMax / 5);
-  const max = Math.ceil(safeMax / step - 1e-9) * step;
-  const ticks: number[] = [];
-  for (let value = 0; value <= max + step * 1e-6; value += step) {
-    ticks.push(Number(value.toFixed(6)));
-  }
-  return { max, step, ticks };
-}
-
-function buildAxisFormatter(maxValue: number, step: number): (kb: number) => string {
-  let unit = 'KB/s';
-  let divisor = 1;
-  if (maxValue >= 1024 * 1024) {
-    unit = 'GB/s';
-    divisor = 1024 * 1024;
-  } else if (maxValue >= 1024) {
-    unit = 'MB/s';
-    divisor = 1024;
-  } else if (maxValue < 1) {
-    unit = 'B/s';
-    divisor = 1 / 1024;
-  }
-  const stepInUnit = step / divisor;
-  const decimals = stepInUnit >= 1
-    ? (Math.abs(stepInUnit - Math.round(stepInUnit)) < 1e-6 ? 0 : 1)
-    : stepInUnit >= 0.1 ? 1 : 2;
-  return (kb: number) => `${kb <= 0 ? '0' : (kb / divisor).toFixed(decimals)} ${unit}`;
-}
+const PAD = { left: 76, right: 32, top: 12, bottom: 24 };
 
 function pad2(value: number): string {
   return String(value).padStart(2, '0');
@@ -111,9 +71,8 @@ export function NetworkTrafficChart({ up, down, times, intervalSeconds, updatedA
     let max = 0;
     for (const value of up) max = Math.max(max, value || 0);
     for (const value of down) max = Math.max(max, value || 0);
-    return buildScale(max);
+    return buildTrafficAxisScale(max);
   }, [up, down]);
-  const formatAxis = useMemo(() => buildAxisFormatter(scale.max, scale.step), [scale]);
 
   const xForTime = (time: number) => {
     const ratio = Math.max(0, Math.min(1, (time - startTime) / timeSpan));
@@ -131,7 +90,7 @@ export function NetworkTrafficChart({ up, down, times, intervalSeconds, updatedA
   };
 
   const tickFractions = plotWidth >= 360 ? [0, 1 / 3, 2 / 3, 1] : [0, 0.5, 1];
-  const withSeconds = interval <= 1;
+  const withSeconds = timeSpan / (tickFractions.length - 1) < 60_000;
   const xTicks = tickFractions.map((fraction) => ({
     x: PAD.left + fraction * plotWidth,
     label: formatClock(startTime + fraction * timeSpan, withSeconds),
@@ -189,13 +148,13 @@ export function NetworkTrafficChart({ up, down, times, intervalSeconds, updatedA
           onMouseMove={handleMouseMove}
           onMouseLeave={() => setHoverIndex(null)}
         >
-          {scale.ticks.map((tick) => {
+          {scale.ticks.map((tick, index) => {
             const y = yFor(tick);
             return (
               <g key={tick}>
                 <line x1={PAD.left} x2={PAD.left + plotWidth} y1={y} y2={y} stroke="var(--border-subtle)" strokeWidth={1} />
                 <text x={PAD.left - 8} y={y + 4} textAnchor="end" fontSize={11} fill="var(--text-tertiary)" className="font-mono">
-                  {formatAxis(tick)}
+                  {scale.labels[index]}
                 </text>
               </g>
             );

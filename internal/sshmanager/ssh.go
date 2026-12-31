@@ -281,7 +281,7 @@ type SSHManager struct {
 	probeDeployed    map[string]bool               // connKey -> probe.sh deployed
 	probeFailed      map[string]int                // connKey -> probe.sh deploy fail count (max 3)
 	probeRunFailed   map[string]int                // connKey -> probe script run fail count (reset on success)
-	probeInFlight    map[string]*probeCall         // connKey|mode -> 正在执行的探针, 并发请求共享结果
+	probeInFlight    map[string]*probeCall         // connKey|mode|client -> 正在执行的探针, 并发请求共享结果
 	remoteFeatures   map[string]map[string]int     // connKey -> 远端能力探测结果: 1 是 / -1 否（busybox/openwrt）
 	pendingHostKeys  map[string]*PendingHostKey    // sessionId -> pending host key info
 	tempAcceptedKeys map[string]string             // sessionId -> fingerprint (accept this time only)

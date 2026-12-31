@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   appendTrafficHistory,
+  buildTrafficAxisScale,
   connectionSortFns,
   createTrafficHistory,
   defaultConnectionColWidths,
@@ -49,4 +50,19 @@ test('流量历史为每个样本保存时间戳，追加与裁剪保持时间�
   assert.equal(next.times[HISTORY_SIZE - 1], now + 31_000);
   assert.equal(next.up[HISTORY_SIZE - 1], 10);
   assert.equal(next.down[HISTORY_SIZE - 1], 20);
+});
+
+test('流量纵轴按显示单位取整刻度，KB/s 位置与标签共用同一组刻度', () => {
+  const mb = buildTrafficAxisScale(1500);
+  assert.deepEqual(mb.labels, ['0 MB/s', '0.3 MB/s', '0.6 MB/s', '0.9 MB/s', '1.2 MB/s', '1.5 MB/s']);
+  assert.equal(mb.ticks[mb.ticks.length - 1], 1.5 * 1024);
+  assert.equal(mb.max, 1.5 * 1024);
+
+  const mbLarge = buildTrafficAxisScale(5000);
+  assert.deepEqual(mbLarge.labels, ['0 MB/s', '1 MB/s', '2 MB/s', '3 MB/s', '4 MB/s', '5 MB/s']);
+  assert.equal(mbLarge.ticks[mbLarge.ticks.length - 1], 5 * 1024);
+
+  const bytes = buildTrafficAxisScale(720 / 1024);
+  assert.deepEqual(bytes.labels, ['0 B/s', '200 B/s', '400 B/s', '600 B/s', '800 B/s']);
+  assert.equal(bytes.ticks[bytes.ticks.length - 1], 800 / 1024);
 });

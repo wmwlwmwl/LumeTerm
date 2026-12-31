@@ -247,7 +247,7 @@ type probeCall struct {
 	err  error
 }
 
-// acquireProbeCall 让同一 connKey+模式的并发探针请求共享一次远端执行。
+// acquireProbeCall 让同一连接、client 与模式的并发探针请求共享一次远端执行。
 // leader 负责运行探针并调用 finishProbeCall；其余调用方等待 call.done。
 func (m *SSHManager) acquireProbeCall(key string) (*probeCall, bool) {
 	m.mu.Lock()
@@ -272,6 +272,10 @@ func (m *SSHManager) finishProbeCall(key string, call *probeCall, out string, er
 	}
 	m.mu.Unlock()
 	close(call.done)
+}
+
+func probeCallKey(connKey, mode string, client *ssh.Client) string {
+	return fmt.Sprintf("%s|%s|%p", connKey, mode, client)
 }
 
 func probeModeFor(lite, includeNetworkConnections bool) (mode, probeArg string) {
@@ -319,7 +323,7 @@ func (m *SSHManager) getSystemInfoWithMode(sessionId string, includeNetworkConne
 
 	mode, probeArg := probeModeFor(lite, includeNetworkConnections)
 
-	callKey := connKey + "|" + mode
+	callKey := probeCallKey(connKey, mode, client)
 	call, leader := m.acquireProbeCall(callKey)
 	if !leader {
 		<-call.done

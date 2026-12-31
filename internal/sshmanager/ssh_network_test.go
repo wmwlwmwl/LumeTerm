@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"golang.org/x/crypto/ssh"
 )
 
 func TestDynamicProbeScriptNetworkModeUsesUDPAndSkipsUnrelatedSections(t *testing.T) {
@@ -367,8 +369,19 @@ func TestProbeModeForMapsToScriptArgument(t *testing.T) {
 			t.Fatalf("probeModeFor(%v, %v) = (%q, %q), want (%q, %q)", tc.lite, tc.includeNetworkConnections, mode, arg, tc.wantMode, tc.wantArg)
 		}
 		cmd := buildProbeScriptRunCommand(arg)
-		if !strings.Contains(cmd, "sh \"$f\""+tc.wantArg) && !strings.Contains(cmd, "sh /tmp/.lumeterm/probe.sh"+tc.wantArg) {
-			t.Fatalf("采集模式 %q 的命令参数未传入脚本: %s", tc.wantMode, cmd)
+		if !strings.Contains(cmd, "sh \"$f\""+tc.wantArg) || !strings.Contains(cmd, "sh /tmp/.lumeterm/probe.sh"+tc.wantArg) {
+			t.Fatalf("采集模式 %q 的命令参数未完整传入两条脚本分支: %s", tc.wantMode, cmd)
 		}
+	}
+}
+
+func TestProbeCallKeySeparatesClients(t *testing.T) {
+	clientA := &ssh.Client{}
+	clientB := &ssh.Client{}
+	if probeCallKey("conn", "network", clientA) == probeCallKey("conn", "network", clientB) {
+		t.Fatal("重连后不同 client 的探针不应共享 in-flight 调用")
+	}
+	if probeCallKey("conn", "network", clientA) != probeCallKey("conn", "network", clientA) {
+		t.Fatal("同一 client 的并发探针应共享 in-flight 调用")
 	}
 }

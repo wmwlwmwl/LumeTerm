@@ -23,6 +23,57 @@ export function appendTrafficHistory(prev: TrafficHistory, up: number, down: num
   };
 }
 
+export interface TrafficAxisScale {
+  max: number;
+  ticks: number[];
+  labels: string[];
+}
+
+function niceAxisStep(rawStep: number): number {
+  if (!Number.isFinite(rawStep) || rawStep <= 0) return 1;
+  const exponent = Math.floor(Math.log10(rawStep));
+  const base = 10 ** exponent;
+  const fraction = rawStep / base;
+  const niceFraction = fraction <= 1 ? 1 : fraction <= 2 ? 2 : fraction <= 2.5 ? 2.5 : fraction <= 3 ? 3 : fraction <= 4 ? 4 : fraction <= 5 ? 5 : 10;
+  return niceFraction * base;
+}
+
+function axisStepDecimals(step: number): number {
+  for (let digits = 0; digits <= 3; digits += 1) {
+    const scaled = step * 10 ** digits;
+    if (Math.abs(scaled - Math.round(scaled)) < 1e-6) return digits;
+  }
+  return 3;
+}
+
+export function buildTrafficAxisScale(maxValue: number): TrafficAxisScale {
+  const safeMax = Number.isFinite(maxValue) && maxValue > 0 ? maxValue : 1;
+  let unit = 'KB/s';
+  let divisor = 1;
+  if (safeMax >= 1024 * 1024) {
+    unit = 'GB/s';
+    divisor = 1024 * 1024;
+  } else if (safeMax >= 1024) {
+    unit = 'MB/s';
+    divisor = 1024;
+  } else if (safeMax < 1) {
+    unit = 'B/s';
+    divisor = 1 / 1024;
+  }
+  const maxInUnit = safeMax / divisor;
+  const step = niceAxisStep(maxInUnit / 5);
+  const maxUnits = Math.max(1, Math.ceil(maxInUnit / step - 1e-9));
+  const decimals = axisStepDecimals(step);
+  const ticks: number[] = [];
+  const labels: string[] = [];
+  for (let i = 0; i <= maxUnits; i += 1) {
+    const valueInUnit = Number((i * step).toFixed(6));
+    ticks.push(valueInUnit * divisor);
+    labels.push(`${valueInUnit <= 0 ? '0' : valueInUnit.toFixed(decimals)} ${unit}`);
+  }
+  return { max: Number((maxUnits * step).toFixed(6)) * divisor, ticks, labels };
+}
+
 /** 文件内复用卡片基底（surface-raised + border + r8），等价于原先重复手写的卡片内联样式 */
 export const CARD_SHELL = 'bg-raised border border-line rounded-[var(--radius-md)]';
 
