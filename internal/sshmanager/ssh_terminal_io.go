@@ -1,6 +1,7 @@
 package sshmanager
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -412,14 +413,231 @@ func (m *SSHManager) writeTerminalInput(ctx context.Context, sessionId string, e
 		return 0, false, context.Canceled
 	}
 	if s.RemoteHistoryActive && len(data) > 0 {
-		s.PromptReady = false
-		if expected == nil {
+		// xterm.js 自动回复的终端查询和无害编辑键不提交命令，不能把终端标成忙碌。
+		if !terminalInputKeepsPromptClean(data) {
+			s.PromptReady = false
+		}
+		if expected == nil && !isTerminalReportSequence(data) {
 			s.manualInputSeq++
 		}
 	}
 	m.mu.Unlock()
 	n, err = stdin.Write(payload)
 	return n, true, err
+}
+
+// isTerminalReportSequence 判断 data 是否完全由 xterm.js 自动回复的终端查询组成。
+// 这些应答由终端生成，不代表用户输入，不能计入忙碌状态或用户接管。
+func isTerminalReportSequence(data []byte) bool {
+	if len(data) == 0 {
+		return false
+	}
+	for i := 0; i < len(data); {
+		n := terminalReportSequenceLen(data[i:])
+		if n <= 0 {
+			return false
+		}
+		i += n
+	}
+	return true
+}
+
+// terminalInputKeepsPromptClean 判断 data 是否只包含自动应答和不会插入文本/执行命令的按键。
+// 干净提示符下收到这类数据仍保持空闲；已经忙碌时不会因此恢复空闲。
+func terminalInputKeepsPromptClean(data []byte) bool {
+	if len(data) == 0 {
+		return true
+	}
+	for i := 0; i < len(data); {
+		if n := terminalReportSequenceLen(data[i:]); n > 0 {
+			i += n
+			continue
+		}
+		if n := noOpEditKeyLen(data[i:]); n > 0 {
+			i += n
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func terminalReportSequenceLen(data []byte) int {
+	if len(data) < 3 || data[0] != 0x1b {
+		return 0
+	}
+	switch data[1] {
+	case '[':
+		return csiReportLen(data)
+	case ']':
+		return oscColorReportLen(data)
+	case 'P':
+		return dcsReportLen(data)
+	}
+	return 0
+}
+
+func csiReportLen(data []byte) int {
+	if len(data) < 3 || data[0] != 0x1b || data[1] != '[' {
+		return 0
+	}
+	paramsEnd := 2
+	for paramsEnd < len(data) && data[paramsEnd] >= 0x30 && data[paramsEnd] <= 0x3f {
+		paramsEnd++
+	}
+	interEnd := paramsEnd
+	for interEnd < len(data) && data[interEnd] >= 0x20 && data[interEnd] <= 0x2f {
+		interEnd++
+	}
+	if interEnd >= len(data) {
+		return 0
+	}
+	final := data[interEnd]
+	if final < 0x40 || final > 0x7e {
+		return 0
+	}
+	params := string(data[2:paramsEnd])
+	inter := string(data[paramsEnd:interEnd])
+	if !isTerminalCSIFinal(params, inter, final) {
+		return 0
+	}
+	return interEnd + 1
+}
+
+func isTerminalCSIFinal(params, inter string, final byte) bool {
+	if inter == "" {
+		switch final {
+		case 'I', 'O':
+			return params == ""
+		case 'c':
+			return isDigitsOrSemicolons(strings.TrimLeft(params, "?=>"))
+		case 'n':
+			return params == "0"
+		case 'R':
+			return isCoordinateParams(strings.TrimPrefix(params, "?"))
+		case 't':
+			return strings.HasPrefix(params, "4;") || strings.HasPrefix(params, "6;") || strings.HasPrefix(params, "8;")
+		}
+	}
+	if inter == "$" && final == 'y' {
+		return isCoordinateParams(strings.TrimPrefix(params, "?"))
+	}
+	return false
+}
+
+func isDigitsOrSemicolons(value string) bool {
+	if value == "" {
+		return false
+	}
+	for i := 0; i < len(value); i++ {
+		if (value[i] < '0' || value[i] > '9') && value[i] != ';' {
+			return false
+		}
+	}
+	return true
+}
+
+func isCoordinateParams(value string) bool {
+	return strings.Contains(value, ";") && isDigitsOrSemicolons(value)
+}
+
+func oscColorReportLen(data []byte) int {
+	if len(data) < 6 || data[0] != 0x1b || data[1] != ']' {
+		return 0
+	}
+	rest := data[2:]
+	payloadStart := 0
+	switch {
+	case bytes.HasPrefix(rest, []byte("10;")),
+		bytes.HasPrefix(rest, []byte("11;")),
+		bytes.HasPrefix(rest, []byte("12;")):
+		payloadStart = 5
+	case bytes.HasPrefix(rest, []byte("4;")):
+		i := 4
+		for i < len(data) && data[i] >= '0' && data[i] <= '9' {
+			i++
+		}
+		if i == 4 || i >= len(data) || data[i] != ';' {
+			return 0
+		}
+		payloadStart = i + 1
+	default:
+		return 0
+	}
+	if payloadStart >= len(data) {
+		return 0
+	}
+	for i := payloadStart; i < len(data); i++ {
+		if data[i] == 0x07 {
+			if i > payloadStart {
+				return i + 1
+			}
+			return 0
+		}
+		if data[i] == 0x1b && i+1 < len(data) && data[i+1] == '\\' {
+			if i > payloadStart {
+				return i + 2
+			}
+			return 0
+		}
+		if data[i] < 0x20 || data[i] > 0x7e {
+			return 0
+		}
+	}
+	return 0
+}
+
+func dcsReportLen(data []byte) int {
+	if len(data) < 8 || data[0] != 0x1b || data[1] != 'P' {
+		return 0
+	}
+	if !bytes.HasPrefix(data[2:], []byte("1$r")) && !bytes.HasPrefix(data[2:], []byte("1+r")) {
+		return 0
+	}
+	for i := 5; i < len(data); i++ {
+		if data[i] == 0x1b && i+1 < len(data) && data[i+1] == '\\' {
+			return i + 2
+		}
+	}
+	return 0
+}
+
+func noOpEditKeyLen(data []byte) int {
+	if len(data) == 0 {
+		return 0
+	}
+	switch data[0] {
+	case 0x0c, 0x01, 0x05, 0x02, 0x06, 0x15, 0x17, 0x0b, 0x7f, 0x08:
+		return 1
+	case 0x1b:
+		if len(data) >= 3 && data[1] == 'O' && (data[2] == 'C' || data[2] == 'D' || data[2] == 'H' || data[2] == 'F') {
+			return 3
+		}
+		if len(data) < 3 || data[1] != '[' {
+			return 0
+		}
+		paramsEnd := 2
+		for paramsEnd < len(data) && data[paramsEnd] >= 0x30 && data[paramsEnd] <= 0x3f {
+			paramsEnd++
+		}
+		if paramsEnd >= len(data) {
+			return 0
+		}
+		final := data[paramsEnd]
+		params := string(data[2:paramsEnd])
+		switch final {
+		case 'C', 'D', 'H', 'F':
+			if params == "" {
+				return paramsEnd + 1
+			}
+		case '~':
+			switch params {
+			case "1", "3", "4", "7", "8":
+				return paramsEnd + 1
+			}
+		}
+	}
+	return 0
 }
 
 func (m *SSHManager) Resize(sessionId string, cols, rows int) {

@@ -1097,3 +1097,40 @@ func TestControlledCommandTerminationReleasesWhenPromptReturns(t *testing.T) {
 		release()
 	})
 }
+
+// 超时命令的结束标记丢失时，shell 回到提示符同样证明前台命令已结束，必须释放执行令牌。
+func TestTimedOutCommandReleasesWhenPromptReturns(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		manager, stdins := newExecTestManager("t1")
+		session, stdin := manager.sessions["t1"], stdins["t1"]
+		defer manager.Disconnect("t1")
+		session.RemoteHistoryActive, session.PromptReady = true, true
+		first := make(chan execTestCallResult, 1)
+		go func() {
+			result, err := manager.ExecuteCommandInTerminal("t1", "long task", "p", false, "/tmp", "cmd", 5*time.Second)
+			first <- execTestCallResult{result: result, err: err}
+		}()
+		_ = extractExecTestEndMarker(t, waitForExecTestWrite(t, stdin.writes))
+		manager.emitSessionOutput("t1", session, []byte("running\n"))
+		if got := <-first; got.err != nil || !got.result.TimedOut {
+			t.Fatalf("超时命令应返回 TimedOut: %+v", got)
+		}
+		if len(session.execGate) != 1 {
+			t.Fatal("结束标记未到达前应继续占用令牌")
+		}
+
+		manager.mu.Lock()
+		session.PromptReady = true
+		manager.mu.Unlock()
+		time.Sleep(interactiveIdlePollInterval * 2)
+		synctest.Wait()
+
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		_, release, _, _, err := manager.acquireTerminalExecGate(ctx, "t1", nil, nil, nil)
+		if err != nil {
+			t.Fatalf("提示符回归后应释放终端: %v", err)
+		}
+		release()
+	})
+}
