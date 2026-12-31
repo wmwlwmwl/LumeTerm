@@ -1,5 +1,5 @@
 import { Database, Gauge } from 'lucide-react'
-import { Fragment, useCallback, useMemo, type ReactNode } from 'react'
+import { Fragment, useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from '../../i18n.ts'
 import type { AIMessage } from './aiChatLogic.ts'
 import AIChatStatusPopover, { AIChatStatusPopoverHeader, AIChatStatusPopoverProgress, AIChatStatusPopoverRow } from './AIChatStatusPopover.tsx'
@@ -34,6 +34,7 @@ export interface AIChatTurnRequestMetricsProps {
 
 const RING_RADIUS = 4.5
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS
+const STATUS_BAR_MIN_SCALE = 0.75
 
 function getContextRingColor(percent: number) {
   if (percent >= 95) {
@@ -142,9 +143,7 @@ export function AIChatSessionStatusBar({
   const hasRounds = status.rounds > 0 || status.steps > 0
   const hasTokens = status.totalTokens > 0
   const contextPercent = status.contextPercent
-  if (!hasRounds && !hasTokens && contextPercent === null) {
-    return null
-  }
+  const hasData = hasRounds || hasTokens || contextPercent !== null
 
   const roundsLabel = t('{rounds} 轮 {steps} 步', { rounds: status.rounds, steps: status.steps })
   const cacheHitLabel = status.cacheHitRate !== null ? `${t('缓存命中')} ${Math.round(status.cacheHitRate)}%` : ''
@@ -155,6 +154,43 @@ export function AIChatSessionStatusBar({
   const aggregateRateLabel = timing.tokensPerSecond !== null ? `${Math.round(timing.tokensPerSecond)} tok/s` : ''
   // 分项来自当前账本，只对最新一步有效；历史步骤的账本已不可还原
   const contextBreakdown = isLatestAssistant ? contextTokenBreakdown ?? null : null
+
+  const rowRef = useRef<HTMLDivElement | null>(null)
+  const contentRef = useRef<HTMLDivElement | null>(null)
+  const [fit, setFit] = useState<{ scale: number; wrap: boolean }>({ scale: 1, wrap: false })
+
+  // 单行放不下时优先等比缩小字号，缩到下限仍放不下才换行，保证内容完整显示
+  useLayoutEffect(() => {
+    const row = rowRef.current
+    const content = contentRef.current
+    if (!hasData || !row || !content) return
+    const update = () => {
+      const style = getComputedStyle(row)
+      const available = row.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
+      const children = Array.from(content.children) as HTMLElement[]
+      if (!available || children.length === 0) return
+      const gap = parseFloat(getComputedStyle(content).columnGap) || 0
+      const natural = children.reduce((sum, child) => sum + child.offsetWidth, 0) + gap * (children.length - 1)
+      if (natural <= 0) return
+      const ratio = available / natural
+      const next = ratio >= 1
+        ? { scale: 1, wrap: false }
+        : ratio >= STATUS_BAR_MIN_SCALE
+          ? { scale: ratio, wrap: false }
+          : { scale: 1, wrap: true }
+      setFit((prev) => (prev.scale === next.scale && prev.wrap === next.wrap ? prev : next))
+    }
+    update()
+    const observer = new ResizeObserver(update)
+    observer.observe(row)
+    observer.observe(content)
+    for (const child of Array.from(content.children)) observer.observe(child)
+    return () => observer.disconnect()
+  }, [hasData, hasRounds, hasTokens, contextPercentLabel])
+
+  if (!hasData) {
+    return null
+  }
 
   // ── 弹层 1：会话统计（轮/步 → 模型用时 / 工具调用用时 / TTFT / TPS） ──
   const sessionStatsContent = (
@@ -203,7 +239,7 @@ export function AIChatSessionStatusBar({
       key: 'rounds',
       node: (
         <AIChatStatusPopover ariaLabel={t('会话统计')} content={sessionStatsContent}>
-          <span className="ai-chat-status-rounds inline-flex items-center gap-1 min-w-0 text-xs leading-none text-tertiary whitespace-nowrap">
+          <span className="ai-chat-status-rounds inline-flex shrink-0 items-center gap-1 min-w-0 text-xs leading-none text-tertiary whitespace-nowrap">
             <Gauge size={12} className="block shrink-0" />
             <span>
               {roundsLabel}
@@ -219,7 +255,7 @@ export function AIChatSessionStatusBar({
       key: 'tokens',
       node: (
         <AIChatStatusPopover ariaLabel={t('Token 用量')} content={tokenUsageContent}>
-          <span className="ai-chat-status-chip inline-flex items-center gap-1 h-5 px-1 rounded-[var(--radius-sm)] bg-overlay text-xs leading-none text-secondary whitespace-nowrap">
+          <span className="ai-chat-status-chip inline-flex shrink-0 items-center gap-1 h-5 px-1 rounded-[var(--radius-sm)] bg-overlay text-xs leading-none text-secondary whitespace-nowrap">
             <Database size={12} className="block shrink-0" />
             <span>
               {formatAIChatStatusTokens(status.totalTokens)} tok
@@ -235,7 +271,7 @@ export function AIChatSessionStatusBar({
       key: 'context',
       node: (
         <AIChatStatusPopover ariaLabel={t('上下文已用')} content={contextUsageContent}>
-          <span className="ai-chat-status-context inline-flex items-center gap-1 text-xs leading-none text-tertiary whitespace-nowrap">
+          <span className="ai-chat-status-context inline-flex shrink-0 items-center gap-1 text-xs leading-none text-tertiary whitespace-nowrap">
             <svg width="12" height="12" viewBox="0 0 12 12" className="block shrink-0 -rotate-90" aria-hidden="true">
               <circle cx="6" cy="6" r={RING_RADIUS} fill="none" stroke="var(--border)" strokeWidth="1.5" />
               <circle cx="6" cy="6" r={RING_RADIUS} fill="none" stroke={ringColor} strokeWidth="1.5" strokeLinecap="round" strokeDasharray={contextPercent !== null && contextPercent > 0 ? RING_CIRCUMFERENCE : 0} strokeDashoffset={ringDashOffset} />
@@ -249,10 +285,15 @@ export function AIChatSessionStatusBar({
 
   // 容器放在组件内部：无数据时整条（含上边框）都不渲染，避免留一条空条
   return (
-    <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-0.5 border-t border-line px-3 py-1">
-      {items.map((item) => (
-        <Fragment key={item.key}>{item.node}</Fragment>
-      ))}
+    <div ref={rowRef} className="flex shrink-0 items-center overflow-hidden border-t border-line px-3 py-1">
+      <div
+        ref={contentRef}
+        className={`inline-flex items-center gap-x-3 ${fit.wrap ? 'w-full flex-wrap gap-y-0.5' : 'whitespace-nowrap'}`}
+        style={fit.scale < 1 ? { transform: `scale(${fit.scale})`, transformOrigin: 'left center' } : undefined}>
+        {items.map((item) => (
+          <Fragment key={item.key}>{item.node}</Fragment>
+        ))}
+      </div>
     </div>
   )
 }
