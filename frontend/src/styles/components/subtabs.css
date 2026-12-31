@@ -104,11 +104,22 @@
   display: flex;
   align-items: center;
   gap: 2px;
-  flex-shrink: 0;
+  flex-shrink: 1;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
   margin-left: auto;
   padding-left: 2px;
   height: var(--tab-h);
   align-self: center;
+}
+
+.terminal-sub-tab-actions::-webkit-scrollbar {
+  display: none;
+}
+
+.terminal-sub-tab-actions > * {
+  flex-shrink: 0;
 }
 
 .terminal-tab-list-trigger {

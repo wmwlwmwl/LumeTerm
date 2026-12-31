@@ -170,7 +170,8 @@ export function AIChatSessionStatusBar({
       const children = Array.from(content.children) as HTMLElement[]
       if (!available || children.length === 0) return
       const gap = parseFloat(getComputedStyle(content).columnGap) || 0
-      const natural = children.reduce((sum, child) => sum + child.offsetWidth, 0) + gap * (children.length - 1)
+      // 用 scrollWidth 量自然宽度：换行态下触发器可能被 max-w-full 压缩，offsetWidth 会随布局态变化导致缩放/换行反复切换
+      const natural = children.reduce((sum, child) => sum + Math.max(child.offsetWidth, child.scrollWidth), 0) + gap * (children.length - 1)
       if (natural <= 0) return
       const ratio = available / natural
       const next = ratio >= 1
@@ -239,7 +240,7 @@ export function AIChatSessionStatusBar({
       key: 'rounds',
       node: (
         <AIChatStatusPopover ariaLabel={t('会话统计')} content={sessionStatsContent}>
-          <span className="ai-chat-status-rounds inline-flex shrink-0 items-center gap-1 min-w-0 text-xs leading-none text-tertiary whitespace-nowrap">
+          <span className="ai-chat-status-rounds inline-flex shrink-0 items-center gap-1 text-xs leading-none text-tertiary whitespace-nowrap">
             <Gauge size={12} className="block shrink-0" />
             <span>
               {roundsLabel}
