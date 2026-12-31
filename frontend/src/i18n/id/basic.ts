@@ -2220,4 +2220,5 @@ export default {
   "稍后": "Nanti",
   "更新已下载，是否立即重启？": "Pembaruan telah diunduh. Mulai ulang sekarang?",
   "更新已就绪": "Pembaruan siap",
+  "容器管理": "Manajemen Kontainer",
 } satisfies I18nDict;

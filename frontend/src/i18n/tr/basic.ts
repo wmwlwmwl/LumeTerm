@@ -2220,4 +2220,5 @@ export default {
   "稍后": "Daha sonra",
   "更新已下载，是否立即重启？": "Güncelleme indirildi. Şimdi yeniden başlatılsın mı?",
   "更新已就绪": "Güncelleme hazır",
+  "容器管理": "Kapsayıcı Yönetimi",
 } satisfies I18nDict;

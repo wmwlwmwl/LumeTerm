@@ -1,7 +1,6 @@
-import { ChevronDown, Cpu, Folder, Globe, Monitor, Plus, RefreshCw, Search, X } from 'lucide-react';
+import { ChevronDown, Container, Cpu, Folder, Globe, Monitor, Plus, RefreshCw, Search, X } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Tiptop from '../Tiptop.tsx';
-import DockerLogo from '../probe/docker/DockerLogo.tsx';
 import { getTerminalTabDoubleClickAction, isUnsupportedMonitorSession, type SessionLike } from '../../utils/sessionWorkspace.ts';
 import { clampMenuPosition } from '../../utils/menuPosition.ts';
 import type { SubTabSessionLike, SubTabTerminalLike } from '../../hooks/useTerminalSubTabs.ts';
@@ -323,14 +322,14 @@ export default function WorkspaceSubTabBar({
             </Tiptop>
           )}
           {activeSession?.isSerial || activeSession?.isLocal || isUnsupportedMonitorSession(activeSession) ? null : (
-            <Tiptop text={terminalToolbarIconOnly ? t('Docker') : null} placement="bottom">
+            <Tiptop text={terminalToolbarIconOnly ? t('容器管理') : null} placement="bottom">
               <button
                 className={`${TERMINAL_TAB_TOOL_BTN} terminal-tool-btn ${contentTab === 'docker' ? 'active' : ''}`}
-                aria-label={t('Docker')}
+                aria-label={t('容器管理')}
                 onClick={() => setContentTab(contentTab === 'docker' ? 'terminal' : 'docker')}
               >
-                <DockerLogo size={15} />
-                {!terminalToolbarIconOnly && t('Docker')}
+                <Container size={14} />
+                {!terminalToolbarIconOnly && t('容器管理')}
               </button>
             </Tiptop>
           )}
