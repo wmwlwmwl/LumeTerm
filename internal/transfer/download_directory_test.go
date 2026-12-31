@@ -253,6 +253,34 @@ func TestDownloadDirectoryToLocalMissingRemoteRoot(t *testing.T) {
 	}
 }
 
+func TestApplyDownloadedDirectoryFromSourceMovesWhenTargetMissing(t *testing.T) {
+	base := t.TempDir()
+	source := filepath.Join(base, "src", "tree")
+	modTime := time.Date(2024, 5, 6, 7, 8, 9, 0, time.UTC)
+	writeTestFile(t, filepath.Join(source, "sub", "a.txt"), []byte("hello"), modTime)
+	if err := os.MkdirAll(filepath.Join(source, "empty"), 0o755); err != nil {
+		t.Fatalf("mkdir empty: %v", err)
+	}
+	target := filepath.Join(base, "dst", "tree")
+	finalPath, err := ApplyDownloadedDirectoryFromSource(source, target, ParseDownloadConflictOptions(""))
+	if err != nil {
+		t.Fatalf("ApplyDownloadedDirectoryFromSource: %v", err)
+	}
+	if finalPath != target {
+		t.Fatalf("finalPath = %q, want %q", finalPath, target)
+	}
+	got, err := os.ReadFile(filepath.Join(target, "sub", "a.txt"))
+	if err != nil || string(got) != "hello" {
+		t.Fatalf("downloaded content = %q err=%v", got, err)
+	}
+	if info, err := os.Stat(filepath.Join(target, "empty")); err != nil || !info.IsDir() {
+		t.Fatalf("expected empty dir at target: info=%v err=%v", info, err)
+	}
+	if _, err := os.Stat(source); !os.IsNotExist(err) {
+		t.Fatalf("source should be moved away when same volume, stat err = %v", err)
+	}
+}
+
 func TestParseDownloadConflictOptionsConcurrency(t *testing.T) {
 	cases := []struct {
 		name string

@@ -444,6 +444,10 @@ func ApplyDownloadedDirectoryFromSource(sourceRoot string, targetRoot string, op
 
 	targetInfo, err := os.Stat(targetRoot)
 	if os.IsNotExist(err) {
+		// 目标不存在时优先直接移动（同卷零拷贝），跨卷或移动失败再退回逐文件复制
+		if renameErr := os.Rename(sourceRoot, targetRoot); renameErr == nil {
+			return targetRoot, nil
+		}
 		if err := copyLocalDirectoryTree(sourceRoot, targetRoot); err != nil {
 			return "", err
 		}
