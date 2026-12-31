@@ -477,6 +477,9 @@ func (fs *maliciousNameFS) Filecmd(*sftp.Request) error                  { retur
 func (fs *maliciousNameFS) Filelist(request *sftp.Request) (sftp.ListerAt, error) {
 	switch request.Method {
 	case "List":
+		if request.Filepath != "/" {
+			return localTestListerAt{}, nil
+		}
 		return localTestListerAt{fakeTreeDirInfo{name: fs.name}}, nil
 	case "Stat", "Lstat":
 		return localTestListerAt{fakeTreeDirInfo{name: "/"}}, nil
