@@ -607,7 +607,8 @@ func noOpEditKeyLen(data []byte) int {
 		return 0
 	}
 	switch data[0] {
-	case 0x0c, 0x01, 0x05, 0x02, 0x06, 0x15, 0x17, 0x0b, 0x7f, 0x08:
+	// Ctrl+A/B/E/F/K/L 在 bash vi 插入模式下是 self-insert，会往命令行写入控制字节，不能当作无害按键。
+	case 0x15, 0x17, 0x7f, 0x08:
 		return 1
 	case 0x1b:
 		if len(data) >= 3 && data[1] == 'O' && (data[2] == 'C' || data[2] == 'D' || data[2] == 'H' || data[2] == 'F') {

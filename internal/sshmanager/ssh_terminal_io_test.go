@@ -84,9 +84,7 @@ func TestTerminalReportSequencesKeepPromptClean(t *testing.T) {
 
 func TestNoOpEditKeysKeepPromptClean(t *testing.T) {
 	keys := []string{
-		"\x0c",
-		"\x01", "\x05", "\x02", "\x06",
-		"\x15", "\x17", "\x0b",
+		"\x15", "\x17",
 		"\x7f", "\x08",
 		"\x1b[D", "\x1b[C", "\x1bOD", "\x1bOC",
 		"\x1b[H", "\x1b[F", "\x1bOH", "\x1bOF",
@@ -115,6 +113,8 @@ func TestUserInputMarksTerminalBusy(t *testing.T) {
 		"\t",
 		"\r",
 		"\n",
+		// vi 插入模式下这些键是 self-insert，会留下控制字节。
+		"\x01", "\x02", "\x05", "\x06", "\x0b", "\x0c",
 		"\x1b[A",
 		"\x1b[B",
 		"\x1bOA",
