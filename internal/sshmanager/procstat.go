@@ -395,6 +395,7 @@ func parseFullProcListOutput(out string) ([]map[string]interface{}, error) {
 			"stat":  p2.State,
 			"nlwp":  p2.Threads,
 			"etime": formatProcEtime(uptime - float64(p2.Start)/100.0),
+			"start": strconv.FormatUint(p2.Start, 10), // 启动时间 ticks，用于识别 PID 复用
 		})
 	}
 	sort.Slice(procs, func(i, j int) bool {

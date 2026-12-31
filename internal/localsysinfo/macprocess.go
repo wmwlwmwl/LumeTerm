@@ -6,10 +6,11 @@ import (
 	"strings"
 )
 
-// macpsLineRe 匹配 macOS ps -eo pid,pcpu,rss,user,comm,state,etime,command 的一行。
+// macpsLineRe 匹配 macOS ps -eo pid,pcpu,rss,user,comm,state,etime,lstart,command 的一行。
 // comm 可能含空格与括号，不能按空白切列：前 4 列固定无空格，comm 非贪婪匹配到
-// state 列，再取 etime，剩余整段为 command。macOS 输出没有 nlwp 列。
-var macpsLineRe = regexp.MustCompile(`^\s*(\d+)\s+([\d.]+)\s+(\d+)\s+(\S+)\s+(.+?)\s+([A-Za-z<+]+)\s+(\d+(?:-\d+)?:\d{2}(?::\d{2})?)(?:\s+(.*))?$`)
+// state 列，再取 etime、lstart（LC_ALL=C 下形如 "Wed Dec 31 17:00:00 2026"），
+// 剩余整段为 command。macOS 输出没有 nlwp 列。cpu 兼容逗号小数点。
+var macpsLineRe = regexp.MustCompile(`^\s*(\d+)\s+([\d.,]+)\s+(\d+)\s+(\S+)\s+(.+?)\s+([A-Za-z<+]+)\s+(\d+(?:-\d+)?:\d{2}(?::\d{2})?)\s+([A-Z][a-z]{2}\s+[A-Z][a-z]{2}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}\s+\d{4})(?:\s+(.*))?$`)
 
 func parseMacProcessListOutput(output string) ([]map[string]interface{}, error) {
 	lines := strings.Split(strings.TrimSpace(output), "\n")
@@ -19,10 +20,11 @@ func parseMacProcessListOutput(output string) ([]map[string]interface{}, error) 
 		if m == nil {
 			continue
 		}
-		cpu, _ := strconv.ParseFloat(m[2], 64)
+		cpu, _ := strconv.ParseFloat(strings.ReplaceAll(m[2], ",", "."), 64)
 		rss, _ := strconv.ParseUint(m[3], 10, 64)
 		name := strings.TrimSpace(m[5])
-		args := strings.TrimSpace(m[8])
+		start := strings.Join(strings.Fields(m[8]), " ")
+		args := strings.TrimSpace(m[9])
 		if args == "" {
 			args = name
 		}
@@ -33,7 +35,7 @@ func parseMacProcessListOutput(output string) ([]map[string]interface{}, error) 
 		processes = append(processes, map[string]interface{}{
 			"pid": m[1], "cpu": cpu, "mem": float64(rss) / 1024.0,
 			"user": m[4], "name": name, "cmd": args, "loc": location,
-			"stat": m[6], "nlwp": 1, "etime": m[7],
+			"stat": m[6], "nlwp": 1, "etime": m[7], "start": start,
 		})
 	}
 	return processes, nil

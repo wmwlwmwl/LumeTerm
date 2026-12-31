@@ -1153,13 +1153,15 @@ func fullProcListCmdFor(isBusybox bool) string {
 	if isBusybox {
 		return wrapShCmd(fullProcListScript)
 	}
-	return `ps -eo pid,pcpu,rss,user,comm,stat,nlwp,etime,args --sort=-pcpu 2>/dev/null`
+	// LC_ALL=C 固定 lstart 格式与小数点，避免 de_DE 等区域输出 "1,5" 导致整行被丢弃
+	return `LC_ALL=C ps -eo pid,pcpu,rss,user,comm,stat,nlwp,etime,lstart,args --sort=-pcpu 2>/dev/null`
 }
 
-// procpsLineRe 匹配 ps -eo pid,pcpu,rss,user,comm,stat,nlwp,etime,args 的一行。
+// procpsLineRe 匹配 ps -eo pid,pcpu,rss,user,comm,stat,nlwp,etime,lstart,args 的一行。
 // comm 可能含空格与括号，不能按空白切列：前 4 列固定无空格，comm 非贪婪匹配到
-// stat 列，再取 nlwp、etime，剩余整段为 args。
-var procpsLineRe = regexp.MustCompile(`^\s*(\d+)\s+([\d.]+)\s+(\d+)\s+(\S+)\s+(.+?)\s+([A-Za-z<+]+)\s+(\d+)\s+(\d+(?:-\d+)?:\d{2}(?::\d{2})?)(?:\s+(.*))?$`)
+// stat 列，再取 nlwp、etime、lstart（LC_ALL=C 下形如 "Wed Dec 31 17:00:00 2026"），
+// 剩余整段为 args。cpu 兼容逗号小数点。
+var procpsLineRe = regexp.MustCompile(`^\s*(\d+)\s+([\d.,]+)\s+(\d+)\s+(\S+)\s+(.+?)\s+([A-Za-z<+]+)\s+(\d+)\s+(\d+(?:-\d+)?:\d{2}(?::\d{2})?)\s+([A-Z][a-z]{2}\s+[A-Z][a-z]{2}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}\s+\d{4})(?:\s+(.*))?$`)
 
 // parseFullProcessListOutput parses ps output into structured process maps.
 func parseFullProcessListOutput(out string) ([]map[string]interface{}, error) {
@@ -1170,14 +1172,15 @@ func parseFullProcessListOutput(out string) ([]map[string]interface{}, error) {
 		if m == nil {
 			continue
 		}
-		cpu, _ := strconv.ParseFloat(m[2], 64)
+		cpu, _ := strconv.ParseFloat(strings.ReplaceAll(m[2], ",", "."), 64)
 		rss, _ := strconv.ParseUint(m[3], 10, 64)
 		nlwp, _ := strconv.ParseUint(m[7], 10, 64)
 
 		name := strings.TrimSpace(m[5])
 		stat := m[6]
 		etime := m[8]
-		args := strings.TrimSpace(m[9])
+		start := strings.Join(strings.Fields(m[9]), " ")
+		args := strings.TrimSpace(m[10])
 		if args == "" {
 			args = name
 		}
@@ -1199,6 +1202,7 @@ func parseFullProcessListOutput(out string) ([]map[string]interface{}, error) {
 			"stat":  stat,
 			"nlwp":  nlwp,
 			"etime": etime,
+			"start": start,
 		})
 	}
 	return processes, nil

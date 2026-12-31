@@ -86,7 +86,8 @@ func TestProbeSelectIncludesNewProcessInMemoryTop(t *testing.T) {
 
 	probeFuncs := extractProbeFunction(t, "sample_procs_select") + "\n" +
 		extractProbeFunction(t, "emit_procs_pass")
-	probeFuncs = strings.ReplaceAll(probeFuncs, "/proc/", filepath.ToSlash(procDir)+"/")
+	// 伪 /proc 根目录经环境变量传入并在重定向中加引号，避免临时目录含空格/括号时破坏 shell 语法
+	probeFuncs = strings.ReplaceAll(probeFuncs, "/proc/$pid/cmdline", `"$PROC_ROOT/$pid/cmdline"`)
 	script := probeFuncs + "\n" +
 		`sample_procs_select "$1" > "$2"
 echo ---PROC1---
@@ -97,6 +98,7 @@ echo 1001
 emit_procs_pass "$2" 2
 `
 	cmd := exec.Command(sh, "-c", script, "sh", filepath.ToSlash(pass1Path), filepath.ToSlash(topPath))
+	cmd.Env = append(os.Environ(), "PROC_ROOT="+filepath.ToSlash(procDir))
 	cmd.Stdin = strings.NewReader(strings.Join(pass2Lines, "\n") + "\n")
 	outBytes, err := cmd.Output()
 	if err != nil {

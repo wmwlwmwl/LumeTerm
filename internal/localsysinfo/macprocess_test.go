@@ -3,10 +3,10 @@ package localsysinfo
 import "testing"
 
 func TestParseMacProcessListOutput(t *testing.T) {
-	out := "  PID  %CPU    RSS USER    COMMAND                   STATE     ELAPSED COMMAND\n" +
-		"  123   1.5   2048 root    sshd                      S        01:02:03 /usr/sbin/sshd -D\r\n" +
-		" 4321   2.5  10240 alice   Google Chrome             S+       1-02:03:04 /Applications/Google Chrome.app/Contents/MacOS/Google Chrome --flag\n" +
-		" 4322   0.0   1024 alice   (sd-pam)                  Ss       00:05 /usr/lib/systemd/systemd --user\n"
+	out := "  PID  %CPU    RSS USER    COMMAND                   STATE     ELAPSED STARTED                  COMMAND\n" +
+		"  123   1.5   2048 root    sshd                      S        01:02:03 Wed Dec 31 17:00:00 2026 /usr/sbin/sshd -D\r\n" +
+		" 4321   2.5  10240 alice   Google Chrome             S+       1-02:03:04 Wed Dec 31 17:00:01 2026 /Applications/Google Chrome.app/Contents/MacOS/Google Chrome --flag\n" +
+		" 4322   0.0   1024 alice   (sd-pam)                  Ss       00:05    Thu Jan  1 00:00:02 2027 /usr/lib/systemd/systemd --user\n"
 	procs, err := parseMacProcessListOutput(out)
 	if err != nil {
 		t.Fatalf("解析失败: %v", err)
@@ -20,6 +20,9 @@ func TestParseMacProcessListOutput(t *testing.T) {
 	}
 	if p["user"] != "root" || p["name"] != "sshd" || p["stat"] != "S" || p["etime"] != "01:02:03" {
 		t.Fatalf("user/name/stat/etime 错误: %#v", p)
+	}
+	if p["start"] != "Wed Dec 31 17:00:00 2026" {
+		t.Fatalf("start 错误: %#v", p)
 	}
 	if p["cmd"] != "/usr/sbin/sshd -D" || p["loc"] != "/usr/sbin/sshd" || p["nlwp"].(int) != 1 {
 		t.Fatalf("cmd/loc/nlwp 错误: %#v", p)
@@ -38,10 +41,28 @@ func TestParseMacProcessListOutput(t *testing.T) {
 	if paren["name"] != "(sd-pam)" || paren["stat"] != "Ss" || paren["etime"] != "00:05" {
 		t.Fatalf("comm 含括号解析错位: %#v", paren)
 	}
+	if paren["start"] != "Thu Jan 1 00:00:02 2027" {
+		t.Fatalf("单位数日期应规范化为单空格: %#v", paren)
+	}
+}
+
+func TestParseMacProcessListOutputCommaDecimal(t *testing.T) {
+	out := "  123   1,5   2048 root    sshd   S   01:02:03 Wed Dec 31 17:00:00 2026 /usr/sbin/sshd -D\n" +
+		"  124   2,25  1024 root    bash   S+  00:05    Wed Dec 31 17:00:00 2026 /bin/bash\n"
+	procs, err := parseMacProcessListOutput(out)
+	if err != nil {
+		t.Fatalf("解析失败: %v", err)
+	}
+	if len(procs) != 2 {
+		t.Fatalf("逗号小数行应保留, 得到 %d: %#v", len(procs), procs)
+	}
+	if procs[0]["cpu"].(float64) != 1.5 || procs[1]["cpu"].(float64) != 2.25 {
+		t.Fatalf("逗号小数解析错误: %#v", procs)
+	}
 }
 
 func TestParseMacProcessListOutputSkipsMalformed(t *testing.T) {
-	out := "PID %CPU RSS USER COMMAND STATE ELAPSED COMMAND\n" +
+	out := "PID %CPU RSS USER COMMAND STATE ELAPSED STARTED COMMAND\n" +
 		"not a process line\n" +
 		" 99 0.1 100 root partial S 1\n"
 	procs, err := parseMacProcessListOutput(out)

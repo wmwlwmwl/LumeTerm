@@ -3,9 +3,9 @@ package sshmanager
 import "testing"
 
 func TestParseFullProcessListOutputBasic(t *testing.T) {
-	out := "PID %CPU RSS USER COMM STAT NLWP ELAPSED ARGS\n" +
-		"  123  1.5 2048 root sshd S 2 01:02:03 /usr/sbin/sshd -D\r\n" +
-		"    7  0.0    0 root kthreadd S 1 00:00:00\n"
+	out := "PID %CPU RSS USER COMM STAT NLWP ELAPSED STARTED ARGS\n" +
+		"  123  1.5 2048 root sshd S 2 01:02:03 Wed Dec 31 17:00:00 2026 /usr/sbin/sshd -D\r\n" +
+		"    7  0.0    0 root kthreadd S 1 00:00:00 Thu Jan  1 00:00:02 2027\n"
 	procs, err := parseFullProcessListOutput(out)
 	if err != nil {
 		t.Fatalf("解析失败: %v", err)
@@ -23,18 +23,24 @@ func TestParseFullProcessListOutputBasic(t *testing.T) {
 	if p["nlwp"].(uint64) != 2 || p["etime"] != "01:02:03" {
 		t.Fatalf("nlwp/etime 错误: %#v", p)
 	}
+	if p["start"] != "Wed Dec 31 17:00:00 2026" {
+		t.Fatalf("start 错误: %#v", p)
+	}
 	if p["cmd"] != "/usr/sbin/sshd -D" || p["loc"] != "/usr/sbin/sshd" {
 		t.Fatalf("cmd/loc 错误: %#v", p)
 	}
-	// 无 args 时回退 comm
+	// 无 args 时回退 comm；单数字日期规范化为单空格
 	if procs[1]["cmd"] != "kthreadd" || procs[1]["loc"] != "kthreadd" {
 		t.Fatalf("无 args 应回退 comm: %#v", procs[1])
+	}
+	if procs[1]["start"] != "Thu Jan 1 00:00:02 2027" {
+		t.Fatalf("start 应规范化: %#v", procs[1])
 	}
 }
 
 func TestParseFullProcessListOutputCommWithSpacesAndParens(t *testing.T) {
-	out := "  4321  2.5 10240 alice Web Content Sl 4 1-02:03:04 /opt/app/chrome --type=renderer --flag\n" +
-		"  4322  0.0  1024 alice (sd-pam) S<s 1 00:05 /usr/lib/systemd/systemd --user\n"
+	out := "  4321  2.5 10240 alice Web Content Sl 4 1-02:03:04 Wed Dec 31 17:00:00 2026 /opt/app/chrome --type=renderer --flag\n" +
+		"  4322  0,0  1024 alice (sd-pam) S<s 1 00:05 Thu Jan  1 00:00:02 2027 /usr/lib/systemd/systemd --user\n"
 	procs, err := parseFullProcessListOutput(out)
 	if err != nil {
 		t.Fatalf("解析失败: %v", err)
@@ -53,10 +59,13 @@ func TestParseFullProcessListOutputCommWithSpacesAndParens(t *testing.T) {
 	if p2["name"] != "(sd-pam)" || p2["stat"] != "S<s" || p2["etime"] != "00:05" {
 		t.Fatalf("comm 含括号解析错位: %#v", p2)
 	}
+	if p2["cpu"].(float64) != 0 {
+		t.Fatalf("逗号小数应解析为 0: %#v", p2)
+	}
 }
 
 func TestParseFullProcessListOutputSkipsMalformed(t *testing.T) {
-	out := "PID %CPU RSS USER COMM STAT NLWP ELAPSED ARGS\n" +
+	out := "PID %CPU RSS USER COMM STAT NLWP ELAPSED STARTED ARGS\n" +
 		"not a process line\n" +
 		"  99  0.1 100 root partial S 1\n"
 	procs, err := parseFullProcessListOutput(out)

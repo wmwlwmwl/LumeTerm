@@ -52,6 +52,17 @@ test('syncDetailProcesses 标记消失进程为已退出，重新出现时清除
   assert.equal(back.processes[0].cpu, 3);
 });
 
+test('syncDetailProcesses 识别 PID 复用后的新实例', () => {
+  const state: DetailState = { processes: [proc('9', { start: '100' })], activePid: '9' };
+  const reused = syncDetailProcesses(state, [proc('9', { start: '200', name: 'new-9' })]);
+  assert.equal(reused.processes[0].start, '200');
+  assert.equal(reused.processes[0].name, 'new-9');
+  assert.equal(reused.processes[0].exited, undefined);
+  const same = syncDetailProcesses(reused, [proc('9', { start: '200', cpu: 7 })]);
+  assert.equal(same.processes[0].start, '200');
+  assert.equal(same.processes[0].cpu, 7);
+});
+
 test('detailReducer open 只激活/更新标签，不关闭已激活标签', () => {
   let state = detailReducer({ processes: [], activePid: null }, { type: 'open', process: proc('5') });
   assert.equal(state.activePid, '5');

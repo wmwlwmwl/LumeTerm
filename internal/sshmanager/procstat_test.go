@@ -319,6 +319,9 @@ func TestParseFullProcListOutput(t *testing.T) {
 	if p1["etime"] != "2:45:10" {
 		t.Fatalf("etime 换算错误: %v", p1["etime"])
 	}
+	if p1["start"] != "9000" {
+		t.Fatalf("start 应为 starttime ticks: %v", p1["start"])
+	}
 	// 内核线程:cmd 回退 comm
 	p2 := procs[1]
 	if p2["cmd"] != "kworker/0:0" || p2["loc"] != "kworker/0:0" {

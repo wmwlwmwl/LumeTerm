@@ -38,7 +38,7 @@ export function useProcessPage({ sessionId, addToast, active }: UseProcessPageOp
     return saved ? parseFloat(saved) : 200;
   });
   const [envVars, setEnvVars] = useState<string[] | null>(null);
-  const [envPid, setEnvPid] = useState<string | null>(null);
+  const [envKey, setEnvKey] = useState<string | null>(null);
   const [envLoading, setEnvLoading] = useState(false);
   const [showEnv, setShowEnv] = useState(false);
   const [colWidths, setColWidths] = useState<Record<string, number>>(() => {
@@ -75,6 +75,15 @@ export function useProcessPage({ sessionId, addToast, active }: UseProcessPageOp
     processesRef.current = processes;
   }, [processes]);
 
+  const openFocusProcess = useCallback((fresh: ProcessInfo[]) => {
+    // 有待补发的点击刷新时，旧响应不得消费焦点，交给补发请求处理
+    if (pendingReloadRef.current) return;
+    const focusPid = consumeProcessFocus(sessionId);
+    if (!focusPid) return;
+    const target = fresh.find((p) => p.pid === focusPid);
+    if (target) detailDispatch({ type: 'open', process: target });
+  }, [sessionId]);
+
   const load = useCallback(async (opts?: { silent?: boolean }) => {
     if (!sessionId) return;
     if (inFlightRef.current) {
@@ -93,11 +102,7 @@ export function useProcessPage({ sessionId, addToast, active }: UseProcessPageOp
         const fresh = (list || []) as ProcessInfo[];
         setProcesses(fresh);
         detailDispatch({ type: 'sync', processes: fresh });
-        const focusPid = consumeProcessFocus(sessionId);
-        if (focusPid) {
-          const target = fresh.find((p) => p.pid === focusPid);
-          if (target) detailDispatch({ type: 'open', process: target });
-        }
+        openFocusProcess(fresh);
       }
     } catch (e) {
       if (mountedRef.current && requestSeqRef.current === seq) {
@@ -113,7 +118,7 @@ export function useProcessPage({ sessionId, addToast, active }: UseProcessPageOp
         void loadRef.current(pending);
       }
     }
-  }, [sessionId]);
+  }, [sessionId, openFocusProcess]);
 
   useEffect(() => {
     loadRef.current = load;
@@ -185,10 +190,11 @@ export function useProcessPage({ sessionId, addToast, active }: UseProcessPageOp
 
   const activePid = activeProcess?.pid ?? null;
   const activeExited = !!activeProcess?.exited;
+  const activeEnvKey = activePid ? `${activePid}|${activeProcess?.start ?? ''}` : null;
   useEffect(() => {
-    if (!activePid) {
+    if (!activePid || !activeEnvKey) {
       setEnvVars(null);
-      setEnvPid(null);
+      setEnvKey(null);
       setShowEnv(false);
       setEnvLoading(false);
       return;
@@ -200,7 +206,7 @@ export function useProcessPage({ sessionId, addToast, active }: UseProcessPageOp
     let cancelled = false;
     setEnvLoading(true);
     setEnvVars(null);
-    setEnvPid(activePid);
+    setEnvKey(activeEnvKey);
     setShowEnv(false);
     AppGo.GetProcessEnv(sessionId, activePid)
       .then((vars) => {
@@ -218,7 +224,7 @@ export function useProcessPage({ sessionId, addToast, active }: UseProcessPageOp
     return () => {
       cancelled = true;
     };
-  }, [activePid, activeExited, sessionId]);
+  }, [activePid, activeEnvKey, activeExited, sessionId]);
 
   const sorted = useMemo(() => {
     if (!processes) return [];
@@ -441,8 +447,8 @@ export function useProcessPage({ sessionId, addToast, active }: UseProcessPageOp
     detailDispatch,
     activeProcess,
     detailHeight,
-    envVars: envPid === activePid ? envVars : null,
-    envLoading: envPid === activePid ? envLoading : false,
+    envVars: envKey === activeEnvKey ? envVars : null,
+    envLoading: envKey === activeEnvKey ? envLoading : false,
     showEnv,
     setShowEnv,
     tableColumns,

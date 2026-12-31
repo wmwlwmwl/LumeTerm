@@ -10,6 +10,8 @@ export interface ProcessInfo {
   stat?: string;
   nlwp?: number;
   etime?: string;
+  /** 进程实例标识（启动时间），用于识别 PID 复用 */
+  start?: string;
   /** 刷新后进程已不在列表中；保留最后快照用于查看 */
   exited?: boolean;
 }
@@ -111,7 +113,8 @@ function sameProcess(a: ProcessInfo, b: ProcessInfo) {
     && a.loc === b.loc
     && a.stat === b.stat
     && a.nlwp === b.nlwp
-    && a.etime === b.etime;
+    && a.etime === b.etime
+    && a.start === b.start;
 }
 
 /** 用最新进程列表刷新已打开的详情标签；消失的进程标记为已退出 */

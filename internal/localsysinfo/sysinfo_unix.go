@@ -5,6 +5,7 @@ package localsysinfo
 
 import (
 	"fmt"
+	"os"
 	"os/exec"
 	"runtime"
 	"strings"
@@ -42,9 +43,11 @@ func FullProcessList(session Session, dependencies Dependencies) ([]map[string]i
 	_ = session
 	var command *exec.Cmd
 	if runtime.GOOS == "darwin" {
-		command = exec.Command("ps", "-eo", "pid,pcpu,rss,user,comm,state,etime,command", "-r")
+		command = exec.Command("ps", "-eo", "pid,pcpu,rss,user,comm,state,etime,lstart,command", "-r")
+		// LC_ALL=C 固定 lstart 格式与小数点，避免 de_DE 等区域输出 "1,5"
+		command.Env = append(os.Environ(), "LC_ALL=C")
 	} else {
-		command = exec.Command("sh", "-c", "ps -eo pid,pcpu,rss,user,comm,stat,nlwp,etime,args --sort=-pcpu 2>/dev/null")
+		command = exec.Command("sh", "-c", "LC_ALL=C ps -eo pid,pcpu,rss,user,comm,stat,nlwp,etime,lstart,args --sort=-pcpu 2>/dev/null")
 	}
 	output, err := command.Output()
 	if err != nil {
