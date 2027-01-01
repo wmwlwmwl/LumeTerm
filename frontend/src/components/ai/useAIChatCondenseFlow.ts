@@ -108,16 +108,20 @@ export function useAIChatCondenseFlow({
       : `summary-subtask-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
     const preserveExistingCollaboration = normalizedOptions.preserveExistingCollaboration === true
     const flowNavigationToken = conversationLoadRequestRef.current
+    // 用户已打开或接管子会话时不能删，否则会连带删掉用户在里面的消息
+    const isChildConversationInUse = (childId: string) => (
+      terminalPanelsRef.current?.[panelInstanceKey]?.activeConversationId === childId || Boolean(findAIWorkspaceConversationTab(childId))
+    )
     const discardUnusedChildConversation = async (childId: string) => {
-      if (!childId) {
-        return
-      }
-      // 用户已打开或接管子会话时不能删，否则会连带删掉用户在里面的消息
-      if (terminalPanelsRef.current?.[panelInstanceKey]?.activeConversationId === childId || findAIWorkspaceConversationTab(childId)) {
+      if (!childId || isChildConversationInUse(childId)) {
         return
       }
       const latestSnapshot = await getAIConversation(childId).catch(() => null)
       if (!latestSnapshot || (latestSnapshot.messages?.length || 0) > 0) {
+        return
+      }
+      // 读取期间用户可能已打开/接管子会话，删除前再确认一次
+      if (isChildConversationInUse(childId)) {
         return
       }
       await deleteAIConversation(childId).catch(() => {})

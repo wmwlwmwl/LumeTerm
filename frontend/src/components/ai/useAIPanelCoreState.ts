@@ -45,6 +45,8 @@ export function useAIPanelCoreState({ terminalId, sessionId, workspaceTabId, ini
   const pendingSnapshotSavesRef = useRef<Map<string, AIConversationSnapshot>>(new Map())
   // 待追加消息：不走整份快照覆盖，由串行链读最新快照后按消息 ID 合并
   const pendingConversationMessageAppendsRef = useRef<Map<string, Array<{ messages?: AIMessage[]; apiMessages?: APIHistoryMessage[] }>>>(new Map())
+  // 追加消息台账：追加的消息可能尚未进入当前面板，队列空闲前的每次整份快照保存都要补回，避免被覆盖丢失
+  const appendedConversationMessagesRef = useRef<Map<string, { messages: AIMessage[]; apiMessages: APIHistoryMessage[] }>>(new Map())
   const panelInstanceKey = `${sessionId || 'session'}::${terminalId || 'terminal'}`
   const clearRestorePreview = useCallback(() => {
     if (typeof window === 'undefined') {
@@ -418,6 +420,7 @@ export function useAIPanelCoreState({ terminalId, sessionId, workspaceTabId, ini
   const drainConversationSaveQueue = useCallback(async (conversationId: string, targetPanelKey: string, shouldHydrate: boolean): Promise<AIConversationSnapshot | undefined> => {
     const pendingSnapshots = pendingSnapshotSavesRef.current
     const pendingAppends = pendingConversationMessageAppendsRef.current
+    const appendedLedger = appendedConversationMessagesRef.current
     let lastSaved: AIConversationSnapshot | undefined
     while (true) {
       const targetSnapshot = pendingSnapshots.get(conversationId)
@@ -438,6 +441,11 @@ export function useAIPanelCoreState({ terminalId, sessionId, workspaceTabId, ini
         }
         nextSnapshot = applyAIConversationMessageAppends(baseSnapshot, pendingAppendList)
       }
+      const ledgerEntry = appendedLedger.get(conversationId)
+      if (nextSnapshot && ledgerEntry) {
+        // 追加之后排队的整份快照可能来自追加前的面板状态，保存前按消息 ID 补回追加消息
+        nextSnapshot = applyAIConversationMessageAppends(nextSnapshot, [ledgerEntry])
+      }
       if (!nextSnapshot) {
         continue
       }
@@ -445,6 +453,13 @@ export function useAIPanelCoreState({ terminalId, sessionId, workspaceTabId, ini
     }
     return lastSaved
   }, [performConversationSnapshotSave])
+  const releaseConversationSaveQueue = useCallback((conversationId: string) => {
+    conversationSnapshotSaveQueuesRef.current.delete(conversationId)
+    // 队列空闲时清掉台账：之后面板状态已包含追加消息，用户删除消息也不会被台账复活
+    if (!pendingSnapshotSavesRef.current.has(conversationId) && !pendingConversationMessageAppendsRef.current.has(conversationId)) {
+      appendedConversationMessagesRef.current.delete(conversationId)
+    }
+  }, [])
   const saveConversationSnapshot = useCallback(async (snapshot: AIConversationSnapshot, targetPanelKey = panelInstanceKey, options: { hydrate?: boolean } = {}) => {
     const shouldHydrate = options?.hydrate === true
     const saveQueues = conversationSnapshotSaveQueuesRef.current
@@ -460,12 +475,12 @@ export function useAIPanelCoreState({ terminalId, sessionId, workspaceTabId, ini
       try {
         return await drainConversationSaveQueue(snapshot.id, targetPanelKey, shouldHydrate)
       } finally {
-        saveQueues.delete(snapshot.id)
+        releaseConversationSaveQueue(snapshot.id)
       }
     })()
     saveQueues.set(snapshot.id, chainedSave)
     return chainedSave
-  }, [drainConversationSaveQueue, panelInstanceKey])
+  }, [drainConversationSaveQueue, panelInstanceKey, releaseConversationSaveQueue])
   // 把消息合并进目标会话（如导航打断发送时保留用户消息），基于最新快照按消息 ID 合并，
   // 不能整份写旧快照，否则会覆盖掉此后保存的新消息。
   const appendConversationMessages = useCallback(async (conversationId: string, messages: AIMessage[], apiMessages: APIHistoryMessage[], targetPanelKey = panelInstanceKey) => {
@@ -482,6 +497,35 @@ export function useAIPanelCoreState({ terminalId, sessionId, workspaceTabId, ini
     }
     const saveQueues = conversationSnapshotSaveQueuesRef.current
     const pendingAppends = pendingConversationMessageAppendsRef.current
+    // 同步合并进仍显示目标会话的当前面板（不 hydrate、不动请求状态），后续流式/取消事件生成的快照才会带上追加消息
+    setPanelState(targetPanelKey, (current) => {
+      if (current.activeConversationId !== normalizedConversationId) {
+        return current
+      }
+      const currentMessages = Array.isArray(current.messages) ? current.messages : []
+      const currentApiMessages = Array.isArray(current.apiMessages) ? current.apiMessages : []
+      const existingMessageIds = new Set(currentMessages.map((message) => message?.id).filter(Boolean))
+      const existingApiMessageIds = new Set(currentApiMessages.map((message) => message?.messageId).filter(Boolean))
+      const missingMessages = appendItem.messages.filter((message) => message?.id && !existingMessageIds.has(message.id))
+      const missingApiMessages = appendItem.apiMessages.filter((message) => message?.messageId && !existingApiMessageIds.has(message.messageId))
+      if (missingMessages.length === 0 && missingApiMessages.length === 0) {
+        return current
+      }
+      const nextMessages = [...currentMessages, ...missingMessages]
+      const nextApiMessages = [...currentApiMessages, ...missingApiMessages]
+      return {
+        ...current,
+        messages: nextMessages,
+        apiMessages: nextApiMessages,
+        conversation: current.conversation ? { ...current.conversation, messages: nextMessages, apiMessages: nextApiMessages } : current.conversation,
+      }
+    })
+    const ledger = appendedConversationMessagesRef.current
+    const existingLedger = ledger.get(normalizedConversationId)
+    ledger.set(normalizedConversationId, applyAIConversationMessageAppends(
+      { messages: existingLedger?.messages || [], apiMessages: existingLedger?.apiMessages || [] },
+      [appendItem],
+    ))
     const queuedAppends = pendingAppends.get(normalizedConversationId)
     if (queuedAppends) {
       queuedAppends.push(appendItem)
@@ -496,12 +540,12 @@ export function useAIPanelCoreState({ terminalId, sessionId, workspaceTabId, ini
       try {
         return await drainConversationSaveQueue(normalizedConversationId, targetPanelKey, false)
       } finally {
-        saveQueues.delete(normalizedConversationId)
+        releaseConversationSaveQueue(normalizedConversationId)
       }
     })()
     saveQueues.set(normalizedConversationId, chainedSave)
     return chainedSave
-  }, [drainConversationSaveQueue, panelInstanceKey])
+  }, [drainConversationSaveQueue, panelInstanceKey, releaseConversationSaveQueue, setPanelState])
   useEffect(() => {
     if (terminalPanelsRef.current[panelInstanceKey]) {
       return
