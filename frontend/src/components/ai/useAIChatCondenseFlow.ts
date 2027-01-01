@@ -1,7 +1,8 @@
 import { useCallback } from 'react'
 import type * as React from 'react'
 import { getLanguage, type I18nKey } from '../../i18n.ts'
-import { condenseAIConversationContext, createAIConversationSummarySubtask, deleteAIConversation, normalizeAIConversationSnapshot } from './aiConversationBridge.ts'
+import { findAIWorkspaceConversationTab } from '../../utils/aiWorkspaceTabs.ts'
+import { condenseAIConversationContext, createAIConversationSummarySubtask, deleteAIConversation, getAIConversation, normalizeAIConversationSnapshot } from './aiConversationBridge.ts'
 import type { AIConversationSnapshot, PanelState } from './aiChatLogic.ts'
 import { buildAIConversationSummarySubtaskContinuePrompt } from './aiTimeFormat.ts'
 import { upsertConversationSummary, type ConversationSummary } from './aiConversationSummary.ts'
@@ -95,6 +96,8 @@ export function useAIChatCondenseFlow({
         ? Math.max(0, Math.trunc(Number(normalizedOptions.autoRecoverySubtaskHops)))
         : undefined,
       navigationToken: typeof normalizedOptions.navigationToken === 'number' ? normalizedOptions.navigationToken : undefined,
+      // 子会话清理/保留由流程自己处理，发送被打断时不要把继续提示词塞进用户可能已接管的子会话
+      skipNavigationAbortSave: true,
     })
   }, [handleSendMessage])
   const runAIConversationSummarySubtaskFlow = useCallback(async (conversationSnapshot: AIConversationSnapshot, options: Record<string, unknown> = {}) => {
@@ -105,6 +108,20 @@ export function useAIChatCondenseFlow({
       : `summary-subtask-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
     const preserveExistingCollaboration = normalizedOptions.preserveExistingCollaboration === true
     const flowNavigationToken = conversationLoadRequestRef.current
+    const discardUnusedChildConversation = async (childId: string) => {
+      if (!childId) {
+        return
+      }
+      // 用户已打开或接管子会话时不能删，否则会连带删掉用户在里面的消息
+      if (terminalPanelsRef.current?.[panelInstanceKey]?.activeConversationId === childId || findAIWorkspaceConversationTab(childId)) {
+        return
+      }
+      const latestSnapshot = await getAIConversation(childId).catch(() => null)
+      if (!latestSnapshot || (latestSnapshot.messages?.length || 0) > 0) {
+        return
+      }
+      await deleteAIConversation(childId).catch(() => {})
+    }
     if (!nextConversationSnapshot?.id) {
       return false
     }
@@ -137,7 +154,7 @@ export function useAIChatCondenseFlow({
       // 摘要生成期间用户已显式导航（切换会话/返回首页）：静默结束，清理刚创建的子会话。
       if (conversationLoadRequestRef.current !== flowNavigationToken) {
         if (childSnapshot?.id) {
-          void deleteAIConversation(childSnapshot.id).catch(() => {})
+          void discardUnusedChildConversation(childSnapshot.id)
         }
         return false
       }
@@ -152,7 +169,7 @@ export function useAIChatCondenseFlow({
       })
       if (!accepted) {
         if (conversationLoadRequestRef.current !== flowNavigationToken) {
-          void deleteAIConversation(childSnapshot.id).catch(() => {})
+          void discardUnusedChildConversation(childSnapshot.id)
           return false
         }
         throw new Error(t('摘要创建子任务失败'))

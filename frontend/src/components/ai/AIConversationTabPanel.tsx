@@ -47,7 +47,7 @@ export function AIConversationTabPanel({ width, side, terminalId = 'global', ses
     runtimePhase, isStreaming, isAwaitingToolApproval, isToolRunning,
     isAwaitingCommandAction, isAwaitingTerminalAssignment, isQueueBlocked,
     setPanelState, truncateConversationAfterMessage, invalidateAIConversationTokenLedger,
-    rebuildAIConversationTokenLedger, saveConversationSnapshot,
+    rebuildAIConversationTokenLedger, saveConversationSnapshot, appendConversationMessages,
   } = useAIPanelCoreState({ terminalId, sessionId, workspaceTabId, initialConversationId, isActiveTab, onWorkspaceTabStateChange, setConversationList })
 
   const {
@@ -184,7 +184,7 @@ export function AIConversationTabPanel({ width, side, terminalId = 'global', ses
     setConversationList, setAIProviderState, setGlobalAISettings, setComposerEditState,
     setComposerInputValue, setComposerImages, resetComposerEditState,
     requestConversationSmoothScrollToBottom, clearRestorePreview, truncateConversationAfterMessage,
-    saveConversationSnapshot, tokenLedgerRef, rebuildAIConversationTokenLedger, showAlert, requestDeleteConfirmation,
+    saveConversationSnapshot, appendConversationMessages, tokenLedgerRef, rebuildAIConversationTokenLedger, showAlert, requestDeleteConfirmation,
     resolveAvailableProviderId, buildConversationWithProviderId, resolveAIRequestModelMeta,
     setThemeToolPreview, globalAISettings, normalizedGlobalAISettings, aiProviderState,
     availableAIProviders, composerEditState, composerImages, temporarySessionEnabled,
