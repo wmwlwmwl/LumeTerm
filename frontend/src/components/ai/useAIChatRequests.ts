@@ -398,8 +398,9 @@ export function useAIChatRequests({ t, terminalId, sessionId, workspaceTabId, is
     }
     // 发送期间发生显式导航（切换会话/返回首页）时放弃本次旧发送，避免把标签和面板拉回旧会话；
     // 把用户消息合并进目标会话的最新快照，避免静默丢失消息，也避免旧快照覆盖此后保存的新消息。
+    // 重试的用户消息本就保存在会话里，追加会产生内容重复的新消息。
     if (isSendNavigationStale()) {
-      if (!targetConversation.transient && normalizedRuntimeOptions.skipNavigationAbortSave !== true) {
+      if (!isRetryingMessage && !targetConversation.transient && normalizedRuntimeOptions.skipNavigationAbortSave !== true) {
         await appendConversationMessages(
           targetConversation.id,
           [userMessage],
