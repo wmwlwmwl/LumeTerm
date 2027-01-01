@@ -422,44 +422,46 @@ export function useAIPanelCoreState({ terminalId, sessionId, workspaceTabId, ini
     const pendingAppends = pendingConversationMessageAppendsRef.current
     const appendedLedger = appendedConversationMessagesRef.current
     let lastSaved: AIConversationSnapshot | undefined
-    while (true) {
-      const targetSnapshot = pendingSnapshots.get(conversationId)
-      const pendingAppendList = pendingAppends.get(conversationId)
-      if (!targetSnapshot && !pendingAppendList) {
-        break
-      }
-      pendingSnapshots.delete(conversationId)
-      if (pendingAppendList) {
-        pendingAppends.delete(conversationId)
-      }
-      let nextSnapshot = targetSnapshot
-      if (pendingAppendList?.length) {
-        // 追加必须基于最新快照：排队的快照比已落盘的更新，没有排队快照时回读已落盘的
-        const baseSnapshot = nextSnapshot || await getAIConversation(conversationId).catch(() => null)
-        if (!baseSnapshot) {
+    try {
+      while (true) {
+        const targetSnapshot = pendingSnapshots.get(conversationId)
+        const pendingAppendList = pendingAppends.get(conversationId)
+        if (!targetSnapshot && !pendingAppendList) {
+          break
+        }
+        pendingSnapshots.delete(conversationId)
+        if (pendingAppendList) {
+          pendingAppends.delete(conversationId)
+        }
+        let nextSnapshot = targetSnapshot
+        if (pendingAppendList?.length) {
+          // 追加必须基于最新快照：排队的快照比已落盘的更新，没有排队快照时回读已落盘的
+          const baseSnapshot = nextSnapshot || await getAIConversation(conversationId).catch(() => null)
+          if (!baseSnapshot) {
+            continue
+          }
+          nextSnapshot = applyAIConversationMessageAppends(baseSnapshot, pendingAppendList)
+        }
+        const ledgerEntry = appendedLedger.get(conversationId)
+        if (nextSnapshot && ledgerEntry) {
+          // 追加之后排队的整份快照可能来自追加前的面板状态，保存前按消息 ID 补回追加消息
+          nextSnapshot = applyAIConversationMessageAppends(nextSnapshot, [ledgerEntry])
+        }
+        if (!nextSnapshot) {
           continue
         }
-        nextSnapshot = applyAIConversationMessageAppends(baseSnapshot, pendingAppendList)
+        lastSaved = await performConversationSnapshotSave(nextSnapshot, targetPanelKey, shouldHydrate)
       }
-      const ledgerEntry = appendedLedger.get(conversationId)
-      if (nextSnapshot && ledgerEntry) {
-        // 追加之后排队的整份快照可能来自追加前的面板状态，保存前按消息 ID 补回追加消息
-        nextSnapshot = applyAIConversationMessageAppends(nextSnapshot, [ledgerEntry])
+      return lastSaved
+    } finally {
+      // 在排空函数内同步释放：循环 break 之后、任何微任务之前完成，避免释放前到达的保存滞留在 pending
+      conversationSnapshotSaveQueuesRef.current.delete(conversationId)
+      // 队列空闲时清掉台账：之后面板状态已包含追加消息，用户删除消息也不会被台账复活
+      if (!pendingSnapshots.has(conversationId) && !pendingAppends.has(conversationId)) {
+        appendedLedger.delete(conversationId)
       }
-      if (!nextSnapshot) {
-        continue
-      }
-      lastSaved = await performConversationSnapshotSave(nextSnapshot, targetPanelKey, shouldHydrate)
     }
-    return lastSaved
   }, [performConversationSnapshotSave])
-  const releaseConversationSaveQueue = useCallback((conversationId: string) => {
-    conversationSnapshotSaveQueuesRef.current.delete(conversationId)
-    // 队列空闲时清掉台账：之后面板状态已包含追加消息，用户删除消息也不会被台账复活
-    if (!pendingSnapshotSavesRef.current.has(conversationId) && !pendingConversationMessageAppendsRef.current.has(conversationId)) {
-      appendedConversationMessagesRef.current.delete(conversationId)
-    }
-  }, [])
   const saveConversationSnapshot = useCallback(async (snapshot: AIConversationSnapshot, targetPanelKey = panelInstanceKey, options: { hydrate?: boolean } = {}) => {
     const shouldHydrate = options?.hydrate === true
     const saveQueues = conversationSnapshotSaveQueuesRef.current
@@ -471,16 +473,10 @@ export function useAIPanelCoreState({ terminalId, sessionId, workspaceTabId, ini
     if (runningSave) {
       return runningSave
     }
-    const chainedSave = (async () => {
-      try {
-        return await drainConversationSaveQueue(snapshot.id, targetPanelKey, shouldHydrate)
-      } finally {
-        releaseConversationSaveQueue(snapshot.id)
-      }
-    })()
+    const chainedSave = drainConversationSaveQueue(snapshot.id, targetPanelKey, shouldHydrate)
     saveQueues.set(snapshot.id, chainedSave)
     return chainedSave
-  }, [drainConversationSaveQueue, panelInstanceKey, releaseConversationSaveQueue])
+  }, [drainConversationSaveQueue, panelInstanceKey])
   // 把消息合并进目标会话（如导航打断发送时保留用户消息），基于最新快照按消息 ID 合并，
   // 不能整份写旧快照，否则会覆盖掉此后保存的新消息。
   const appendConversationMessages = useCallback(async (conversationId: string, messages: AIMessage[], apiMessages: APIHistoryMessage[], targetPanelKey = panelInstanceKey) => {
@@ -536,16 +532,10 @@ export function useAIPanelCoreState({ terminalId, sessionId, workspaceTabId, ini
     if (runningSave) {
       return runningSave
     }
-    const chainedSave = (async () => {
-      try {
-        return await drainConversationSaveQueue(normalizedConversationId, targetPanelKey, false)
-      } finally {
-        releaseConversationSaveQueue(normalizedConversationId)
-      }
-    })()
+    const chainedSave = drainConversationSaveQueue(normalizedConversationId, targetPanelKey, false)
     saveQueues.set(normalizedConversationId, chainedSave)
     return chainedSave
-  }, [drainConversationSaveQueue, panelInstanceKey, releaseConversationSaveQueue, setPanelState])
+  }, [drainConversationSaveQueue, panelInstanceKey, setPanelState])
   useEffect(() => {
     if (terminalPanelsRef.current[panelInstanceKey]) {
       return

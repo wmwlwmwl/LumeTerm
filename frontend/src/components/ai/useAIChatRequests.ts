@@ -137,6 +137,24 @@ export function useAIChatRequests({ t, terminalId, sessionId, workspaceTabId, is
       ? Number(normalizedRuntimeOptions.navigationToken)
       : conversationLoadRequestRef.current
     const isSendNavigationStale = () => conversationLoadRequestRef.current !== sendNavigationToken
+    // 发送准备期间目标会话可能有并发保存（如导航打断的旧发送追加消息），提交前以面板最新状态为准，
+    // 不能拿发送前记录的旧快照覆盖面板与存储
+    const resolveLatestConversationSnapshot = (snapshot: AIConversationSnapshot | null) => {
+      if (!snapshot?.id) {
+        return snapshot
+      }
+      const latestPanel = terminalPanelsRef.current?.[panelInstanceKey]
+      if (latestPanel?.activeConversationId !== snapshot.id || !latestPanel.conversation) {
+        return snapshot
+      }
+      const panelMessages = Array.isArray(latestPanel.messages) ? latestPanel.messages : latestPanel.conversation.messages
+      const panelApiMessages = Array.isArray(latestPanel.apiMessages) ? latestPanel.apiMessages : latestPanel.conversation.apiMessages
+      return {
+        ...latestPanel.conversation,
+        messages: Array.isArray(panelMessages) ? panelMessages : snapshot.messages,
+        apiMessages: Array.isArray(panelApiMessages) ? panelApiMessages : snapshot.apiMessages,
+      }
+    }
 
     const targetConversationFromOptions = normalizedRuntimeOptions?.targetConversationSnapshot && typeof normalizedRuntimeOptions.targetConversationSnapshot === 'object'
       ? normalizedRuntimeOptions.targetConversationSnapshot as AIConversationSnapshot
@@ -176,6 +194,7 @@ export function useAIChatRequests({ t, terminalId, sessionId, workspaceTabId, is
         : undefined)
       : latestProviderState?.currentProviderId
     const resolvedProviderId = resolveAvailableProviderId(latestProviders, typeof preferredProviderId === 'string' ? preferredProviderId : undefined)
+    targetConversationSnapshot = resolveLatestConversationSnapshot(targetConversationSnapshot)
     const nextConversationSnapshot = targetConversationSnapshot
       ? buildConversationWithProviderId(targetConversationSnapshot, resolvedProviderId)
       : null
@@ -295,11 +314,13 @@ export function useAIChatRequests({ t, terminalId, sessionId, workspaceTabId, is
       .join('\n\n')
       .trim()
 
-    let baseConversation = targetConversation
+    // 预处理期间目标会话可能又被并发更新（追加消息/流式保存），提交前再取一次最新状态并据此重建请求历史
+    const latestTargetConversation = resolveLatestConversationSnapshot(targetConversation) || targetConversation
+    let baseConversation = latestTargetConversation
     if (isEditingExistingMessage || isRetryingMessage) {
       const truncateTargetMessageId = String(activeComposerState.targetMessageId || '')
       try {
-        baseConversation = truncateConversationAfterMessage(targetConversation, truncateTargetMessageId)
+        baseConversation = truncateConversationAfterMessage(latestTargetConversation, truncateTargetMessageId)
       } catch {
         await showAPIHistoryTruncateUnsafeAlert(targetConversation.id, truncateTargetMessageId)
         return false
