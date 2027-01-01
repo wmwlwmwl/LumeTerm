@@ -314,19 +314,36 @@ export function useAIChatRequests({ t, terminalId, sessionId, workspaceTabId, is
       .join('\n\n')
       .trim()
 
-    // 预处理期间目标会话可能又被并发更新（追加消息/流式保存），提交前再取一次最新状态并据此重建请求历史
-    const latestTargetConversation = resolveLatestConversationSnapshot(targetConversation) || targetConversation
-    let baseConversation = latestTargetConversation
-    if (isEditingExistingMessage || isRetryingMessage) {
-      const truncateTargetMessageId = String(activeComposerState.targetMessageId || '')
+    // 预处理/首字预取期间目标会话可能被并发更新（追加消息/流式保存），提交前取最新状态重建请求历史；
+    // 最新状态读取与保存之间不能再有 await，否则旧快照会覆盖期间追加的消息。
+    const truncateTargetMessageId = (isEditingExistingMessage || isRetryingMessage) ? String(activeComposerState.targetMessageId || '') : ''
+    const resolveCommitBaseConversation = (): AIConversationSnapshot | null => {
+      const latest = resolveLatestConversationSnapshot(targetConversation) || targetConversation
+      if (!truncateTargetMessageId) {
+        return latest
+      }
       try {
-        baseConversation = truncateConversationAfterMessage(latestTargetConversation, truncateTargetMessageId)
+        return truncateConversationAfterMessage(latest, truncateTargetMessageId)
       } catch {
+        return null
+      }
+    }
+    let baseConversation = resolveCommitBaseConversation()
+    if (!baseConversation) {
+      await showAPIHistoryTruncateUnsafeAlert(targetConversation.id, truncateTargetMessageId)
+      return false
+    }
+    let assistantFirstReplyText = ''
+    if (!isSendNavigationStale() && !normalizedRuntimeOptions.skipAssistantFirstReply && shouldUseAssistantFirstReplyForConversation(baseConversation)) {
+      assistantFirstReplyText = (await getAIAssistantFirstReply(getLanguage())).trim()
+      // 预取期间仍可能有并发更新，重新读取最新状态并重做编辑/重试截断
+      baseConversation = resolveCommitBaseConversation()
+      if (!baseConversation) {
         await showAPIHistoryTruncateUnsafeAlert(targetConversation.id, truncateTargetMessageId)
         return false
       }
     }
-    const shouldInjectAssistantFirstReply = shouldUseAssistantFirstReplyForConversation(baseConversation)
+    recordPerfStage('首字预取')
 
     const requestId = `ai-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
     const baseApiMessages = Array.isArray(baseConversation.apiMessages) ? baseConversation.apiMessages : []
@@ -379,12 +396,6 @@ export function useAIChatRequests({ t, terminalId, sessionId, workspaceTabId, is
       ...persistedConversation,
       messages: [...persistedConversation.messages, assistantMessage],
     }
-
-    let assistantFirstReplyText = ''
-    if (!isSendNavigationStale() && !normalizedRuntimeOptions.skipAssistantFirstReply && shouldInjectAssistantFirstReply) {
-      assistantFirstReplyText = (await getAIAssistantFirstReply(getLanguage())).trim()
-    }
-    recordPerfStage('首字预取')
     // 发送期间发生显式导航（切换会话/返回首页）时放弃本次旧发送，避免把标签和面板拉回旧会话；
     // 把用户消息合并进目标会话的最新快照，避免静默丢失消息，也避免旧快照覆盖此后保存的新消息。
     if (isSendNavigationStale()) {
