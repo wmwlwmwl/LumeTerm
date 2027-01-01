@@ -1,7 +1,7 @@
 import { useCallback } from 'react'
 import type * as React from 'react'
 import { getLanguage, type I18nKey } from '../../i18n.ts'
-import { condenseAIConversationContext, createAIConversationSummarySubtask, normalizeAIConversationSnapshot } from './aiConversationBridge.ts'
+import { condenseAIConversationContext, createAIConversationSummarySubtask, deleteAIConversation, normalizeAIConversationSnapshot } from './aiConversationBridge.ts'
 import type { AIConversationSnapshot, PanelState } from './aiChatLogic.ts'
 import { buildAIConversationSummarySubtaskContinuePrompt } from './aiTimeFormat.ts'
 import { upsertConversationSummary, type ConversationSummary } from './aiConversationSummary.ts'
@@ -30,6 +30,7 @@ interface UseAIChatCondenseFlowOptions {
   setComposerImages: React.Dispatch<React.SetStateAction<string[]>>
   showAlert: (message: string) => Promise<void>
   t: LooseT
+  conversationLoadRequestRef: React.RefObject<number>
 }
 
 export function useAIChatCondenseFlow({
@@ -48,6 +49,7 @@ export function useAIChatCondenseFlow({
   setComposerImages,
   showAlert,
   t,
+  conversationLoadRequestRef,
 }: UseAIChatCondenseFlowOptions) {
   const handleCondenseContext = useCallback(async () => {
     if (!activeConversation || isArchivedAgentConversation || runtimePhase !== 'ready' || isCondensingContext) {
@@ -92,6 +94,7 @@ export function useAIChatCondenseFlow({
       autoRecoverySubtaskHops: Number.isFinite(Number(normalizedOptions.autoRecoverySubtaskHops))
         ? Math.max(0, Math.trunc(Number(normalizedOptions.autoRecoverySubtaskHops)))
         : undefined,
+      navigationToken: typeof normalizedOptions.navigationToken === 'number' ? normalizedOptions.navigationToken : undefined,
     })
   }, [handleSendMessage])
   const runAIConversationSummarySubtaskFlow = useCallback(async (conversationSnapshot: AIConversationSnapshot, options: Record<string, unknown> = {}) => {
@@ -101,6 +104,7 @@ export function useAIChatCondenseFlow({
       ? normalizedOptions.requestId.trim()
       : `summary-subtask-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
     const preserveExistingCollaboration = normalizedOptions.preserveExistingCollaboration === true
+    const flowNavigationToken = conversationLoadRequestRef.current
     if (!nextConversationSnapshot?.id) {
       return false
     }
@@ -130,6 +134,13 @@ export function useAIChatCondenseFlow({
       const subtaskResult = await createAIConversationSummarySubtask(nextConversationSnapshot.id, terminalId, summaryRequestId)
       const childSnapshot = normalizeAIConversationSnapshot(subtaskResult?.snapshot || subtaskResult)
       const continueText = typeof subtaskResult?.continueText === 'string' ? subtaskResult.continueText.trim() : ''
+      // 摘要生成期间用户已显式导航（切换会话/返回首页）：静默结束，清理刚创建的子会话。
+      if (conversationLoadRequestRef.current !== flowNavigationToken) {
+        if (childSnapshot?.id) {
+          void deleteAIConversation(childSnapshot.id).catch(() => {})
+        }
+        return false
+      }
       if (!childSnapshot?.id || !continueText) {
         throw new Error(t('摘要创建子任务失败'))
       }
@@ -137,12 +148,20 @@ export function useAIChatCondenseFlow({
         autoRecoverySubtaskHops: Number.isFinite(Number(normalizedOptions.autoRecoverySubtaskHops))
           ? Math.max(0, Math.trunc(Number(normalizedOptions.autoRecoverySubtaskHops)))
           : undefined,
+        navigationToken: flowNavigationToken,
       })
       if (!accepted) {
+        if (conversationLoadRequestRef.current !== flowNavigationToken) {
+          void deleteAIConversation(childSnapshot.id).catch(() => {})
+          return false
+        }
         throw new Error(t('摘要创建子任务失败'))
       }
       return true
     } catch (error) {
+      if (conversationLoadRequestRef.current !== flowNavigationToken) {
+        return false
+      }
       const interruptedRequestId = typeof terminalPanelsRef.current?.[panelInstanceKey]?.collaborationInterruptedRequestId === 'string'
         ? terminalPanelsRef.current[panelInstanceKey].collaborationInterruptedRequestId.trim()
         : ''
@@ -178,7 +197,7 @@ export function useAIChatCondenseFlow({
       }))
       return false
     }
-  }, [continueAIConversationSummarySubtask, panelInstanceKey, setComposerImages, setComposerInputValue, setPanelState, showAlert, t, terminalId])
+  }, [continueAIConversationSummarySubtask, conversationLoadRequestRef, panelInstanceKey, setComposerImages, setComposerInputValue, setPanelState, showAlert, t, terminalId])
   const handleCondenseContextFullSummary = useCallback(async () => {
     if (!activeConversation || runtimePhase !== 'ready' || isCondensingContext) {
       return

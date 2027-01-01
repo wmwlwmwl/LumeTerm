@@ -132,7 +132,10 @@ export function useAIChatRequests({ t, terminalId, sessionId, workspaceTabId, is
       return false
     }
     clearRestorePreview()
-    const sendNavigationToken = conversationLoadRequestRef.current
+    const sendNavigationToken = Number.isFinite(Number(normalizedRuntimeOptions.navigationToken))
+      ? Number(normalizedRuntimeOptions.navigationToken)
+      : conversationLoadRequestRef.current
+    const isSendNavigationStale = () => conversationLoadRequestRef.current !== sendNavigationToken
 
     const targetConversationFromOptions = normalizedRuntimeOptions?.targetConversationSnapshot && typeof normalizedRuntimeOptions.targetConversationSnapshot === 'object'
       ? normalizedRuntimeOptions.targetConversationSnapshot as AIConversationSnapshot
@@ -181,7 +184,7 @@ export function useAIChatRequests({ t, terminalId, sessionId, workspaceTabId, is
       providers: latestProviders,
     })
 
-    if (targetConversationSnapshot && nextConversationSnapshot !== targetConversationSnapshot) {
+    if (!isSendNavigationStale() && targetConversationSnapshot && nextConversationSnapshot !== targetConversationSnapshot) {
       targetConversationSnapshot = nextConversationSnapshot
       setConversationList((prev) => upsertConversationSummary(prev, nextConversationSnapshot!))
       setPanelState(panelInstanceKey, (current) => ({
@@ -190,7 +193,7 @@ export function useAIChatRequests({ t, terminalId, sessionId, workspaceTabId, is
       }))
       // 此分支内 targetConversationSnapshot 非空，nextConversationSnapshot 必为快照
       await saveConversationSnapshot(nextConversationSnapshot!, panelInstanceKey)
-    } else if (!targetConversationSnapshot && !isThemeTuningConversation) {
+    } else if (!isSendNavigationStale() && !targetConversationSnapshot && !isThemeTuningConversation) {
       const currentGlobalProviderId = typeof latestProviderState?.currentProviderId === 'string' ? latestProviderState.currentProviderId.trim() : ''
       if (resolvedProviderId && resolvedProviderId !== currentGlobalProviderId) {
         const nextSettings = await saveAIGlobalSettings({
@@ -205,7 +208,7 @@ export function useAIChatRequests({ t, terminalId, sessionId, workspaceTabId, is
       return false
     }
 
-    if (runtimeOptions?.forceImmediate !== true && isQueueBlocked) {
+    if (runtimeOptions?.forceImmediate !== true && isQueueBlocked && !isSendNavigationStale()) {
       const queuedSubmission = buildAIQueuedSubmission({
         kind: isEditingExistingMessage ? 'edit' : (isRetryingMessage ? 'retry_user' : 'chat'),
         text: nextText,
@@ -356,12 +359,17 @@ export function useAIChatRequests({ t, terminalId, sessionId, workspaceTabId, is
     }
 
     let assistantFirstReplyText = ''
-    if (!normalizedRuntimeOptions.skipAssistantFirstReply && shouldInjectAssistantFirstReply) {
+    if (!isSendNavigationStale() && !normalizedRuntimeOptions.skipAssistantFirstReply && shouldInjectAssistantFirstReply) {
       assistantFirstReplyText = (await getAIAssistantFirstReply(getLanguage())).trim()
     }
     recordPerfStage('首字预取')
-    // 发送期间发生显式导航（切换会话/返回首页）时放弃本次旧发送，避免把标签和面板拉回旧会话。
-    if (conversationLoadRequestRef.current !== sendNavigationToken) {
+    // 发送期间发生显式导航（切换会话/返回首页）时放弃本次旧发送，避免把标签和面板拉回旧会话；
+    // 把用户消息落库到目标会话，避免静默丢失消息或留下空会话。
+    if (isSendNavigationStale()) {
+      if (!targetConversation.transient) {
+        const abortedConversation = { ...persistedConversation, status: 'idle' }
+        await saveConversationSnapshot(abortedConversation, panelInstanceKey, { hydrate: false }).catch(() => {})
+      }
       return false
     }
 
@@ -820,6 +828,7 @@ export function useAIChatRequests({ t, terminalId, sessionId, workspaceTabId, is
     setComposerImages,
     showAlert,
     t,
+    conversationLoadRequestRef,
   })
   const resumeAIChatFromConversation = useCallback(async (conversationSnapshot: AIConversationSnapshot, targetPanelKey = panelInstanceKey, options: Record<string, unknown> = {}) => {
     if (!conversationSnapshot || !effectiveProviderId) {
