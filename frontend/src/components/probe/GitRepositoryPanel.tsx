@@ -458,7 +458,9 @@ function GitRepositoryPanel({
         error: '',
         channelBusy: false,
         branchName,
-        branches: (Array.isArray(snapshot.branches) ? snapshot.branches : []).filter((branch) => !branch.startsWith('-')),
+        branches: (Array.isArray(snapshot.branches) ? snapshot.branches : [])
+          // - 开头会被当成选项；@ 会被解析为 HEAD，二者都无法用 checkout 正确切换
+          .filter((branch) => !branch.startsWith('-') && branch !== '@'),
         hasRemote,
         upstreamName,
         remoteSyncStatus,
@@ -796,7 +798,7 @@ function GitRepositoryPanel({
 
   const handleCreateBranch = useCallback(async (repoPath: string, branch: string) => {
     const state = repoStates[repoPath] || createEmptyRepoState();
-    if (!branch || branch.startsWith('-') || branch === state.branchName || state.branches.includes(branch)) {
+    if (!branch || branch.startsWith('-') || branch === '@' || branch === state.branchName || state.branches.includes(branch)) {
       return;
     }
     await executeInteractiveSequence(repoPath, [['checkout', '-b', branch]]);
@@ -810,11 +812,12 @@ function GitRepositoryPanel({
 
   const handleSwitchBranch = useCallback(async (repoPath: string, branch: string) => {
     const state = repoStates[repoPath] || createEmptyRepoState();
-    // 以 - 开头的分支名会被 git 当成选项（如 checkout -f 会丢弃未提交修改）
-    if (!branch || branch.startsWith('-') || branch === state.branchName) {
+    // - 开头会被 git 当成选项；@ 会被当成 HEAD，二者都不执行
+    if (!branch || branch.startsWith('-') || branch === '@' || branch === state.branchName) {
       return;
     }
-    await executeInteractiveSequence(repoPath, [['checkout', branch]]);
+    // 末尾 -- 强制按分支解析：分支已被其他终端删除时不会退化成同名路径恢复
+    await executeInteractiveSequence(repoPath, [['checkout', branch, '--']]);
   }, [executeInteractiveSequence, repoStates]);
 
   const confirmAction = useCallback(async (message: string) => {

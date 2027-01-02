@@ -28,11 +28,13 @@ export default function GitCreateBranchModal({
   }, [open]);
 
   const submit = () => {
-    const branch = name.trim();
+    // 只裁剪 ASCII 空白，保留 Git 允许的首尾 Unicode 空白（如 U+00A0）
+    const branch = name.replace(/^[\t\n\v\f\r ]+|[\t\n\v\f\r ]+$/g, '');
     if (!branch || busy) {
       return;
     }
-    if (branch.startsWith('-')) {
+    // @ 会被 git 解析为 HEAD，无法再通过选择器切回
+    if (branch.startsWith('-') || branch === '@') {
       setError(t('分支名不合法'));
       return;
     }
@@ -53,7 +55,7 @@ export default function GitCreateBranchModal({
       footer={(
         <>
           <Button size="sm" onClick={onClose}>{t('取消')}</Button>
-          <Button size="sm" variant="primary" disabled={busy || !name.trim()} onClick={submit}>{t('创建')}</Button>
+          <Button size="sm" variant="primary" disabled={busy || !name.replace(/^[\t\n\v\f\r ]+|[\t\n\v\f\r ]+$/g, '')} onClick={submit}>{t('创建')}</Button>
         </>
       )}
     >
