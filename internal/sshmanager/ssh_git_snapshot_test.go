@@ -18,7 +18,8 @@ func TestParseGitSnapshotOutput(t *testing.T) {
 	output := buildSnapshotSample([][2]string{
 		{"CHECK", "true\n\n" + gitSnapshotMarker + ":CHECK_EXIT:0\n"},
 		{"STATUS", " M foo.txt\n?? bar baz.txt\n\n" + gitSnapshotMarker + ":STATUS_EXIT:0\n"},
-		{"BRANCH", "main\n\n" + gitSnapshotMarker + ":BRANCH_EXIT:0\n"},
+		{"BRANCH", "feature\u00a0one\n\n" + gitSnapshotMarker + ":BRANCH_EXIT:0\n"},
+		{"BRANCHES", "dev\nfeature\u00a0one\nmain\n\n" + gitSnapshotMarker + ":BRANCHES_EXIT:0\n"},
 		{"REMOTE", "origin\n\n" + gitSnapshotMarker + ":REMOTE_EXIT:0\n"},
 		{"UPSTREAM", "origin/main\n\n" + gitSnapshotMarker + ":UPSTREAM_EXIT:0\n"},
 		{"HEAD", "abc123\n\n" + gitSnapshotMarker + ":HEAD_EXIT:0\n"},
@@ -40,8 +41,12 @@ func TestParseGitSnapshotOutput(t *testing.T) {
 	if payload["statusFailed"] != false {
 		t.Fatalf("statusFailed = %v", payload["statusFailed"])
 	}
-	if payload["branch"] != "main" || payload["upstream"] != "origin/main" {
+	if payload["branch"] != "feature\u00a0one" || payload["upstream"] != "origin/main" {
 		t.Fatalf("branch/upstream = %v/%v", payload["branch"], payload["upstream"])
+	}
+	branches, ok := payload["branches"].([]string)
+	if !ok || len(branches) != 3 || branches[0] != "dev" || branches[1] != "feature\u00a0one" || branches[2] != "main" {
+		t.Fatalf("branches = %#v", payload["branches"])
 	}
 	if payload["configGlobal"] != "file:/home/u/.gitconfig\t/home/u/.gitmessage" {
 		t.Fatalf("configGlobal = %q", payload["configGlobal"])
@@ -116,6 +121,12 @@ func TestBuildGitSnapshotCommand(t *testing.T) {
 	if !strings.Contains(command, "commit.template") {
 		t.Fatalf("commit template lookup missing: %s", command)
 	}
+	if !strings.Contains(command, gitSnapshotMarker+":BRANCHES") {
+		t.Fatalf("branches section missing: %s", command)
+	}
+	if !strings.Contains(command, "for-each-ref") || !strings.Contains(command, "refs/heads/") {
+		t.Fatalf("branches section should use for-each-ref: %s", command)
+	}
 
 	shortCommand, err := buildGitSnapshotCommand("/srv/app", false)
 	if err != nil {
@@ -127,6 +138,21 @@ func TestBuildGitSnapshotCommand(t *testing.T) {
 
 	if _, err := buildGitSnapshotCommand("relative/path", true); err == nil {
 		t.Fatalf("relative repo path should fail")
+	}
+}
+
+func TestNormalizeGitArgumentsRemoteCommands(t *testing.T) {
+	for _, name := range []string{"fetch", "pull"} {
+		args, err := normalizeGitArguments([]string{name})
+		if err != nil {
+			t.Fatalf("normalizeGitArguments(%q) unexpected error: %v", name, err)
+		}
+		if len(args) != 1 || args[0] != name {
+			t.Fatalf("normalizeGitArguments(%q) = %#v", name, args)
+		}
+	}
+	if _, err := normalizeGitArguments([]string{"clone"}); err == nil {
+		t.Fatalf("clone should be rejected")
 	}
 }
 

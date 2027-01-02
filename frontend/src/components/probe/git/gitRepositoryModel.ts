@@ -48,6 +48,7 @@ export type GitRepoState = {
   /** 服务器连接通道被占满，刷新等操作暂时无法建立 exec 通道 */
   channelBusy: boolean;
   branchName: string;
+  branches: string[];
   hasRemote: boolean;
   upstreamName: string;
   remoteSyncStatus: string;
@@ -85,6 +86,7 @@ export type GitSnapshotResult = {
   status?: string;
   statusFailed?: boolean;
   branch?: string;
+  branches?: string[];
   remotes?: string;
   upstream?: string;
   head?: string;
@@ -130,6 +132,7 @@ export function createEmptyRepoState(): GitRepoState {
     error: '',
     channelBusy: false,
     branchName: '',
+    branches: [],
     hasRemote: false,
     upstreamName: '',
     remoteSyncStatus: 'no-remote',

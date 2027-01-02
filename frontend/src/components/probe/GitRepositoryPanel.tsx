@@ -1,17 +1,18 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import {
   Check,
   ChevronDown,
   ChevronRight,
   Clipboard,
+  CloudDownload,
   GitBranch,
+  GitBranchPlus,
   GitCommit,
   Plus,
   RefreshCw,
   Send,
   Terminal,
   Trash2,
-  Upload,
   X,
 } from 'lucide-react';
 import * as AppGo from '../../../bindings/lumeterm/internal/wailsapp/app';
@@ -56,6 +57,8 @@ import {
   isGitRepositoryError,
   buildGitDiffCommand,
 } from './git/gitRepositoryModel.ts';
+import GitBranchPickerModal from './git/GitBranchPickerModal.tsx';
+import GitCreateBranchModal from './git/GitCreateBranchModal.tsx';
 
 function getGitRemoteSyncTip(state: GitRepoState): string {
   const upstream = state.upstreamName ? ` (${state.upstreamName})` : '';
@@ -116,6 +119,8 @@ function GitRepositoryPanel({
   const [selectedTerminalId, setSelectedTerminalId] = useState(sessionId);
   // 按仓库记录打开态的终端选择器，避免多个仓库卡片同时展开菜单
   const [terminalPickerRepo, setTerminalPickerRepo] = useState('');
+  const [branchPickerRepo, setBranchPickerRepo] = useState('');
+  const [createBranchRepo, setCreateBranchRepo] = useState('');
   const terminalPickerRefsRef = useRef<Record<string, HTMLDivElement | null>>({});
   const [terminalLoading, setTerminalLoading] = useState(false);
   const [diffLoadingKey, setDiffLoadingKey] = useState('');
@@ -174,6 +179,8 @@ function GitRepositoryPanel({
     setRepoStates({});
     setTerminalCandidates([]);
     setTerminalPickerRepo('');
+    setBranchPickerRepo('');
+    setCreateBranchRepo('');
     setSelectionAnchors({ staged: -1, unstaged: -1 });
     return () => {
       diffFileCacheRef.current.clear();
@@ -429,7 +436,7 @@ function GitRepositoryPanel({
       const visualDiff = previousState.loaded && previousState.isRepository === true
         ? buildGitVisualDiff(previousState, nextFiles, nextLogs, includeLogs, Date.now())
         : buildGitInitialVisualRows(nextFiles, nextLogs);
-      const branchName = String(snapshot.branch || '').trim();
+      const branchName = String(snapshot.branch || '');
       const upstreamName = String(snapshot.upstream || '').trim();
       const headHash = String(snapshot.head || '').trim();
       const upstreamHeadHash = String(snapshot.upstreamHead || '').trim();
@@ -451,6 +458,9 @@ function GitRepositoryPanel({
         error: '',
         channelBusy: false,
         branchName,
+        branches: (Array.isArray(snapshot.branches) ? snapshot.branches : [])
+          // - 开头会被当成选项；@ 会被解析为 HEAD，二者都无法用 checkout 正确切换
+          .filter((branch) => !branch.startsWith('-') && branch !== '@'),
         hasRemote,
         upstreamName,
         remoteSyncStatus,
@@ -518,7 +528,7 @@ function GitRepositoryPanel({
     }
   }, [invokeGit, loadRepository, repoStates, sessionId, updateRepoState]);
 
-  const executeInteractiveSequence = useCallback(async (repoPath: string, commands: string[][], refreshCommitMessage = false) => {
+  const executeInteractiveSequence = useCallback(async (repoPath: string, commands: string[][], refreshCommitMessage = false, reloadOnFailure = false) => {
     const state = repoStates[repoPath] || createEmptyRepoState();
     if (state.busy || interactiveBusyRef.current || commands.length === 0) {
       return false;
@@ -543,9 +553,14 @@ function GitRepositoryPanel({
       await loadRepository(repoPath, refreshCommitMessage);
       return true;
     } catch (error) {
+      const message = error instanceof Error ? error.message : String(error || translate('操作失败'));
+      // pull 失败可能已留下冲突文件，刷新快照后再展示原始错误
+      if (reloadOnFailure) {
+        await loadRepository(repoPath);
+      }
       updateRepoState(repoPath, {
         busy: false,
-        error: error instanceof Error ? error.message : String(error || translate('操作失败')),
+        error: message,
       });
       return false;
     } finally {
@@ -781,24 +796,94 @@ function GitRepositoryPanel({
     await executeQuietSequence(repoPath, [['init']]);
   }, [executeQuietSequence]);
 
-  const handleCreatePatchBranch = useCallback(async (repoPath: string) => {
+  const handleCreateBranch = useCallback(async (repoPath: string, branch: string) => {
     const state = repoStates[repoPath] || createEmptyRepoState();
-    if (state.branchName === 'patch') {
+    if (!branch || branch.startsWith('-') || branch === '@' || branch === state.branchName || state.branches.includes(branch)) {
       return;
     }
-    const existingBranch = await invokeGit(sessionId, repoPath, ['rev-parse', '--verify', 'refs/heads/patch'], false);
-    if (existingBranch.success === true) {
-      updateRepoState(repoPath, { error: translate('patch 分支已存在') });
-      return;
-    }
-    await executeInteractiveSequence(repoPath, [['checkout', '-b', 'patch']]);
-  }, [executeInteractiveSequence, invokeGit, repoStates, sessionId, updateRepoState]);
+    await executeInteractiveSequence(repoPath, [['checkout', '-b', branch]]);
+  }, [executeInteractiveSequence, repoStates]);
 
   const handleForcePush = useCallback(async (repoPath: string) => {
     if (await confirmDangerousAction('forcePush', translate('确认强制推送当前分支？远端历史可能被覆盖。'))) {
       await executeInteractiveSequence(repoPath, [['push', '--force']]);
     }
   }, [confirmDangerousAction, executeInteractiveSequence]);
+
+  const handleSwitchBranch = useCallback(async (repoPath: string, branch: string) => {
+    const state = repoStates[repoPath] || createEmptyRepoState();
+    // - 开头会被 git 当成选项；@ 会被当成 HEAD，二者都不执行
+    if (!branch || branch.startsWith('-') || branch === '@' || branch === state.branchName) {
+      return;
+    }
+    // 末尾 -- 强制按分支解析：分支已被其他终端删除时不会退化成同名路径恢复
+    await executeInteractiveSequence(repoPath, [['checkout', branch, '--']]);
+  }, [executeInteractiveSequence, repoStates]);
+
+  const confirmAction = useCallback(async (message: string) => {
+    if (typeof window === 'undefined' || typeof window.lumeDialog?.confirm !== 'function') {
+      return window.confirm(message);
+    }
+    const result = await window.lumeDialog.confirm(message, translate('操作确认'));
+    return result === true || (typeof result === 'object' && result !== null && result.confirmed === true);
+  }, []);
+
+  const handleDeleteBranch = useCallback(async (repoPath: string, branch: string) => {
+    const state = repoStates[repoPath] || createEmptyRepoState();
+    if (!branch || branch.startsWith('-') || branch === state.branchName || state.busy || interactiveBusyRef.current) {
+      return;
+    }
+    if (!(await confirmAction(translate('确认删除分支 {branch}？', { branch })))) {
+      return;
+    }
+    interactiveBusyRef.current = true;
+    setInteractiveBusy(true);
+    updateRepoState(repoPath, { busy: true, error: '' });
+    try {
+      // 先安全删除，未合并时再单独确认强制删除，避免静默丢失提交
+      const result = await invokeGit(sessionId, repoPath, ['branch', '-d', branch], false);
+      if (result.success === true) {
+        await loadRepository(repoPath, false, false);
+        return;
+      }
+      const message = String(result.error || '');
+      if (!/not fully merged|not merged/i.test(message)) {
+        throw new Error(message || translate('操作失败'));
+      }
+      if (!(await confirmAction(translate('分支未合并，确认强制删除 {branch}？', { branch })))) {
+        return;
+      }
+      const forceResult = await invokeGit(sessionId, repoPath, ['branch', '-D', branch], false);
+      if (forceResult.success !== true) {
+        throw new Error(forceResult.error || translate('操作失败'));
+      }
+      await loadRepository(repoPath, false, false);
+    } catch (error) {
+      updateRepoState(repoPath, {
+        error: error instanceof Error ? error.message : String(error || translate('操作失败')),
+      });
+    } finally {
+      updateRepoState(repoPath, { busy: false });
+      interactiveBusyRef.current = false;
+      setInteractiveBusy(false);
+    }
+  }, [confirmAction, invokeGit, loadRepository, repoStates, sessionId, updateRepoState]);
+
+  const handlePull = useCallback(async (repoPath: string) => {
+    const state = repoStates[repoPath] || createEmptyRepoState();
+    if (state.busy || interactiveBusyRef.current || !state.upstreamName) {
+      return;
+    }
+    await executeInteractiveSequence(repoPath, [['pull', '--no-edit']], false, true);
+  }, [executeInteractiveSequence, repoStates]);
+
+  const handleFetch = useCallback(async (repoPath: string) => {
+    const state = repoStates[repoPath] || createEmptyRepoState();
+    if (state.busy || interactiveBusyRef.current || !state.hasRemote) {
+      return;
+    }
+    await executeInteractiveSequence(repoPath, [['fetch']], false, true);
+  }, [executeInteractiveSequence, repoStates]);
 
   const handleRefresh = useCallback(async (repoPath: string) => {
     if (interactiveBusyRef.current || diffLoadingKey) {
@@ -1113,6 +1198,40 @@ function GitRepositoryPanel({
     });
   }, [handleCopy, handleCopyRepositoryPath]);
 
+  const openGitRemoteActionsMenu = useCallback((event: ReactMouseEvent<HTMLButtonElement>, repoPath: string) => {
+    const state = repoStates[repoPath] || createEmptyRepoState();
+    const rect = event.currentTarget.getBoundingClientRect();
+    const menuDisabled = Boolean(interactiveBusy || diffLoadingKey || state.busy);
+    openGlobalContextMenu({
+      x: Math.max(8, rect.right - 160),
+      y: rect.bottom + 4,
+      estimatedWidth: 160,
+      estimatedHeight: 120,
+      items: [
+        {
+          key: 'pull',
+          label: translate('拉取'),
+          disabled: menuDisabled || !state.upstreamName,
+          onSelect: () => { void handlePull(repoPath); },
+        },
+        {
+          key: 'fetch',
+          label: translate('抓取'),
+          disabled: menuDisabled || !state.hasRemote,
+          onSelect: () => { void handleFetch(repoPath); },
+        },
+        { type: 'divider', key: 'divider-remote' },
+        {
+          key: 'force-push',
+          label: translate('强制推送'),
+          danger: true,
+          disabled: menuDisabled || !state.hasRemote,
+          onSelect: () => { void handleForcePush(repoPath); },
+        },
+      ],
+    });
+  }, [diffLoadingKey, handleFetch, handleForcePush, handlePull, interactiveBusy, repoStates]);
+
   const renderFileList = (repoPath: string, type: 'staged' | 'unstaged', items: GitFile[]) => {
     const state = repoStates[repoPath] || createEmptyRepoState();
     const selected = type === 'staged' ? state.selectedStaged : state.selectedUnstaged;
@@ -1227,6 +1346,9 @@ function GitRepositoryPanel({
     const controlsDisabled = Boolean(diffLoadingKey || interactiveBusy);
     const commitMode = getGitCommitActionMode(state, false);
     const commitPushMode = getGitCommitActionMode(state, true);
+    // detached HEAD 时 branchName 为空，用 HEAD 占位但保留切换分支入口
+    const branchLabel = state.branchName
+      || (state.loaded && state.isRepository === true && state.branches.length > 0 ? 'HEAD' : '');
     return (
       <div key={repoPath} className="git-repository-card">
         <div className="git-repository-header" onContextMenu={(event) => openGitRepositoryContextMenu(event, repoPath)}>
@@ -1235,7 +1357,18 @@ function GitRepositoryPanel({
             <div className="min-w-0 flex-1">
               <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
                 <span className="min-w-0 truncate text-sm font-bold text-primary">{repoPath.split('/').filter(Boolean).pop() || repoPath}</span>
-                {state.branchName ? <span className="git-repository-branch" title={state.branchName}>{state.branchName}</span> : null}
+                {branchLabel ? (
+                  <Tiptop text={translate('切换分支')} className="min-w-0">
+                    <button
+                      type="button"
+                      className="git-repository-branch"
+                      disabled={controlsDisabled || state.busy}
+                      onClick={() => setBranchPickerRepo(repoPath)}
+                    >
+                      {branchLabel}
+                    </button>
+                  </Tiptop>
+                ) : null}
               </div>
               <Tiptop text={copiedRepositoryPath === repoPath ? translate('已复制!') : repoPath} className="min-w-0">
                 <button type="button" className="git-repository-path-button" onClick={() => void handleCopyRepositoryPath(repoPath)}>
@@ -1245,13 +1378,13 @@ function GitRepositoryPanel({
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-1">
-            {state.branchName && state.branchName !== 'patch' ? (
-              <Tiptop text={translate('创建 patch 分支')}>
-                <button type="button" aria-label={translate('创建 patch 分支')} className="git-repository-icon-button text-accent" disabled={controlsDisabled || state.busy} onClick={() => void handleCreatePatchBranch(repoPath)}><GitBranch size={14} /></button>
+            {state.isRepository === true ? (
+              <Tiptop text={translate('新建分支')}>
+                <button type="button" aria-label={translate('新建分支')} className="git-repository-icon-button text-accent" disabled={controlsDisabled || state.busy} onClick={() => setCreateBranchRepo(repoPath)}><GitBranchPlus size={14} /></button>
               </Tiptop>
             ) : null}
-            <Tiptop text={translate('强制推送')}>
-              <button type="button" aria-label={translate('强制推送')} className="git-repository-icon-button text-warning" disabled={controlsDisabled || state.busy || !state.hasRemote} onClick={() => void handleForcePush(repoPath)}><Upload size={14} /></button>
+            <Tiptop text={translate('远端操作')}>
+              <button type="button" aria-label={translate('远端操作')} className="git-repository-icon-button" disabled={controlsDisabled || state.busy || !state.hasRemote} onClick={(event) => openGitRemoteActionsMenu(event, repoPath)}><CloudDownload size={14} /></button>
             </Tiptop>
             <Tiptop text={translate('刷新')}>
               <button type="button" aria-label={translate('刷新')} className="git-repository-icon-button" disabled={controlsDisabled || state.busy} onClick={() => void handleRefresh(repoPath)}><RefreshCw size={14} className={state.loading ? 'animate-spin' : ''} /></button>
@@ -1526,6 +1659,42 @@ function GitRepositoryPanel({
           {repositoryPaths.map((repoPath, index) => renderRepository(repoPath, index))}
         </div>
       </div>
+      <GitBranchPickerModal
+        open={Boolean(branchPickerRepo)}
+        repoPath={branchPickerRepo}
+        branches={repoStates[branchPickerRepo]?.branches || []}
+        currentBranch={repoStates[branchPickerRepo]?.branchName || ''}
+        busy={Boolean(interactiveBusy || repoStates[branchPickerRepo]?.busy)}
+        onClose={() => setBranchPickerRepo('')}
+        onSwitch={(branch) => {
+          const target = branchPickerRepo;
+          setBranchPickerRepo('');
+          if (target) {
+            void handleSwitchBranch(target, branch);
+          }
+        }}
+        onDelete={(branch) => {
+          const target = branchPickerRepo;
+          setBranchPickerRepo('');
+          if (target) {
+            void handleDeleteBranch(target, branch);
+          }
+        }}
+      />
+      <GitCreateBranchModal
+        open={Boolean(createBranchRepo)}
+        branches={repoStates[createBranchRepo]?.branches || []}
+        currentBranch={repoStates[createBranchRepo]?.branchName || ''}
+        busy={Boolean(interactiveBusy || repoStates[createBranchRepo]?.busy)}
+        onClose={() => setCreateBranchRepo('')}
+        onCreate={(branch) => {
+          const target = createBranchRepo;
+          setCreateBranchRepo('');
+          if (target) {
+            void handleCreateBranch(target, branch);
+          }
+        }}
+      />
     </div>
   );
 }

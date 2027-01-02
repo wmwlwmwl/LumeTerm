@@ -335,6 +335,7 @@ select option {
 .settings-content-pane {
   flex: 1;
   min-width: 0;
+  min-height: 0;
   padding: 20px 24px;
   overflow-y: auto;
   background: var(--surface-raised);

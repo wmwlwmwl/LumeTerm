@@ -276,8 +276,8 @@ export default function SettingsModal({
       closeOnOverlay={false}
       size="xl"
       ariaLabel={$t('设置')}
-      panelClassName="flex flex-col h-[80vh]"
-      bodyClassName="p-0 gap-0 flex-1 min-h-0"
+      panelClassName="flex flex-col h-[80vh] overflow-hidden!"
+      bodyClassName="px-0! py-0! gap-0! flex-1 min-h-0 overflow-hidden"
     >
 
         {/* Settings Header */}
