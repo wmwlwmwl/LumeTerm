@@ -1,9 +1,10 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import {
   Check,
   ChevronDown,
   ChevronRight,
   Clipboard,
+  CloudDownload,
   GitBranch,
   GitCommit,
   Plus,
@@ -11,7 +12,6 @@ import {
   Send,
   Terminal,
   Trash2,
-  Upload,
   X,
 } from 'lucide-react';
 import * as AppGo from '../../../bindings/lumeterm/internal/wailsapp/app';
@@ -56,6 +56,7 @@ import {
   isGitRepositoryError,
   buildGitDiffCommand,
 } from './git/gitRepositoryModel.ts';
+import GitBranchPickerModal from './git/GitBranchPickerModal.tsx';
 
 function getGitRemoteSyncTip(state: GitRepoState): string {
   const upstream = state.upstreamName ? ` (${state.upstreamName})` : '';
@@ -116,6 +117,7 @@ function GitRepositoryPanel({
   const [selectedTerminalId, setSelectedTerminalId] = useState(sessionId);
   // 按仓库记录打开态的终端选择器，避免多个仓库卡片同时展开菜单
   const [terminalPickerRepo, setTerminalPickerRepo] = useState('');
+  const [branchPickerRepo, setBranchPickerRepo] = useState('');
   const terminalPickerRefsRef = useRef<Record<string, HTMLDivElement | null>>({});
   const [terminalLoading, setTerminalLoading] = useState(false);
   const [diffLoadingKey, setDiffLoadingKey] = useState('');
@@ -174,6 +176,7 @@ function GitRepositoryPanel({
     setRepoStates({});
     setTerminalCandidates([]);
     setTerminalPickerRepo('');
+    setBranchPickerRepo('');
     setSelectionAnchors({ staged: -1, unstaged: -1 });
     return () => {
       diffFileCacheRef.current.clear();
@@ -451,6 +454,7 @@ function GitRepositoryPanel({
         error: '',
         channelBusy: false,
         branchName,
+        branches: Array.isArray(snapshot.branches) ? snapshot.branches : [],
         hasRemote,
         upstreamName,
         remoteSyncStatus,
@@ -800,6 +804,30 @@ function GitRepositoryPanel({
     }
   }, [confirmDangerousAction, executeInteractiveSequence]);
 
+  const handleSwitchBranch = useCallback(async (repoPath: string, branch: string) => {
+    const state = repoStates[repoPath] || createEmptyRepoState();
+    if (!branch || branch === state.branchName) {
+      return;
+    }
+    await executeInteractiveSequence(repoPath, [['checkout', branch]]);
+  }, [executeInteractiveSequence, repoStates]);
+
+  const handlePull = useCallback(async (repoPath: string) => {
+    const state = repoStates[repoPath] || createEmptyRepoState();
+    if (state.busy || interactiveBusyRef.current || !state.upstreamName) {
+      return;
+    }
+    await executeInteractiveSequence(repoPath, [['pull']]);
+  }, [executeInteractiveSequence, repoStates]);
+
+  const handleFetch = useCallback(async (repoPath: string) => {
+    const state = repoStates[repoPath] || createEmptyRepoState();
+    if (state.busy || interactiveBusyRef.current || !state.hasRemote) {
+      return;
+    }
+    await executeInteractiveSequence(repoPath, [['fetch']]);
+  }, [executeInteractiveSequence, repoStates]);
+
   const handleRefresh = useCallback(async (repoPath: string) => {
     if (interactiveBusyRef.current || diffLoadingKey) {
       return;
@@ -1113,6 +1141,40 @@ function GitRepositoryPanel({
     });
   }, [handleCopy, handleCopyRepositoryPath]);
 
+  const openGitRemoteActionsMenu = useCallback((event: ReactMouseEvent<HTMLButtonElement>, repoPath: string) => {
+    const state = repoStates[repoPath] || createEmptyRepoState();
+    const rect = event.currentTarget.getBoundingClientRect();
+    const menuDisabled = Boolean(interactiveBusy || diffLoadingKey || state.busy);
+    openGlobalContextMenu({
+      x: Math.max(8, rect.right - 160),
+      y: rect.bottom + 4,
+      estimatedWidth: 160,
+      estimatedHeight: 120,
+      items: [
+        {
+          key: 'pull',
+          label: translate('拉取'),
+          disabled: menuDisabled || !state.upstreamName,
+          onSelect: () => { void handlePull(repoPath); },
+        },
+        {
+          key: 'fetch',
+          label: translate('抓取'),
+          disabled: menuDisabled || !state.hasRemote,
+          onSelect: () => { void handleFetch(repoPath); },
+        },
+        { type: 'divider', key: 'divider-remote' },
+        {
+          key: 'force-push',
+          label: translate('强制推送'),
+          danger: true,
+          disabled: menuDisabled || !state.hasRemote,
+          onSelect: () => { void handleForcePush(repoPath); },
+        },
+      ],
+    });
+  }, [diffLoadingKey, handleFetch, handleForcePush, handlePull, interactiveBusy, repoStates]);
+
   const renderFileList = (repoPath: string, type: 'staged' | 'unstaged', items: GitFile[]) => {
     const state = repoStates[repoPath] || createEmptyRepoState();
     const selected = type === 'staged' ? state.selectedStaged : state.selectedUnstaged;
@@ -1235,7 +1297,18 @@ function GitRepositoryPanel({
             <div className="min-w-0 flex-1">
               <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
                 <span className="min-w-0 truncate text-sm font-bold text-primary">{repoPath.split('/').filter(Boolean).pop() || repoPath}</span>
-                {state.branchName ? <span className="git-repository-branch" title={state.branchName}>{state.branchName}</span> : null}
+                {state.branchName ? (
+                  <Tiptop text={translate('切换分支')} className="min-w-0">
+                    <button
+                      type="button"
+                      className="git-repository-branch"
+                      disabled={controlsDisabled || state.busy}
+                      onClick={() => setBranchPickerRepo(repoPath)}
+                    >
+                      {state.branchName}
+                    </button>
+                  </Tiptop>
+                ) : null}
               </div>
               <Tiptop text={copiedRepositoryPath === repoPath ? translate('已复制!') : repoPath} className="min-w-0">
                 <button type="button" className="git-repository-path-button" onClick={() => void handleCopyRepositoryPath(repoPath)}>
@@ -1250,8 +1323,8 @@ function GitRepositoryPanel({
                 <button type="button" aria-label={translate('创建 patch 分支')} className="git-repository-icon-button text-accent" disabled={controlsDisabled || state.busy} onClick={() => void handleCreatePatchBranch(repoPath)}><GitBranch size={14} /></button>
               </Tiptop>
             ) : null}
-            <Tiptop text={translate('强制推送')}>
-              <button type="button" aria-label={translate('强制推送')} className="git-repository-icon-button text-warning" disabled={controlsDisabled || state.busy || !state.hasRemote} onClick={() => void handleForcePush(repoPath)}><Upload size={14} /></button>
+            <Tiptop text={translate('远端操作')}>
+              <button type="button" aria-label={translate('远端操作')} className="git-repository-icon-button" disabled={controlsDisabled || state.busy || !state.hasRemote} onClick={(event) => openGitRemoteActionsMenu(event, repoPath)}><CloudDownload size={14} /></button>
             </Tiptop>
             <Tiptop text={translate('刷新')}>
               <button type="button" aria-label={translate('刷新')} className="git-repository-icon-button" disabled={controlsDisabled || state.busy} onClick={() => void handleRefresh(repoPath)}><RefreshCw size={14} className={state.loading ? 'animate-spin' : ''} /></button>
@@ -1526,6 +1599,21 @@ function GitRepositoryPanel({
           {repositoryPaths.map((repoPath, index) => renderRepository(repoPath, index))}
         </div>
       </div>
+      <GitBranchPickerModal
+        open={Boolean(branchPickerRepo)}
+        repoPath={branchPickerRepo}
+        branches={repoStates[branchPickerRepo]?.branches || []}
+        currentBranch={repoStates[branchPickerRepo]?.branchName || ''}
+        busy={Boolean(interactiveBusy || repoStates[branchPickerRepo]?.busy)}
+        onClose={() => setBranchPickerRepo('')}
+        onSwitch={(branch) => {
+          const target = branchPickerRepo;
+          setBranchPickerRepo('');
+          if (target) {
+            void handleSwitchBranch(target, branch);
+          }
+        }}
+      />
     </div>
   );
 }

@@ -30,7 +30,9 @@ var gitCommandNames = map[string]struct{}{
 	"commit":    {},
 	"config":    {},
 	"diff":      {},
+	"fetch":     {},
 	"log":       {},
+	"pull":      {},
 	"push":      {},
 	"remote":    {},
 	"reset":     {},
@@ -105,6 +107,9 @@ func buildGitSnapshotCommand(repoPath string, includeLogs bool) (string, error) 
 		marker("BRANCH"),
 		git + " branch --show-current",
 		exitMarker("BRANCH"),
+		marker("BRANCHES"),
+		git + " branch " + shellQuotePath("--format=%(refname:short)") + " 2>/dev/null",
+		exitMarker("BRANCHES"),
 		marker("REMOTE"),
 		git + " remote",
 		exitMarker("REMOTE"),
@@ -180,6 +185,7 @@ func parseGitSnapshotOutput(output string, includeLogs bool) map[string]interfac
 		"status":       section("STATUS"),
 		"statusFailed": exitCodes["STATUS"] != 0,
 		"branch":       strings.TrimSpace(section("BRANCH")),
+		"branches":     strings.Fields(section("BRANCHES")),
 		"remotes":      strings.TrimSpace(section("REMOTE")),
 		"upstream":     strings.TrimSpace(section("UPSTREAM")),
 		"head":         strings.TrimSpace(section("HEAD")),
@@ -307,7 +313,7 @@ func gitCommandIsMutating(args []string) bool {
 		return false
 	}
 	switch strings.TrimSpace(args[0]) {
-	case "add", "checkout", "clean", "commit", "push", "reset", "rm":
+	case "add", "checkout", "clean", "commit", "fetch", "pull", "push", "reset", "rm":
 		return true
 	default:
 		return false

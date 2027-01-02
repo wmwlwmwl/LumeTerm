@@ -2223,4 +2223,7 @@ export default {
   "更新已就绪": "Mise à jour prête",
   "容器管理": "Gestion des conteneurs",
   "最后更新": "Dernière mise à jour",
+  "切换分支": "Changer de branche",
+  "抓取": "Récupérer",
+  "远端操作": "Actions distantes",
 } satisfies I18nDict;

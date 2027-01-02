@@ -2223,4 +2223,7 @@ export default {
   "更新已就绪": "Pembaruan siap",
   "容器管理": "Manajemen Kontainer",
   "最后更新": "Terakhir diperbarui",
+  "切换分支": "Ganti branch",
+  "抓取": "Ambil",
+  "远端操作": "Aksi remote",
 } satisfies I18nDict;

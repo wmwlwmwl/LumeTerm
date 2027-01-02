@@ -512,6 +512,19 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  cursor: pointer;
+  transition: border-color var(--transition), background var(--transition), color var(--transition);
+}
+.git-repository-branch:hover:not(:disabled),
+.git-repository-branch:focus-visible {
+  border-color: var(--accent-border);
+  background: var(--surface-hover);
+  color: var(--text-primary);
+  outline: none;
+}
+.git-repository-branch:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
 }
 .git-repository-icon-button,
 .git-repository-terminal-button,

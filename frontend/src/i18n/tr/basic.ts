@@ -2223,4 +2223,7 @@ export default {
   "更新已就绪": "Güncelleme hazır",
   "容器管理": "Kapsayıcı Yönetimi",
   "最后更新": "Son güncelleme",
+  "切换分支": "Dal değiştir",
+  "抓取": "Getir",
+  "远端操作": "Uzak işlemler",
 } satisfies I18nDict;

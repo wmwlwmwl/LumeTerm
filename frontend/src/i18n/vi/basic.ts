@@ -2223,4 +2223,7 @@ export default {
   "更新已就绪": "Bản cập nhật đã sẵn sàng",
   "容器管理": "Quản lý container",
   "最后更新": "Cập nhật lần cuối",
+  "切换分支": "Chuyển nhánh",
+  "抓取": "Tải về",
+  "远端操作": "Thao tác từ xa",
 } satisfies I18nDict;

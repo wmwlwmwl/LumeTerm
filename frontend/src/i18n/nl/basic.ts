@@ -2223,4 +2223,7 @@ export default {
   "更新已就绪": "Update is klaar",
   "容器管理": "Containerbeheer",
   "最后更新": "Laatst bijgewerkt",
+  "切换分支": "Branch wisselen",
+  "抓取": "Ophalen",
+  "远端操作": "Externe acties",
 } satisfies I18nDict;

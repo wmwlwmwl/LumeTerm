@@ -2223,4 +2223,7 @@ export default {
   "更新已就绪": "Aktualizace je připravena",
   "容器管理": "Správa kontejnerů",
   "最后更新": "Naposledy aktualizováno",
+  "切换分支": "Přepnout větev",
+  "抓取": "Načíst",
+  "远端操作": "Vzdálené operace",
 } satisfies I18nDict;

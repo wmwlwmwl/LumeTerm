@@ -2223,4 +2223,7 @@ export default {
   "更新已就绪": "Actualizarea este gata",
   "容器管理": "Gestionare containere",
   "最后更新": "Ultima actualizare",
+  "切换分支": "Comută ramura",
+  "抓取": "Preia",
+  "远端操作": "Acțiuni la distanță",
 } satisfies I18nDict;
