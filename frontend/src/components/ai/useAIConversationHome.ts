@@ -8,6 +8,7 @@ import { cancelAIChat } from './aiChatBridge.ts'
 import { deleteAIConversation, deleteTemporaryAIConversation, getAIConversation, getTemporaryAIConversation, listAIConversations, listTemporaryAIConversations as listTemporaryAIConversationsFromDisk, normalizeAIConversationTaskSettings, openAIConversationFolder, saveAIConversation, saveTemporaryAIConversation, subscribeAIConversationChanges, type AIConversationMessageSearchResult } from './aiConversationBridge.ts'
 import { getTemporaryAIConversationSummary, listTemporaryAIConversations as listInMemoryTemporaryAIConversations, removeTemporaryAIConversation, seedTemporaryAIConversations, upsertTemporaryAIConversation, TEMPORARY_AI_CONVERSATIONS_CHANGED_EVENT } from './aiTemporaryConversations.ts'
 import { upsertConversationSummary, type ConversationSummary } from './aiConversationSummary.ts'
+import { takePendingAIComposerDraft } from './aiComposerDrafts.ts'
 import { getAIGlobalSettings, saveAIGlobalSettings, type AIGlobalSettings } from './aiGlobalSettingsBridge.ts'
 import { t as translate, type I18nKey } from '../../i18n.ts'
 
@@ -16,7 +17,7 @@ type LooseT = (key: I18nKey, vars?: Record<string, unknown>) => string
 // 会话首页/导航状态簇：会话列表与供应商状态、首页数据刷新、终端标签映射、
 // 会话打开/回首页/恢复备份/重命名/删除、供应商切换与 diff 汇总入口。
 // 从 AIConversationTabPanel 原样搬移，闭包依赖经参数同名注入，代码零改动。
-export function useAIConversationHome({ t, addToast, terminalId, sessionId, workspaceTabId, initialConversationId, isWorkspaceTabActive, sessionTerminals, onGoHomeRequested, onOpenConversationRequested, panelInstanceKey, panelState, activeConversation, pendingConversationId, setPendingConversationId, setPanelState, setComposerEditState, terminalPanelsRef, deletedConversationIdsRef, isReturningHomeRef, conversationLoadRequestRef, panelMountedRef, tokenLedgerRef, rebuildAIConversationTokenLedger, saveConversationSnapshot, clearRestorePreview, resetComposerEditState, setThemeToolPreview, setShowSettingsPanel, setPopupDismissVersion, showAlert, refreshMCPServerInfo, refreshMCPOutputCompressionSettings, globalAISettings, setGlobalAISettings, conversationList: _conversationList, setConversationList, resetGlobalSearchState, resetConversationSearchState, locateConversationMessage, requestDeleteConfirmation }: {
+export function useAIConversationHome({ t, addToast, terminalId, sessionId, workspaceTabId, initialConversationId, isWorkspaceTabActive, sessionTerminals, onGoHomeRequested, onOpenConversationRequested, panelInstanceKey, panelState, activeConversation, pendingConversationId, setPendingConversationId, setPanelState, setComposerEditState, setComposerInputValue, setComposerImages, terminalPanelsRef, deletedConversationIdsRef, isReturningHomeRef, conversationLoadRequestRef, panelMountedRef, tokenLedgerRef, rebuildAIConversationTokenLedger, saveConversationSnapshot, clearRestorePreview, resetComposerEditState, setThemeToolPreview, setShowSettingsPanel, setPopupDismissVersion, showAlert, refreshMCPServerInfo, refreshMCPOutputCompressionSettings, globalAISettings, setGlobalAISettings, conversationList: _conversationList, setConversationList, resetGlobalSearchState, resetConversationSearchState, locateConversationMessage, requestDeleteConfirmation }: {
   t: LooseT
   addToast?: AIPanelProps['addToast']
   terminalId: string
@@ -34,6 +35,8 @@ export function useAIConversationHome({ t, addToast, terminalId, sessionId, work
   activeConversation: AIConversationSnapshot | null
   setPanelState: (panelKey: string, updater: ((current: PanelState) => PanelState) | Partial<PanelState>) => PanelState
   setComposerEditState: React.Dispatch<React.SetStateAction<ComposerEditState>>
+  setComposerInputValue: React.Dispatch<React.SetStateAction<string>>
+  setComposerImages: React.Dispatch<React.SetStateAction<string[]>>
   terminalPanelsRef: React.RefObject<Record<string, PanelState>>
   deletedConversationIdsRef: React.RefObject<Set<string>>
   isReturningHomeRef: React.RefObject<boolean>
@@ -467,6 +470,19 @@ export function useAIConversationHome({ t, addToast, terminalId, sessionId, work
         collaborationAwaitingManualFollowup: false,
         collaborationFollowupRequestId: '',
       })
+      // 发送被导航打断时留下的可恢复草稿（编辑内容/未能写入会话的新消息），重新打开会话时恢复到输入框
+      const pendingDraft = takePendingAIComposerDraft(nextSnapshot.id)
+      if (pendingDraft) {
+        const editTargetExists = pendingDraft.mode === 'edit'
+          && (nextSnapshot.messages || []).some((message) => message.id === pendingDraft.targetMessageId)
+        setComposerEditState({
+          mode: editTargetExists ? 'edit' : 'new',
+          targetMessageId: editTargetExists ? pendingDraft.targetMessageId : '',
+          targetMessageText: editTargetExists ? pendingDraft.targetMessageText : '',
+        })
+        setComposerInputValue(pendingDraft.text)
+        setComposerImages(pendingDraft.images)
+      }
       if (nextSnapshot !== snapshot) {
         await saveConversationSnapshot(nextSnapshot, panelInstanceKey)
         return
@@ -478,7 +494,7 @@ export function useAIConversationHome({ t, addToast, terminalId, sessionId, work
         setPendingConversationId('')
       }
     }
-  }, [aiProviderState, availableAIProviders, buildConversationWithProviderId, onOpenConversationRequested, panelInstanceKey, rebuildAIConversationTokenLedger, resetComposerEditState, resolveAvailableProviderId, saveConversationSnapshot, setPanelState])
+  }, [aiProviderState, availableAIProviders, buildConversationWithProviderId, onOpenConversationRequested, panelInstanceKey, rebuildAIConversationTokenLedger, resetComposerEditState, resolveAvailableProviderId, saveConversationSnapshot, setComposerEditState, setComposerImages, setComposerInputValue, setPanelState])
   useEffect(() => {
     const normalizedConversationId = initialConversationId.trim()
     if (

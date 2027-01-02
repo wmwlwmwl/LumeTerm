@@ -97,7 +97,7 @@ export function AIConversationTabPanel({ width, side, terminalId = 'global', ses
   } = useAIConversationHome({
     t, addToast, terminalId, sessionId, workspaceTabId, initialConversationId, isWorkspaceTabActive, sessionTerminals,
     onGoHomeRequested, onOpenConversationRequested, panelInstanceKey, panelState, activeConversation,
-    pendingConversationId, setPendingConversationId, setPanelState, setComposerEditState, terminalPanelsRef,
+    pendingConversationId, setPendingConversationId, setPanelState, setComposerEditState, setComposerInputValue, setComposerImages, terminalPanelsRef,
     deletedConversationIdsRef, isReturningHomeRef, conversationLoadRequestRef, panelMountedRef, tokenLedgerRef,
     rebuildAIConversationTokenLedger, saveConversationSnapshot, clearRestorePreview, resetComposerEditState,
     setThemeToolPreview, setShowSettingsPanel, setPopupDismissVersion, showAlert, refreshMCPServerInfo,
