@@ -2,7 +2,6 @@ package sshmanager
 
 import (
 	"context"
-	"encoding/base64"
 	"fmt"
 	"path"
 	"sort"
@@ -251,51 +250,6 @@ func (m *SSHManager) GetGitRepositorySnapshot(sessionID string, repoPath string,
 		}
 	}
 	return payload, nil
-}
-
-func normalizeGitBranchName(value string) (string, error) {
-	branchName := strings.TrimSpace(value)
-	if branchName == "" {
-		return "", fmt.Errorf("git branch name is required")
-	}
-	if strings.IndexByte(branchName, 0) >= 0 || strings.ContainsAny(branchName, "\r\n\t") {
-		return "", fmt.Errorf("git branch name contains invalid characters")
-	}
-	if strings.HasPrefix(branchName, "-") {
-		return "", fmt.Errorf("git branch name is invalid")
-	}
-	return branchName, nil
-}
-
-func buildGitPatchScriptCommand(repoPath string, branchName string) (string, error) {
-	normalizedRepoPath, err := normalizeGitRepositoryPath(repoPath)
-	if err != nil {
-		return "", err
-	}
-	normalizedBranchName, err := normalizeGitBranchName(branchName)
-	if err != nil {
-		return "", err
-	}
-	scriptPath := strings.TrimRight(normalizedRepoPath, "/") + "/patch.sh"
-	scriptContent := strings.Join([]string{
-		"#!/bin/sh",
-		"set -eu",
-		"repo=$(CDPATH= cd -- \"$(dirname -- \"$0\")\" && pwd)",
-		"cd \"$repo\"",
-		"branch=" + quotePOSIX(normalizedBranchName),
-		"if [ \"${1:-}\" = \"j\" ]; then",
-		"  git rebase --continue",
-		"  exit 0",
-		"fi",
-		"git checkout \"$branch\" 2>/dev/null || git checkout -b \"$branch\"",
-		"git add .",
-		"git commit -m \"()\"",
-		"git fetch origin",
-		"git rebase origin/main",
-		"",
-	}, "\n")
-	encodedScript := base64.StdEncoding.EncodeToString([]byte(scriptContent))
-	return "printf '%s' " + quotePOSIX(encodedScript) + " | base64 -d > " + quotePOSIX(scriptPath) + " && chmod 700 " + quotePOSIX(scriptPath), nil
 }
 
 func normalizeGitRepositoryPath(repoPath string) (string, error) {
@@ -553,13 +507,6 @@ func (m *SSHManager) ExecuteGitCommand(sessionID string, repoPath string, args [
 	gitCommand, err := buildGitCommand(normalizedRepoPath, args)
 	if err != nil {
 		return nil, err
-	}
-	if interactive && len(args) >= 3 && strings.TrimSpace(args[0]) == "checkout" && strings.TrimSpace(args[1]) == "-b" && strings.TrimSpace(args[2]) == "patch" {
-		patchScriptCommand, scriptErr := buildGitPatchScriptCommand(normalizedRepoPath, args[2])
-		if scriptErr != nil {
-			return nil, scriptErr
-		}
-		gitCommand += " && " + patchScriptCommand
 	}
 	isMutating := gitCommandIsMutating(args)
 	if interactive {

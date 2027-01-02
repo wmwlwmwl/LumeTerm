@@ -1,7 +1,8 @@
-import { Check, GitBranch, Search } from 'lucide-react';
+import { Check, GitBranch, Search, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { t } from '../../../i18n.ts';
 import { Button, EmptyState, Modal } from '../../ui';
+import Tiptop from '../../Tiptop.tsx';
 
 export default function GitBranchPickerModal({
   open,
@@ -10,6 +11,7 @@ export default function GitBranchPickerModal({
   busy,
   onClose,
   onSwitch,
+  onDelete,
 }: {
   open: boolean;
   repoPath: string;
@@ -18,6 +20,7 @@ export default function GitBranchPickerModal({
   busy: boolean;
   onClose: () => void;
   onSwitch: (branch: string) => void;
+  onDelete: (branch: string) => void;
 }) {
   const [filter, setFilter] = useState('');
   useEffect(() => {
@@ -56,17 +59,31 @@ export default function GitBranchPickerModal({
           ) : visibleBranches.map((branch) => {
             const current = branch === currentBranch;
             return (
-              <button
-                key={branch}
-                type="button"
-                className={`flex min-h-8 min-w-0 items-center gap-2 rounded-[var(--radius-xs)] px-2 text-left text-xs ${current ? 'text-accent' : 'text-primary hover:bg-hover'} disabled:cursor-not-allowed`}
-                disabled={busy || current}
-                onClick={() => onSwitch(branch)}
-              >
-                <GitBranch size={13} className="shrink-0" />
-                <span className="min-w-0 flex-1 truncate">{branch}</span>
-                {current ? <Check size={13} className="shrink-0" /> : null}
-              </button>
+              <div key={branch} className={`flex min-h-8 min-w-0 items-center gap-1 rounded-[var(--radius-xs)] ${current ? 'text-accent' : 'text-primary hover:bg-hover'}`}>
+                <button
+                  type="button"
+                  className="flex min-h-8 min-w-0 flex-1 items-center gap-2 px-2 text-left text-xs disabled:cursor-not-allowed"
+                  disabled={busy || current}
+                  onClick={() => onSwitch(branch)}
+                >
+                  <GitBranch size={13} className="shrink-0" />
+                  <span className="min-w-0 flex-1 truncate">{branch}</span>
+                  {current ? <Check size={13} className="shrink-0" /> : null}
+                </button>
+                {!current ? (
+                  <Tiptop text={t('删除分支')}>
+                    <button
+                      type="button"
+                      aria-label={t('删除分支')}
+                      className="mr-1 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[var(--radius-xs)] text-danger hover:bg-hover disabled:cursor-not-allowed disabled:opacity-45"
+                      disabled={busy}
+                      onClick={() => onDelete(branch)}
+                    >
+                      <Trash2 size={13} />
+                    </button>
+                  </Tiptop>
+                ) : null}
+              </div>
             );
           })}
         </div>
