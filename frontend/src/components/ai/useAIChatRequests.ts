@@ -7,7 +7,7 @@ import { useAIChatRetryEditFlow } from './useAIChatRetryEditFlow.ts'
 import { getAIProviderState } from './aiProviderBridge.ts'
 import { rejectAIChatToolsForQueuedSubmission, resolveAIChatFollowup, startAIChat } from './aiChatBridge.ts'
 import { buildAIFollowupAnswerPayload, buildAIQueuedSubmission, buildRequestMessages, createAPIHistoryMessage, findLatestAIFollowupMessageByRequestId, normalizeMessageImages, shouldUseAssistantFirstReplyForConversation, truncateConversationTitle, AI_FOLLOWUP_COMPLETED_STATUS_KEY } from './aiChatLogic.ts'
-import type { AIConversationSnapshot, AIMessage, PanelState } from './aiChatLogic.ts'
+import type { AIConversationSnapshot, AIMessage, AIPanelProps, APIHistoryMessage, PanelState } from './aiChatLogic.ts'
 import { createAIConversation, getAIAssistantFirstReply, normalizeAIConversationTaskSettings, preprocessAIConversationLongText, readAIConversationWrappedFile } from './aiConversationBridge.ts'
 import { buildExecutionContextDetails, getExecutionContextSnapshot } from './aiExecutionContext.ts'
 import { saveAIGlobalSettings, type AIGlobalSettings } from './aiGlobalSettingsBridge.ts'
@@ -16,6 +16,7 @@ import { expandFirstSlashCommandForPrompt } from './aiSlashCommands.ts'
 import { compressTerminalOutputForPrompt } from './aiTerminalScreen.ts'
 import { formatMessageTime } from './aiTimeFormat.ts'
 import { upsertConversationSummary, type ConversationSummary } from './aiConversationSummary.ts'
+import { savePendingAIComposerDraft, type PendingAIComposerDraft } from './aiComposerDrafts.ts'
 import type { AIProviderState } from './aiProviderBridge.ts'
 import type { AIProviderLike } from './AIProviderSelector.tsx'
 import { resolveAIChatContextProfileKey, resolveAIChatContextTokensHint } from './aiChatContextTokensHint.ts'
@@ -27,7 +28,7 @@ type LooseT = (key: I18nKey, vars?: Record<string, unknown>) => string
 // followup 应答、用户消息重试/编辑/删除、助理消息重试、上下文压缩（快速/全量摘要子任务）、
 // 会话恢复请求与主题调色启动事件。
 // 从 AIConversationTabPanel 原样搬移，闭包依赖经参数同名注入，代码零改动。
-export function useAIChatRequests({ t, terminalId, sessionId, workspaceTabId, isWorkspaceTabActive, activeConversation, panelState, panelInstanceKey, terminalPanelsRef, sendPerfMetricsRef, setPanelState, setConversationList, setAIProviderState, setGlobalAISettings, setComposerEditState, setComposerInputValue, setComposerImages, resetComposerEditState, requestConversationSmoothScrollToBottom, clearRestorePreview, truncateConversationAfterMessage, saveConversationSnapshot, tokenLedgerRef, rebuildAIConversationTokenLedger, showAlert, requestDeleteConfirmation, resolveAvailableProviderId, buildConversationWithProviderId, resolveAIRequestModelMeta, setThemeToolPreview, globalAISettings, normalizedGlobalAISettings, aiProviderState, availableAIProviders, composerEditState, composerImages, temporarySessionEnabled, isQueueBlocked, isArchivedAgentConversation, runtimePhase, effectiveProviderId, effectiveAutoApprovalEnabled, shouldLockAssistantCollaboration, collaborationFollowupInteractionLocked, terminalOutputLineLimit, terminalOutputCharacterLimit }: {
+export function useAIChatRequests({ t, terminalId, sessionId, workspaceTabId, isWorkspaceTabActive, activeConversation, panelState, panelInstanceKey, terminalPanelsRef, sendPerfMetricsRef, setPanelState, setConversationList, setAIProviderState, setGlobalAISettings, setComposerEditState, setComposerInputValue, setComposerImages, resetComposerEditState, requestConversationSmoothScrollToBottom, clearRestorePreview, truncateConversationAfterMessage, saveConversationSnapshot, appendConversationMessages, tokenLedgerRef, rebuildAIConversationTokenLedger, showAlert, requestDeleteConfirmation, resolveAvailableProviderId, buildConversationWithProviderId, resolveAIRequestModelMeta, setThemeToolPreview, globalAISettings, normalizedGlobalAISettings, aiProviderState, availableAIProviders, composerEditState, composerImages, temporarySessionEnabled, isQueueBlocked, isArchivedAgentConversation, runtimePhase, effectiveProviderId, effectiveAutoApprovalEnabled, shouldLockAssistantCollaboration, collaborationFollowupInteractionLocked, terminalOutputLineLimit, terminalOutputCharacterLimit, onWorkspaceTabStateChange, conversationLoadRequestRef, pendingConversationIdRef, composerStateRef }: {
   t: LooseT
   terminalId: string
   sessionId: string
@@ -50,6 +51,7 @@ export function useAIChatRequests({ t, terminalId, sessionId, workspaceTabId, is
   clearRestorePreview: () => void
   truncateConversationAfterMessage: (conversation: AIConversationSnapshot, messageId: string) => AIConversationSnapshot
   saveConversationSnapshot: (snapshot: AIConversationSnapshot, targetPanelKey?: string, options?: { hydrate?: boolean }) => Promise<AIConversationSnapshot | undefined>
+  appendConversationMessages: (conversationId: string, messages: AIMessage[], apiMessages: APIHistoryMessage[], targetPanelKey?: string) => Promise<AIConversationSnapshot | undefined>
   tokenLedgerRef: React.RefObject<Map<string, import('./aiChatLogic.ts').TokenLedger>>
   rebuildAIConversationTokenLedger: (snapshot: AIConversationSnapshot, targetPanelKey?: string) => Promise<number>
   showAlert: (message: string) => Promise<void>
@@ -74,6 +76,10 @@ export function useAIChatRequests({ t, terminalId, sessionId, workspaceTabId, is
   collaborationFollowupInteractionLocked: boolean
   terminalOutputLineLimit: number
   terminalOutputCharacterLimit: number
+  onWorkspaceTabStateChange?: AIPanelProps['onWorkspaceTabStateChange']
+  conversationLoadRequestRef: React.RefObject<number>
+  pendingConversationIdRef: React.RefObject<string>
+  composerStateRef: React.RefObject<{ inputValue: string; images: string[]; editState: import('./aiChatLogic.ts').ComposerEditState }>
 }) {
   const showAPIHistoryTruncateUnsafeAlert = useCallback(async (conversationId: string, messageId: string) => {
     await showAlert(t('发生错误,当前任务记录需要开发者debug,请联系开发者解决 (任务: {conversationId}, 消息: {messageId})', {
@@ -130,6 +136,28 @@ export function useAIChatRequests({ t, terminalId, sessionId, workspaceTabId, is
       return false
     }
     clearRestorePreview()
+    const sendNavigationToken = Number.isFinite(Number(normalizedRuntimeOptions.navigationToken))
+      ? Number(normalizedRuntimeOptions.navigationToken)
+      : conversationLoadRequestRef.current
+    const isSendNavigationStale = () => conversationLoadRequestRef.current !== sendNavigationToken
+    // 发送准备期间目标会话可能有并发保存（如导航打断的旧发送追加消息），提交前以面板最新状态为准，
+    // 不能拿发送前记录的旧快照覆盖面板与存储
+    const resolveLatestConversationSnapshot = (snapshot: AIConversationSnapshot | null) => {
+      if (!snapshot?.id) {
+        return snapshot
+      }
+      const latestPanel = terminalPanelsRef.current?.[panelInstanceKey]
+      if (latestPanel?.activeConversationId !== snapshot.id || !latestPanel.conversation) {
+        return snapshot
+      }
+      const panelMessages = Array.isArray(latestPanel.messages) ? latestPanel.messages : latestPanel.conversation.messages
+      const panelApiMessages = Array.isArray(latestPanel.apiMessages) ? latestPanel.apiMessages : latestPanel.conversation.apiMessages
+      return {
+        ...latestPanel.conversation,
+        messages: Array.isArray(panelMessages) ? panelMessages : snapshot.messages,
+        apiMessages: Array.isArray(panelApiMessages) ? panelApiMessages : snapshot.apiMessages,
+      }
+    }
 
     const targetConversationFromOptions = normalizedRuntimeOptions?.targetConversationSnapshot && typeof normalizedRuntimeOptions.targetConversationSnapshot === 'object'
       ? normalizedRuntimeOptions.targetConversationSnapshot as AIConversationSnapshot
@@ -169,6 +197,7 @@ export function useAIChatRequests({ t, terminalId, sessionId, workspaceTabId, is
         : undefined)
       : latestProviderState?.currentProviderId
     const resolvedProviderId = resolveAvailableProviderId(latestProviders, typeof preferredProviderId === 'string' ? preferredProviderId : undefined)
+    targetConversationSnapshot = resolveLatestConversationSnapshot(targetConversationSnapshot)
     const nextConversationSnapshot = targetConversationSnapshot
       ? buildConversationWithProviderId(targetConversationSnapshot, resolvedProviderId)
       : null
@@ -178,7 +207,7 @@ export function useAIChatRequests({ t, terminalId, sessionId, workspaceTabId, is
       providers: latestProviders,
     })
 
-    if (targetConversationSnapshot && nextConversationSnapshot !== targetConversationSnapshot) {
+    if (!isSendNavigationStale() && targetConversationSnapshot && nextConversationSnapshot !== targetConversationSnapshot) {
       targetConversationSnapshot = nextConversationSnapshot
       setConversationList((prev) => upsertConversationSummary(prev, nextConversationSnapshot!))
       setPanelState(panelInstanceKey, (current) => ({
@@ -187,7 +216,7 @@ export function useAIChatRequests({ t, terminalId, sessionId, workspaceTabId, is
       }))
       // 此分支内 targetConversationSnapshot 非空，nextConversationSnapshot 必为快照
       await saveConversationSnapshot(nextConversationSnapshot!, panelInstanceKey)
-    } else if (!targetConversationSnapshot && !isThemeTuningConversation) {
+    } else if (!isSendNavigationStale() && !targetConversationSnapshot && !isThemeTuningConversation) {
       const currentGlobalProviderId = typeof latestProviderState?.currentProviderId === 'string' ? latestProviderState.currentProviderId.trim() : ''
       if (resolvedProviderId && resolvedProviderId !== currentGlobalProviderId) {
         const nextSettings = await saveAIGlobalSettings({
@@ -202,7 +231,7 @@ export function useAIChatRequests({ t, terminalId, sessionId, workspaceTabId, is
       return false
     }
 
-    if (runtimeOptions?.forceImmediate !== true && isQueueBlocked) {
+    if (runtimeOptions?.forceImmediate !== true && isQueueBlocked && !isSendNavigationStale()) {
       const queuedSubmission = buildAIQueuedSubmission({
         kind: isEditingExistingMessage ? 'edit' : (isRetryingMessage ? 'retry_user' : 'chat'),
         text: nextText,
@@ -288,17 +317,36 @@ export function useAIChatRequests({ t, terminalId, sessionId, workspaceTabId, is
       .join('\n\n')
       .trim()
 
-    let baseConversation = targetConversation
-    if (isEditingExistingMessage || isRetryingMessage) {
-      const truncateTargetMessageId = String(activeComposerState.targetMessageId || '')
+    // 预处理/首字预取期间目标会话可能被并发更新（追加消息/流式保存），提交前取最新状态重建请求历史；
+    // 最新状态读取与保存之间不能再有 await，否则旧快照会覆盖期间追加的消息。
+    const truncateTargetMessageId = (isEditingExistingMessage || isRetryingMessage) ? String(activeComposerState.targetMessageId || '') : ''
+    const resolveCommitBaseConversation = (): AIConversationSnapshot | null => {
+      const latest = resolveLatestConversationSnapshot(targetConversation) || targetConversation
+      if (!truncateTargetMessageId) {
+        return latest
+      }
       try {
-        baseConversation = truncateConversationAfterMessage(targetConversation, truncateTargetMessageId)
+        return truncateConversationAfterMessage(latest, truncateTargetMessageId)
       } catch {
+        return null
+      }
+    }
+    let baseConversation = resolveCommitBaseConversation()
+    if (!baseConversation) {
+      await showAPIHistoryTruncateUnsafeAlert(targetConversation.id, truncateTargetMessageId)
+      return false
+    }
+    let assistantFirstReplyText = ''
+    if (!isSendNavigationStale() && !normalizedRuntimeOptions.skipAssistantFirstReply && shouldUseAssistantFirstReplyForConversation(baseConversation)) {
+      assistantFirstReplyText = (await getAIAssistantFirstReply(getLanguage())).trim()
+      // 预取期间仍可能有并发更新，重新读取最新状态并重做编辑/重试截断
+      baseConversation = resolveCommitBaseConversation()
+      if (!baseConversation) {
         await showAPIHistoryTruncateUnsafeAlert(targetConversation.id, truncateTargetMessageId)
         return false
       }
     }
-    const shouldInjectAssistantFirstReply = shouldUseAssistantFirstReplyForConversation(baseConversation)
+    recordPerfStage('首字预取')
 
     const requestId = `ai-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
     const baseApiMessages = Array.isArray(baseConversation.apiMessages) ? baseConversation.apiMessages : []
@@ -351,17 +399,114 @@ export function useAIChatRequests({ t, terminalId, sessionId, workspaceTabId, is
       ...persistedConversation,
       messages: [...persistedConversation.messages, assistantMessage],
     }
-
-    let assistantFirstReplyText = ''
-    if (!normalizedRuntimeOptions.skipAssistantFirstReply && shouldInjectAssistantFirstReply) {
-      assistantFirstReplyText = (await getAIAssistantFirstReply(getLanguage())).trim()
+    // 发送期间发生显式导航（切换会话/返回首页）时放弃本次旧发送，避免把标签和面板拉回旧会话；
+    // 把用户消息合并进目标会话的最新快照，避免静默丢失消息，也避免旧快照覆盖此后保存的新消息。
+    // 重试的用户消息本就保存在会话里，追加会产生内容重复的新消息。
+    if (isSendNavigationStale()) {
+      const composerUntouched = () => {
+        const state = composerStateRef.current
+        return !state?.inputValue && (state?.images?.length || 0) === 0 && state?.editState?.mode === 'new'
+      }
+      const restoreComposerDraft = (draft: PendingAIComposerDraft) => {
+        // 会话切换尚未完成或输入框已有新内容时不能直接覆盖，按目标会话暂存，等重新打开该会话再恢复
+        const panel = terminalPanelsRef.current?.[panelInstanceKey]
+        if (!pendingConversationIdRef.current && panel?.activeConversationId === targetConversation.id && composerUntouched()) {
+          setComposerEditState({
+            mode: draft.mode,
+            targetMessageId: draft.targetMessageId,
+            targetMessageText: draft.targetMessageText,
+          })
+          setComposerInputValue(draft.text)
+          setComposerImages(draft.images)
+          return
+        }
+        savePendingAIComposerDraft(targetConversation.id, draft)
+      }
+      const newMessageDraft: PendingAIComposerDraft = { mode: 'new', targetMessageId: '', targetMessageText: '', text: nextText, images: messageImages }
+      if (normalizedRuntimeOptions.skipNavigationAbortSave === true) {
+        return false
+      }
+      if (isEditingExistingMessage) {
+        // 编辑取消不能把编辑内容当新消息追加：原消息及其后续历史仍在，会出现两版内容；改为保留可恢复的编辑草稿
+        restoreComposerDraft({
+          mode: 'edit',
+          targetMessageId: truncateTargetMessageId,
+          targetMessageText: String(activeComposerState?.targetMessageText || ''),
+          text: nextText,
+          images: messageImages,
+        })
+        return false
+      }
+      if (isRetryingMessage) {
+        return false
+      }
+      if (targetConversation.transient) {
+        if (isThemeTuningConversation) {
+          return false
+        }
+        if (activeConversation?.id === targetConversation.id) {
+          // 已有临时会话可重新打开：暂存草稿即可
+          restoreComposerDraft(newMessageDraft)
+          return false
+        }
+        // 本次新生成的临时会话尚未保存且没有可重新打开的入口：保存带用户消息的临时会话，避免输入丢失
+        const savedTransientConversation = await saveConversationSnapshot(
+          { ...persistedConversation, status: 'idle' },
+          panelInstanceKey,
+          { hydrate: false },
+        ).catch(() => undefined)
+        if (!savedTransientConversation) {
+          restoreComposerDraft(newMessageDraft)
+        }
+        return false
+      }
+      const appended = await appendConversationMessages(
+        targetConversation.id,
+        [userMessage],
+        [nextApiMessages[nextApiMessages.length - 1]],
+        panelInstanceKey,
+      ).catch(() => undefined)
+      if (!appended) {
+        // 追加失败（读取/写入失败或会话已删除）：回滚乐观合并进面板的消息，避免重发时出现重复内容，同时保留可恢复草稿
+        const appendedApiMessageId = nextApiMessages[nextApiMessages.length - 1]?.messageId || ''
+        setPanelState(panelInstanceKey, (current) => {
+          if (current.activeConversationId !== targetConversation.id) {
+            return current
+          }
+          const currentMessages = Array.isArray(current.messages) ? current.messages : []
+          const currentApiMessages = Array.isArray(current.apiMessages) ? current.apiMessages : []
+          const nextPanelMessages = currentMessages.filter((message) => message?.id !== userMessage.id)
+          const nextPanelApiMessages = currentApiMessages.filter((message) => message?.messageId !== appendedApiMessageId)
+          if (nextPanelMessages.length === currentMessages.length && nextPanelApiMessages.length === currentApiMessages.length) {
+            return current
+          }
+          return {
+            ...current,
+            messages: nextPanelMessages,
+            apiMessages: nextPanelApiMessages,
+            conversation: current.conversation ? { ...current.conversation, messages: nextPanelMessages, apiMessages: nextPanelApiMessages } : current.conversation,
+          }
+        })
+        restoreComposerDraft(newMessageDraft)
+      }
+      return false
     }
-    recordPerfStage('首字预取')
 
     resetComposerEditState()
     requestConversationSmoothScrollToBottom()
     if (!targetConversation.transient) {
       setConversationList((prev) => upsertConversationSummary(prev, persistedConversation))
+    }
+    // 面板内部切换会话（如协同恢复的阶段会话）时同步标签的 conversationId，
+    // 否则标签仍指向旧会话，initialConversationId 守卫会把面板拉回旧会话并丢弃本次流式结果。
+    const currentPanelConversationId = terminalPanelsRef.current?.[panelInstanceKey]?.activeConversationId || ''
+    if (workspaceTabId && targetConversation.id !== currentPanelConversationId) {
+      onWorkspaceTabStateChange?.(workspaceTabId, {
+        conversationId: targetConversation.id,
+        title: targetConversation.title || '',
+        activeRequestId: requestId,
+        transient: targetConversation.transient === true,
+      })
     }
     setPanelState(panelInstanceKey, {
       activeConversationId: targetConversation.id,
@@ -469,7 +614,7 @@ export function useAIChatRequests({ t, terminalId, sessionId, workspaceTabId, is
       await saveConversationSnapshot(erroredConversation, panelInstanceKey)
       return false
     }
-  }, [activeConversation, aiProviderState, availableAIProviders, buildConversationWithProviderId, composerEditState, composerImages, effectiveAutoApprovalEnabled, getAIAssistantFirstReply, globalAISettings, isQueueBlocked, normalizedGlobalAISettings.slashCommands, panelInstanceKey, panelState.activeConversationId, panelState.activeRequestId, panelState.requestPhase, requestConversationSmoothScrollToBottom, resetComposerEditState, resolveAIRequestModelMeta, resolveAvailableProviderId, resolveRequestContextTokensHint, saveConversationSnapshot, setPanelState, shouldLockAssistantCollaboration, temporarySessionEnabled, terminalId, terminalOutputCharacterLimit, terminalOutputLineLimit, truncateConversationAfterMessage])
+  }, [activeConversation, aiProviderState, appendConversationMessages, availableAIProviders, buildConversationWithProviderId, composerEditState, composerImages, composerStateRef, conversationLoadRequestRef, effectiveAutoApprovalEnabled, getAIAssistantFirstReply, globalAISettings, isQueueBlocked, normalizedGlobalAISettings.slashCommands, onWorkspaceTabStateChange, panelInstanceKey, panelState.activeConversationId, panelState.activeRequestId, panelState.requestPhase, pendingConversationIdRef, requestConversationSmoothScrollToBottom, resetComposerEditState, resolveAIRequestModelMeta, resolveAvailableProviderId, resolveRequestContextTokensHint, saveConversationSnapshot, setComposerEditState, setComposerImages, setComposerInputValue, setPanelState, shouldLockAssistantCollaboration, temporarySessionEnabled, terminalId, terminalOutputCharacterLimit, terminalOutputLineLimit, truncateConversationAfterMessage, workspaceTabId])
   const handleFollowupResponse = useCallback(async (payload: Record<string, unknown>) => {
     if (!payload || typeof payload !== 'object') {
       return false
@@ -802,6 +947,7 @@ export function useAIChatRequests({ t, terminalId, sessionId, workspaceTabId, is
     setComposerImages,
     showAlert,
     t,
+    conversationLoadRequestRef,
   })
   const resumeAIChatFromConversation = useCallback(async (conversationSnapshot: AIConversationSnapshot, targetPanelKey = panelInstanceKey, options: Record<string, unknown> = {}) => {
     if (!conversationSnapshot || !effectiveProviderId) {

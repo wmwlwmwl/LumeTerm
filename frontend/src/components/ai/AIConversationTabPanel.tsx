@@ -38,7 +38,7 @@ export function AIConversationTabPanel({ width, side, terminalId = 'global', ses
   const {
     panelInstanceKey, terminalPanelsRef, deletedConversationIdsRef, isReturningHomeRef,
     conversationLoadRequestRef, panelMountedRef, tokenLedgerRef, sendPerfMetricsRef,
-    pendingConversationId, setPendingConversationId,
+    pendingConversationId, setPendingConversationId, pendingConversationIdRef, composerStateRef,
     composerInputValue, setComposerInputValue, composerImages, setComposerImages,
     composerEditState, setComposerEditState, resetComposerEditState,
     conversationScrollSignal, requestConversationSmoothScrollToBottom, clearRestorePreview,
@@ -47,7 +47,7 @@ export function AIConversationTabPanel({ width, side, terminalId = 'global', ses
     runtimePhase, isStreaming, isAwaitingToolApproval, isToolRunning,
     isAwaitingCommandAction, isAwaitingTerminalAssignment, isQueueBlocked,
     setPanelState, truncateConversationAfterMessage, invalidateAIConversationTokenLedger,
-    rebuildAIConversationTokenLedger, saveConversationSnapshot,
+    rebuildAIConversationTokenLedger, saveConversationSnapshot, appendConversationMessages,
   } = useAIPanelCoreState({ terminalId, sessionId, workspaceTabId, initialConversationId, isActiveTab, onWorkspaceTabStateChange, setConversationList })
 
   const {
@@ -97,7 +97,7 @@ export function AIConversationTabPanel({ width, side, terminalId = 'global', ses
   } = useAIConversationHome({
     t, addToast, terminalId, sessionId, workspaceTabId, initialConversationId, isWorkspaceTabActive, sessionTerminals,
     onGoHomeRequested, onOpenConversationRequested, panelInstanceKey, panelState, activeConversation,
-    pendingConversationId, setPendingConversationId, setPanelState, setComposerEditState, terminalPanelsRef,
+    pendingConversationId, setPendingConversationId, setPanelState, setComposerEditState, setComposerInputValue, setComposerImages, terminalPanelsRef,
     deletedConversationIdsRef, isReturningHomeRef, conversationLoadRequestRef, panelMountedRef, tokenLedgerRef,
     rebuildAIConversationTokenLedger, saveConversationSnapshot, clearRestorePreview, resetComposerEditState,
     setThemeToolPreview, setShowSettingsPanel, setPopupDismissVersion, showAlert, refreshMCPServerInfo,
@@ -184,13 +184,14 @@ export function AIConversationTabPanel({ width, side, terminalId = 'global', ses
     setConversationList, setAIProviderState, setGlobalAISettings, setComposerEditState,
     setComposerInputValue, setComposerImages, resetComposerEditState,
     requestConversationSmoothScrollToBottom, clearRestorePreview, truncateConversationAfterMessage,
-    saveConversationSnapshot, tokenLedgerRef, rebuildAIConversationTokenLedger, showAlert, requestDeleteConfirmation,
+    saveConversationSnapshot, appendConversationMessages, tokenLedgerRef, rebuildAIConversationTokenLedger, showAlert, requestDeleteConfirmation,
     resolveAvailableProviderId, buildConversationWithProviderId, resolveAIRequestModelMeta,
     setThemeToolPreview, globalAISettings, normalizedGlobalAISettings, aiProviderState,
     availableAIProviders, composerEditState, composerImages, temporarySessionEnabled,
     isQueueBlocked, isArchivedAgentConversation, runtimePhase, effectiveProviderId,
     effectiveAutoApprovalEnabled, shouldLockAssistantCollaboration,
     collaborationFollowupInteractionLocked, terminalOutputLineLimit, terminalOutputCharacterLimit,
+    onWorkspaceTabStateChange, conversationLoadRequestRef, pendingConversationIdRef, composerStateRef,
   })
 
   useAIChatStreamEvents({
