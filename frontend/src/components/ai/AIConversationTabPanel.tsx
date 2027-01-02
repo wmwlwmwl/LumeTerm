@@ -38,7 +38,7 @@ export function AIConversationTabPanel({ width, side, terminalId = 'global', ses
   const {
     panelInstanceKey, terminalPanelsRef, deletedConversationIdsRef, isReturningHomeRef,
     conversationLoadRequestRef, panelMountedRef, tokenLedgerRef, sendPerfMetricsRef,
-    pendingConversationId, setPendingConversationId,
+    pendingConversationId, setPendingConversationId, pendingConversationIdRef, composerStateRef,
     composerInputValue, setComposerInputValue, composerImages, setComposerImages,
     composerEditState, setComposerEditState, resetComposerEditState,
     conversationScrollSignal, requestConversationSmoothScrollToBottom, clearRestorePreview,
@@ -191,7 +191,7 @@ export function AIConversationTabPanel({ width, side, terminalId = 'global', ses
     isQueueBlocked, isArchivedAgentConversation, runtimePhase, effectiveProviderId,
     effectiveAutoApprovalEnabled, shouldLockAssistantCollaboration,
     collaborationFollowupInteractionLocked, terminalOutputLineLimit, terminalOutputCharacterLimit,
-    onWorkspaceTabStateChange, conversationLoadRequestRef,
+    onWorkspaceTabStateChange, conversationLoadRequestRef, pendingConversationIdRef, composerStateRef,
   })
 
   useAIChatStreamEvents({

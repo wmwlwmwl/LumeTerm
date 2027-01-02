@@ -28,7 +28,7 @@ type LooseT = (key: I18nKey, vars?: Record<string, unknown>) => string
 // followup 应答、用户消息重试/编辑/删除、助理消息重试、上下文压缩（快速/全量摘要子任务）、
 // 会话恢复请求与主题调色启动事件。
 // 从 AIConversationTabPanel 原样搬移，闭包依赖经参数同名注入，代码零改动。
-export function useAIChatRequests({ t, terminalId, sessionId, workspaceTabId, isWorkspaceTabActive, activeConversation, panelState, panelInstanceKey, terminalPanelsRef, sendPerfMetricsRef, setPanelState, setConversationList, setAIProviderState, setGlobalAISettings, setComposerEditState, setComposerInputValue, setComposerImages, resetComposerEditState, requestConversationSmoothScrollToBottom, clearRestorePreview, truncateConversationAfterMessage, saveConversationSnapshot, appendConversationMessages, tokenLedgerRef, rebuildAIConversationTokenLedger, showAlert, requestDeleteConfirmation, resolveAvailableProviderId, buildConversationWithProviderId, resolveAIRequestModelMeta, setThemeToolPreview, globalAISettings, normalizedGlobalAISettings, aiProviderState, availableAIProviders, composerEditState, composerImages, temporarySessionEnabled, isQueueBlocked, isArchivedAgentConversation, runtimePhase, effectiveProviderId, effectiveAutoApprovalEnabled, shouldLockAssistantCollaboration, collaborationFollowupInteractionLocked, terminalOutputLineLimit, terminalOutputCharacterLimit, onWorkspaceTabStateChange, conversationLoadRequestRef }: {
+export function useAIChatRequests({ t, terminalId, sessionId, workspaceTabId, isWorkspaceTabActive, activeConversation, panelState, panelInstanceKey, terminalPanelsRef, sendPerfMetricsRef, setPanelState, setConversationList, setAIProviderState, setGlobalAISettings, setComposerEditState, setComposerInputValue, setComposerImages, resetComposerEditState, requestConversationSmoothScrollToBottom, clearRestorePreview, truncateConversationAfterMessage, saveConversationSnapshot, appendConversationMessages, tokenLedgerRef, rebuildAIConversationTokenLedger, showAlert, requestDeleteConfirmation, resolveAvailableProviderId, buildConversationWithProviderId, resolveAIRequestModelMeta, setThemeToolPreview, globalAISettings, normalizedGlobalAISettings, aiProviderState, availableAIProviders, composerEditState, composerImages, temporarySessionEnabled, isQueueBlocked, isArchivedAgentConversation, runtimePhase, effectiveProviderId, effectiveAutoApprovalEnabled, shouldLockAssistantCollaboration, collaborationFollowupInteractionLocked, terminalOutputLineLimit, terminalOutputCharacterLimit, onWorkspaceTabStateChange, conversationLoadRequestRef, pendingConversationIdRef, composerStateRef }: {
   t: LooseT
   terminalId: string
   sessionId: string
@@ -78,6 +78,8 @@ export function useAIChatRequests({ t, terminalId, sessionId, workspaceTabId, is
   terminalOutputCharacterLimit: number
   onWorkspaceTabStateChange?: AIPanelProps['onWorkspaceTabStateChange']
   conversationLoadRequestRef: React.RefObject<number>
+  pendingConversationIdRef: React.RefObject<string>
+  composerStateRef: React.RefObject<{ inputValue: string; images: string[]; editState: import('./aiChatLogic.ts').ComposerEditState }>
 }) {
   const showAPIHistoryTruncateUnsafeAlert = useCallback(async (conversationId: string, messageId: string) => {
     await showAlert(t('发生错误,当前任务记录需要开发者debug,请联系开发者解决 (任务: {conversationId}, 消息: {messageId})', {
@@ -401,8 +403,14 @@ export function useAIChatRequests({ t, terminalId, sessionId, workspaceTabId, is
     // 把用户消息合并进目标会话的最新快照，避免静默丢失消息，也避免旧快照覆盖此后保存的新消息。
     // 重试的用户消息本就保存在会话里，追加会产生内容重复的新消息。
     if (isSendNavigationStale()) {
+      const composerUntouched = () => {
+        const state = composerStateRef.current
+        return !state?.inputValue && (state?.images?.length || 0) === 0 && state?.editState?.mode === 'new'
+      }
       const restoreComposerDraft = (draft: PendingAIComposerDraft) => {
-        if (terminalPanelsRef.current?.[panelInstanceKey]?.activeConversationId === targetConversation.id) {
+        // 会话切换尚未完成或输入框已有新内容时不能直接覆盖，按目标会话暂存，等重新打开该会话再恢复
+        const panel = terminalPanelsRef.current?.[panelInstanceKey]
+        if (!pendingConversationIdRef.current && panel?.activeConversationId === targetConversation.id && composerUntouched()) {
           setComposerEditState({
             mode: draft.mode,
             targetMessageId: draft.targetMessageId,
@@ -413,6 +421,10 @@ export function useAIChatRequests({ t, terminalId, sessionId, workspaceTabId, is
           return
         }
         savePendingAIComposerDraft(targetConversation.id, draft)
+      }
+      const newMessageDraft: PendingAIComposerDraft = { mode: 'new', targetMessageId: '', targetMessageText: '', text: nextText, images: messageImages }
+      if (normalizedRuntimeOptions.skipNavigationAbortSave === true) {
+        return false
       }
       if (isEditingExistingMessage) {
         // 编辑取消不能把编辑内容当新消息追加：原消息及其后续历史仍在，会出现两版内容；改为保留可恢复的编辑草稿
@@ -425,17 +437,57 @@ export function useAIChatRequests({ t, terminalId, sessionId, workspaceTabId, is
         })
         return false
       }
-      if (!isRetryingMessage && !targetConversation.transient && normalizedRuntimeOptions.skipNavigationAbortSave !== true) {
-        const appended = await appendConversationMessages(
-          targetConversation.id,
-          [userMessage],
-          [nextApiMessages[nextApiMessages.length - 1]],
-          panelInstanceKey,
-        ).catch(() => undefined)
-        if (!appended) {
-          // 追加失败（读取/写入失败或会话已删除）时保留可恢复草稿，避免静默丢失用户输入
-          restoreComposerDraft({ mode: 'new', targetMessageId: '', targetMessageText: '', text: nextText, images: messageImages })
+      if (isRetryingMessage) {
+        return false
+      }
+      if (targetConversation.transient) {
+        if (isThemeTuningConversation) {
+          return false
         }
+        if (activeConversation?.id === targetConversation.id) {
+          // 已有临时会话可重新打开：暂存草稿即可
+          restoreComposerDraft(newMessageDraft)
+          return false
+        }
+        // 本次新生成的临时会话尚未保存且没有可重新打开的入口：保存带用户消息的临时会话，避免输入丢失
+        const savedTransientConversation = await saveConversationSnapshot(
+          { ...persistedConversation, status: 'idle' },
+          panelInstanceKey,
+          { hydrate: false },
+        ).catch(() => undefined)
+        if (!savedTransientConversation) {
+          restoreComposerDraft(newMessageDraft)
+        }
+        return false
+      }
+      const appended = await appendConversationMessages(
+        targetConversation.id,
+        [userMessage],
+        [nextApiMessages[nextApiMessages.length - 1]],
+        panelInstanceKey,
+      ).catch(() => undefined)
+      if (!appended) {
+        // 追加失败（读取/写入失败或会话已删除）：回滚乐观合并进面板的消息，避免重发时出现重复内容，同时保留可恢复草稿
+        const appendedApiMessageId = nextApiMessages[nextApiMessages.length - 1]?.messageId || ''
+        setPanelState(panelInstanceKey, (current) => {
+          if (current.activeConversationId !== targetConversation.id) {
+            return current
+          }
+          const currentMessages = Array.isArray(current.messages) ? current.messages : []
+          const currentApiMessages = Array.isArray(current.apiMessages) ? current.apiMessages : []
+          const nextPanelMessages = currentMessages.filter((message) => message?.id !== userMessage.id)
+          const nextPanelApiMessages = currentApiMessages.filter((message) => message?.messageId !== appendedApiMessageId)
+          if (nextPanelMessages.length === currentMessages.length && nextPanelApiMessages.length === currentApiMessages.length) {
+            return current
+          }
+          return {
+            ...current,
+            messages: nextPanelMessages,
+            apiMessages: nextPanelApiMessages,
+            conversation: current.conversation ? { ...current.conversation, messages: nextPanelMessages, apiMessages: nextPanelApiMessages } : current.conversation,
+          }
+        })
+        restoreComposerDraft(newMessageDraft)
       }
       return false
     }
@@ -562,7 +614,7 @@ export function useAIChatRequests({ t, terminalId, sessionId, workspaceTabId, is
       await saveConversationSnapshot(erroredConversation, panelInstanceKey)
       return false
     }
-  }, [activeConversation, aiProviderState, appendConversationMessages, availableAIProviders, buildConversationWithProviderId, composerEditState, composerImages, conversationLoadRequestRef, effectiveAutoApprovalEnabled, getAIAssistantFirstReply, globalAISettings, isQueueBlocked, normalizedGlobalAISettings.slashCommands, onWorkspaceTabStateChange, panelInstanceKey, panelState.activeConversationId, panelState.activeRequestId, panelState.requestPhase, requestConversationSmoothScrollToBottom, resetComposerEditState, resolveAIRequestModelMeta, resolveAvailableProviderId, resolveRequestContextTokensHint, saveConversationSnapshot, setComposerEditState, setComposerImages, setComposerInputValue, setPanelState, shouldLockAssistantCollaboration, temporarySessionEnabled, terminalId, terminalOutputCharacterLimit, terminalOutputLineLimit, truncateConversationAfterMessage, workspaceTabId])
+  }, [activeConversation, aiProviderState, appendConversationMessages, availableAIProviders, buildConversationWithProviderId, composerEditState, composerImages, composerStateRef, conversationLoadRequestRef, effectiveAutoApprovalEnabled, getAIAssistantFirstReply, globalAISettings, isQueueBlocked, normalizedGlobalAISettings.slashCommands, onWorkspaceTabStateChange, panelInstanceKey, panelState.activeConversationId, panelState.activeRequestId, panelState.requestPhase, pendingConversationIdRef, requestConversationSmoothScrollToBottom, resetComposerEditState, resolveAIRequestModelMeta, resolveAvailableProviderId, resolveRequestContextTokensHint, saveConversationSnapshot, setComposerEditState, setComposerImages, setComposerInputValue, setPanelState, shouldLockAssistantCollaboration, temporarySessionEnabled, terminalId, terminalOutputCharacterLimit, terminalOutputLineLimit, truncateConversationAfterMessage, workspaceTabId])
   const handleFollowupResponse = useCallback(async (payload: Record<string, unknown>) => {
     if (!payload || typeof payload !== 'object') {
       return false

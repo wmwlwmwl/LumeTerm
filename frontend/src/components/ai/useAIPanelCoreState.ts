@@ -48,6 +48,19 @@ export function useAIPanelCoreState({ terminalId, sessionId, workspaceTabId, ini
   // 追加消息台账：追加的消息可能尚未进入当前面板，队列空闲前的每次整份快照保存都要补回，避免被覆盖丢失
   const appendedConversationMessagesRef = useRef<Map<string, { messages: AIMessage[]; apiMessages: APIHistoryMessage[] }>>(new Map())
   const panelInstanceKey = `${sessionId || 'session'}::${terminalId || 'terminal'}`
+  // 实时镜像：异步回调（如导航打断后的恢复）需要读取当前输入框与待加载会话，不能用闭包里的旧值
+  const pendingConversationIdRef = useRef('')
+  useEffect(() => {
+    pendingConversationIdRef.current = pendingConversationId
+  }, [pendingConversationId])
+  const composerStateRef = useRef<{ inputValue: string; images: string[]; editState: ComposerEditState }>({
+    inputValue: '',
+    images: [],
+    editState: { mode: 'new', targetMessageId: '', targetMessageText: '' },
+  })
+  useEffect(() => {
+    composerStateRef.current = { inputValue: composerInputValue, images: composerImages, editState: composerEditState }
+  }, [composerEditState, composerImages, composerInputValue])
   const clearRestorePreview = useCallback(() => {
     if (typeof window === 'undefined') {
       return
@@ -582,6 +595,8 @@ export function useAIPanelCoreState({ terminalId, sessionId, workspaceTabId, ini
     sendPerfMetricsRef,
     pendingConversationId,
     setPendingConversationId,
+    pendingConversationIdRef,
+    composerStateRef,
     composerInputValue,
     setComposerInputValue,
     composerImages,
