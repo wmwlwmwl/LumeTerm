@@ -48,7 +48,6 @@ export default function GitBranchPickerModal({
             onChange={(event) => setFilter(event.target.value)}
             placeholder={t('搜索')}
             aria-label={t('搜索')}
-            autoFocus
           />
         </div>
         <div className="flex max-h-[320px] min-h-[120px] flex-col gap-0.5 overflow-auto">

@@ -19,7 +19,7 @@ func TestParseGitSnapshotOutput(t *testing.T) {
 		{"CHECK", "true\n\n" + gitSnapshotMarker + ":CHECK_EXIT:0\n"},
 		{"STATUS", " M foo.txt\n?? bar baz.txt\n\n" + gitSnapshotMarker + ":STATUS_EXIT:0\n"},
 		{"BRANCH", "main\n\n" + gitSnapshotMarker + ":BRANCH_EXIT:0\n"},
-		{"BRANCHES", "dev\nmain\n\n" + gitSnapshotMarker + ":BRANCHES_EXIT:0\n"},
+		{"BRANCHES", "dev\nfeature\u00a0one\nmain\n\n" + gitSnapshotMarker + ":BRANCHES_EXIT:0\n"},
 		{"REMOTE", "origin\n\n" + gitSnapshotMarker + ":REMOTE_EXIT:0\n"},
 		{"UPSTREAM", "origin/main\n\n" + gitSnapshotMarker + ":UPSTREAM_EXIT:0\n"},
 		{"HEAD", "abc123\n\n" + gitSnapshotMarker + ":HEAD_EXIT:0\n"},
@@ -45,7 +45,7 @@ func TestParseGitSnapshotOutput(t *testing.T) {
 		t.Fatalf("branch/upstream = %v/%v", payload["branch"], payload["upstream"])
 	}
 	branches, ok := payload["branches"].([]string)
-	if !ok || len(branches) != 2 || branches[0] != "dev" || branches[1] != "main" {
+	if !ok || len(branches) != 3 || branches[0] != "dev" || branches[1] != "feature\u00a0one" || branches[2] != "main" {
 		t.Fatalf("branches = %#v", payload["branches"])
 	}
 	if payload["configGlobal"] != "file:/home/u/.gitconfig\t/home/u/.gitmessage" {
@@ -123,6 +123,9 @@ func TestBuildGitSnapshotCommand(t *testing.T) {
 	}
 	if !strings.Contains(command, gitSnapshotMarker+":BRANCHES") {
 		t.Fatalf("branches section missing: %s", command)
+	}
+	if !strings.Contains(command, "for-each-ref") || !strings.Contains(command, "refs/heads/") {
+		t.Fatalf("branches section should use for-each-ref: %s", command)
 	}
 
 	shortCommand, err := buildGitSnapshotCommand("/srv/app", false)

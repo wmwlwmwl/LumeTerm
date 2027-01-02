@@ -108,7 +108,7 @@ func buildGitSnapshotCommand(repoPath string, includeLogs bool) (string, error) 
 		git + " branch --show-current",
 		exitMarker("BRANCH"),
 		marker("BRANCHES"),
-		git + " branch " + shellQuotePath("--format=%(refname:short)") + " 2>/dev/null",
+		git + " for-each-ref " + shellQuotePath("--format=%(refname:lstrip=2)") + " refs/heads/ 2>/dev/null",
 		exitMarker("BRANCHES"),
 		marker("REMOTE"),
 		git + " remote",
@@ -178,6 +178,13 @@ func parseGitSnapshotOutput(output string, includeLogs bool) map[string]interfac
 	} else {
 		checkOutput = strings.TrimSpace(section("CHECK"))
 	}
+	// 分支名可能包含 Unicode 空白（如 U+00A0），只能按行拆分，不能按空白切分或裁剪
+	branches := make([]string, 0, len(sections["BRANCHES"]))
+	for _, line := range sections["BRANCHES"] {
+		if line != "" {
+			branches = append(branches, line)
+		}
+	}
 	payload := map[string]interface{}{
 		"success":      true,
 		"isRepository": isRepository,
@@ -185,7 +192,7 @@ func parseGitSnapshotOutput(output string, includeLogs bool) map[string]interfac
 		"status":       section("STATUS"),
 		"statusFailed": exitCodes["STATUS"] != 0,
 		"branch":       strings.TrimSpace(section("BRANCH")),
-		"branches":     strings.Fields(section("BRANCHES")),
+		"branches":     branches,
 		"remotes":      strings.TrimSpace(section("REMOTE")),
 		"upstream":     strings.TrimSpace(section("UPSTREAM")),
 		"head":         strings.TrimSpace(section("HEAD")),

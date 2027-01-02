@@ -226,6 +226,9 @@
 /* ponytail: 监控面板在左侧时，把垂直滚动条翻到左侧（远离终端），内容保持 LTR */
 .probe-panel-wrapper-left .probe-panel { direction: rtl; }
 .probe-panel-wrapper-left .probe-panel > * { direction: ltr; }
+/* Git 页使用独立滚动容器，左侧停靠时同样把滚动条翻到左侧 */
+.probe-panel-wrapper-left .git-repository-content { direction: rtl; }
+.probe-panel-wrapper-left .git-repository-content > * { direction: ltr; }
 
 .probe-tab-panel {
   display: flex;

@@ -522,7 +522,7 @@ function GitRepositoryPanel({
     }
   }, [invokeGit, loadRepository, repoStates, sessionId, updateRepoState]);
 
-  const executeInteractiveSequence = useCallback(async (repoPath: string, commands: string[][], refreshCommitMessage = false) => {
+  const executeInteractiveSequence = useCallback(async (repoPath: string, commands: string[][], refreshCommitMessage = false, reloadOnFailure = false) => {
     const state = repoStates[repoPath] || createEmptyRepoState();
     if (state.busy || interactiveBusyRef.current || commands.length === 0) {
       return false;
@@ -547,9 +547,14 @@ function GitRepositoryPanel({
       await loadRepository(repoPath, refreshCommitMessage);
       return true;
     } catch (error) {
+      const message = error instanceof Error ? error.message : String(error || translate('操作失败'));
+      // pull 失败可能已留下冲突文件，刷新快照后再展示原始错误
+      if (reloadOnFailure) {
+        await loadRepository(repoPath);
+      }
       updateRepoState(repoPath, {
         busy: false,
-        error: error instanceof Error ? error.message : String(error || translate('操作失败')),
+        error: message,
       });
       return false;
     } finally {
@@ -817,7 +822,7 @@ function GitRepositoryPanel({
     if (state.busy || interactiveBusyRef.current || !state.upstreamName) {
       return;
     }
-    await executeInteractiveSequence(repoPath, [['pull']]);
+    await executeInteractiveSequence(repoPath, [['pull']], false, true);
   }, [executeInteractiveSequence, repoStates]);
 
   const handleFetch = useCallback(async (repoPath: string) => {
@@ -1289,6 +1294,9 @@ function GitRepositoryPanel({
     const controlsDisabled = Boolean(diffLoadingKey || interactiveBusy);
     const commitMode = getGitCommitActionMode(state, false);
     const commitPushMode = getGitCommitActionMode(state, true);
+    // detached HEAD 时 branchName 为空，用 HEAD 占位但保留切换分支入口
+    const branchLabel = state.branchName
+      || (state.loaded && state.isRepository === true && state.branches.length > 0 ? 'HEAD' : '');
     return (
       <div key={repoPath} className="git-repository-card">
         <div className="git-repository-header" onContextMenu={(event) => openGitRepositoryContextMenu(event, repoPath)}>
@@ -1297,7 +1305,7 @@ function GitRepositoryPanel({
             <div className="min-w-0 flex-1">
               <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
                 <span className="min-w-0 truncate text-sm font-bold text-primary">{repoPath.split('/').filter(Boolean).pop() || repoPath}</span>
-                {state.branchName ? (
+                {branchLabel ? (
                   <Tiptop text={translate('切换分支')} className="min-w-0">
                     <button
                       type="button"
@@ -1305,7 +1313,7 @@ function GitRepositoryPanel({
                       disabled={controlsDisabled || state.busy}
                       onClick={() => setBranchPickerRepo(repoPath)}
                     >
-                      {state.branchName}
+                      {branchLabel}
                     </button>
                   </Tiptop>
                 ) : null}
