@@ -190,7 +190,7 @@ func parseGitSnapshotOutput(output string, includeLogs bool) map[string]interfac
 		"checkOutput":  checkOutput,
 		"status":       section("STATUS"),
 		"statusFailed": exitCodes["STATUS"] != 0,
-		"branch":       strings.TrimSpace(section("BRANCH")),
+		"branch":       section("BRANCH"),
 		"branches":     branches,
 		"remotes":      strings.TrimSpace(section("REMOTE")),
 		"upstream":     strings.TrimSpace(section("UPSTREAM")),

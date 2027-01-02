@@ -18,7 +18,7 @@ func TestParseGitSnapshotOutput(t *testing.T) {
 	output := buildSnapshotSample([][2]string{
 		{"CHECK", "true\n\n" + gitSnapshotMarker + ":CHECK_EXIT:0\n"},
 		{"STATUS", " M foo.txt\n?? bar baz.txt\n\n" + gitSnapshotMarker + ":STATUS_EXIT:0\n"},
-		{"BRANCH", "main\n\n" + gitSnapshotMarker + ":BRANCH_EXIT:0\n"},
+		{"BRANCH", "feature\u00a0one\n\n" + gitSnapshotMarker + ":BRANCH_EXIT:0\n"},
 		{"BRANCHES", "dev\nfeature\u00a0one\nmain\n\n" + gitSnapshotMarker + ":BRANCHES_EXIT:0\n"},
 		{"REMOTE", "origin\n\n" + gitSnapshotMarker + ":REMOTE_EXIT:0\n"},
 		{"UPSTREAM", "origin/main\n\n" + gitSnapshotMarker + ":UPSTREAM_EXIT:0\n"},
@@ -41,7 +41,7 @@ func TestParseGitSnapshotOutput(t *testing.T) {
 	if payload["statusFailed"] != false {
 		t.Fatalf("statusFailed = %v", payload["statusFailed"])
 	}
-	if payload["branch"] != "main" || payload["upstream"] != "origin/main" {
+	if payload["branch"] != "feature\u00a0one" || payload["upstream"] != "origin/main" {
 		t.Fatalf("branch/upstream = %v/%v", payload["branch"], payload["upstream"])
 	}
 	branches, ok := payload["branches"].([]string)

@@ -436,7 +436,7 @@ function GitRepositoryPanel({
       const visualDiff = previousState.loaded && previousState.isRepository === true
         ? buildGitVisualDiff(previousState, nextFiles, nextLogs, includeLogs, Date.now())
         : buildGitInitialVisualRows(nextFiles, nextLogs);
-      const branchName = String(snapshot.branch || '').trim();
+      const branchName = String(snapshot.branch || '');
       const upstreamName = String(snapshot.upstream || '').trim();
       const headHash = String(snapshot.head || '').trim();
       const upstreamHeadHash = String(snapshot.upstreamHead || '').trim();
@@ -871,7 +871,7 @@ function GitRepositoryPanel({
     if (state.busy || interactiveBusyRef.current || !state.upstreamName) {
       return;
     }
-    await executeInteractiveSequence(repoPath, [['pull']], false, true);
+    await executeInteractiveSequence(repoPath, [['pull', '--no-edit']], false, true);
   }, [executeInteractiveSequence, repoStates]);
 
   const handleFetch = useCallback(async (repoPath: string) => {
